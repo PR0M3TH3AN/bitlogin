@@ -19,10 +19,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { WebSocketServer, WebSocket as NodeWebSocket } from "ws";
 import { readFile } from "node:fs/promises";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Relative source import on purpose: test-support is deliberately NOT a
 // package export (it must never ship), and vitest resolves the TS directly.
@@ -5379,6 +5379,284 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       }
     },
     300_000
+  );
+
+  // BitPortal's real room in place of the stand-in page above (asked by the orchestrator, 2026-11-30). Opt-in three
+  // times over: it needs BitPortal's built room (sign-in address compiled to https://signin.localhost/), its checks
+  // file, and somewhere to write what each step showed. It records every step and fails only at the end, so one
+  // run says where each fault lies. Nothing but this machine is reached: every other host is unresolvable.
+  //   BITPORTAL_ROOM_DIST=<dir> BITPORTAL_ROOM_CHECKS=<room-checks.mjs> BITPORTAL_ROOM_REPORT=<file.json> npx vitest run … -t "BitPortal's real room"
+  it.skipIf(!process.env.BITPORTAL_ROOM_DIST || !process.env.BITPORTAL_ROOM_CHECKS)(
+    "BitPortal's real room with both signers (opt-in): paired from the phone by the room's own row, Allow, reload, VR way off, sign out, and Create an account using Phone",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      const SIGNIN = "https://signin.localhost";
+      const PORTAL = "https://portal.bitblocks.network";
+      const dist = process.env.BITPORTAL_ROOM_DIST!;
+      const checks = await import(/* @vite-ignore */ pathToFileURL(process.env.BITPORTAL_ROOM_CHECKS!).href);
+      const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".glb": "model/gltf-binary", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".wasm": "application/wasm", ".md": "text/markdown; charset=utf-8", ".txt": "text/plain; charset=utf-8" };
+      const report: Record<string, unknown> = {};
+      const failed: string[] = [];
+      const step = async (name: string, run: () => Promise<unknown>) => {
+        try {
+          report[name] = { ok: true, ...((await run()) as object) };
+        } catch (err) {
+          failed.push(name);
+          report[name] = { ok: false, error: String((err as Error)?.message ?? err).slice(0, 900) };
+        }
+      };
+      const served = async (context: any) => {
+        await context.route(`${SIGNIN}/**`, async (route: any) => {
+          const url = new URL(route.request().url());
+          await route.fulfill({ response: await route.fetch({ url: `${origin}${url.pathname}${url.search}` }) });
+        });
+      };
+      // Every name but this machine's own resolves to nothing: the room reaches no relay, feed or site of the real world.
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"], ...(process.env.BITPORTAL_ROOM_CHROME ? { channel: "chrome" } : {}) });
+      const mint = await startMockMint();
+      try {
+        const signUp = async (context: any, name: string): Promise<{ password: string }> => {
+          const account = await context.newPage();
+          await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+          const widget = account.locator("bitlogin-auth");
+          await widget.locator('[data-action="goto-create"]').click();
+          await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(name);
+          await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+          const password: string = await widget.locator("#generatedPassword").inputValue();
+          await widget.locator("#saved-check").check();
+          await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
+          await completeRecoveryCeremony(widget);
+          await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+          return { password };
+        };
+        // The phone: an account with a mint and 100 sats.
+        const phone = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+        await served(phone);
+        const loginName = `room-${Date.now().toString(36)}`;
+        const { password } = await signUp(phone, loginName);
+        const funding = await phone.newPage();
+        await funding.goto(`${SIGNIN}/pair/`);
+        await funding.evaluate(`(async () => {
+          const { createHeadlessSigner } = await import("/vendor/bitlogin/bitlogin-headless.js");
+          const { createEcashWallet } = await import("/vendor/bitlogin/bitlogin-ecash.js");
+          const list = (v) => (v || "").split(",").filter(Boolean);
+          const s = await createHeadlessSigner({ vaultRelays: list(document.documentElement.dataset.vaultRelays), discoveryRelays: list(document.documentElement.dataset.discoveryRelays) });
+          await s.restore();
+          await s.ecash.setMints(["${mint.url}"]);
+          const w = createEcashWallet(s.ecash);
+          await w.open();
+          window.__w = w;
+          window.__f = await w.fund("${mint.url}", 100);
+        })()`);
+        mint.payAllFunding();
+        expect(await funding.evaluate(`window.__w.claim(window.__f)`)).toBe(true);
+
+        // The headset: BitPortal's own room, as built.
+        const headset = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+        await served(headset);
+        await headset.route(`${PORTAL}/**`, async (route: any) => {
+          let path = decodeURIComponent(new URL(route.request().url()).pathname);
+          if (path.endsWith("/")) path += "index.html";
+          const file = join(dist, normalize(path).replace(/^(\.\.[/\\])+/u, ""));
+          if (!file.startsWith(dist) || !existsSync(file)) return route.fulfill({ status: 404, contentType: "text/plain", body: "not found" });
+          return route.fulfill({ status: 200, contentType: TYPES[extname(file)] ?? "application/octet-stream", headers: { "cache-control": "no-store" }, body: await readFile(file) });
+        });
+        const page = await headset.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (e: any) => errors.push(String(e).slice(0, 200)));
+        const frames = async (message: Record<string, unknown>) => (await checks.roomFrames(page, SIGNIN, message)).map((f: any) => ({ which: f.which, ...f.answer, nswp: undefined, v: undefined, id: undefined, offers: undefined, until: undefined }));
+        /** The pairing, on BitLogin's own page: the code, the number, the choice, the family. */
+        const pairFrom = async (headsetPage: any, phoneContext: any, how: "inside" | "out") => {
+          await headsetPage.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
+          const code = ((await headsetPage.locator("#code").textContent()) ?? "").trim();
+          const pair = await phoneContext.newPage();
+          await pair.goto(`${SIGNIN}/pair/#${code}`);
+          await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+          await pair.waitForTimeout(1000);
+          await pair.locator("#holding-yes").click();
+          return { pair, code, how };
+        };
+        const finishPair = async (pair: any, how: "inside" | "out") => {
+          await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 120_000 });
+          await pair.waitForTimeout(1000);
+          await pair.locator(how === "inside" ? "#vr-inside" : "#vr-out").click();
+          const apps = (await pair.locator("#vr-apps").textContent()) ?? "";
+          await pair.locator("#ask-family").click();
+          await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
+          return apps;
+        };
+
+        /** The room's last words; where the room has loaded itself again, that is said, and it is waited for. */
+        const lastSaid = async (): Promise<string[]> =>
+          checks.roomSaid(page).then((all: string[]) => all.slice(-1), async () => {
+            await checks.roomReady(page).catch(() => {});
+            return ["(the room loaded itself again)"];
+          });
+
+        await step("0 the room, loaded", async () => {
+          await page.goto(checks.ROOM_URL, { waitUntil: "domcontentloaded" });
+          await checks.roomReady(page);
+          await page.waitForTimeout(2500);
+          return { url: checks.room(page).url(), menu: await checks.roomMenu(page), frames: await frames({ t: "state" }) };
+        });
+
+        await step("6a Sign In using Phone, by the room's own row", async () => {
+          const inVr = await checks.enterVr(page);
+          const menuInVr = await checks.roomMenu(page);
+          const [headsetPage] = await Promise.all([headset.waitForEvent("page", { timeout: 30_000 }), checks.pressPhoneRow(page, "identity-phone")]);
+          const opened = headsetPage.url();
+          const { pair } = await pairFrom(headsetPage, phone, "inside");
+          await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+          await headsetPage.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+          const number = ((await headsetPage.locator("#number").textContent()) ?? "").trim();
+          await pair.waitForTimeout(1000);
+          await pair.locator("#numbers button", { hasText: number }).click();
+          const apps = await finishPair(pair, "inside");
+          await headsetPage.waitForEvent("close", { timeout: 60_000 });
+          await page.waitForTimeout(4000);
+          return { inVr, phoneRowsInVr: menuInVr.phoneRows, opened, phoneNamed: apps, ...(await checks.pairedBy(page, SIGNIN)) };
+        });
+
+        await step("1 paired, before the Allow", async () => checks.expectRoom(page, "paired", expect));
+
+        await step("2 Sign in here, and Allow", async () => {
+          // (The room draws in software here and leaves little of the machine: BitLogin's own page is given time.)
+          const own = await headset.newPage();
+          await own.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          const there = own.locator("bitlogin-auth");
+          await there.locator('[data-action="goto-login"]').click({ timeout: 120_000 });
+          await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
+          await there.locator('form[data-form="login"] input[name="password"]').fill(password);
+          await there.locator('form[data-form="login"] button[type="submit"]').click();
+          await there.locator(".pubkey").waitFor({ timeout: 180_000 });
+          await own.close();
+          // The room's own sign-in row. BitLogin's question may come in a window or in its panel inside the room. The
+          // room says to press again where the panel didn't come up, so it is pressed up to three times.
+          let allow: any = null;
+          let where = "";
+          const tries: unknown[] = [];
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            const seen: string[] = [];
+            const pagesBefore = headset.pages().length;
+            const began = Date.now();
+            const pressed = await checks.signOutHere(page);
+            let found: any = null;
+            for (let i = 0; i < 100 && !found; i++) {
+              found = headset.pages().length > pagesBefore ? headset.pages().at(-1) : (page.frames().find((f: any) => f.url().startsWith(`${SIGNIN}/connect/`)) ?? null);
+              if (!found) await page.waitForTimeout(200);
+            }
+            if (!found) {
+              tries.push({ attempt, pressed, opened: null });
+              continue;
+            }
+            where = found.url();
+            let shown = false;
+            for (let i = 0; i < 80; i++) {
+              const now = await found.evaluate(() => `${[...document.querySelectorAll("section:not([hidden])")].map((x) => x.id).join(",")} | ${(document.getElementById("status")?.textContent ?? "").trim().slice(0, 120)}`).catch(() => "gone");
+              if (seen.at(-1) !== now) seen.push(`${Math.round((Date.now() - began) / 100) / 10}s ${now}`.replace(/^[0-9.]+s (gone)$/u, `${Math.round((Date.now() - began) / 100) / 10}s gone`));
+              if (now === "gone") break;
+              if (now.startsWith("ask-app")) {
+                shown = true;
+                break;
+              }
+              // Its own sign-in, where this browser has no BitLogin session for it (a panel inside the room keeps its own).
+              if (now.startsWith("signin") && !seen.includes("typed")) {
+                const there = found.locator("bitlogin-auth");
+                if (await there.locator('[data-action="goto-login"]').isVisible().catch(() => false)) {
+                  seen.push("typed");
+                  await there.locator('[data-action="goto-login"]').click();
+                  await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
+                  await there.locator('form[data-form="login"] input[name="password"]').fill(password);
+                  await there.locator('form[data-form="login"] button[type="submit"]').click();
+                }
+              }
+              await page.waitForTimeout(400);
+            }
+            tries.push({ attempt, pressed, opened: where, seen, said: await lastSaid() });
+            if (shown) {
+              allow = found;
+              break;
+            }
+            await page.waitForTimeout(1500);
+          }
+          if (!allow) throw new Error(`BitLogin's Allow screen never showed: ${JSON.stringify(tries)}`);
+          const line = { site: await allow.locator("#app-site").textContent(), shown: await allow.locator("#app-vr").isVisible(), words: await allow.locator("#app-vr").textContent(), buttons: [await allow.locator("#allow-app").textContent(), (await allow.locator("#allow-app-family").isVisible()) ? await allow.locator("#allow-app-family").textContent() : null] };
+          await page.waitForTimeout(1000);
+          await allow.locator("#allow-app").click();
+          await page.waitForTimeout(5000);
+          // The room may load itself again once it has its set.
+          await checks.roomReady(page);
+          await page.waitForTimeout(2500);
+          const states = await frames({ t: "state" });
+          const wallets = await frames({ t: "walletState" });
+          return { askedIn: where, tries, allowScreen: line, frames: states, walletState: wallets, ...(await checks.expectRoom(page, "allowed", expect)) };
+        });
+
+        await step("3 reloaded", async () => {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await checks.roomReady(page);
+          await page.waitForTimeout(4000);
+          return { frames: await frames({ t: "state" }), ...(await checks.expectRoom(page, "reloaded", expect)) };
+        });
+
+        await step("4 VR way off, in the room", async () => {
+          const pressed = await checks.vrOffHere(page);
+          await page.waitForTimeout(3000);
+          return { pressed, frames: await frames({ t: "state" }), ...(await checks.expectRoom(page, "vr-off", expect)) };
+        });
+
+        await step("5 signed out, from the room", async () => {
+          const pressed = await checks.signOutHere(page);
+          await page.waitForTimeout(5000);
+          // The room may load itself again once nobody is signed in.
+          await checks.roomReady(page);
+          await page.waitForTimeout(3000);
+          return { pressed, frames: await frames({ t: "state" }), ...(await checks.expectRoom(page, "signed-out", expect)) };
+        });
+
+        await step("6b Create an account using Phone, from the room's guest", async () => {
+          await checks.roomReady(page);
+          const before = await frames({ t: "state" });
+          const inVr = await checks.enterVr(page);
+          const menuInVr = await checks.roomMenu(page);
+          const waiting = headset.waitForEvent("page", { timeout: 30_000 }).catch(() => null);
+          const pressed = await checks.pressPhoneRow(page, "identity-phone-create");
+          const headsetPage = await waiting;
+          if (!headsetPage) throw new Error(`"Create an account using Phone" opened nothing (pressed: ${pressed}, in VR: ${inVr}); phone rows ${JSON.stringify(menuInVr.phoneRows)}; You ${JSON.stringify(menuInVr.you)}; card ${JSON.stringify(menuInVr.card)}; frames ${JSON.stringify(before.map((f: any) => ({ which: f.which, unlocked: f.unlocked, guest: f.guest ?? false, set: !!f.permissions })))}; said ${JSON.stringify((await checks.roomSaid(page)).slice(-2))}`);
+          const opened = headsetPage.url();
+          // Another phone, with nobody signed in: the account is made on it.
+          const other = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+          await served(other);
+          const { pair } = await pairFrom(headsetPage, other, "inside");
+          await pair.locator("#step-type").waitFor({ state: "visible", timeout: 60_000 });
+          await headsetPage.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+          const number = ((await headsetPage.locator("#number").textContent()) ?? "").trim();
+          await pair.waitForTimeout(1000);
+          await pair.locator("#typed").fill(number);
+          await pair.locator('#step-type button[type="submit"]').click();
+          await pair.locator("#step-create").waitFor({ state: "visible", timeout: 60_000 });
+          await pair.waitForTimeout(1000);
+          await pair.locator("#create-yes").click();
+          const widget = pair.locator("bitlogin-auth");
+          await startPasswordSignUp(widget, `made-${Date.now().toString(36)}`);
+          await completeRecoveryCeremony(widget);
+          await finishPair(pair, "inside");
+          await headsetPage.waitForEvent("close", { timeout: 60_000 });
+          await page.waitForTimeout(5000);
+          await checks.roomReady(page);
+          return { guestBefore: before, inVr, phoneRowsInVr: menuInVr.phoneRows, opened, ...(await checks.pairedBy(page, SIGNIN)) };
+        });
+
+        report.pageErrors = errors.slice(0, 12);
+      } finally {
+        if (process.env.BITPORTAL_ROOM_REPORT) writeFileSync(process.env.BITPORTAL_ROOM_REPORT, JSON.stringify(report, null, 1));
+        for (const relay of relays) relay.keepsEphemeral = true;
+        await mint.close();
+        await browser.close();
+      }
+      expect(failed, `steps that failed: ${failed.join("; ")}`).toEqual([]);
+    },
+    900_000
   );
 
   it(

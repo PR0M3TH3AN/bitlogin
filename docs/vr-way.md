@@ -151,7 +151,9 @@ application's page may hold two of BitLogin's signers, and so both.
 - **Where two signers are on a page:** the sign-in window answers the one with something to put (a question, or a
   set to allow); `/headset/` answers the family site's. Signer frames at one address tell each other when what is
   kept changes (a `BroadcastChannel`, carrying the site's address and nothing else), and each takes up again what is
-  kept. So a sign-in from the phone reaches both, VR way turned off reaches both, and signing out in either ends
+  kept. It passes between BitLogin's own frames only. Where a browser doesn't keep that channel apart by the site
+  the frames are under, a BitLogin frame under another site hears the address and ignores it: it acts only on its
+  own. So a sign-in from the phone reaches both, VR way turned off reaches both, and signing out in either ends
   both: the address's own grant and the family's of the same account.
 - **The words, which are the condition of that yes.** On the Allow screen for an application's set, where its family
   has BitLogin inside VR in this browser: "You chose BitLogin inside VR for these worlds. If you allow this, {app} has
@@ -162,8 +164,9 @@ application's page may hold two of BitLogin's signers, and so both.
 - **What it lets a page at a known application's address do that it couldn't:** hold both at once, where before it
   had one or the other. Nothing beyond that union. It applies to every known application in a known family, since
   the rule is by what a page declares, not by name.
-- Tested: the rule's cases (signerGrant.test.ts), and one opt-in Chromium case with BitLogin's application client and
-  the kit's signer on one page at the portal's address.
+- Tested: the rule's cases (signerGrant.test.ts); one opt-in Chromium case with BitLogin's application client and
+  the kit's signer on one page at the portal's address; and one, opt-in again, with BitPortal's real built room in
+  that page's place (it needs the installed Chrome: the room is drawn in 3D, and the bundled browser falls over).
 
 **A `pay`, and the kit's own `walletSend`,** are held to the person's limit for a payment with no receipt (1,000 sats
 unless they changed it): over it, "That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own
