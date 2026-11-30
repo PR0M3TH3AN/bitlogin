@@ -34,7 +34,7 @@ import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
-import { createVrHandler, isVrAsk, VR_REFUSED } from "./vrSigner.js";
+import { createVrHandler, isVrAsk, isVrDrawn, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, type AppPermissions } from "./permissions.js";
@@ -305,12 +305,27 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // What can be asked for here at all, said locked or unlocked. Not to an application: it is held to its set.
       ...(!app ? { offers: [...WORLD_MORE] } : {}),
       ...(pubkey && deviceGrant ? { device: true as const } : {}),
-      ...(pubkey && vr ? { vr: [...VR_PARTS] } : {})
+      ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => part !== "buy" || buyingOpenAt(me)) } : {})
     };
   };
 
   /** VR way's answers (vrSigner.ts), from this frame's own session. */
-  const vrHandler = createVrHandler({ signer: () => headless, site: () => site, say });
+  const vrHandler = createVrHandler({
+    signer: () => headless,
+    site: () => site,
+    say,
+    pubkey: () => pubkey,
+    services: () => services,
+    // As a receipt from BitLogin's page is taken: only one a known service signed, for this account, not run out,
+    // and for the listing asked about where one was. Then it is among what `have` answers from.
+    tookReceipt: (event, listing) => {
+      const receipt = readReceipt(event, services);
+      if (!pubkey || !receipt || !receiptGood(receipt, { buyer: pubkey, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
+      held = heldReceipts([receipt.event, ...held.filter((kept) => kept.id !== receipt.event.id)], pubkey, services);
+      keepHeld();
+      return true;
+    }
+  });
 
   const fromSite = async (e: MessageEvent) => {
     const from = cleanOrigin(e.origin);
@@ -427,6 +442,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // no others. No question is put, and nothing is fetched. One that has run out is not one.
       const receipt = heldFor(ask.listing);
       return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
+    }
+
+    // The careful asks that are the wallet's and the files', where the person chose BitLogin inside VR: drawn by the
+    // kit through a `confirm`, at the pace any ask is held to. With VR way off, they go to BitLogin's page, below.
+    if (vr && !app && isVrDrawn(ask)) {
+      const what = ask.t === "file-save" ? "save" : ask.t === "file-pick" ? "pick" : ask.t === "propose" ? "sign" : ask.t;
+      // A note the world proposes is prepared here, as for BitLogin's page: only a careful kind that may be asked,
+      // with this site's mark. Anything else is refused, as there.
+      const proposed = ask.t === "propose" ? prepareAsked(ask.event, site, Date.now() / 1000) : null;
+      if (!pubkey || (ask.t === "propose" && !proposed) || !askGates[what as Asked["what"]].take(Date.now())) return refuse();
+      return vrHandler.handle((proposed ? { t: "propose", id: ask.id, event: proposed } : ask) as unknown as VrAsk);
     }
 
     if (ask.t === "propose" || ask.t === "wallet" || ask.t === "pay" || ask.t === "tip" || ask.t === "buy" || ask.t === "guests" || ask.t === "file-save" || ask.t === "file-pick") {

@@ -1,0 +1,336 @@
+/**
+ * Buying in VR, and the careful asks that are the wallet's (docs/vr-way.md): the world's signer frame runs the purchase
+ * as BitLogin's page does, and nothing moves before the kit's press on a `confirm` the frame made. Run here against the
+ * stand-in selling service and the stand-in mint, with real signatures and the frame's own fetch guard installed.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { NostrSigner } from "@bitlogin/core/account";
+import { generatePrivateKey } from "@bitlogin/core/crypto";
+import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
+import { verifyNostrEvent, type NostrEvent, type NostrFilter, type RelayPublishOutcome } from "@bitlogin/core/nostr";
+import { loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
+import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
+import { startMockMint, type MockMint } from "../ecash/mockMint.js";
+import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
+import { readReceipt, receiptGood, type UnlockService } from "../pay/listing.js";
+import { SIGNER_ONLY_ACTIONS, VR_ACTIONS, VR_BUY_ACTIONS, VR_POST_ACTIONS, vrNarrow } from "../worker/handoff.js";
+import type { HeadlessSigner } from "../headless.js";
+import type { SignerReply } from "./policy.js";
+import { CONFIRM_LIMITS, createVrFetchGuard } from "./vrWay.js";
+import { ownerListTemplate, readOwnerList } from "./guests.js";
+import { prepareAsked } from "./policy.js";
+import { createServer } from "node:http";
+
+const SITE = "https://w1.bitblocks.network";
+const pressGuard = () => new Promise((done) => setTimeout(done, CONFIRM_LIMITS.guardMs + 60));
+
+function storeFor(signer: NostrSigner) {
+  const events = new Map<string, NostrEvent>();
+  const relays = {
+    relayUrls: ["wss://a.example", "wss://b.example"],
+    async queryQuorum(filter: NostrFilter) {
+      return { outcomes: [{ events: [...events.values()].filter((e) => (filter.kinds ?? []).includes(e.kind)) }], respondedCount: 2 };
+    },
+    async publishAll(event: NostrEvent) {
+      if (event.kind === 5) for (const tag of event.tags) if (tag[0] === "e") events.delete(tag[1]!);
+      events.set(event.id, event);
+      return this.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: true, message: "" } })) as RelayPublishOutcome[];
+    }
+  } as EcashRelays;
+  const deps = { signer, store: new InMemoryKeyValueStore(), relays, newKey: () => "cd".repeat(32) };
+  const store: EcashStore = { load: () => loadEcash(deps), setMints: (mints) => setEcashMints(deps, mints), roll: (roll) => rollEcash(deps, roll) };
+  return store;
+}
+
+describe("buying in VR, and the wallet's careful asks drawn there", () => {
+  let mint: MockMint;
+  let unlock: MockUnlock;
+  let createVrHandler: typeof import("./vrSigner.js").createVrHandler;
+  /** The fetch from before the frame's guard went on: the person's own earlier visit to BitLogin's page, to add sats. */
+  const plain = globalThis.fetch;
+  beforeAll(async () => {
+    mint = await startMockMint();
+    unlock = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    // The frame's guard reads the address BitLogin itself runs at: a local copy here, so the stand-ins may be reached.
+    (globalThis as unknown as { location: { origin: string } }).location = { origin: "http://127.0.0.1:9" };
+    ({ createVrHandler } = await import("./vrSigner.js"));
+  });
+  afterAll(async () => {
+    await unlock.close();
+    await mint.close();
+  });
+
+  /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
+  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string } = {}) => {
+    const SITE = o.site ?? "https://w1.bitblocks.network";
+    const signer = new NostrSigner(generatePrivateKey());
+    const me = signer.getPublicKey();
+    const store = storeFor(signer);
+    if (sats > 0) {
+      const guarded = globalThis.fetch;
+      globalThis.fetch = plain;
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      await wallet.addMint(mint.url);
+      const funding = await wallet.fund(mint.url, sats);
+      mint.payFunding(funding.quote);
+      expect(await wallet.claim(funding)).toBe(true);
+      globalThis.fetch = guarded;
+    }
+    const services = o.services ?? [{ endpoint: unlock.url, pubkey: unlock.pubkey }];
+    const listed = new Map<string, NostrEvent>();
+    const kept: { event: NostrEvent; title: string; via: string }[] = [];
+    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string }[] = [];
+    const notices: number[] = [];
+    const said: Record<string, any>[] = [];
+    const taken: NostrEvent[] = [];
+    const h = {
+      ecash: store,
+      nip44Decrypt: async (from: string, sealed: string) => signer.nip44Decrypt(from, sealed),
+      profileContent: async () => ({ content: JSON.stringify({ name: "Ada", about: "Here." }), answered: true }),
+      // As the worker signs in a VR session: a careful kind that may be asked, prepared again for this site.
+      signEvent: async (event: unknown) => {
+        const asked = prepareAsked(event, SITE, Date.now() / 1000);
+        if (!asked) throw new Error("refused");
+        return signer.signEvent(asked);
+      },
+      guests: {
+        find: async () => ({ event: null, answered: true }),
+        sign: async (subject: string, scope: "user-allow" | "user-deny", people: string[], replaces?: number) => signer.signEvent(ownerListTemplate({ scope, subject, people, createdAt: Math.floor(Date.now() / 1000), ...(replaces !== undefined ? { notBefore: replaces } : {}) })!)
+      },
+      vrNotice: async (paid: number) => (notices.push(paid), { sent: 1 }),
+      pay: {
+        auth: async ({ url, method, payload }: { url: string; method: string; payload?: string }) => {
+          const event = signer.signEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["u", url], ["method", method], ["bitunlock:nonce", crypto.randomUUID()], ...(payload ? [["payload", payload]] : [])] });
+          return `Nostr ${Buffer.from(JSON.stringify(event)).toString("base64")}`;
+        },
+        listing: async (coordinate: string) => ({ event: listed.get(coordinate) ?? null, answered: true }),
+        profile: async () => ({ name: "A seller", address: "", answered: true }),
+        receipts: async () => ({ receipts: [...kept], offline: false, unsaved: false }),
+        keep: async (more: typeof kept) => (kept.push(...more), { receipts: [...kept], offline: false, unsaved: false }),
+        settings: async () => ({ limitSats: o.limitSats ?? 1000, orders: [...orders] }),
+        keepOrder: async (order: (typeof orders)[number]) => void orders.push(order),
+        dropOrder: async (order: string) => void orders.splice(0, orders.length, ...orders.filter((kept) => kept.order !== order))
+      }
+    } as unknown as HeadlessSigner;
+    const handler = createVrHandler({
+      signer: () => h,
+      site: () => SITE,
+      say: (reply: SignerReply) => void said.push(reply as Record<string, any>),
+      pubkey: () => me,
+      services: () => services,
+      tookReceipt: (event, listing) => {
+        const receipt = readReceipt(event, services);
+        if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
+        taken.push(event);
+        return true;
+      }
+    });
+    let n = 0;
+    const ask = async (message: Record<string, unknown>) => {
+      const id = `q${++n}`;
+      await handler.handle({ ...message, id } as never);
+      return said.find((reply) => reply.id === id) ?? { t: "no answer" };
+    };
+    const sell = (d: string, priceSats: number, title = "A hat") => {
+      const made = unlock.listing({ d, priceSats, title });
+      listed.set(made.coordinate, made.event);
+      return made.coordinate;
+    };
+    return { ask, sell, kept, orders, notices, taken, me, store, signer };
+  };
+
+  it("buys only at the press on its own confirm: the price as BitLogin read it, the order written first, the receipt kept, the phone told", async () => {
+    const f = await frame(3000);
+    const listing = f.sell(`hat-${Date.now()}`, 600);
+    const before = mint.paid.length;
+    const put = await f.ask({ t: "buy", listing });
+    expect(put).toMatchObject({ t: "confirm", what: "buy", title: "A hat", seller: "A seller", total: 600, sats: 600, service: new URL(unlock.url).host });
+    expect(put.lines.reduce((sum: number, line: { sats: number }) => sum + line.sats, 0)).toBe(600);
+    expect(put.lines.every((line: { paid: boolean }) => line.paid === false)).toBe(true);
+    // Nothing moved, and nothing is written down, for being asked.
+    expect(mint.paid.length).toBe(before);
+    expect(f.orders).toEqual([]);
+    // A press at once is not taken, and neither is one for a confirm the frame never made.
+    expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
+    expect(await f.ask({ t: "confirmed", confirm: "ab".repeat(12), yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
+    expect(mint.paid.length).toBe(before);
+    await pressGuard();
+    const bought = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+    expect(bought.t).toBe("bought");
+    expect(verifyNostrEvent(bought.receipt)).toBe(true);
+    expect(bought.receipt.pubkey).toBe(unlock.pubkey);
+    expect(mint.paid.length).toBe(before + put.lines.length);
+    // Kept with the account as bought through this world, the order let go, and the phone told what left the wallet.
+    expect(f.kept.map((item) => [item.event.id, item.via])).toEqual([[bought.receipt.id, SITE]]);
+    expect(f.orders).toEqual([]);
+    expect(f.taken.map((event) => event.id)).toEqual([bought.receipt.id]);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0]).toBeGreaterThanOrEqual(600);
+    // The press works once.
+    expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
+    // Asked again: it is held, bought through this world, so it is handed over, and nothing is charged.
+    const again = await f.ask({ t: "buy", listing });
+    expect(again).toMatchObject({ t: "bought" });
+    expect(again.receipt.id).toBe(bought.receipt.id);
+    expect(mint.paid.length).toBe(before + put.lines.length);
+  }, 60_000);
+
+  it("a no buys nothing, and something bought elsewhere is shown to a world only at a press", async () => {
+    const f = await frame(3000);
+    const listing = f.sell(`map-${Date.now()}`, 700, "A map");
+    const before = mint.paid.length;
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: false })).toMatchObject({ t: "refused", words: "Nothing was done." });
+    expect(mint.paid.length).toBe(before);
+    expect(f.orders).toEqual([]);
+    // Bought now, and then kept as bought somewhere else.
+    const second = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: second.confirm, yes: true })).t).toBe("bought");
+    f.kept[0]!.via = "https://elsewhere.example";
+    const paid = mint.paid.length;
+    const held = await f.ask({ t: "buy", listing });
+    expect(held).toMatchObject({ t: "confirm", what: "have", title: "A map" });
+    expect(held.receipt).toBeUndefined();
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: held.confirm, yes: true })).t).toBe("bought");
+    expect(mint.paid.length).toBe(paid);
+  }, 60_000);
+
+  it("refuses in words what it can't check or can't pay for, with nothing spent", async () => {
+    const f = await frame(300);
+    const before = mint.paid.length;
+    expect(await f.ask({ t: "buy", listing: `30078:${"ab".repeat(32)}:nothing` })).toMatchObject({ t: "refused", words: "This world asked to sell something no relay knows of. Nothing was spent." });
+    const dear = await f.ask({ t: "buy", listing: f.sell(`dear-${Date.now()}`, 900) });
+    expect(dear.t).toBe("refused");
+    expect(dear.words).toMatch(/^This needs up to [0-9,]+ sats, and you hold 300 sats\. Add sats, then ask again\.$/u);
+    // No wallet at all.
+    const none = await frame(0);
+    expect(await none.ask({ t: "buy", listing: none.sell(`none-${Date.now()}`, 600) })).toMatchObject({ t: "refused", words: "You have no ecash wallet yet. Add a mint on BitLogin's own page first." });
+    // No selling service BitLogin knows: nothing is asked of anyone.
+    const requests = unlock.requests.length;
+    const stranger = await frame(300, { services: [] });
+    expect((await stranger.ask({ t: "buy", listing: stranger.sell(`s-${Date.now()}`, 600) })).t).toBe("refused");
+    expect(unlock.requests.length).toBe(requests);
+    expect(mint.paid.length).toBe(before);
+  }, 60_000);
+
+  it("holds a world's `pay` to the person's limit, and pays under it only at the press", async () => {
+    const f = await frame(3000);
+    const before = mint.paid.length;
+    expect(await f.ask({ t: "pay", invoice: mint.invoice(1001) })).toMatchObject({ t: "refused", words: "That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own page." });
+    // The kit's own send screen is a world's too: the same limit.
+    expect((await f.ask({ t: "walletSend", invoice: mint.invoice(1001) })).t).toBe("refused");
+    const invoice = mint.invoice(400);
+    const put = await f.ask({ t: "pay", invoice });
+    expect(put).toMatchObject({ t: "confirm", what: "pay", sats: 400 });
+    expect(mint.paid.length).toBe(before);
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).t).toBe("paid");
+    expect(mint.paid).toContain(invoice);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(f.notices).toHaveLength(1);
+    // With no limit set, the larger one is put to the press.
+    const free = await frame(3000, { limitSats: 0 });
+    expect(await free.ask({ t: "pay", invoice: mint.invoice(1001) })).toMatchObject({ t: "confirm", what: "pay", sats: 1001 });
+  }, 60_000);
+
+  it("puts a note the world proposes in BitLogin's own words, and signs it only at the press, exactly as put", async () => {
+    const f = await frame(0);
+    const event = prepareAsked({ kind: 0, content: JSON.stringify({ name: "Ada", about: "Here.", lud16: "thief@evil.example" }), tags: [] }, SITE, Date.now() / 1000)!;
+    const put = await f.ask({ t: "propose", event });
+    expect(put).toMatchObject({ t: "confirm", what: "sign", title: "Change your Nostr profile?" });
+    // What would change, against the profile as it is now: the world's own words are nowhere in it.
+    expect(put.words).toContain("Lightning address, added: thief@evil.example");
+    expect(put.warning).toContain("A lightning address is where people send you money");
+    expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
+    await pressGuard();
+    const signed = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+    expect(signed.t).toBe("signed");
+    expect(verifyNostrEvent(signed.event)).toBe(true);
+    expect(signed.event).toMatchObject({ kind: 0, pubkey: f.me, content: event.content, tags: event.tags });
+    // A no signs nothing.
+    const again = await f.ask({ t: "propose", event });
+    await pressGuard();
+    expect(await f.ask({ t: "confirmed", confirm: again.confirm, yes: false })).toMatchObject({ t: "refused", words: "Nothing was done." });
+  }, 30_000);
+
+  it("changes a world owner's list only for the account the world's own file says keeps it, at the press", async () => {
+    const person = new NostrSigner(generatePrivateKey()).getPublicKey();
+    let file: unknown = null;
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url ?? "");
+      res.writeHead(file ? 200 : 404, { "content-type": "application/json", connection: "close" });
+      res.end(JSON.stringify(file));
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+    const site = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const f = await frame(0, { site });
+      const world = `37300:${f.me}:home`;
+      const change = { t: "guests", world, list: null, change: "allow", key: person, none: true };
+      // The world's own file doesn't say it is that world: nothing is changed.
+      expect(await f.ask(change)).toMatchObject({ t: "refused", words: "This site's own file doesn't say it is that world, so its list can't be changed from here. Nothing was changed." });
+      // It names another account as its keeper: not this one's to change.
+      file = { publishers: { [f.me]: { worlds: ["home"] } }, worlds: { home: { entry: { url: `${site}/` }, keepers: [person] } } };
+      expect(await f.ask(change)).toMatchObject({ t: "refused", words: "This account doesn't keep that world's lists, by the world's own file. Nothing was changed." });
+      file = { publishers: { [f.me]: { worlds: ["home"] } }, worlds: { home: { entry: { url: `${site}/` } } } };
+      const put = await f.ask(change);
+      expect(put).toMatchObject({ t: "confirm", what: "list", title: "Let A seller into home?", starting: true });
+      expect(put.words[1]).toBe("Your guest list for home will name 1 person.");
+      await pressGuard();
+      const signed = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+      expect(signed.t).toBe("signed");
+      expect(readOwnerList(signed.event, { root: [f.me] })).toMatchObject({ ok: true, subject: world, scope: "user-allow", entries: [person] });
+      // Only the world's own file was read from its address, and nothing else of it can be.
+      expect([...new Set(asked)]).toEqual(["/.well-known/nswp.json"]);
+      expect(await fetch(`${site}/anything-else`).then(() => "reached", (e) => String((e as Error).message))).toBe("That address isn't one of your mints or file servers.");
+    } finally {
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+  }, 30_000);
+
+  it("reaches a selling service only where it is one BitLogin knows, in a VR session", () => {
+    const guard = createVrFetchGuard("https://bitlogin.network");
+    const known = "https://api.bitunlock.network";
+    guard.set({ vr: true, signedIn: true, mints: [], servers: [], services: [known] });
+    expect(guard.allows(`${known}/v1/policy`)).toBe(true);
+    for (const other of ["https://api.bitunlock.network.evil.example/v1/policy", "https://api.bitunlock.network:8443/", "http://api.bitunlock.network/", "https://bitunlock.network/"]) expect(guard.allows(other), other).toBe(false);
+    guard.set({ vr: false, signedIn: true, mints: [], servers: [], services: [known] });
+    expect(guard.allows(`${known}/v1/policy`)).toBe(false);
+    guard.set({ vr: true, signedIn: false, mints: [], servers: [], services: [known] });
+    expect(guard.allows(`${known}/v1/policy`)).toBe(false);
+    // The world's own file, at the world's own address, and nothing else of it.
+    guard.set({ vr: true, signedIn: true, mints: [], servers: [], site: "https://w1.bitblocks.network" });
+    expect(guard.allows("https://w1.bitblocks.network/.well-known/nswp.json")).toBe(true);
+    for (const other of ["https://w1.bitblocks.network/", "https://w1.bitblocks.network/.well-known/nswp.json?x=1", "https://w2.bitblocks.network/.well-known/nswp.json", "https://w1.bitblocks.network/.well-known/other.json"]) expect(guard.allows(other), other).toBe(false);
+    guard.set({ vr: false, signedIn: true, mints: [], servers: [], site: "https://w1.bitblocks.network" });
+    expect(guard.allows("https://w1.bitblocks.network/.well-known/nswp.json")).toBe(false);
+  });
+
+  it("opens to a VR session what buying takes, and two of those only narrowly: never the pay limit, nothing opened but a known service's", async () => {
+    for (const action of [...VR_BUY_ACTIONS, ...VR_POST_ACTIONS]) {
+      expect(VR_ACTIONS.has(action), action).toBe(true);
+      expect(SIGNER_ONLY_ACTIONS.has(action), action).toBe(false);
+    }
+    const known = (key: string) => key === "aa".repeat(32);
+    expect(vrNarrow("paySettingsSave", { addOrder: { order: "o" } }, known)).toBe(true);
+    expect(vrNarrow("paySettingsSave", { removeOrder: "o" }, known)).toBe(true);
+    for (const bad of [{ limitSats: 0 }, { limitSats: 0, addOrder: { order: "o" } }, { addOrder: { order: "o" }, removeOrder: "o" }, {}, null]) expect(vrNarrow("paySettingsSave", bad, known), JSON.stringify(bad)).toBe(false);
+    expect(vrNarrow("nip44Decrypt", { peerPublicKey: "aa".repeat(32), payload: "x" }, known)).toBe(true);
+    expect(vrNarrow("nip44Decrypt", { peerPublicKey: "bb".repeat(32), payload: "x" }, known)).toBe(false);
+    expect(vrNarrow("nip44Decrypt", {}, known)).toBe(false);
+    expect(vrNarrow("ecashLoad", {}, known)).toBe(true);
+    // The worker holds every signer-only session to it, before anything is done.
+    const { readFileSync } = await import("node:fs");
+    const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
+    // A careful kind is signed for a signer-only session only where VR way is on, and only one that may be asked.
+    expect(worker).toContain("const asked = session.vr && session.site ? prepareAsked(p, session.site, Date.now() / 1000) : null;");
+    expect(worker).toContain("if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !vrNarrow(action, payload, (key) => UNLOCK_SERVICES.some((service) => service.pubkey === key) || isLocalAddress(selfOrigin()))) {");
+  });
+});

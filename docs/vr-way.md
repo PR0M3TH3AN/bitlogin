@@ -1,6 +1,7 @@
 # VR way: BitLogin inside VR
 
-**Date:** 2026-11-25. **Status:** first part built, behind `VR_WAY`, which is off. Designed with the orchestrator, from
+**Date:** 2026-11-25, with buying and the wallet's and files' careful asks added 2026-11-30. **Status:** built, behind
+`VR_WAY`, which is off. Designed with the orchestrator, from
 the owner's words: "the only thing that should force us out of VR is the initial phone pairing and the browsers
 immersive VR site to site limitation". Names given by the orchestrator. NSWP `docs/backlog/everything-in-vr.md`.
 
@@ -9,8 +10,8 @@ immersive VR site to site limitation". Names given by the orchestrator. NSWP `do
 At the pairing, which is the one moment they are out of VR anyway, the phone asks, for the world's family, with two
 presses of equal weight and no default:
 
-- **Use BitLogin inside VR.** Convenient. A world you're in could show you anything and act on your wallet and files,
-  within your limits.
+- **Use BitLogin inside VR.** Convenient. A world you're in could show you anything, and act on your wallet and files
+  and post as you, within your limits.
 - **Step out to BitLogin each time.** Safer. Your wallet and files open on BitLogin's own page.
 
 `/headset/` shows the same two lines while its code is up. The choice is sealed in the hand-off (`vr: true`) and kept
@@ -38,7 +39,55 @@ The world's kit draws the screens to match BitLogin's flat ones, from these answ
 | `fileSave` {name, type, bytes, private} | `confirm` {what:"save"} → `confirmed` → `file-saved`, into the world's own folder |
 | `vrOff` | `state`, without `vr` |
 
-`state` says `vr: ["wallet", "files"]` where VR way is on.
+`state` says `vr: ["wallet", "files", "buy", "post", "lists"]` where VR way is on (`"buy"` only where buying is open
+at this address). `"post"` is a note the world proposes, and `"lists"` a world owner's guest and block lists.
+
+## The careful asks, drawn in VR
+
+A world asks these of any signer, and with VR way off each is put to the person on BitLogin's own page. Where VR way
+is on, these are drawn by the kit instead, through a `confirm`, at the pace any ask is held to (`ASK_LIMITS`). The
+last two are the owner's "Yes to both" (2026-11-30), and the pairing's words say "and post as you" for them:
+
+| Ask | Answer |
+| --- | --- |
+| `buy` {listing} | `confirm` {what:"buy", title, seller, sellerKey, sats, total, fee, service, mint, lasts, lines:[{role, sats, paid, label?}]} → `confirmed` → `bought` {receipt, delivery?} |
+| `buy`, for something held already | `bought` at once where it was bought through this world. Otherwise `confirm` {what:"have", title} → `confirmed` → `bought` |
+| `pay` {invoice} | `confirm` {what:"pay", sats, fee} → `confirmed` → `paid` |
+| `file-save` {name, type, bytes, private} | `confirm` {what:"save"} → `confirmed` → `file-saved` |
+| `file-pick` | `confirm` {what:"pick", files:[…]} → `confirmed` {file} → `file`, the one pressed and no other |
+| `propose` {event} | `confirm` {what:"sign", title, warning, words:[…]} → `confirmed` → `signed` {event} |
+| `guests` {world, list, change, key} | `confirm` {what:"list", title, words:[…], starting?} → `confirmed` → `signed` {event} |
+
+**A proposed note** is one of the careful kinds that may be asked (a profile, a deletion, a relay list), prepared by
+the signer with this site's mark. `title`, `warning` and `words` are BitLogin's own (`describeAsked`): a profile is
+shown as what would change against the one relays hold now. It is signed by the frame's session exactly as it was put,
+and the worker prepares it again for the session's own site. `NEVER_KINDS` and `SIGN_LIMITS` hold as on the page.
+
+**A world owner's list** is checked as the page checks it: this account must keep the world by the world's own
+`/.well-known/nswp.json`, read from the world's own address; the list handed over must be the newest relays hold; and
+the new list is built and signed by BitLogin. `starting` says no list was found and a new one would be started.
+
+**A purchase** is run by the frame as BitLogin's page runs it (docs/paying.md), with the same checks:
+
+- the listing is fetched and read by BitLogin, and must be signed by its seller and name a service BitLogin knows;
+- something held already is never charged for again;
+- the plan is held to what the seller wrote, and each part is quoted by the mint before a word is shown;
+- `sats` is what is still to pay, `total` the whole price, `fee` the most the mint may keep for routing;
+- at the press, the order is written down with the account before a sat moves;
+- the receipt is kept with the account before the world hears of it, and the phone is told what left the wallet.
+
+Refused in words, with nothing spent: a listing BitLogin can't check, one under the floor, one whose price is shared
+between several people (who the world's share goes to is read from the world's own address, which the frame doesn't
+reach: "Do this on BitLogin's own page."), a test service, no wallet, and not enough sats ("Add sats, then ask again.").
+A purchase that stops part way says what was paid, as the page does, and is finished from Purchases on BitLogin's page
+or by asking again.
+
+**A `pay`, and the kit's own `walletSend`,** are held to the person's limit for a payment with no receipt (1,000 sats
+unless they changed it): over it, "That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own
+page." A purchase gives a receipt, and is not held to it, as on the page.
+
+**Still put on BitLogin's own page, VR way or not:** a tip (`tip`: its invoice comes from a stranger's lightning
+host), and a wallet connection (`wallet`).
 
 **A `confirm`** carries an id the frame made, and amounts in BitLogin's own reading (the invoice, the token), never
 the world's words. It is taken only once, after the 0.9 s press guard, and within a minute. Anything else is "Nothing
@@ -60,14 +109,23 @@ Never, VR way or not:
 - sign-outs and take-backs;
 - other sites.
 
-The worker opens to the frame only `VR_ACTIONS`: the wallet's and files' own records, and the read of the pay limit.
+The worker opens to the frame only `VR_ACTIONS`: the wallet's and files' own records, the read of the pay limit, and
+what buying takes (the listing and its seller's name read, the buyer's permission note for a service BitLogin knows,
+the receipts read and kept), and what a proposed note and a world's lists take (the profile as it is now read; the
+list found, and signed as the worker builds it). `signEvent` signs a careful kind for a signer-only session only where
+VR way is on, and only one that may be asked. Two of those only narrowly (`vrNarrow`): the pay settings are written only to remember a
+purchase begun or let one go, never the limit; and a sealed message is opened only from a selling service BitLogin
+knows, which is what a purchase delivers.
 
 ## What the frame reaches
 
 /signer/'s `connect-src` gains `https:`, on the owner's "Yes, allow it". The frame's `fetch` is wrapped as the signer
 starts, VR way or not. It lets through only BitLogin's own address and, in a signed-in session with VR way on, the
-person's own mints (from the wallet's record) and file servers (from their server list), by exact https origin.
-Everything else is refused before it is asked.
+person's own mints (from the wallet's record) and file servers (from their server list), by exact https origin. For
+buying it also lets through the selling service BitLogin itself knows (`UNLOCK_SERVICES`: api.bitunlock.network), and
+never one a world or a listing named (the owner's "Yes to both"). And of the world the frame is in, one file: its own
+`/.well-known/nswp.json`, by exact address, which says who keeps its lists. Everything else is refused before it is
+asked.
 
 `connect-src` covers more than `fetch` (the orchestrator's review of 63684d9). The frame's own code uses none of the
 other ways, so each is refused outright as the signer starts: XMLHttpRequest, EventSource, WebSocket (relays are the
@@ -104,8 +162,8 @@ The owner: "yes notification on phone is good". It is no limit and blocks nothin
 
 ## Not built yet
 
-- Purchases (`buy`) and the careful asks drawn in VR.
-- `walletToken`: this wallet has no "send as a token" yet, so it is refused.
+- Listings sold with shares, and tips: they need an address the frame doesn't reach.
+- `walletToken`: this wallet has no "send as a token" yet, on any page, so it is refused.
 - Securing a guest in VR, as "Create an account using Phone".
 - The daily VR-way cap stays out until the owner says.
 
@@ -120,11 +178,22 @@ Stand-in relays only:
 - The hand-off's `vr`: refused for an unknown site or a wrong value.
 - `VR_ACTIONS`, the switch local-only, and no device key with VR way.
 - The security header test, with the guard installed.
+- Buying, against the stand-in selling service and mint, with the frame's guard installed (`vrBuy.test.ts`):
+  - nothing moves for being asked, nor at a press too soon, nor for a confirm the frame never made;
+  - at the press: the parts paid, the receipt kept as bought through this world, the order let go, the phone told;
+  - the press works once; asked again, the receipt is handed over and nothing is charged;
+  - a no buys nothing; something bought elsewhere is shown to a world only at a press;
+  - the refusals, with nothing spent, and nothing asked of a service BitLogin doesn't know;
+  - `pay` and `walletSend` held to the limit;
+  - a proposed profile in BitLogin's own words, signed only at the press and exactly as put;
+  - a world's list changed only for the account its own file names, and only that file read from its address;
+  - the guard's reach to a selling service, and `vrNarrow`.
 - In Chromium:
   - the phone's choice, with no default, then the family's grant;
   - `state.vr`;
   - `walletState`, `walletReceive` refused for no mint, `filesList`;
   - a confirm the frame never made, refused;
+  - `buy` run by the frame, `file-pick` as a confirm, and a proposed profile as a confirm;
   - the frame's fetch to another https host refused;
   - "Turn off BitLogin inside VR" listed;
   - `vrOff`, then `walletState` refused, and still off after a reload.

@@ -9,9 +9,9 @@ import { CONFIRM_LIMITS, createConfirmGate, createVrFetchGuard, VR_CHOICES, VR_P
 describe("VR way", () => {
   it("is built behind a switch that is off, with the words given for the choice", () => {
     expect(VR_WAY).toBe(false);
-    expect(VR_PARTS).toEqual(["wallet", "files"]);
+    expect(VR_PARTS).toEqual(["wallet", "files", "buy", "post", "lists"]);
     expect(VR_CHOICES.inside.label).toBe("Use BitLogin inside VR");
-    expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything and act on your wallet and files, within your limits.");
+    expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet and files and post as you, within your limits.");
     expect(VR_CHOICES.out.label).toBe("Step out to BitLogin each time");
     expect(VR_CHOICES.out.line).toBe("Safer. Your wallet and files open on BitLogin's own page.");
   });
@@ -133,8 +133,10 @@ describe("VR way in the hand-off and the worker", () => {
   it("opens to a signer frame only the wallet's and files' own actions, never their settings or the account's", async () => {
     const { readFileSync } = await import("node:fs");
     const { SIGNER_ONLY_ACTIONS, VR_ACTIONS } = await import("../worker/handoff.js");
-    expect([...VR_ACTIONS].sort()).toEqual(["blossomAuth", "blossomServers", "driveLoad", "drivePeek", "driveSave", "ecashLoad", "ecashPeek", "ecashRoll", "paySettingsLoad", "vrNotice", "vrOff"]);
-    for (const never of ["ecashSetMints", "blossomSetServers", "paySettingsSave", "exportIdentity", "changePassword", "vaultRevealNwc", "takeBack", "handoffExport", "buildRecoveryExport", "pairAnswer"]) expect(VR_ACTIONS.has(never), never).toBe(false);
+    // Beside the wallet's and files': what buying takes (two of them held narrowly in the worker), and what a proposed
+    // note and a world owner's lists take (vrBuy.test.ts).
+    expect([...VR_ACTIONS].sort()).toEqual(["blossomAuth", "blossomServers", "driveLoad", "drivePeek", "driveSave", "ecashLoad", "ecashPeek", "ecashRoll", "guestListFind", "guestListSign", "nip44Decrypt", "payListing", "payProfile", "paySettingsLoad", "paySettingsSave", "profileContent", "receiptsKeep", "receiptsLoad", "unlockAuth", "vrNotice", "vrOff"]);
+    for (const never of ["ecashSetMints", "blossomSetServers", "nip44Encrypt", "nip04Decrypt", "exportIdentity", "changePassword", "vaultRevealNwc", "takeBack", "handoffExport", "buildRecoveryExport", "pairAnswer"]) expect(VR_ACTIONS.has(never), never).toBe(false);
     for (const a of VR_ACTIONS) expect(SIGNER_ONLY_ACTIONS.has(a), a).toBe(false);
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
     expect(worker).toContain("if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {");

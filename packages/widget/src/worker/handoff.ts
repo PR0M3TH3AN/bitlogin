@@ -59,10 +59,34 @@ export const DEVICE_ACTIONS: ReadonlySet<string> = new Set(["configure", "getPub
 
 /**
  * VR way: what a signer frame may also ask where the person chose it at the pairing. The wallet's own records and the
- * files' (read and kept, as BitLogin's pages do), and the read of their pay limit. Never the wallet's or the files'
- * settings, nor anything of the account: those stay on BitLogin's page.
+ * files' (read and kept, as BitLogin's pages do), the read of their pay limit, and what buying takes. Never the
+ * wallet's or the files' settings, the pay limit's, nor anything of the account: those stay on BitLogin's page.
  */
-export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek", "ecashRoll", "driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "paySettingsLoad", "vrOff", "vrNotice"]);
+/**
+ * Buying in VR: the listing and its seller's name read, the buyer's permission note for a selling service BitLogin
+ * knows, the receipts read and kept, a purchase begun remembered, and what it delivers opened.
+ */
+export const VR_BUY_ACTIONS = ["payListing", "payProfile", "unlockAuth", "receiptsLoad", "receiptsKeep", "paySettingsSave", "nip44Decrypt"] as const;
+/**
+ * A note a world proposes, and a world owner's lists, put to the person in VR (the owner's "Yes to both"): their
+ * profile as it is now read, for what would change; and their list for a world found and signed, built in the worker
+ * from the world, which list, and who is on it. The note itself is signed by `signEvent`, held there to the careful
+ * kinds that may be asked, for the session's own site.
+ */
+export const VR_POST_ACTIONS = ["profileContent", "guestListFind", "guestListSign"] as const;
+export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek", "ecashRoll", "driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "paySettingsLoad", "vrOff", "vrNotice", ...VR_BUY_ACTIONS, ...VR_POST_ACTIONS]);
+
+/**
+ * Of those, the two a VR session may ask only narrowly (cryptoWorker.ts holds them to this): the pay settings are
+ * written only to remember a purchase begun or let one go, never the limit; and a sealed message is opened only from a
+ * selling service BitLogin knows, which is what a purchase delivers.
+ */
+export function vrNarrow(action: string, payload: unknown, knownService: (pubkey: string) => boolean): boolean {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  if (action === "paySettingsSave") return !("limitSats" in p) && ("addOrder" in p) !== ("removeOrder" in p);
+  if (action === "nip44Decrypt") return typeof p.peerPublicKey === "string" && knownService(p.peerPublicKey);
+  return true;
+}
 
 export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "configure",

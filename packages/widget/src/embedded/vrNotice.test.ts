@@ -59,7 +59,10 @@ describe("where the notice and the history's site come from", () => {
     const frame = readFileSync(new URL("./vrSigner.ts", import.meta.url), "utf8");
     const pay = frame.indexOf("const paid = await (await openWallet(h)).pay(c.quoted as never);");
     expect(pay).toBeGreaterThan(-1);
-    expect(frame.indexOf("h.vrNotice(paid.paid + paid.fee)", pay)).toBeGreaterThan(pay);
+    // Told through the one place that tells the phone: what left the wallet, fee and all, a payment's and a purchase's.
+    expect(frame.indexOf("tellPhone(h, paid.paid + paid.fee);", pay)).toBeGreaterThan(pay);
+    expect(frame).toContain("const tellPhone = (h: HeadlessSigner, spent: number) => spent > 0 && setTimeout(() => void h.vrNotice(spent).catch(() => {}), 0);");
+    expect(frame).toContain("spent += paid.paid + paid.fee;");
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
     // The history line's site is the session's, and only in a VR session, whatever the page passed.
     expect(worker).toContain('if (roll.history) roll.history = { direction: roll.history.direction, amount: roll.history.amount, ...(session.signerOnly && session.vr && session.site && roll.history.direction === "out" ? { vr: session.site } : {}) };');

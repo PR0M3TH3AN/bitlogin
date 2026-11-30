@@ -4761,6 +4761,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
         const headset = await browser.newContext();
         await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
+        // No test asks the real selling service anything: it is as if it didn't answer.
+        await headset.route("https://api.bitunlock.network/**", (route) => route.abort());
         const world = await headset.newPage();
         await world.goto("https://w3.bitblocks.network/");
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
@@ -4793,13 +4795,26 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await page.waitForEvent("close", { timeout: 60_000 });
 
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
-        expect(await world.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, vr: ["wallet", "files"] });
+        expect(await world.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, vr: ["wallet", "files", "buy", "post", "lists"] });
         // The wallet and files, answered from BitLogin's own code in the frame, for the kit to draw.
         expect(await world.evaluate(() => (window as any).ask({ t: "walletState" }))).toMatchObject({ t: "wallet-state", balance: 0, mints: [] });
         expect(await world.evaluate(() => (window as any).ask({ t: "walletReceive", sats: 21 }))).toMatchObject({ t: "refused", words: "Add a mint on BitLogin's own page first." });
         expect((await world.evaluate(() => (window as any).ask({ t: "filesList" }))).t).toBe("files");
         // A confirm the frame never made is no confirm.
         expect(await world.evaluate(() => (window as any).ask({ t: "confirmed", confirm: "ab".repeat(12), yes: true }))).toMatchObject({ t: "refused", words: "Nothing was done." });
+        // The careful asks that are the wallet's and the files' are drawn here too, never put on BitLogin's page: a
+        // purchase is run by the frame (this listing no relay knows of), and a file is picked from a confirm's list.
+        expect(await world.evaluate((listing) => (window as any).ask({ t: "buy", listing }), `30078:${"ab".repeat(32)}:nothing`)).toMatchObject({ t: "refused", words: "This world asked to sell something no relay knows of. Nothing was spent." });
+        const pick = await world.evaluate(() => (window as any).ask({ t: "file-pick" }));
+        expect(pick).toMatchObject({ t: "confirm", what: "pick" });
+        expect(Array.isArray(pick.files)).toBe(true);
+        await world.waitForTimeout(1000);
+        expect(await world.evaluate((confirm) => (window as any).ask({ t: "confirmed", confirm, yes: true, file: "not-listed" }), pick.confirm)).toMatchObject({ t: "refused", words: "Nothing was done." });
+        // A note the world proposes is drawn in VR too, in BitLogin's own words; an ordinary note is no careful ask.
+        const proposed = await world.evaluate(() => (window as any).ask({ t: "propose", event: { kind: 0, content: JSON.stringify({ name: "A world's idea" }), tags: [] } }));
+        expect(proposed).toMatchObject({ t: "confirm", what: "sign" });
+        expect(String(proposed.title)).toMatch(/your Nostr profile\?$/u);
+        expect((await world.evaluate(() => (window as any).ask({ t: "propose", event: { kind: 1, content: "from a world", tags: [] } }))).t).toBe("refused");
         // The frame reaches nothing over https but the person's own mints and servers.
         const signerFrame = world.frames().find((f) => f.url().startsWith(`${origin}/signer/`))!;
         expect(await signerFrame.evaluate(() => fetch("https://stranger.example/").then(() => "reached", (e) => String(e.message)))).toBe("That address isn't one of your mints or file servers.");

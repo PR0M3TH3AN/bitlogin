@@ -53,14 +53,14 @@ import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
 import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
-import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, type HandoffApp, type SealedHandoff } from "./handoff.js";
+import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
 import { isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, MESSAGE_KINDS, prepareForApp, readPeersFor } from "../embedded/permissions.js";
-import { createSignGate, HELD_MOST, passAllowed, prepareForGuest, signClass } from "../embedded/policy.js";
+import { createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
@@ -787,6 +787,10 @@ function adoptNip46Client(client: Nip46Client, userPubkey: string): void {
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
   // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
+    throw new Error("This session can only sign. Sign in at your own BitLogin page for anything else.");
+  }
+  // And two of those only narrowly: never the pay limit, and nothing opened but what a known selling service sealed.
+  if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !vrNarrow(action, payload, (key) => UNLOCK_SERVICES.some((service) => service.pubkey === key) || isLocalAddress(selfOrigin()))) {
     throw new Error("This session can only sign. Sign in at your own BitLogin page for anything else.");
   }
   // Way 2: a headset holding its own key makes passes, keeps and checks its grant, and nothing else.
@@ -2138,6 +2142,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           if (!allowed) throw new Error("refused");
           return signer.signEvent(allowed);
         }
+        // VR way: a careful kind that may be asked (a profile, a deletion, a relay list), for this session's own
+        // site, after the kit's press on the frame's confirm. Prepared again here, with the site's mark and the time.
+        const asked = session.vr && session.site ? prepareAsked(p, session.site, Date.now() / 1000) : null;
+        if (asked) return signer.signEvent(asked);
         if (signClass(p.kind) !== "ordinary") throw new Error("refused");
       }
       return signer.signEvent({ kind: p.kind, tags: p.tags, content: p.content, created_at: p.created_at });
@@ -2363,7 +2371,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // ---- Paying, and buying (docs/paying.md). A full session at one of BitLogin's own sign-in addresses only: none
     // of these is on the list a handed-over session may ask, so no embedded signer, and so no site, can have a
-    // buyer's permission note signed or read what a person bought.
+    // buyer's permission note signed or read what a person bought. The one other asker is a world's signer frame where
+    // the person chose BitLogin inside VR at the pairing (VR_BUY_ACTIONS, handoff.ts): BitLogin's own code in that
+    // frame runs the purchase, and hands the world only the receipt.
 
     // Whom a tip is for: the name and the lightning address in that person's own signed profile. Read-only.
     case "payProfile": {

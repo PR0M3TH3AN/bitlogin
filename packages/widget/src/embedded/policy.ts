@@ -275,7 +275,7 @@ export type SignerRequest =
   | { t: "filesList"; id: string }
   | { t: "fileOpen"; id: string; file: string }
   | { t: "fileSave"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
-  | { t: "confirmed"; id: string; confirm: string; yes: boolean }
+  | { t: "confirmed"; id: string; confirm: string; yes: boolean; /** For a `pick`: the one file chosen, by its id. */ file?: string }
   | { t: "vrOff"; id: string }
   | { t: "pairCancel"; id: string }
   | { t: "wantFamily"; id: string; family: string; /** And a guest account, where nobody is signed in here (docs/guest-accounts.md). */ guest?: true }
@@ -366,7 +366,7 @@ export type SignerReply =
   | { t: "token"; id: string; token: string }
   | { t: "files"; id: string; files: { id: string; name: string; size: number; type: string; private: boolean; folder: string }[] }
   /** Put to the kit to draw, and answered by its press (`confirmed`), once, after the press guard and within a minute. */
-  | { t: "confirm"; id: string; confirm: string; what: "pay" | "take" | "save"; sats?: number; fee?: number; mint?: string; name?: string; size?: number; private?: boolean };
+  | { t: "confirm"; id: string; confirm: string; what: "pay" | "take" | "save" | "buy" | "have" | "pick" | "sign" | "list"; /** A note to sign, or a list to change: BitLogin's own words for it. */ warning?: string; words?: string[]; starting?: boolean; sats?: number; fee?: number; mint?: string; name?: string; size?: number; private?: boolean; /** A purchase: what it is, who sells it, each part of its price, and through which service. */ title?: string; seller?: string; sellerKey?: string; total?: number; service?: string; lasts?: number; lines?: { role: string; sats: number; paid: boolean; label?: string }[]; /** A pick: the files to choose one of. */ files?: { id: string; name: string; size: number; type: string; private: boolean; folder: string }[] };
 
 const ID = /^[0-9a-z-]{1,40}$/iu;
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -392,7 +392,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
     const offered = readOfferedFile(d);
     return offered ? { t: "fileSave", id: d.id, ...offered, private: d.private !== false } : null;
   }
-  if (d.t === "confirmed" && typeof d.confirm === "string" && /^[0-9a-f]{24}$/u.test(d.confirm)) return { t: "confirmed", id: d.id, confirm: d.confirm, yes: d.yes === true };
+  if (d.t === "confirmed" && typeof d.confirm === "string" && /^[0-9a-f]{24}$/u.test(d.confirm)) return { t: "confirmed", id: d.id, confirm: d.confirm, yes: d.yes === true, ...(typeof d.file === "string" && d.file.length > 0 && d.file.length <= 200 ? { file: d.file } : {}) };
   if (d.t === "pairCancel") return { t: "pairCancel", id: d.id };
   if (d.t === "lock") return { t: "lock", id: d.id };
   if (d.t === "sign" && d.event && typeof d.event === "object") return { t: "sign", id: d.id, event: d.event };

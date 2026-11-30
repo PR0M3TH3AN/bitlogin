@@ -19,13 +19,16 @@ import { isLocalAddress, knownAppName } from "./permissions.js";
 
 /** Off until it is released on the owner's word. */
 export const VR_WAY = false;
-/** What VR way draws in a world. Purchases and the careful asks are to follow. */
-export const VR_PARTS = ["wallet", "files"] as const;
+/**
+ * What VR way draws in a world. Buying is said only where buying is open at this address (signer.ts). "post" is a
+ * note the world proposes (a profile, a deletion, a relay list), and "lists" a world owner's guest and block lists.
+ */
+export const VR_PARTS = ["wallet", "files", "buy", "post", "lists"] as const;
 export type VrPart = (typeof VR_PARTS)[number];
 
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {
-  inside: { label: "Use BitLogin inside VR", line: "Convenient. A world you're in could show you anything and act on your wallet and files, within your limits." },
+  inside: { label: "Use BitLogin inside VR", line: "Convenient. A world you're in could show you anything, and act on your wallet and files and post as you, within your limits." },
   out: { label: "Step out to BitLogin each time", line: "Safer. Your wallet and files open on BitLogin's own page." }
 } as const;
 
@@ -41,12 +44,17 @@ export interface VrReach {
   signedIn: boolean;
   mints: readonly string[];
   servers: readonly string[];
+  /** The selling services BitLogin itself knows (pay/listing.ts), for buying. Never one a world or a listing named. */
+  services?: readonly string[];
+  /** The world this frame is in: its own file saying who keeps its lists may be read, and nothing else of it. */
+  site?: string;
 }
 
 /**
- * The signer frame's guard on https: only the person's own mints and file servers, by exact origin, and only while
- * VR way is on in a signed-in session. Everything else is refused before it is asked.
+ * The signer frame's guard on https: only the person's own mints and file servers, and the selling services BitLogin
+ * itself knows, by exact origin, and only while VR way is on in a signed-in session. Everything else is refused before it is asked.
  */
+const WORLD_FILE = "/.well-known/nswp.json";
 export function createVrFetchGuard(selfOrigin = "") {
   let reach: VrReach | null = null;
   let origins = new Set<string>();
@@ -65,12 +73,13 @@ export function createVrFetchGuard(selfOrigin = "") {
   const allows = (url: unknown): boolean => {
     if (!reach || !reach.vr || !reach.signedIn) return false;
     const origin = originOf(url);
+    if (origin && reach.site && origin === originOf(reach.site) && String(url) === `${origin}${WORLD_FILE}`) return true;
     return !!origin && origins.has(origin);
   };
   return {
     set(next: VrReach | null) {
       reach = next;
-      origins = new Set([...(next?.mints ?? []), ...(next?.servers ?? [])].map(originOf).filter(Boolean));
+      origins = new Set([...(next?.mints ?? []), ...(next?.servers ?? []), ...(next?.services ?? [])].map(originOf).filter(Boolean));
     },
     allows,
     /** A fetch that asks only what `allows`, and BitLogin's own address (its own files, never a third party). */
