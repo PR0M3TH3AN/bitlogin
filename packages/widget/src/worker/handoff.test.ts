@@ -142,12 +142,13 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "configure", "getPublicKey", "getSessionStatus", "handoffAccept", "handoffBegin", "logout", "pairBegin", "pairCancel", "pairPoll", "roomPass", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "worldAchieve", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["appDecrypt", "appDecryptEvent", "appEncrypt", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "pairBegin", "pairCancel", "pairPoll", "roomPass", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "worldAchieve", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
     // "signerCheck" likewise (docs/take-back.md): it asks the user's relays whether the site was taken back.
     // "signerHold" and "signerHeld" likewise (2026-11-21, docs/paying.md): a site's signer keeps, and reads back, the
     // receipts BitLogin's own page handed it for that site's own listings, beside the site's grant.
+    // "guestSeal" (2026-11-30): a guest's phrase sealed to the phone that secures it, for a guest's session alone.
     // "pairBegin", "pairPoll" and "pairCancel" likewise (2026-11-25, docs/pair-a-headset.md): a headset's signer offers
     // a code and takes up what a phone sealed to it, as it takes up an Allow. Answering one is the phone's own page's,
     // never a signer's: "pairFind", "pairFound", "pairEnd" and "pairAnswer" are not here.
@@ -155,5 +156,28 @@ describe("a session that arrived by a hand-off", () => {
     for (const never of ["exportIdentity", "nip44Decrypt", "nip04Decrypt", "nip44Encrypt", "handoffExport", "vaultRevealNwc", "changePassword", "buildRecoveryExport", "loadProfile", "takeBack", "pairFind", "pairFound", "pairEnd", "pairAnswer"]) {
       expect(SIGNER_ONLY_ACTIONS.has(never), never).toBe(false);
     }
+  });
+});
+
+describe("a hand-off with a device grant (Way 2: the headset's own key)", () => {
+  it("carries the device key and its grant, opened only where the grant is for that key and that site", async () => {
+    const { NostrSigner } = await import("@bitlogin/core/account");
+    const { generatePrivateKey, getPublicKeyHex } = await import("@bitlogin/core/crypto");
+    const { deviceGrantTemplate } = await import("../embedded/deviceGrant.js");
+    const site = "https://w1.bitblocks.network";
+    const identity = new NostrSigner(generatePrivateKey());
+    const D = generatePrivateKey();
+    const grantFor = (device: string, origin = site) => identity.signEvent(deviceGrantTemplate({ device, origin, expires: Math.floor(Date.now() / 1000) + 3600, label: "Meta Quest Browser" }));
+    const recipient = generatePrivateKey();
+    const to = getPublicKeyHex(recipient);
+    const seal = (key: Uint8Array, grant: unknown, forSite = site) => sealHandoff(key, to, generatePrivateKey(), undefined, { site: forSite, remember: true, deviceGrant: grant });
+    const opened = openAppHandoff(seal(D, grantFor(getPublicKeyHex(D))), recipient);
+    expect(getPublicKeyHex(opened.key)).toBe(getPublicKeyHex(D));
+    expect(opened.deviceGrant?.pubkey).toBe(identity.getPublicKey());
+    // A grant for another key, or another site, is refused whole: nothing opens.
+    expect(() => openAppHandoff(seal(D, grantFor(getPublicKeyHex(generatePrivateKey()))), recipient)).toThrow();
+    expect(() => openAppHandoff(seal(D, grantFor(getPublicKeyHex(D), "https://other.example")), recipient)).toThrow();
+    // Sealing refuses one too: the phone never sends a key with a grant that isn't its own.
+    expect(() => seal(D, grantFor(getPublicKeyHex(generatePrivateKey())))).toThrow();
   });
 });

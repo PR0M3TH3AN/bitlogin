@@ -3,12 +3,12 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { familyDomain, familyOf, knownAppName, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS } from "../vendor/bitlogin/bitlogin-window.js";
+import { familyDomain, familyOf, knownAppName, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
 const $ = (id) => document.getElementById(id);
-const STEPS = ["step-out", "step-holding", "step-code", "step-number", "step-ask"];
+const STEPS = ["step-out", "step-holding", "step-code", "step-number", "step-type", "step-create", "step-secure", "step-ask"];
 /** The press guard, as on Allow: a button shown less than this long ago does nothing (a tap meant for what was there). */
 const GUARD_MS = 900;
 let shownAt = 0;
@@ -32,8 +32,15 @@ const end = (text) => {
 const relayList = (value) => (value || "").split(",").map((url) => url.trim()).filter(Boolean);
 const relays = {
   vaultRelays: relayList(document.documentElement.dataset.vaultRelays),
-  discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays)
+  discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays),
+  // Way 2's switch, for tests: the worker takes it only where BitLogin runs at a local address.
+  ...(document.documentElement.dataset.deviceKeys === "on" ? { deviceKeys: true } : {}),
+  // VR way's switch, for tests, the same way.
+  ...(document.documentElement.dataset.vrWay === "on" ? { vrWay: true } : {})
 };
+/** VR way: offered where its switch is on, for a family or a site BitLogin knows. Chosen here, never in a world. */
+const vrOn = VR_WAY || document.documentElement.dataset.vrWay === "on";
+let vrChoice = null;
 
 // The code from the address, and then out of it: it is not left in the history, or shown to a screen reader again.
 const fromLink = normalizeCode(decodeURIComponent(location.hash.slice(1)));
@@ -47,9 +54,11 @@ let lockOn = false;
 
 /** The code to look for, once the person says it is on BitLogin's own page on a headset they hold. */
 let asked = fromLink;
-const me = await readCachedSession().catch(() => null);
+let me = await readCachedSession().catch(() => null);
 // Asked for every code, typed or scanned (Way 1): the danger is the world in front of them, so typing is no check.
-if (!me) show("step-out");
+// Signed out, a code may still be a headset's guest asking for an account ("Create an account using Phone"), where
+// that is offered: what the code is for is known only once its headset is found.
+if (!me && !vrOn) show("step-out");
 else if (fromLink) show("step-holding");
 else {
   show("step-code");
@@ -81,8 +90,8 @@ const find = async (code) => {
     const lock = await worker.lockStatus().catch(() => null);
     lockOn = lock?.on === true;
     shownCode = code;
-    const restored = lock?.locked ? null : await worker.restore().catch(() => null);
-    if (!restored || restored.pubkey !== me.pubkey) {
+    const restored = !me || lock?.locked ? null : await worker.restore().catch(() => null);
+    if (me && (!restored || restored.pubkey !== me.pubkey)) {
       return end(lock?.locked ? "BitLogin is locked on this phone. Open your account page, unlock it, then come back to this page." : "Sign in to BitLogin on this phone first, then come back to this page.");
     }
     const offers = await worker.pairFind(code);
@@ -91,6 +100,17 @@ const find = async (code) => {
     offer = offers[0];
     // Only a code from BitLogin's own headset page, which names the world's signer: one a world drew is never answered.
     if (!offer.to) return end("That code wasn't made by BitLogin's own page, so it can't be used. In the world, press Sign In using Phone, and use the code on the bitlogin.network page it opens.");
+    if (offer.create) {
+      // An account is never written over or joined to another: with one signed in here, this isn't done here.
+      if (me) return end("This phone is signed in to BitLogin. Making the headset's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. If the account signed in here is the one you want on the headset, press Sign In using Phone on the headset instead. Nothing was changed.");
+      number = await worker.pairFound(offer.id);
+      say("");
+      $("title").textContent = "Create an account for a headset";
+      show("step-type");
+      $("typed").focus();
+      return;
+    }
+    if (!me) return end("Sign in to BitLogin on this phone first, then come back to this page.");
     number = await worker.pairFound(offer.id);
     say("");
     $("numbers").replaceChildren(
@@ -121,6 +141,53 @@ const tapped = async (n) => {
   ask();
 };
 
+// "Create an account using Phone": the number is the headset's own, shown on its bitlogin.network page only, and typed
+// here once. Right, and the headset's guest account comes to this phone's worker, sealed; no page reads it.
+$("step-type").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!shownLongEnough()) return;
+  const typed = Number($("typed").value.trim());
+  if (!Number.isSafeInteger(typed) || typed < 10 || typed > 99) return say("The number is two digits, like 47.");
+  show(null);
+  say("Checking with the headset.");
+  try {
+    await worker.pairPick(offer.id, typed);
+  } catch {
+    return end("That isn't the number the headset shows, or the headset didn't answer, so nothing was sent. If you are holding the headset, start again there.");
+  }
+  say("");
+  $("create-device").textContent = offer.device === "a device" ? "A headset" : `A headset (${offer.device})`;
+  $("create-site").textContent = `at ${offer.site}`;
+  show("step-create");
+});
+$("create-no").addEventListener("click", async () => {
+  if (!shownLongEnough()) return;
+  show(null);
+  await worker.pairEnd(offer.id).catch(() => {});
+  end("Nothing was made, and the headset was told. Its guest account is as it was.");
+});
+$("create-yes").addEventListener("click", async () => {
+  if (!shownLongEnough()) return;
+  // The ordinary sign-up, on BitLogin's own page: a login name, a generated password, and the phrase shown and
+  // checked. The worker makes it from the headset's guest, so the account keeps the key every world already knows.
+  await customElements.whenDefined("bitlogin-auth");
+  const widget = document.createElement("bitlogin-auth");
+  if (relays.vaultRelays.length) widget.setAttribute("vault-relays", relays.vaultRelays.join(","));
+  if (relays.discoveryRelays.length) widget.setAttribute("discovery-relays", relays.discoveryRelays.join(","));
+  widget.addEventListener("bitlogin-login", async () => {
+    me = await readCachedSession().catch(() => null);
+    const restored = await worker.restore().catch(() => null);
+    widget.remove();
+    if (!me || !restored || restored.pubkey !== me.pubkey) return end("The account was made, but this page couldn't take it up. On the headset, press Sign In using Phone, and use this phone.");
+    // Then the headset is signed in as it, as any headset is: the site or its family, and how it uses BitLogin in VR.
+    $("title").textContent = "Sign in the headset";
+    ask();
+  });
+  $("widget-slot").replaceChildren(widget);
+  show("step-secure");
+  widget.securePaired();
+});
+
 /** Whether a family's every site may be offered: the site's own, and one BitLogin knows, as the window offers it. */
 let family = "";
 const ask = () => {
@@ -135,6 +202,17 @@ const ask = () => {
   $("ask-family").hidden = !offerFamily;
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
+  // VR way: two presses of equal weight, no default. Sign-in waits until one is pressed.
+  const offerVr = vrOn && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
+  vrChoice = offerVr ? null : "out";
+  $("ask-vr").hidden = !offerVr;
+  if (offerVr) {
+    $("vr-inside").textContent = VR_CHOICES.inside.label;
+    $("vr-out").textContent = VR_CHOICES.out.label;
+    $("vr-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line} ${VR_CHOICES.out.label}: ${VR_CHOICES.out.line}`;
+    for (const id of ["vr-inside", "vr-out"]) $(id).setAttribute("aria-pressed", "false");
+  }
+  $("ask-family").disabled = $("ask-site-only").disabled = offerVr;
   show("step-ask");
 };
 
@@ -143,12 +221,13 @@ const answer = async (asFamily) => {
   show(null);
   say("Signing the headset in.");
   try {
-    const { device } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined);
+    const inVr = vrChoice === "inside";
+    const { device, deviceKey } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
     const at = Math.floor(Date.now() / 1000);
     const remembered = !lockOn;
     const known = asFamily ? knownFamily(family) : knownAppName(offer.site) !== null;
     const until = at + (remembered ? (known ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec) : SIGN_LIMITS.visitSec);
-    recordAllowed({ site: asFamily ? family : offer.site, ...(asFamily ? { members: [offer.site] } : {}), pubkey: me.pubkey, at, until, remembered, device, ...(offer.device !== "a device" ? { deviceLabel: offer.device } : {}) });
+    recordAllowed({ site: asFamily ? family : offer.site, ...(asFamily ? { members: [offer.site] } : {}), pubkey: me.pubkey, at, until, remembered, device, ...(deviceKey ? { deviceKey } : {}), ...(inVr ? { vr: true } : {}), ...(offer.device !== "a device" ? { deviceLabel: offer.device } : {}) });
     end(`Sent. The headset signs in at ${offer.site} in a moment. You can sign it out from Sites you allowed.`);
   } catch {
     end("That didn't work, and nothing was signed in. Start again on the headset.");
@@ -162,3 +241,17 @@ $("ask-no").addEventListener("click", async () => {
   await worker.pairEnd(offer.id).catch(() => {});
   end("Nothing was signed in, and the headset was told.");
 });
+
+// VR way's two presses: either is a choice, and either can be pressed again before signing in.
+for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
+  $(id).addEventListener("click", () => {
+    if (!shownLongEnough()) return;
+    vrChoice = choice;
+    $("vr-inside").setAttribute("aria-pressed", String(choice === "inside"));
+    $("vr-out").setAttribute("aria-pressed", String(choice === "out"));
+    $("vr-line").textContent = choice === "inside" ? VR_CHOICES.inside.line : VR_CHOICES.out.line;
+    $("ask-family").disabled = false;
+    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be.
+    $("ask-site-only").disabled = choice === "inside" && knownAppName(offer.site) === null;
+  });
+}

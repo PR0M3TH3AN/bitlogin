@@ -14,7 +14,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey, getPublicKeyHex, wipe } from "@bitlogin/core/crypto";
 import { RelayConnection, RelayPool, type NostrEvent, type NostrFilter } from "@bitlogin/core/nostr";
 import { deriveArgon2idAt, hexToBytes } from "@bitlogin/core/crypto";
-import { ANSWER_TTL_SEC, makeCode, makePairSalt, normalizeCode, PAIR_COST, PAIR_KIND, PAIR_TAG, PAIR_TRIED_MOST, PAIR_TTL_SEC, pairHint, pairNumber, pairSecret, readOffer, type PairOffer } from "../embedded/pair.js";
+import { ANSWER_TTL_SEC, CREATE_WAIT_SEC, makeCode, makePairSalt, normalizeCode, PAIR_COST, PAIR_KIND, PAIR_TAG, PAIR_TRIED_MOST, PAIR_TTL_SEC, pairHint, pairNumber, pairSecret, readOffer, type PairOffer } from "../embedded/pair.js";
 import { openAppHandoff, type SealedHandoff } from "./handoff.js";
 
 type Opened = ReturnType<typeof openAppHandoff>;
@@ -67,13 +67,16 @@ const expired = (event: NostrEvent): boolean => {
   return !Number.isSafeInteger(until) || until <= now();
 };
 
-export type HeadsetStatus = "waiting" | "found" | "paired" | "ended" | "expired";
+/** "picked": for a guest being secured, the phone typed the number this headset shows, and no other. */
+export type HeadsetStatus = "waiting" | "found" | "picked" | "paired" | "ended" | "expired";
 export interface HeadsetPairing {
   /** The code to show, as K7QF-3MPX. */
   readonly code: string;
   /** When it stops being offered, in seconds. */
   readonly expires: number;
-  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff };
+  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
+  /** A note to the phone that typed the right number, and to no other: the guest's phrase, sealed to its key. */
+  send(content: string): Promise<void>;
   /** Stop: the one-time key is dropped, and nothing more is heard. */
   cancel(): void;
 }
@@ -93,6 +96,11 @@ export async function startHeadsetPairing(opts: {
    * kept sealed, unopened, for BitLogin's page to pass to that signer.
    */
   to?: string;
+  /**
+   * Securing a guest: the number is made here and shown on this headset only, never sent. The phone types it
+   * (`pick`), once. Only then is anything sealed to that phone, and only then is its answer heard.
+   */
+  create?: boolean;
 }): Promise<HeadsetPairing> {
   const key = generatePrivateKey();
   const me = getPublicKeyHex(key);
@@ -129,13 +137,13 @@ export async function startHeadsetPairing(opts: {
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };
 
   stopListening = await listen(opts.relayUrls, { kinds: [PAIR_KIND], "#p": [me], since: now() - 10 }, (event) => {
-    if ((status !== "waiting" && status !== "found") || expired(event)) return;
+    if ((status !== "waiting" && status !== "found" && status !== "picked") || expired(event)) return;
     // The answer: a sealed hand-off, as the window's Allow sends, from the phone that found this.
     let sealed: SealedHandoff | null = null;
     try {
@@ -145,7 +153,8 @@ export async function startHeadsetPairing(opts: {
       sealed = null;
     }
     if (sealed) {
-      if (status !== "found" || event.pubkey !== phone) return;
+      // For a guest being secured, only after the right number was typed: a phone can't skip it.
+      if (status !== (opts.create ? "picked" : "found") || event.pubkey !== phone) return;
       if (opts.to) {
         // Not this page's to open: kept as it came, for the signer it was sealed to.
         kept = sealed;
@@ -160,9 +169,9 @@ export async function startHeadsetPairing(opts: {
       stop("paired");
       return;
     }
-    let said: { found?: unknown; end?: unknown; code?: unknown };
+    let said: { found?: unknown; end?: unknown; code?: unknown; pick?: unknown };
     try {
-      said = JSON.parse(signer.nip44Decrypt(event.pubkey, event.content)) as { found?: unknown; end?: unknown; code?: unknown };
+      said = JSON.parse(signer.nip44Decrypt(event.pubkey, event.content)) as { found?: unknown; end?: unknown; code?: unknown; pick?: unknown };
     } catch {
       return;
     }
@@ -172,8 +181,17 @@ export async function startHeadsetPairing(opts: {
       // is not heard: nothing ends and nothing is shown, so it costs the real phone nothing.
       if (normalizeCode(said.code) !== code) return;
       phone = event.pubkey;
-      number = said.found as number;
+      // Securing a guest: the number is this headset's own, and what the phone sent is not used.
+      number = opts.create ? pairNumber() : (said.found as number);
       status = "found";
+      return;
+    }
+    if (opts.create && status === "found" && event.pubkey === phone && said.pick !== undefined) {
+      // One try. A wrong number ends it: a phone that can't see this headset's screen gets nowhere.
+      if (said.pick !== number) return stop("ended");
+      status = "picked";
+      if (ending) clearTimeout(ending);
+      ending = setTimeout(() => stop("expired"), CREATE_WAIT_SEC * 1000);
       return;
     }
     if (said.end === true && event.pubkey === phone) stop("ended");
@@ -185,7 +203,12 @@ export async function startHeadsetPairing(opts: {
   return {
     code,
     expires,
-    state: () => ({ status, ...(number !== undefined ? { number } : {}), ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}) }),
+    state: () => ({ status, ...(number !== undefined ? { number } : {}), ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
+    async send(content) {
+      if (status !== "picked" || !phone) throw new Error("No phone typed this headset's number.");
+      const event = signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", phone], ["expiration", String(now() + ANSWER_TTL_SEC)]], content });
+      await pool.publishAll(event, 6000);
+    },
     cancel: () => stop("ended")
   };
 }
@@ -199,6 +222,11 @@ export interface PhonePairing {
   end(offer: PairOffer): Promise<void>;
   /** The sealed hand-off, to the headset's one-time key. */
   answer(offer: PairOffer, sealed: SealedHandoff): Promise<void>;
+  /**
+   * Securing a guest: send the number the person typed, and wait for what the headset seals to this phone if it was
+   * right. Null where nothing came: the number was wrong (the headset stopped), or it didn't answer.
+   */
+  pick(offer: PairOffer, number: number, opts?: { waitMs?: number }): Promise<string | null>;
 }
 
 export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairing {
@@ -268,6 +296,37 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
     },
     async answer(offer, sealed) {
       await note(offer, JSON.stringify(sealed));
+    },
+    async pick(offer, number, { waitMs = 25_000 } = {}) {
+      const me = signer.getPublicKey();
+      return new Promise<string | null>((done) => {
+        let stop: () => void = () => {};
+        let over = false;
+        const end = (found: string | null) => {
+          if (over) return;
+          over = true;
+          clearTimeout(timer);
+          stop();
+          done(found);
+        };
+        const timer = setTimeout(() => end(null), waitMs);
+        // Listening before the number is sent: the headset's note is passed on by relays, and kept by none.
+        void listen(opts.relayUrls, { kinds: [PAIR_KIND], "#p": [me], since: now() - 10 }, (event) => {
+          if (event.pubkey !== offer.key || expired(event)) return;
+          try {
+            const sealed = (JSON.parse(event.content) as { phrase?: { senderPublicKey?: unknown; payload?: unknown } }).phrase;
+            if (!sealed || typeof sealed.senderPublicKey !== "string" || typeof sealed.payload !== "string") return;
+            const opened = JSON.parse(signer.nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as { phrase?: unknown };
+            if (typeof opened.phrase === "string") end(opened.phrase);
+          } catch {
+            /* not for this phone */
+          }
+        }).then((close) => {
+          stop = close;
+          if (over) return close();
+          void note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ pick: number }))).catch(() => end(null));
+        });
+      });
     }
   };
 }

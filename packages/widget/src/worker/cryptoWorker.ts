@@ -53,14 +53,19 @@ import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
 import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
-import { openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, type HandoffApp, type SealedHandoff } from "./handoff.js";
+import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
+import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
+import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
+import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_OWN_PAGE } from "../embedded/vrPost.js";
+import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
+import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
-import { isLocalAddress, isSignInAddress, mayDecryptFrom, mayEncryptTo, MESSAGE_KINDS, prepareForApp, readPeersFor } from "../embedded/permissions.js";
-import { createSignGate, HELD_MOST, passAllowed, prepareForGuest, signClass } from "../embedded/policy.js";
+import { isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, MESSAGE_KINDS, prepareForApp, readPeersFor } from "../embedded/permissions.js";
+import { createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
-import { buildMessageRelays, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
+import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList } from "../embedded/follows.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
@@ -76,7 +81,7 @@ import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type Ec
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, loadGuest, makeGuest } from "./guestRecord.js";
+import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
 
@@ -87,6 +92,7 @@ import {
   checkLearned,
   cleanRelays,
   isTakenBack,
+  isVrTakenBack,
   mergeTakenBack,
   newestTakeBackEvent,
   NOTHING_TAKEN_BACK,
@@ -201,9 +207,19 @@ interface SessionState {
   guest: string | null;
   /** For a signer-only session: the device a phone paired, by its random id (docs/pair-a-headset.md), or null. */
   device: string | null;
+  /**
+   * Way 2: the key this session holds is the headset's own, and this is the account's grant for it (kind 27305). Then
+   * it serves passes and the grant's own checks, and nothing else: "Do this from your phone."
+   */
+  deviceGrant: NostrEvent | null;
+  /** VR way, chosen at the pairing: the wallet's and the files' own actions are open to this signer frame too. */
+  vr: boolean;
   /** For a signer-only session serving a world: what the user let it do beyond a note and a reaction, by name. */
   more: readonly string[];
 }
+
+// The worker's own fetch reaches BitLogin's own address, and over https nothing else, whatever any page's policy says.
+if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin());
 
 const session: SessionState = {
   signer: null,
@@ -228,6 +244,8 @@ const session: SessionState = {
   memberOf: null,
   guest: null,
   device: null,
+  deviceGrant: null,
+  vr: false,
   more: []
 };
 
@@ -239,8 +257,12 @@ let headsetPairing: HeadsetPairing | null = null;
 /** On the phone: the pairing under way, by the offers it found, and the throwaway key that speaks for it. */
 /** The phone's side: the offers found for the code it was given, and the number it sent each to show. */
 /** Way 1: the offer BitLogin's own /headset/ page makes, for the world's signer. */
+/** Way 2's switch: off, as `DEVICE_KEYS`; a test may turn it on where BitLogin runs at a local address. */
+let deviceKeysHere = DEVICE_KEYS;
+/** VR way's switch: off, as `VR_WAY`; a test may turn it on where BitLogin runs at a local address. */
+let vrWayHere = VR_WAY;
 let pageOffer: HeadsetPairing | null = null;
-let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers: Map<string, number> } | null = null;
+let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers: Map<string, number>; /** A guest's offer whose number was typed right, and the account its phrase makes. */ picked?: { offer: string; pubkey: string } } | null = null;
 
 
 let vaultRelayUrls: string[] = [...BUILTIN_VAULT_RELAYS];
@@ -408,6 +430,8 @@ function clearSession(): void {
   session.memberOf = null;
   session.guest = null;
   session.device = null;
+  session.deviceGrant = null;
+  session.vr = false;
   session.more = [];
   if (session.pendingRecovery) {
     session.pendingRecovery.recoveryPrivateKey.fill(0);
@@ -761,10 +785,71 @@ function adoptNip46Client(client: Nip46Client, userPubkey: string): void {
   nip46 = { client, userPubkey };
 }
 
+/**
+ * VR way's notice on the phone: the account tells itself, sealed and wrapped, on its own DM relays, what was done in
+ * VR here: a payment, a profile or relay list changed, notes deleted. The site is the session's. With no DM relays
+ * named, nothing is sent. It is no limit and blocks nothing.
+ */
+async function tellPhoneInVr(what: Parameters<typeof vrNoticeText>[0]): Promise<number> {
+  const { signer } = requireUnlocked();
+  if (!session.signerOnly || !session.vr || !session.site) throw new Error("refused");
+  const me = signer.getPublicKey();
+  const finder = readPool([...new Set([...session.relays, ...vaultRelayUrls])].slice(0, 12));
+  let dmRelays: string[] = [];
+  try {
+    const found = await finder.queryQuorum({ kinds: [MESSAGE_RELAYS_KIND], authors: [me], limit: 2 }, 4000);
+    const newest = found.outcomes.flatMap((o) => o.events).filter((e) => e.kind === MESSAGE_RELAYS_KIND && e.pubkey === me && verifyNostrEvent(e)).sort((a, b) => b.created_at - a.created_at)[0];
+    dmRelays = [...new Set((newest?.tags ?? []).filter((t) => t[0] === "relay").map((t) => cleanMessageRelay(t[1])).filter(Boolean))].slice(0, 8);
+  } finally {
+    finder.closeAll();
+  }
+  if (!dmRelays.length) return 0;
+  const wrap = selfNotice(signer, vrNoticeText(what, session.site), Date.now() / 1000);
+  const pool = readPool(dmRelays);
+  try {
+    return (await pool.publishAll(wrap, 6000)).filter((o) => o.result.ok).length;
+  } finally {
+    pool.closeAll();
+  }
+}
+
+/**
+ * The floor under a profile or a relay list signed in VR (embedded/vrPost.ts): read against what the person's relays
+ * hold now, by this worker. A profile keeps where money and its verified name point; a relay list keeps every relay
+ * it has. Where what is there now can't be read, nothing is signed. Throws in words a world can show.
+ */
+async function vrFloor(asked: { kind: number; content: string; tags: string[][] }): Promise<void> {
+  const { signer } = requireUnlocked();
+  const me = signer.getPublicKey();
+  if (asked.kind !== 0 && asked.kind !== 10002) throw new Error(VR_OWN_PAGE);
+  const relayUrls = [...new Set([...session.relays, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 12);
+  if (relayUrls.length === 0) throw new Error(`What you have now couldn't be read, so it can't be changed from here. ${VR_OWN_PAGE}`);
+  const pool = readPool(relayUrls);
+  let newest: NostrEvent | undefined;
+  let answered = false;
+  try {
+    const found = await pool.queryQuorum({ kinds: [asked.kind], authors: [me], limit: 2 }, 4000);
+    answered = found.respondedCount > 0;
+    newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === asked.kind && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+  } finally {
+    pool.closeAll();
+  }
+  if (!answered) throw new Error(`What you have now couldn't be read, so it can't be changed from here. Try again, or ${VR_OWN_PAGE[0]!.toLowerCase()}${VR_OWN_PAGE.slice(1)}`);
+  if (asked.kind === 0 && !profileKeepsMoney(asked.content, newest?.content ?? "{}")) throw new Error(`Your lightning address and verified name are changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
+  if (asked.kind === 10002 && !relayListKeeps(asked.tags, newest?.tags ?? [])) throw new Error(`A few relays can be added from here, after the ones you have. Anything else in your relay list is changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
+}
+
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
-  if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action)) {
+  // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
+  if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
     throw new Error("This session can only sign. Sign in at your own BitLogin page for anything else.");
   }
+  // And two of those only narrowly: never the pay limit, and nothing opened but what a known selling service sealed.
+  if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !vrNarrow(action, payload, (key) => UNLOCK_SERVICES.some((service) => service.pubkey === key) || isLocalAddress(selfOrigin()))) {
+    throw new Error("This session can only sign. Sign in at your own BitLogin page for anything else.");
+  }
+  // Way 2: a headset holding its own key makes passes, keeps and checks its grant, and nothing else.
+  if (session.deviceGrant && !DEVICE_ACTIONS.has(action)) throw Object.assign(new Error(FROM_PHONE), { code: "from-phone" });
   // With the lock on, a session nobody has used for a while locks itself before anything more is done with it.
   if (lockKey && action !== "configure" && Date.now() - lastUsed > LOCK_LIMITS.idleSec * 1000) lockNow();
   if (!NOT_USE.has(action)) lastUsed = Date.now();
@@ -930,7 +1015,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
               site: g.site,
               everydayPrivateKey,
               // The application's own grant for as long as the signer worked out for it; the family's by its own name.
-              until: session.app && family && g.site === family ? Math.floor(now) + keepSecFor(family) : p.until,
+              // Way 2: never past the account's grant for the headset's own key.
+              until: Math.min(session.app && family && g.site === family ? Math.floor(now) + keepSecFor(family) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
               ...(p.name ? { name: p.name } : {}),
               ...(session.profile && !session.app ? { profile: session.profile } : {}),
               at: session.grantAt ?? Math.floor(now),
@@ -939,6 +1025,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
               ...(g.more ? { more: g.more } : {}),
               ...(g.memberOf ? { memberOf: g.memberOf } : {}),
               ...(session.device ? { device: session.device } : {}),
+              ...(session.deviceGrant ? { deviceGrant: session.deviceGrant } : {}),
+              ...(session.vr ? { vr: true } : {}),
               ...(g.permissions ? { permissions: g.permissions, signedSensitive: [] } : {})
             },
             now
@@ -993,6 +1081,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.family = family;
       session.memberOf = !family && grant.memberOf ? grant.memberOf : null;
       session.device = grant.device ?? null;
+      session.deviceGrant = grant.deviceGrant ?? null;
+      session.vr = grant.vr === true;
       session.profile = grant.profile ?? null;
       session.remember = true;
       session.grantAt = grantedAt(grant);
@@ -1002,6 +1092,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return {
         restored: true,
         everydayPublicKey: session.signer.getPublicKey(),
+        ...(grant.deviceGrant ? { deviceGrant: grant.deviceGrant, identity: grant.deviceGrant.pubkey } : {}),
+        ...(grant.vr ? { vr: true } : {}),
         until: grant.until,
         ...(grant.name ? { name: grant.name } : {}),
         ...(grant.profile ? { profile: grant.profile } : {}),
@@ -1127,19 +1219,60 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown };
+      if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
       const site = grantSite(p.site);
       if (!site) throw new Error("That is not a site.");
       if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("That is not a signer's key.");
       pageOffer?.cancel();
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to });
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to, ...(p.create === true ? { create: true } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {
       if (!pageOffer) return { status: "ended" };
       const state = pageOffer.state();
       if (state.status === "paired") pageOffer = null;
-      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}) };
+      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+    }
+    // The guest's phrase, sealed by the world's signer to the phone that typed this page's number: passed on, unread.
+    case "headsetSend": {
+      const s = (payload as { sealed?: { senderPublicKey?: unknown; payload?: unknown } }).sealed;
+      if (!pageOffer || !s || typeof s.senderPublicKey !== "string" || !/^[0-9a-f]{64}$/u.test(s.senderPublicKey) || typeof s.payload !== "string" || s.payload.length > 4000) throw new Error("Nothing to send.");
+      await pageOffer.send(JSON.stringify({ phrase: { senderPublicKey: s.senderPublicKey, payload: s.payload } }));
+      return {};
+    }
+    // In a world's signer frame, signed in as its family's guest: that guest's phrase, sealed to a phone's throwaway
+    // key with a key made for this alone. Asked by BitLogin's own headset page through the signer, never by a world.
+    case "guestSeal": {
+      const to = (payload as { to?: unknown }).to;
+      // The switch is held where this begins and ends: the headset page's offer (headsetBegin) and the phone's pick.
+      if (!session.signerOnly || !session.guest || typeof to !== "string" || !/^[0-9a-f]{64}$/u.test(to)) throw new Error("No guest account is signed in here.");
+      const guest = await loadGuest(store, session.guest);
+      if (!guest || getPublicKeyHex(guest.key) !== session.signer?.getPublicKey()) throw new Error("No guest account is signed in here.");
+      const sender = generatePrivateKey();
+      try {
+        const sealer = new NostrSigner(sender.slice());
+        return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(to, JSON.stringify({ phrase: guest.phrase })) } };
+      } finally {
+        wipe(sender);
+        wipe(guest.key);
+      }
+    }
+    // On the phone: the number the person typed from the headset's own page. Right, and the headset's guest arrives,
+    // sealed to this pairing's throwaway key; it is kept sealed in this browser for the sign-up, and no page reads it.
+    case "pairPick": {
+      const p = payload as { offer?: unknown; number?: unknown };
+      const offer = phonePaired?.offers.get(String(p.offer ?? ""));
+      if (!vrWayHere) throw new Error("That isn't offered yet.");
+      if (!phonePaired || !offer || !offer.create || !offer.to) throw new Error("That headset isn't asking for an account.");
+      if (!Number.isSafeInteger(p.number) || phonePaired.picked) throw new Error("Not the number the headset shows.");
+      const phrase = await phonePaired.phone.pick(offer, p.number as number);
+      if (!phrase) {
+        phonePaired = null;
+        throw new Error("Not the number the headset shows.");
+      }
+      phonePaired.picked = { offer: offer.id, pubkey: await keepPairedPhrase(store, phrase, Date.now() / 1000) };
+      return {};
     }
     case "headsetCancel": {
       pageOffer?.cancel();
@@ -1174,12 +1307,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "pairAnswer": {
       const { everydayPrivateKey } = requireUnlocked();
       if (session.signerOnly) throw new Error("A headset is signed in from BitLogin's own page only.");
-      const p = payload as { offer?: unknown; number?: unknown; family?: unknown };
+      const p = payload as { offer?: unknown; number?: unknown; family?: unknown; vr?: unknown };
       const offer = phonePaired?.offers.get(String(p.offer ?? ""));
       if (!phonePaired || !offer) throw new Error("That headset isn't being paired here.");
       // Only an offer from BitLogin's own headset page, naming the world's signer (Way 1). One drawn in a world, of the
       // paused kind, is answered by no phone: a hostile world could show the code of its own headset's pairing.
       if (PAIRING_PAUSED && !offer.to) pairingPaused();
+      // A guest's offer is answered only by the account made from that guest, after its number was typed right.
+      if (offer.create && (phonePaired.picked?.offer !== offer.id || phonePaired.picked.pubkey !== session.signer?.getPublicKey())) throw new Error("That headset is waiting for the account made from its guest.");
       // Only once the person tapped the number the headset shows (docs/pair-a-headset.md P4a). Another, and it ends.
       const sent = phonePaired.numbers.get(offer.id);
       if (sent === undefined || p.number !== sent) {
@@ -1192,8 +1327,23 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (p.family !== undefined && (typeof p.family !== "string" || !readFamily(p.family) || !inFamily(offer.site, p.family) || !knownFamily(p.family))) throw new Error("Not that site's family.");
       const device = bytesToHex(randomBytes(16));
       const sender = generatePrivateKey();
+      // Way 2: the headset gets a key of its own, D, and the account's grant for it, never the account's key. The grant
+      // is for its family where the person chose that, else its site; thirty days for one BitLogin knows, seven for
+      // another, and one day while the lock is on (the headset keeps it for the visit only).
+      // VR way, chosen on the phone: the account's own key (a device key can't open the wallet or files), and only
+      // where VR way is offered at all.
+      const vr = p.vr === true;
+      if (vr && !vrWayHere) throw new Error("VR way isn't offered yet.");
+      const own = deviceKeysHere && !vr ? generatePrivateKey() : null;
+      let deviceGrant: NostrEvent | null = null;
+      if (own) {
+        const family = typeof p.family === "string" ? p.family : null;
+        const known = family ? knownFamily(family) : knownAppName(offer.site) !== null;
+        const lasts = lockKey ? 86400 : known ? DEVICE_GRANT_MAX_SEC : 7 * 86400;
+        deviceGrant = session.signer!.signEvent(deviceGrantTemplate({ device: getPublicKeyHex(own), origin: family ?? offer.site, expires: Math.floor(Date.now() / 1000) + lasts, label: offer.device }));
+      }
       try {
-        const sealed = sealHandoff(everydayPrivateKey, offer.to ?? offer.key, sender, undefined, {
+        const sealed = sealHandoff(own ?? everydayPrivateKey, offer.to ?? offer.key, sender, undefined, {
           site: offer.site,
           ...(session.profile ? { profile: session.profile } : {}),
           remember: true,
@@ -1201,14 +1351,142 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           ...(lockKey ? { visitOnly: true } : {}),
           at: Date.now() / 1000,
           relays: session.relays,
-          device
+          device,
+          ...(deviceGrant ? { deviceGrant } : {}),
+          ...(vr ? { vr: true } : {})
         });
         await phonePaired.phone.answer(offer, sealed);
       } finally {
         wipe(sender);
       }
       phonePaired = null;
-      return { device };
+      const deviceKey = own ? getPublicKeyHex(own) : null;
+      if (own) wipe(own);
+      return { device, ...(deviceKey ? { deviceKey } : {}) };
+    }
+
+    // VR way's notice on the phone: the account tells itself, sealed and wrapped, on its own DM relays, that a payment
+    // was made in VR here. The amount is the frame's own reading; the site is the session's. No relays named: no notice.
+    case "vrNotice": {
+      const p = payload as { paid?: unknown; shown?: unknown };
+      // A receipt for something bought elsewhere, shown to this world at the person's press in VR: named in a line.
+      if (typeof p.shown === "string" && p.shown.length > 0 && p.shown.length <= 200 && p.paid === undefined) return { sent: await tellPhoneInVr({ shown: p.shown }) };
+      if (!Number.isSafeInteger(p.paid) || (p.paid as number) <= 0) throw new Error("refused");
+      return { sent: await tellPhoneInVr({ paid: p.paid as number }) };
+    }
+
+    // Whether a profile or relay list a world proposes would be signed in VR: asked before it is put to the person,
+    // so a no comes before the press. The same floor is held again where it is signed (`signEvent`).
+    case "vrProposeCheck": {
+      requireUnlocked();
+      if (!session.signerOnly || !session.vr || !session.site) throw new Error(VR_OWN_PAGE);
+      const asked = prepareAsked((payload as { event?: unknown }).event, session.site, Date.now() / 1000);
+      if (!asked || asked.kind === 5) throw new Error(VR_OWN_PAGE);
+      await vrFloor(asked);
+      return {};
+    }
+
+    // A deletion in VR. Only notes this worker fetched from the person's relays and found to be theirs, of a kind a
+    // world may post, and posted through this world or its family. Built and signed here: nothing a world wrote is in
+    // it but the reason. One note not found, or not that, and nothing is deleted.
+    case "vrDelete": {
+      const { signer } = requireUnlocked();
+      if (!session.signerOnly || !session.vr || !session.site) throw new Error(VR_OWN_PAGE);
+      const p = payload as { ids?: unknown; reason?: unknown; dry?: unknown };
+      const ids = Array.isArray(p.ids) ? [...new Set(p.ids.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{64}$/u.test(id)))] : [];
+      if (!Array.isArray(p.ids) || ids.length !== p.ids.length || ids.length === 0 || ids.length > VR_DELETE_MOST) throw new Error(VR_OWN_PAGE);
+      const me = signer.getPublicKey();
+      const relayUrls = [...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12);
+      if (relayUrls.length === 0) throw new Error("Your relays couldn't be asked just now, so nothing was deleted. Try again.");
+      const pool = readPool(relayUrls);
+      let found: NostrEvent[] = [];
+      try {
+        found = (await pool.queryQuorum({ ids, limit: ids.length * 2 }, 5000)).outcomes.flatMap((o) => o.events);
+      } finally {
+        pool.closeAll();
+      }
+      const family = session.family ?? session.guest ?? null;
+      const targets = ids.map((id) => found.find((event) => event.id === id && deletableInVr(event, { me, site: session.site!, family })) ?? null);
+      if (targets.some((event) => !event)) throw new Error(`Only notes you posted through this world can be deleted from here. ${VR_OWN_PAGE}`);
+      const lines = (targets as NostrEvent[]).map(firstLine);
+      if (p.dry === true) return { lines };
+      const event = signer.signEvent(deletionTemplate(targets as NostrEvent[], p.reason, session.site, Date.now() / 1000));
+      void tellPhoneInVr({ deleted: ids.length }).catch(() => 0);
+      return { lines, event };
+    }
+
+    // "Payments made in VR", on BitLogin's own pages: read from the wallet's own history, where a payment made in VR
+    // names its site inside the encrypted line. Not the notice: that may never have arrived.
+    case "vrPayments": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("This is listed on BitLogin's own page.");
+      const me = signer.getPublicKey();
+      const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
+      try {
+        const found = await pool.queryQuorum({ kinds: [HISTORY_KIND], authors: [me], limit: 200 }, 5000);
+        const seen = new Set<string>();
+        const payments: { sats: number; site: string; at: number }[] = [];
+        for (const e of found.outcomes.flatMap((o) => o.events)) {
+          if (e.kind !== HISTORY_KIND || e.pubkey !== me || seen.has(e.id) || !verifyNostrEvent(e)) continue;
+          seen.add(e.id);
+          let line: ReturnType<typeof readHistory> = null;
+          try {
+            line = readHistory(signer.nip44Decrypt(me, e.content));
+          } catch {
+            line = null;
+          }
+          if (line?.vr && line.direction === "out") payments.push({ sats: line.amount, site: line.vr, at: e.created_at });
+        }
+        return { payments: payments.sort((a, b) => b.at - a.at).slice(0, 50) };
+      } finally {
+        pool.closeAll();
+      }
+    }
+
+    // VR way turned off in the world itself (the safe direction, so a press in VR may do it): at once, and kept.
+    case "vrOff": {
+      requireUnlocked();
+      if (!session.signerOnly || !session.vr) return {};
+      session.vr = false;
+      const keptAs = session.family ?? session.site;
+      const grant = keptAs ? await loadSignerGrant(store, keptAs, Date.now() / 1000) : null;
+      if (grant?.vr) {
+        const { vr: _off, ...rest } = grant;
+        await saveSignerGrant(store, rest, Date.now() / 1000);
+      }
+      return {};
+    }
+
+    // Way 2, on the phone: sign a headset's own key out, on the account's public list of devices signed out (kind
+    // 37312), joined onto the newest list found. Worlds read it, and so does the headset's own signer.
+    case "devicesOut": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("A headset is signed out from BitLogin's own page only.");
+      const deviceKey = String((payload as { deviceKey?: unknown }).deviceKey ?? "");
+      if (!/^[0-9a-f]{64}$/u.test(deviceKey)) throw new Error("That is not a device's key.");
+      const me = signer.getPublicKey();
+      const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+      let mine: string[];
+      try {
+        mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+      } finally {
+        finder.closeAll();
+      }
+      const relayUrls = [...new Set([...mine, ...vaultRelayUrls])].slice(0, 16);
+      const pool = readPool(relayUrls);
+      try {
+        const found = await pool.queryQuorum({ kinds: [DEVICES_OUT_KIND], authors: [me], "#d": [DEVICES_OUT_D], limit: 2 }, 5000);
+        // With no relay answering, the list another device signed could not be carried forward.
+        if (found.respondedCount === 0) return { ok: false, accepted: 0, of: relayUrls.length };
+        const newest = found.outcomes.flatMap((o) => o.events).filter((e) => e.kind === DEVICES_OUT_KIND && e.pubkey === me).sort((a, b) => b.created_at - a.created_at)[0];
+        const now = Math.floor(Date.now() / 1000);
+        const event = signer.signEvent({ ...devicesOutTemplate(newest ? readDevicesOut(newest, me) : [], [{ device: deviceKey, before: now }]), created_at: Math.max(now, (newest?.created_at ?? 0) + 1) });
+        const outcomes = await pool.publishAll(event, 6000);
+        const accepted = outcomes.filter((o) => o.result.ok).length;
+        return { ok: accepted >= Math.min(2, relayUrls.length), accepted, of: relayUrls.length };
+      } finally {
+        pool.closeAll();
+      }
     }
 
     case "handoffAccept": {
@@ -1221,6 +1499,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       } finally {
         wipe(mine);
       }
+      // The guest here was secured as this very account (on a phone): its phrase is the account's now, and is not left
+      // in this browser. Any other account leaves the guest be, as before.
+      const wasGuest = session.guest;
+      const keptGuest = wasGuest ? await loadGuest(store, wasGuest).catch(() => null) : null;
+      if (wasGuest && keptGuest && getPublicKeyHex(keptGuest.key) === getPublicKeyHex(opened.key)) await forgetGuest(store, wasGuest);
       clearSession();
       session.signer = new NostrSigner(opened.key);
       session.everydayPrivateKey = opened.key;
@@ -1236,9 +1519,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.family = opened.app ? null : opened.family;
       session.memberOf = opened.app ? opened.family : null;
       session.device = opened.device ?? null;
-      session.more = opened.more;
+      session.deviceGrant = opened.deviceGrant ?? null;
+      session.vr = opened.vr === true;
+      session.more = opened.deviceGrant ? [] : opened.more;
       return {
         everydayPublicKey: session.signer.getPublicKey(),
+        ...(opened.deviceGrant ? { deviceGrant: opened.deviceGrant, identity: opened.deviceGrant.pubkey } : {}),
+        ...(opened.vr ? { vr: true } : {}),
         ...(opened.app ? { app: opened.app } : {}),
         ...(opened.site ? { site: opened.site } : {}),
         ...(opened.profile ? { profile: opened.profile } : {}),
@@ -1289,7 +1576,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const p = payload as TakeBackPayload;
       const me = signer.getPublicKey();
       const now = Date.now() / 1000;
-      const what = p.all === true ? ({ all: true } as const) : typeof p.device === "string" ? { device: p.device } : { site: String(p.site ?? "") };
+      const what = p.all === true ? ({ all: true } as const) : typeof p.device === "string" ? { device: p.device } : { site: String(p.site ?? ""), ...(p.vr === true ? { vr: true as const } : {}) };
       const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
       let mine: string[];
       try {
@@ -1340,6 +1627,28 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const at = grantedAt(grant);
       const due = checkDue(now, at, grant.checkedAt ?? 0);
       if (due === "fresh") return { state: "ok" };
+      // Way 2: a headset's own key can't open the account's sealed take-back. It reads the account's public list of
+      // devices signed out (kind 37312) instead, and ends where the list names its key.
+      if (grant.deviceGrant) {
+        const identity = grant.deviceGrant.pubkey;
+        const pool = readPool([...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12));
+        let found: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+        try {
+          found = await pool.queryQuorum({ kinds: [DEVICES_OUT_KIND], authors: [identity], "#d": [DEVICES_OUT_D], limit: 2 }, 5000);
+        } finally {
+          pool.closeAll();
+        }
+        if (session.signer !== signer) return { state: "ok" };
+        const newest = found.outcomes.flatMap((o) => o.events).filter((e) => readDevicesOut(e, identity).length || e.kind === DEVICES_OUT_KIND).sort((a, b) => b.created_at - a.created_at)[0];
+        if (newest && isDeviceOut(readDevicesOut(newest, identity), me, at)) {
+          await deleteSignerGrant(store, site);
+          clearSession();
+          return { state: "ended" };
+        }
+        if (found.respondedCount === 0) return { state: due === "overdue" ? "stale" : "ok" };
+        await saveSignerGrant(store, { ...grant, checkedAt: Math.floor(now) }, now);
+        return { state: "ok" };
+      }
       const relayUrls = [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12);
       const pool = readPool(relayUrls);
       let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
@@ -1362,6 +1671,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await deleteSignerGrant(store, site);
         clearSession();
         return { state: "ended" };
+      }
+      // VR way turned off on BitLogin's page: the grant stays, and its VR way goes, here and kept.
+      if (record && grant.vr && isVrTakenBack(record, site, at)) {
+        session.vr = false;
+        const { vr: _off, ...rest } = grant;
+        await saveSignerGrant(store, { ...rest, checkedAt: Math.floor(now) }, now);
+        return { state: "vr-off" };
       }
       // Otherwise the round counts as a check only if it could have found one (takeBack.ts, checkLearned).
       const learned = checkLearned({
@@ -1735,6 +2051,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       hostDiscoveryRelays = Boolean(p.discoveryRelayUrls?.length);
       if (p.vaultRelayUrls?.length) vaultRelayUrls = p.vaultRelayUrls;
       if (p.discoveryRelayUrls?.length) discoveryRelayUrls = p.discoveryRelayUrls;
+      // Way 2's switch, off: a test turns it on only where BitLogin runs at a local address (never a live one).
+      if (p.deviceKeys === true && isLocalAddress(selfOrigin())) deviceKeysHere = true;
+      if (p.vrWay === true && isLocalAddress(selfOrigin())) vrWayHere = true;
       // The list this device already accepted applies at once; looking for a
       // newer one happens in the background and must never delay sign-in.
       applyRelaySets(relaySetsFor(await loadCachedBootstrapList(store)));
@@ -1751,9 +2070,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (p.fromGuest !== undefined && !fromGuest) throw new Error("That is not a guest account kept here.");
       const guest = fromGuest ? await loadGuest(store, fromGuest) : null;
       if (fromGuest && !guest) throw new Error("No guest account is kept here to secure.");
+      // A headset's guest, secured on this phone: made from the phrase the headset sealed to it.
+      const paired = p.fromPaired === true && !p.importKey && !fromGuest ? await loadPairedPhrase(store, Date.now() / 1000) : null;
+      if (p.fromPaired === true && !paired) throw new Error("The headset's account isn't waiting here any more. Start again on the headset.");
       const result = p.importKey
         ? await importAccount({ nsecOrHex: p.importKey, loginName: p.loginName, password: p.password, vaultRelayUrls })
-        : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : {}) });
+        : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : paired ? { recoveryPhrase: paired } : {}) });
+      if (paired) await forgetPairedPhrase(store);
       if (fromGuest) {
         // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
         // and every world of the family takes the account up, the same key, no longer a guest.
@@ -1947,6 +2270,18 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           const allowed = session.site ? prepareForGuest(p, session.site, Date.now() / 1000) : null;
           if (!allowed) throw new Error("refused");
           return signer.signEvent(allowed);
+        }
+        // VR way: a profile or a relay list, for this session's own site, after the kit's press on the frame's
+        // confirm. Prepared again here, with the site's mark and the time.
+        const asked = session.vr && session.site ? prepareAsked(p, session.site, Date.now() / 1000) : null;
+        if (asked) {
+          // Never a deletion: that is `vrDelete`'s alone, which fetches and checks what it names. A profile and a
+          // relay list are held to their floor again here, whatever the page checked. Then the phone is told.
+          if (asked.kind === 5) throw new Error("refused");
+          await vrFloor(asked);
+          const signed = signer.signEvent(asked);
+          void tellPhoneInVr({ changed: asked.kind === 0 ? "profile" : "relays" }).catch(() => 0);
+          return signed;
         }
         if (signClass(p.kind) !== "ordinary") throw new Error("refused");
       }
@@ -2173,7 +2508,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // ---- Paying, and buying (docs/paying.md). A full session at one of BitLogin's own sign-in addresses only: none
     // of these is on the list a handed-over session may ask, so no embedded signer, and so no site, can have a
-    // buyer's permission note signed or read what a person bought.
+    // buyer's permission note signed or read what a person bought. The one other asker is a world's signer frame where
+    // the person chose BitLogin inside VR at the pairing (VR_BUY_ACTIONS, handoff.ts): BitLogin's own code in that
+    // frame runs the purchase, and hands the world only the receipt.
 
     // Whom a tip is for: the name and the lightning address in that person's own signed profile. Read-only.
     case "payProfile": {
@@ -2433,7 +2770,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         if (action === "ecashSetMints") return await setEcashMints({ ...deps, newKey: () => bytesToHex(generatePrivateKey()) }, (payload as { mints?: unknown }).mints);
         if (action === "ecashKeepTrial") return await keepEcashTrial(deps, (payload as { trial?: unknown }).trial);
         // The page is told once the new proofs are sealed here, for that call alone: "Added" is true from then on.
-        return await rollEcash(deps, payload as EcashRoll, () => (self as unknown as Worker).postMessage({ notify: "ecash-sealed", id } satisfies WorkerNotification));
+        // VR way: a line of history made in a world's frame names that world, as the browser named it; any other says
+        // no site, whatever the page passed.
+        const roll = payload as EcashRoll;
+        if (roll.history) roll.history = { direction: roll.history.direction, amount: roll.history.amount, ...(session.signerOnly && session.vr && session.site && roll.history.direction === "out" ? { vr: session.site } : {}) };
+        return await rollEcash(deps, roll, () => (self as unknown as Worker).postMessage({ notify: "ecash-sealed", id } satisfies WorkerNotification));
       } finally {
         pool.closeAll();
       }
@@ -2600,7 +2941,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "pairFind", "pairFound", "pairEnd", "pairAnswer",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

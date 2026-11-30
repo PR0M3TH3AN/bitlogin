@@ -262,6 +262,21 @@ export type SignerRequest =
    * and an address to show, then `paired`, or `pairing-expired`. Only where nobody is signed in, or it is a guest.
    */
   | { t: "pair"; id: string }
+  /**
+   * VR way (NSWP everything-in-vr; names given): where the person chose it at the pairing, the world's kit draws the
+   * wallet and files from these. Money and files move only after a `confirm` the signer makes, `confirmed` by the kit.
+   */
+  | { t: "walletState"; id: string }
+  | { t: "walletReceive"; id: string; sats: number; mint?: string }
+  | { t: "walletClaim"; id: string; quote: string }
+  | { t: "walletSend"; id: string; invoice: string }
+  | { t: "walletToken"; id: string; sats: number }
+  | { t: "walletTake"; id: string; token: string }
+  | { t: "filesList"; id: string }
+  | { t: "fileOpen"; id: string; file: string }
+  | { t: "fileSave"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
+  | { t: "confirmed"; id: string; confirm: string; yes: boolean; /** For a `pick`: the one file chosen, by its id. */ file?: string }
+  | { t: "vrOff"; id: string }
   | { t: "pairCancel"; id: string }
   | { t: "wantFamily"; id: string; family: string; /** And a guest account, where nobody is signed in here (docs/guest-accounts.md). */ guest?: true }
   /** Follow or unfollow one person: the visitor's newest follow list as the world found it (or null), and the one change. */
@@ -298,6 +313,10 @@ export type SignerReply =
       more?: WorldMore[];
       /** What a world can ask this signer to be let do, by name, said locked or unlocked: so it asks for nothing there is no question for. */
       offers?: WorldMore[];
+      /** Way 2: this headset holds a key of its own; its passes come with the account's grant (`device` in `signed`). */
+      device?: true;
+      /** VR way, chosen at the pairing: what the world's kit may draw in VR from this frame's answers. */
+      vr?: string[];
       /** In answer to `want` only: whether that set may be shown to the user at this address. False approves
        *  nothing and true approves nothing: it says whether asking is worth it. */
       taken?: boolean;
@@ -308,7 +327,7 @@ export type SignerReply =
       /** This signer is a guest account: made by BitLogin for a visitor who arrived signed out, not yet secured. */
       guest?: true;
     }
-  | { t: "signed"; id: string; event: NostrEvent }
+  | { t: "signed"; id: string; event: NostrEvent; /** Way 2: a pass signed by the headset's own key, with the account's grant for it (kind 27305). */ device?: NostrEvent }
   /** A pairing under way: the code and address to show, until when, and, once a phone found it, its number. */
   | { t: "pairing"; id: string; code: string; url: string; expires: number; number?: number }
   /** The phone signed this headset in: the signer is unlocked, and says so in `state` too. */
@@ -340,7 +359,14 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string };
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string }
+  // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
+  | { t: "wallet-state"; id: string; balance: number; mints: { mint: string; sats: number }[]; claimed?: boolean }
+  | { t: "invoice"; id: string; invoice: string; quote: string; sats: number }
+  | { t: "token"; id: string; token: string }
+  | { t: "files"; id: string; files: { id: string; name: string; size: number; type: string; private: boolean; folder: string }[] }
+  /** Put to the kit to draw, and answered by its press (`confirmed`), once, after the press guard and within a minute. */
+  | { t: "confirm"; id: string; confirm: string; what: "pay" | "take" | "save" | "buy" | "have" | "pick" | "sign" | "list"; /** A note to sign, or a list to change: BitLogin's own words for it. */ warning?: string; words?: string[]; starting?: boolean; sats?: number; fee?: number; mint?: string; name?: string; size?: number; private?: boolean; /** A purchase: what it is, who sells it, each part of its price, and through which service. */ title?: string; seller?: string; sellerKey?: string; total?: number; service?: string; lasts?: number; lines?: { role: string; sats: number; paid: boolean; label?: string }[]; /** A pick: the files to choose one of. */ files?: { id: string; name: string; size: number; type: string; private: boolean; folder: string }[] };
 
 const ID = /^[0-9a-z-]{1,40}$/iu;
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -354,6 +380,19 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.nswp !== SIGNER_PROTOCOL || d.v !== PROTOCOL_VERSION || typeof d.id !== "string" || !ID.test(d.id)) return null;
   if (d.t === "state") return { t: "state", id: d.id };
   if (d.t === "pair") return { t: "pair", id: d.id };
+  // VR way's asks: read here as any ask is; whether VR way is on, and the confirm, are the signer's.
+  if (d.t === "walletState" || d.t === "filesList" || d.t === "vrOff") return { t: d.t, id: d.id };
+  if (d.t === "walletReceive" && cleanSats(d.sats)) return { t: "walletReceive", id: d.id, sats: cleanSats(d.sats)!, ...(typeof d.mint === "string" && d.mint.length <= 300 ? { mint: d.mint } : {}) };
+  if (d.t === "walletClaim" && typeof d.quote === "string" && d.quote.length > 0 && d.quote.length <= 200) return { t: "walletClaim", id: d.id, quote: d.quote };
+  if (d.t === "walletSend" && cleanInvoice(d.invoice)) return { t: "walletSend", id: d.id, invoice: cleanInvoice(d.invoice) };
+  if (d.t === "walletToken" && cleanSats(d.sats)) return { t: "walletToken", id: d.id, sats: cleanSats(d.sats)! };
+  if (d.t === "walletTake" && typeof d.token === "string" && /^cashu[AB][A-Za-z0-9_\-=+/]{10,20000}$/u.test(d.token.trim())) return { t: "walletTake", id: d.id, token: d.token.trim() };
+  if (d.t === "fileOpen" && typeof d.file === "string" && /^[A-Za-z0-9_-]{1,80}$/u.test(d.file)) return { t: "fileOpen", id: d.id, file: d.file };
+  if (d.t === "fileSave") {
+    const offered = readOfferedFile(d);
+    return offered ? { t: "fileSave", id: d.id, ...offered, private: d.private !== false } : null;
+  }
+  if (d.t === "confirmed" && typeof d.confirm === "string" && /^[0-9a-f]{24}$/u.test(d.confirm)) return { t: "confirmed", id: d.id, confirm: d.confirm, yes: d.yes === true, ...(typeof d.file === "string" && d.file.length > 0 && d.file.length <= 200 ? { file: d.file } : {}) };
   if (d.t === "pairCancel") return { t: "pairCancel", id: d.id };
   if (d.t === "lock") return { t: "lock", id: d.id };
   if (d.t === "sign" && d.event && typeof d.event === "object") return { t: "sign", id: d.id, event: d.event };
@@ -410,13 +449,19 @@ export type HandoffMessage =
   | { t: "hello"; nonce: string }
   /** Signer to window: which site embeds it (as the browser says), a throwaway key to seal the hand-off to, and
    *  what that site said it wants, if it is an application (§SW9). */
-  | { t: "frame"; nonce: string; world: string; recipient: string; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
+  | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
   | { t: "answer"; nonce: string; world: string; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
   | { t: "grant"; nonce: string; world: string; sealed: { senderPublicKey: string; payload: string }; name?: string }
+  /**
+   * BitLogin's own headset page to the signer, once the phone typed the headset's number: seal the guest's phrase to
+   * that phone's throwaway key ("Create an account using Phone"). And the signer's answer, sealed: no page reads it.
+   */
+  | { t: "guestSeal"; nonce: string; world: string; to: string }
+  | { t: "guestSealed"; nonce: string; sealed: { senderPublicKey: string; payload: string } | null }
   /** Signer to window: it is unlocked, or it could not be. */
   | { t: "done"; nonce: string; ok: boolean };
 
@@ -505,7 +550,7 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     // A set that does not read as one is no frame at all: the window must not show part of what was asked.
     const wants = d.wants === undefined ? undefined : readPermissions(d.wants);
     if (wants === null) return null;
-    return { t: "frame", nonce: d.nonce, world: cleanOrigin(d.world), recipient: d.recipient, ...(wants ? { wants } : {}), ...(d.turnedDown === true ? { turnedDown: true } : {}), ...(!wants && cleanMore(d.more).length ? { more: cleanMore(d.more) } : {}), ...(!wants && cleanMore(d.has).length ? { has: cleanMore(d.has) } : {}), ...(d.family === true ? { family: true as const } : {}), ...(readAsked(d.ask, cleanOrigin(d.world)) && hex(d.pubkey) && !(wants && readAsked(d.ask, cleanOrigin(d.world))!.what === "wallet") ? { ask: readAsked(d.ask, cleanOrigin(d.world))!, pubkey: d.pubkey } : {}) };
+    return { t: "frame", nonce: d.nonce, world: cleanOrigin(d.world), recipient: d.recipient, ...(d.guest === true ? { guest: true as const } : {}), ...(wants ? { wants } : {}), ...(d.turnedDown === true ? { turnedDown: true } : {}), ...(!wants && cleanMore(d.more).length ? { more: cleanMore(d.more) } : {}), ...(!wants && cleanMore(d.has).length ? { has: cleanMore(d.has) } : {}), ...(d.family === true ? { family: true as const } : {}), ...(readAsked(d.ask, cleanOrigin(d.world)) && hex(d.pubkey) && !(wants && readAsked(d.ask, cleanOrigin(d.world))!.what === "wallet") ? { ask: readAsked(d.ask, cleanOrigin(d.world))!, pubkey: d.pubkey } : {}) };
   }
   if (d.t === "answer" && cleanOrigin(d.world)) {
     const wallet = d.wallet === undefined ? "" : cleanWalletUri(d.wallet);
@@ -539,6 +584,12 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     if (!hex(s.senderPublicKey) || typeof s.payload !== "string" || s.payload.length > 12_000) return null;
     const name = cleanName(d.name);
     return { t: "grant", nonce: d.nonce, world: cleanOrigin(d.world), sealed: { senderPublicKey: s.senderPublicKey, payload: s.payload }, ...(name ? { name } : {}) };
+  }
+  if (d.t === "guestSeal" && cleanOrigin(d.world) && hex(d.to)) return { t: "guestSeal", nonce: d.nonce, world: cleanOrigin(d.world), to: d.to };
+  if (d.t === "guestSealed") {
+    const s = d.sealed && typeof d.sealed === "object" ? (d.sealed as Record<string, unknown>) : null;
+    if (s && (!hex(s.senderPublicKey) || typeof s.payload !== "string" || s.payload.length > 4000)) return null;
+    return { t: "guestSealed", nonce: d.nonce, sealed: s ? { senderPublicKey: s.senderPublicKey as string, payload: s.payload as string } : null };
   }
   if (d.t === "done" && typeof d.ok === "boolean") return { t: "done", nonce: d.nonce, ok: d.ok };
   return null;

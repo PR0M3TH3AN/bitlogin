@@ -25,6 +25,7 @@ export { familyDomain, familyOf, inFamily, knownFamily };
 export { SIGN_LIMITS, type Asked } from "./policy.js";
 export { deviceLabel, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAUSED_WORDS, type PairOffer } from "./pair.js";
 export { renderQrSvg } from "../qr.js";
+export { VR_CHOICES, VR_WAY, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, type AskedWords } from "./careful.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";
 export { askLockDevice } from "../lockDevice.js";
@@ -88,6 +89,13 @@ export interface FoundSigner {
    * it is for its own site, and keeps it. This page never holds the key. Resolves true once the signer took it up.
    */
   passOn(sealed: { senderPublicKey: string; payload: string }): Promise<boolean>;
+  /** The signer is signed in as its family's guest account, not yet secured. */
+  readonly guest: boolean;
+  /**
+   * Have the signer seal its guest's phrase to a phone's throwaway key ("Create an account using Phone"). Asked only by
+   * BitLogin's own headset page, once that phone typed the number the page shows. Null where it holds no guest.
+   */
+  sealGuest(to: string): Promise<{ senderPublicKey: string; payload: string } | null>;
   /** Whether BitLogin knows this address. A remembered site is kept thirty days if it does, seven if not (§SW11). */
   readonly known: boolean;
   /**
@@ -148,6 +156,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
     let frame: Window | null = null;
     let settled = false;
     let onDone: ((ok: boolean) => void) | null = null;
+    let onSealed: ((sealed: { senderPublicKey: string; payload: string } | null) => void) | null = null;
     /** Say hello to every frame of the opener. Only one of this origin's own can hear it. */
     const call = () => {
       if (frame) return;
@@ -172,6 +181,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       const msg = readHandoffMessage(e.data);
       if (!msg || msg.nonce !== nonce) return;
       if (msg.t === "done" && frame && e.source === frame) return void onDone?.(msg.ok);
+      if (msg.t === "guestSealed" && frame && e.source === frame) return void onSealed?.(msg.sealed);
       if (msg.t !== "frame" || frame) return;
       // The panel was told which world it is for: a signer in any other frame is not the one that asked.
       if (opts.world && msg.world !== opts.world) return;
@@ -215,6 +225,15 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           return ok;
         },
         recipient,
+        guest: msg.guest === true,
+        sealGuest(to) {
+          const answered = new Promise<{ senderPublicKey: string; payload: string } | null>((done) => {
+            onSealed = done;
+            setTimeout(() => done(null), 8000);
+          });
+          frame!.postMessage(handoffMessage({ t: "guestSeal", nonce, world, to }), me);
+          return answered;
+        },
         async passOn(sealed) {
           const answered = new Promise<boolean>((done) => {
             onDone = done;

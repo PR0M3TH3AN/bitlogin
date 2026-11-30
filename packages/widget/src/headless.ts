@@ -38,6 +38,10 @@ export interface HeadlessSignerOptions {
   /** Relays for account discovery (only needed for interactive login, which
    *  this signer doesn't do — safe to omit). */
   discoveryRelays?: string[];
+  /** Way 2's switch, for tests only: the worker takes it only where BitLogin runs at a local address. */
+  deviceKeys?: boolean;
+  /** VR way's switch, for tests only: taken only where BitLogin runs at a local address. */
+  vrWay?: boolean;
 }
 
 export interface HeadlessSigner {
@@ -109,7 +113,7 @@ export interface HeadlessSigner {
    * (docs/take-back.md). Publishes the record every embedded signer obeys.
    * `ok` false means nothing was taken back.
    */
-  takeBack(what: { site: string } | { all: true } | { device: string }): Promise<{ ok: boolean; accepted: number; of: number }>;
+  takeBack(what: { site: string; /** VR way only: the sign-in stays. */ vr?: true } | { all: true } | { device: string }): Promise<{ ok: boolean; accepted: number; of: number }>;
   /**
    * The account's files (docs/files.md), for BitLogin's own pages: the index of folders, a permission note for
    * one file at one server, and the list of servers. A full session only. A page that asks must be BitLogin's own.
@@ -180,7 +184,19 @@ export interface HeadlessSigner {
    * In the embedded signer: ask the user's relays whether this site was
    * taken back, if it is time to. "ended" means the grant is gone.
    */
-  checkTakenBack(site: string): Promise<"ok" | "ended" | "stale">;
+  checkTakenBack(site: string): Promise<"ok" | "ended" | "stale" | "vr-off">;
+  /** VR way turned off in the world itself: at once, and kept. */
+  vrOff(): Promise<void>;
+  /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
+  vrNotice(paid: number): Promise<{ sent: number }>;
+  /** VR way: tell the phone that this world was shown a receipt for something bought elsewhere. */
+  vrNoticeShown(title: string): Promise<{ sent: number }>;
+  /** VR way: whether a profile or relay list a world proposes would be signed here. Throws, in words, where not. */
+  vrProposeCheck(event: { kind: number; content: string; tags: string[][] }): Promise<void>;
+  /** VR way: a deletion of notes posted through this world. `dry` says what would go, and signs nothing. */
+  vrDelete(ids: string[], reason: string, dry?: boolean): Promise<{ lines: string[]; event?: NostrEvent }>;
+  /** "Payments made in VR", from the wallet's own history: for BitLogin's own pages. */
+  vrPayments(): Promise<{ sats: number; site: string; at: number }[]>;
   /**
    * In a session that arrived by a hand-off for a site that declared no
    * permissions: a room pass (NSWP kind 27300) for that site, naming the
@@ -221,7 +237,7 @@ export interface HeadlessSigner {
    */
   acceptHandoff(
     sealed: { senderPublicKey: string; payload: string }
-  ): Promise<{ pubkey: string; app?: { site: string; permissions: AppPermissions }; site?: string; profile?: Profile; remember?: boolean; family?: string; more?: WorldMore[] }>;
+  ): Promise<{ pubkey: string; app?: { site: string; permissions: AppPermissions }; site?: string; profile?: Profile; remember?: boolean; family?: string; more?: WorldMore[]; /** Way 2: the headset's own key; `pubkey` is then the account's, and this the grant. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, chosen at the pairing. */ vr?: true }>;
   /**
    * For a session an application was approved for (docs/sign-in-window.md
    * §SW9.5). Each rejects unless the session carries a permission set that
@@ -252,7 +268,7 @@ export interface HeadlessSigner {
     family?: string,
     /** Make the family's guest account where nobody is signed in here and none is kept (docs/guest-accounts.md). */
     guest?: boolean
-  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean } | null>;
+  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
   touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
   /** Forget a site. */
@@ -271,13 +287,21 @@ export interface HeadlessSigner {
    * Way 1, on BitLogin's own /headset/ page: offer a code for the world's signer (`to`, its one-time hand-off key, from
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
-  headsetBegin(site: string, device: string, to: string): Promise<{ code: string; expires: number }>;
-  headsetPoll(): Promise<{ status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string } }>;
+  headsetBegin(site: string, device: string, to: string, /** The headset's guest is to be secured on the phone. */ create?: boolean): Promise<{ code: string; expires: number }>;
+  headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; phone?: string }>;
+  /** The guest's phrase, as the world's signer sealed it, to the phone that typed this headset's number. */
+  headsetSend(sealed: { senderPublicKey: string; payload: string }): Promise<void>;
+  /** In a signer frame signed in as a guest: its phrase, sealed to a phone's throwaway key. */
+  sealGuest(to: string): Promise<{ senderPublicKey: string; payload: string }>;
+  /** On the phone: the number the person typed. Resolves once the headset's guest is here to be secured; throws otherwise. */
+  pairPick(offer: string, number: number): Promise<void>;
   headsetCancel(): Promise<void>;
   pairFind(code: string): Promise<PairOffer[]>;
   pairFound(offer: string): Promise<number>;
   pairEnd(offer: string): Promise<void>;
-  pairAnswer(offer: string, number: number, family?: string): Promise<{ device: string }>;
+  pairAnswer(offer: string, number: number, family?: string, /** VR way, chosen on the phone. */ vr?: boolean): Promise<{ device: string; /** Way 2: the headset's own key, public half. */ deviceKey?: string }>;
+  /** Way 2, on the phone: sign a headset's own key out, on the account's list of devices signed out. */
+  signOutDevice(deviceKey: string): Promise<{ ok: boolean; accepted: number; of: number }>;
   /** In the embedded signer: keep, and read back, the receipts BitLogin's own page handed it for this site (docs/paying.md). */
   holdReceipts(site: string, receipts: NostrEvent[]): Promise<void>;
   heldReceipts(site: string): Promise<NostrEvent[]>;
@@ -299,7 +323,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
   const client = new WorkerClient();
   await client.configure({
     vaultRelayUrls: options.vaultRelays ?? [],
-    discoveryRelayUrls: options.discoveryRelays ?? []
+    discoveryRelayUrls: options.discoveryRelays ?? [],
+    ...(options.deviceKeys === true ? { deviceKeys: true } : {}),
+    ...(options.vrWay === true ? { vrWay: true } : {})
   });
 
   let pubkey: string | null = null;
@@ -552,8 +578,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async acceptHandoff(sealed) {
       const res = await client.handoffAccept(sealed);
-      pubkey = res.everydayPublicKey;
-      return { pubkey, ...(res.app ? { app: res.app } : {}), ...(res.site ? { site: res.site } : {}), ...(res.profile ? { profile: res.profile } : {}), ...(res.remember ? { remember: true } : {}), ...(res.family ? { family: res.family } : {}), ...(res.more?.length ? { more: res.more } : {}) };
+      // Way 2: the session holds the headset's own key; who is signed in is the account the grant is from.
+      pubkey = res.identity ?? res.everydayPublicKey;
+      return { pubkey, ...(res.deviceGrant ? { deviceGrant: res.deviceGrant, devicePubkey: res.everydayPublicKey } : {}), ...(res.vr ? { vr: true as const } : {}), ...(res.app ? { app: res.app } : {}), ...(res.site ? { site: res.site } : {}), ...(res.profile ? { profile: res.profile } : {}), ...(res.remember ? { remember: true } : {}), ...(res.family ? { family: res.family } : {}), ...(res.more?.length ? { more: res.more } : {}) };
     },
     async appEncrypt(peerPublicKey, text, scheme = "nip44") {
       return (await client.appEncrypt({ peerPublicKey, text, scheme })).text;
@@ -573,9 +600,11 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async restoreSignerGrant(site, family, guest) {
       const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}) });
       if (!res.restored || !res.everydayPublicKey || typeof res.until !== "number") return null;
-      pubkey = res.everydayPublicKey;
+      pubkey = res.identity ?? res.everydayPublicKey;
       return {
         pubkey,
+        ...(res.deviceGrant ? { deviceGrant: res.deviceGrant, devicePubkey: res.everydayPublicKey } : {}),
+        ...(res.vr ? { vr: true as const } : {}),
         until: res.until,
         ...(res.name ? { name: res.name } : {}),
         ...(res.profile ? { profile: res.profile } : {}),
@@ -615,8 +644,17 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairCancel() {
       await client.pairCancel();
     },
-    async headsetBegin(site, device, to) {
-      return client.headsetBegin(site, device, to);
+    async headsetBegin(site, device, to, create) {
+      return client.headsetBegin(site, device, to, create);
+    },
+    async headsetSend(sealed) {
+      await client.headsetSend(sealed);
+    },
+    async sealGuest(to) {
+      return (await client.guestSeal(to)).sealed;
+    },
+    async pairPick(offer, number) {
+      await client.pairPick(offer, number);
     },
     async headsetPoll() {
       return client.headsetPoll();
@@ -624,21 +662,43 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async headsetCancel() {
       await client.headsetCancel();
     },
+    // Found, numbered and ended with nobody signed in too: a guest is secured from a phone that has no account yet.
+    // The answer itself needs the account (the worker's own rule).
     async pairFind(code) {
-      await requirePubkey();
       return (await client.pairFind(code)).offers;
     },
     async pairFound(offer) {
-      await requirePubkey();
       return (await client.pairFound(offer)).number;
     },
     async pairEnd(offer) {
-      await requirePubkey();
       await client.pairEnd(offer);
     },
-    async pairAnswer(offer, number, family) {
+    async vrNotice(paid) {
+      return client.vrNotice(paid);
+    },
+    async vrNoticeShown(title) {
+      return client.vrNoticeShown(title);
+    },
+    async vrProposeCheck(event) {
+      await client.vrProposeCheck(event);
+    },
+    async vrDelete(ids, reason, dry) {
+      return client.vrDelete(ids, reason, dry === true);
+    },
+    async vrPayments() {
       await requirePubkey();
-      return client.pairAnswer(offer, number, family);
+      return (await client.vrPayments()).payments;
+    },
+    async vrOff() {
+      await client.vrOff();
+    },
+    async signOutDevice(deviceKey) {
+      await requirePubkey();
+      return client.devicesOut(deviceKey);
+    },
+    async pairAnswer(offer, number, family, vr) {
+      await requirePubkey();
+      return client.pairAnswer(offer, number, family, vr);
     },
     async logout() {
       await client.logout();

@@ -21,6 +21,11 @@ export function pairingPaused(): never {
 export const PAIR_KIND = 27304;
 /** How long an offer, and so a code, lasts. */
 export const PAIR_TTL_SEC = 300;
+/**
+ * Securing a headset's guest from a phone ("Create an account using Phone", docs/pair-a-headset.md): once the phone
+ * has typed the headset's number, the headset waits this long for the account to be made on the phone, in seconds.
+ */
+export const CREATE_WAIT_SEC = 1200;
 /** How long a note from the phone lasts. */
 export const ANSWER_TTL_SEC = 120;
 /** The offer's tag naming the code, by its hash. */
@@ -96,6 +101,8 @@ export interface PairOffer {
    * phone.
    */
   to?: string;
+  /** The headset holds a guest, and asks for it to be secured as an account made on the phone. */
+  create?: true;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -114,10 +121,12 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   if (!Number.isSafeInteger(expires) || expires <= nowSeconds || expires > nowSeconds + PAIR_TTL_SEC + 30) return null;
   let device = "a device";
   let to: string | undefined;
+  let create = false;
   let salt = "";
   let hint = "";
   try {
-    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; salt?: unknown; hint?: unknown };
+    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown };
+    create = content.create === true;
     if (typeof content.salt === "string" && /^[0-9a-f]{32}$/u.test(content.salt)) salt = content.salt;
     if (typeof content.hint === "string" && /^[0-9a-f]{2}$/u.test(content.hint)) hint = content.hint;
     const said = content.device;
@@ -129,7 +138,7 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   // An offer with no salt or hint is of the kind before 2026-11-30, which named its code by a hash that could be
   // searched: it is no offer.
   if (!salt || !hint) return null;
-  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}) };
+  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}) };
 }
 
 /** What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it. */

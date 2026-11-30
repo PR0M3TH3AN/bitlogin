@@ -374,11 +374,41 @@ export class WorkerClient {
   pairCancel() {
     return this.call("pairCancel", {});
   }
-  headsetBegin(site: string, device: string, to: string) {
-    return this.call("headsetBegin", { site, device, to });
+  headsetBegin(site: string, device: string, to: string, create?: boolean) {
+    return this.call("headsetBegin", { site, device, to, ...(create ? { create: true } : {}) });
+  }
+  headsetSend(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("headsetSend", { sealed });
+  }
+  guestSeal(to: string) {
+    return this.call("guestSeal", { to });
+  }
+  pairPick(offer: string, number: number) {
+    return this.call("pairPick", { offer, number });
   }
   headsetPoll() {
     return this.call("headsetPoll", {});
+  }
+  vrNotice(paid: number) {
+    return this.call("vrNotice", { paid });
+  }
+  vrNoticeShown(title: string) {
+    return this.call("vrNotice", { shown: title });
+  }
+  vrProposeCheck(event: { kind: number; content: string; tags: string[][] }) {
+    return this.call("vrProposeCheck", { event });
+  }
+  vrDelete(ids: string[], reason: string, dry: boolean) {
+    return this.call("vrDelete", { ids, reason, ...(dry ? { dry: true } : {}) });
+  }
+  vrPayments() {
+    return this.call("vrPayments", {});
+  }
+  vrOff() {
+    return this.call("vrOff", {});
+  }
+  devicesOut(deviceKey: string) {
+    return this.call("devicesOut", { deviceKey });
   }
   headsetCancel() {
     return this.call("headsetCancel", {});
@@ -392,8 +422,8 @@ export class WorkerClient {
   pairEnd(offer: string) {
     return this.call("pairEnd", { offer });
   }
-  pairAnswer(offer: string, number: number, family?: string) {
-    return this.call("pairAnswer", { offer, number, ...(family ? { family } : {}) });
+  pairAnswer(offer: string, number: number, family?: string, vr?: boolean) {
+    return this.call("pairAnswer", { offer, number, ...(family ? { family } : {}), ...(vr ? { vr: true } : {}) });
   }
   signerTouch(payload: SignerTouchPayload) {
     return this.call("signerTouch", payload);

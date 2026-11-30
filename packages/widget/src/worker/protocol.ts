@@ -30,6 +30,10 @@ export function errorResponse(id: string, err: unknown): WorkerResponse {
 export interface ConfigurePayload {
   vaultRelayUrls?: string[];
   discoveryRelayUrls?: string[];
+  /** Way 2's switch, for tests: taken only where BitLogin itself runs at a local address, never on a live one. */
+  deviceKeys?: boolean;
+  /** VR way's switch, for tests: taken only where BitLogin itself runs at a local address. */
+  vrWay?: boolean;
 }
 
 export interface RegisterPayload {
@@ -42,6 +46,11 @@ export interface RegisterPayload {
    * so its key is the guest's, and the family is then signed in as it, the guest forgotten.
    */
   fromGuest?: string;
+  /**
+   * Secure a headset's guest on this phone ("Create an account using Phone"): the account is made from the phrase the
+   * headset sealed to this phone, which this browser kept sealed for the sign-up. Nothing of the phone's is touched.
+   */
+  fromPaired?: boolean;
 }
 export interface RegisterResult {
   recoveryPhrase: string;
@@ -225,6 +234,8 @@ export interface TakeBackPayload {
   all?: boolean;
   /** One device a phone paired, by its id (docs/pair-a-headset.md): "Sign out this headset". */
   device?: string;
+  /** With `site`: turn VR way off there, and leave the sign-in standing. */
+  vr?: boolean;
 }
 export interface TakeBackResult {
   /** Enough relays accepted the record for it to be found. False: nothing was taken back. */
@@ -235,7 +246,7 @@ export interface TakeBackResult {
 export interface SignerCheckResult {
   /** "ok": carry on. "ended": the site was taken back; the grant is gone. "stale": too long unchecked, and no
    *  relay answered: locked until one does. */
-  state: "ok" | "ended" | "stale";
+  state: "ok" | "ended" | "stale" | "vr-off";
 }
 
 export interface HandoffSealed {
@@ -257,6 +268,11 @@ export interface HandoffAcceptResult {
   family?: string;
   /** What this world was let do beyond a note and a reaction, by name. */
   more?: WorldMore[];
+  /** Way 2: the key handed over is the headset's own; this is the account's grant for it, and whose account it is. */
+  deviceGrant?: NostrEvent;
+  identity?: string;
+  /** VR way, chosen at the pairing. */
+  vr?: true;
 }
 
 /** A world's session public key. Everything else in a room pass is the worker's own (§SW16). */
@@ -360,6 +376,11 @@ export interface SignerTouchPayload {
 
 export interface SignerRestoreResult {
   restored: boolean;
+  /** Way 2: a headset's own key, kept with the account's grant for it, and whose account it is. */
+  deviceGrant?: NostrEvent;
+  identity?: string;
+  /** VR way, kept with the grant. */
+  vr?: true;
   everydayPublicKey?: string;
   until?: number;
   name?: string;
@@ -599,14 +620,27 @@ export type WorkerActionMap = {
   pairPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; everydayPublicKey?: string; site?: string; profile?: Profile; remember?: boolean; family?: string }];
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
-  headsetBegin: [{ site: string; device: string; to: string }, { code: string; expires: number }];
-  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string } }];
+  headsetBegin: [{ site: string; device: string; to: string; create?: boolean }, { code: string; expires: number }];
+  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; phone?: string }];
+  headsetSend: [{ sealed: { senderPublicKey: string; payload: string } }, Record<string, never>];
+  guestSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } }];
+  pairPick: [{ offer: string; number: number }, Record<string, never>];
   headsetCancel: [Record<string, never>, Record<string, never>];
+  /** Way 2, on the phone: sign a headset's own key out, on the account's list of devices signed out (kind 37312). */
+  devicesOut: [{ deviceKey: string }, { ok: boolean; accepted: number; of: number }];
+  /** VR way turned off in the world itself: at once, and kept. */
+  vrOff: [Record<string, never>, Record<string, never>];
+  vrNotice: [{ paid: number } | { shown: string }, { sent: number }];
+  /** Whether a profile or relay list a world proposes would be signed in VR. Throws, in words, where it wouldn't. */
+  vrProposeCheck: [{ event: { kind: number; content: string; tags: string[][] } }, Record<string, never>];
+  /** A deletion in VR: `dry` says what would be deleted, a line each, and signs nothing. */
+  vrDelete: [{ ids: string[]; reason?: string; dry?: boolean }, { lines: string[]; event?: NostrEvent }];
+  vrPayments: [Record<string, never>, { payments: { sats: number; site: string; at: number }[] }];
   /** And the phone's, at BitLogin's own /pair. */
   pairFind: [{ code: string }, { offers: PairOffer[] }];
   pairFound: [{ offer: string }, { number: number }];
   pairEnd: [{ offer: string }, Record<string, never>];
-  pairAnswer: [{ offer: string; number: number; family?: string }, { device: string }];
+  pairAnswer: [{ offer: string; number: number; family?: string; vr?: boolean }, { device: string; deviceKey?: string }];
   /** Whether a guest account is kept here for a family, by its public key alone (docs/guest-accounts.md G3). */
   guestStatus: [{ family: string }, { pubkey?: string }];
   signerTouch: [SignerTouchPayload, Record<string, never>];

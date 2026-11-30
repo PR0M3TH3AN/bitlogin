@@ -8,6 +8,21 @@ would plausibly want. Newest first.
 
 ## 2026-11-30
 
+- **A headset signed in from a phone is asked how it uses BitLogin, at
+  every pairing.** Two presses of equal weight on the phone, no default:
+  - *Use BitLogin inside VR* (for a family, or a site BitLogin knows): the
+    world's signer answers the wallet, files, buying and the careful asks
+    for the kit to draw, each at a press on a `confirm` the signer makes.
+    `state.vr` lists the parts. See `docs/vr-way.md`.
+  - *Step out to BitLogin each time*: as a paired headset has been until
+    now. The account's key, and the careful things on BitLogin's own page.
+  A headset's own key (device grants, kind 27305) is built and **not on**.
+- **A new account is always shown its recovery phrase.** A sign-up finished
+  before the page's first look for a kept session came back was taken up as
+  that session, and the phrase screen never showed.
+- **`client.createFromPhone()`**: "Create an account using Phone", for a
+  headset's guest. Answers as `signInFromPhone()` does.
+
 - **Signing in a headset from a phone hears only a phone that knows the
   code.** The pairing offer is a public note, and the headset took the first
   phone that answered it, so someone listening on the relays could answer
@@ -28,6 +43,22 @@ would plausibly want. Newest first.
   opened in the press itself, before anything is waited on.
 
 ## 2026-11-25
+
+- **VR way's first part is built, behind `VR_WAY`, which is off** (`docs/vr-way.md`).
+  Where a person chooses it at the pairing, a world's signer frame answers
+  `walletState`, `walletReceive`, `walletClaim`, `walletSend`, `walletTake`,
+  `filesList`, `fileOpen`, `fileSave` and `vrOff`, with a `confirm` for
+  anything that moves money or a file. The embedded signer's
+  `connect-src` gains `https:`, narrowed in the page to the person's own
+  mints and file servers.
+  For every payment made in VR, the account sends itself a sealed NIP-17
+  notice ("You paid 22 sats in …"), and Sites you allowed lists
+  "Payments made in VR" from the wallet's own history.
+
+- **A headset's own key (Way 2) is built, behind `DEVICE_KEYS`, which is off.**
+  Nothing changes for any site until it is turned on. Then a headset's pass
+  is signed by its own key with the account's grant (kind 27305) beside it,
+  in `pass`'s answer as `device`, and `state` says `device: true`.
 
 - **Signing in a headset from your phone is back, on BitLogin's own page**
   (`docs/pair-a-headset.md`, Way 1): a world opens `<signIn>/headset/` in a

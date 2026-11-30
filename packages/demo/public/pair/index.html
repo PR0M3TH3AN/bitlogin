@@ -47,12 +47,42 @@
       <div id="numbers" class="cta-row"></div>
     </div>
 
+    <form id="step-type" hidden>
+      <p><strong>Type the number your headset shows.</strong></p>
+      <p class="connect-small">It is on the bitlogin.network page on your headset, beside the code. You get one try.</p>
+      <p><input id="typed" class="connect-input" autocomplete="off" inputmode="numeric" maxlength="2" placeholder="47" aria-label="The number your headset shows" /></p>
+      <div class="cta-row"><button class="btn" type="submit">Continue</button></div>
+    </form>
+
+    <div id="step-create" hidden>
+      <p><strong>Create an account for this headset?</strong></p>
+      <p id="create-device" class="connect-site"></p>
+      <p id="create-site"></p>
+      <p class="connect-small">It keeps the headset's guest account: the same key, and everything it has. You choose a login name here, and save the password and the recovery phrase this phone shows you. This phone is signed in to the new account too.</p>
+      <div class="cta-row">
+        <button id="create-yes" class="btn" type="button">Create the account</button>
+        <button id="create-no" class="btn secondary" type="button">Not this one</button>
+      </div>
+    </div>
+
+    <div id="step-secure" hidden>
+      <div id="widget-slot"></div>
+    </div>
+
     <div id="step-ask" hidden>
       <p><strong>Sign in this headset?</strong></p>
       <p id="ask-device" class="connect-site"></p>
       <p id="ask-site"></p>
       <p id="ask-code" class="connect-small"></p>
       <p id="ask-lasts" class="connect-small"></p>
+      <div id="ask-vr" hidden>
+        <p><strong>In this headset, for these worlds:</strong></p>
+        <div class="cta-row">
+          <button id="vr-inside" class="btn secondary" type="button" aria-pressed="false"></button>
+          <button id="vr-out" class="btn secondary" type="button" aria-pressed="false"></button>
+        </div>
+        <p id="vr-line" class="connect-small" aria-live="polite"></p>
+      </div>
       <div class="cta-row">
         <button id="ask-family" class="btn" type="button" hidden></button>
         <button id="ask-site-only" class="btn" type="button"></button>
@@ -75,6 +105,7 @@
   </section>
 </main>
 
+<script type="module" src="../vendor/bitlogin/bitlogin.js"></script>
 <script type="module" src="../assets/pair.js"></script>
 </body>
 </html>

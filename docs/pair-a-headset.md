@@ -19,6 +19,18 @@ you are holding?", and answers only an offer that names `to`. In-world `pair` st
 its own Allow would, for its own origin, in that browser; it can move the window it opened to a look-alike page,
 which only the address bar shows, so the words say to check it.
 
+**Way 2, built behind `DEVICE_KEYS` (off)** (the owner's "Yes, build the core"; NSWP `docs/plans/headset-device-keys.md`;
+names given by the orchestrator): with the switch on, the phone makes the headset a key of its own, D, and signs a
+device grant (kind 27305: `nswp:device`, `nswp:origin` for the site or family, `expiration` thirty days at most, seven
+for a site BitLogin doesn't know, one day with the lock on, and `nswp:label`), carried and never sent to a relay. The
+hand-off carries D and the grant (`deviceGrant`) in place of the account's key; the headset's signer checks the grant
+for its key and its site, keeps both, says `state.device: true`, answers `pass` with a pass signed by D and the grant
+beside it (`device`), and refuses everything else with `words: "Do this from your phone."` (its worker refuses all but
+`DEVICE_ACTIONS`). "Sign out this headset" also publishes the account's list of devices signed out (kind 37312, `d`
+`nswp-devices-out`), which the headset's own check reads, since D can't open the account's sealed take-back. The
+phone's sites list keeps the headset's `deviceKey`. A test turns the switch on only where BitLogin runs at a local
+address. It is turned on in a release of its own, on the owner's word, once the kit checks a grant.
+
 Built Names given by the orchestrator (kind 27304, tag `nswp:pair`, messages
 `pair`, `pairing`, `paired`, `pairCancel`, `pairing-expired`, the hand-off's `device`, take-back's `{ device, before }`,
 page `/pair`), with number matching, the warning on a code from a link, and what a lost device needs (P4a, P4b, P5a).
@@ -66,7 +78,10 @@ pass (27300). Sent to BitLogin's own vault relays (the built-in list both ends a
     salt, hint and tag are public) then fits nothing, so it can neither spoil a pairing by standing beside the real
     one nor, standing alone, be sent the code; and one that fits can't be made without the code.
   - `hint` is the first 8 bits of a fast hash of the code with the salt. The phone reads every offer, keeps those
-    whose hint fits the code it was given, and runs the slow hash on the newest 20 of those. So a flood of made-up
+    whose hint fits the code it was given, and runs the slow hash on the newest 20 of those. One guess took 121 ms
+    on a laptop (2026-11-30), so perhaps 350 to 500 ms on a phone: once a pairing on each side, and at the worst 20
+    guesses, about 10 s on a phone, where someone has posted offers whose hints happen to fit. The cost is one
+    constant, left as it is until it has been timed on a Quest and a phone. So a flood of made-up
     offers can't keep a phone busy or crowd the real one out (it would take 256 times as many). The hint leaves 32
     bits to search, each at the slow hash's cost.
   - Nothing else in the offer is secret: a one-time public key, a site, a device label.
@@ -196,3 +211,54 @@ Stand-in relays only: the offer and answer through mock relays; one-time key dro
 answer opens nothing; two offers with one code refused; an expired offer refused; the lock on makes it one visit;
 a device take-back ends that headset alone; in Chromium, a routed world page as the "headset" and a second context as
 the phone.
+
+## Create an account using Phone: securing a headset's guest
+
+**Date:** 2026-11-30. **Status:** on, with VR way (it shares VR way's switch). The owner: "It should be given the
+option: Sign In using Phone / Create an account using Phone, so we have both paths", and "can we do like a 'continue
+on phone' to secure the account that the headset is using?".
+
+A visitor in a headset is a guest of the world's family (docs/guest-accounts.md). The world's press opens BitLogin's
+own page, `/headset/#create` (`client.createFromPhone()`, which answers as `signInFromPhone()` does). The guest is then
+secured as an ordinary account made on the phone, with the same key and everything the guest has, and the headset is
+signed in as it. Nothing is typed in the headset.
+
+The secret goes the other way from a sign-in: the guest's recovery phrase goes from the headset to the phone. So the
+number is the headset's own.
+
+1. `/headset/#create` finds the world's signer, as for a sign-in. The signer says it is a guest (`frame` carries
+   `guest: true`). With no guest there, the page says so and offers nothing.
+2. The page shows the code and QR. Its offer says `create: true`, and names the world's signer (`to`), as Way 1's does.
+3. The phone opens `/pair/`. It need not be signed in. The address-bar question is asked first, as for every code.
+4. The phone finds the offer and says so (`found`). The headset's page then makes a number and shows it, on that page
+   only: "Type this number on your phone". It is sent to nobody.
+5. The person types it on the phone (`pick`). One try. A wrong number ends it on the headset, and nothing was sent.
+   A phone that can't see the headset's screen has one chance in ninety.
+6. On the right number, the page asks the world's signer to seal its guest's phrase to that phone's throwaway key
+   (`guestSeal` → `guestSealed`, between BitLogin's own page and its own frame). The page passes it on, sealed, and
+   never reads it. Only the first phone that found the code is listened to.
+7. The phone's worker opens it and keeps it sealed in the phone's browser, for twenty minutes at most. No page reads it.
+8. The phone asks "Create an account for this headset?", then runs the ordinary sign-up: a login name, a generated
+   password, and the phrase shown and checked. The account is made from the guest's phrase (`register` with
+   `fromPaired`), so its key is the guest's. The kept phrase is then forgotten.
+9. The phone then asks what it asks for any headset (this site or its family, and how the headset uses BitLogin in VR)
+   and sends the hand-off. It is answered only by the account made from that guest.
+10. The headset's signer takes the hand-off: the same key, an account now. Its copy of the guest's phrase is forgotten.
+    The headset's page waits twenty minutes for this, once the number was typed.
+
+**Where the phone is already signed in to BitLogin,** it is not done there: the sign-up would sign the phone in to the
+new account. The phone says so and changes nothing ("Sign out on this phone first, or use a private window"). No
+account is ever joined to another. It also points the other way: "If the account signed in here is the one you want on the headset,
+press Sign In using Phone on the headset instead."
+
+**Later work:** making the new account beside the phone's own, in a worker of its own and never saved as the phone's
+session, so a phone that is signed in can secure a headset's guest without signing out.
+
+**Where the headset has no guest** (nobody there, or a family BitLogin doesn't know), the page says to sign in from the
+phone, or to make an account on the phone first. Making a brand-new account for such a headset from this page is not
+built.
+
+Tests, stand-in relays only: the pairing (`e2e/pairingCreate.e2e.test.ts`: the offer's `create` only with `to`; the phrase
+only after the right number; an answer not heard before it; one wrong number ends it; a second phone gets nothing; the
+phone's kept phrase sealed, read for twenty minutes, forgotten), and one Chromium case from the world's press to the
+world signed in as the account with the guest's key, and still so after a reload.

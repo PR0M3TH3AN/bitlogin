@@ -68,7 +68,15 @@ const publish = async (what, pubkey) => {
       say("That site was allowed as another account. Sign in as that account to take it back. Nothing was taken back.");
       return false;
     }
-    const result = await session.takeBack(what);
+    const result = await session.takeBack(what.deviceKey ? { device: what.device } : what.vr ? { site: what.site, vr: true } : what);
+    // Way 2: a headset holding its own key is signed out on the account's public list too, which worlds read.
+    if (result.ok && what.deviceKey) {
+      const listed = await session.signOutDevice(what.deviceKey);
+      if (!listed.ok) {
+        say(`Only ${listed.accepted} of ${listed.of} relays took the list of headsets signed out. Try again, or sign out in the world itself.`);
+        return false;
+      }
+    }
     if (!result.ok) {
       say(`Only ${result.accepted} of ${result.of} relays accepted it, which is not enough to rely on. Nothing was taken back. Try again, or open the site and sign out there.`);
       return false;
@@ -118,6 +126,23 @@ const draw = () => {
       }
       item.append(el("p", `Allowed ${day(entry.at)}. ${words.ended ? "" : `Ends ${day(entry.until)} at the latest. `}${words.lasts}`, "connect-small"));
       const row = el("div", "", "cta-row");
+      if (entry.vr && !words.ended) {
+        // VR way, chosen at the pairing: turned off here, for every device, at the headset's next check.
+        const off = el("button", "Turn off BitLogin inside VR", "btn secondary");
+        off.type = "button";
+        off.addEventListener("click", async () => {
+          off.disabled = true;
+          say("Turning off BitLogin inside VR.");
+          if (!(await publish({ site: entry.site, vr: true }, entry.pubkey))) {
+            off.disabled = false;
+            return;
+          }
+          say("Turned off: BitLogin isn't drawn inside VR there any more. The headset stops at its next check, usually within a day, or at once if you turn it off in the world.");
+          saveAllowed(loadAllowed(Date.now() / 1000).map((other) => (other === entry || (other.site === entry.site && other.device === entry.device) ? (({ vr: _vr, ...rest }) => rest)(other) : other)));
+          draw();
+        });
+        row.append(off);
+      }
       if (entry.device && !words.ended) {
         item.append(el("p", "If you think someone has read this headset's storage, sign it out, then make a new account: BitLogin can't change an account's key yet.", "connect-small"));
       }
@@ -135,7 +160,7 @@ const draw = () => {
         if (!words.ended) {
           remove.disabled = true;
           say(entry.device ? "Signing the headset out." : "Taking it back.");
-          if (!(await publish(entry.device ? { device: entry.device } : { site: entry.site }, entry.pubkey))) {
+          if (!(await publish(entry.device ? { device: entry.device, ...(entry.deviceKey ? { deviceKey: entry.deviceKey } : {}) } : { site: entry.site }, entry.pubkey))) {
             remove.disabled = false;
             return;
           }
@@ -164,6 +189,18 @@ const draw = () => {
 };
 draw();
 
+// From a notice on the phone (…/sites/#vr-off): brought to the presses that turn VR way off, and nothing is pressed.
+// A link alone never acts here, so someone who sends it gets nothing.
+if (location.hash === "#vr-off") {
+  history.replaceState(null, "", location.pathname + location.search);
+  const off = [...document.querySelectorAll("#sites button")].find((b) => b.textContent === "Turn off BitLogin inside VR");
+  if (off) {
+    off.scrollIntoView({ block: "center" });
+    off.focus({ preventScroll: true });
+    say("These are the worlds where you use BitLogin inside VR. Press Turn off BitLogin inside VR for any of them.");
+  } else say("BitLogin isn't on inside VR anywhere from this browser.");
+}
+
 $("all").addEventListener("click", async () => {
   $("all").disabled = true;
   say("Signing out of every site.");
@@ -175,6 +212,27 @@ $("all").addEventListener("click", async () => {
   }
   $("all").disabled = false;
 });
+
+// "Payments made in VR", from the wallet's own history, behind everything else.
+if (me) {
+  let session = null;
+  try {
+    session = await createHeadlessSigner({
+      vaultRelays: relayList(document.documentElement.dataset.vaultRelays),
+      discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays)
+    });
+    const restored = await session.restore();
+    const payments = restored && restored.pubkey === me.pubkey ? await session.vrPayments() : [];
+    if (payments.length) {
+      $("vr-payments-list").replaceChildren(...payments.map((p) => el("li", `${p.sats.toLocaleString()} sats in ${new URL(p.site).host}, ${day(p.at)}`)));
+      $("vr-payments").hidden = false;
+    }
+  } catch {
+    /* no relay answered, or the lock is on: nothing is listed */
+  } finally {
+    session?.destroy();
+  }
+}
 
 // Their profile, behind everything else: read by BitLogin's worker and believed only as far as its signature goes.
 if (me) {

@@ -28,6 +28,9 @@ import { cleanRelays } from "../embedded/takeBack.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
 import { grantSite } from "./signerGrant.js";
 import { cleanMore, type WorldMore } from "../embedded/follows.js";
+import { checkDeviceGrant } from "../embedded/deviceGrant.js";
+import { vrAllowedFor } from "../embedded/vrWay.js";
+import type { NostrEvent } from "@bitlogin/core/nostr";
 
 /**
  * What an application was approved for (docs/sign-in-window.md §SW9): the
@@ -47,6 +50,45 @@ export const HANDOFF_PURPOSE = "bitlogin:signer-handoff:v1";
  * list, and so refused: reading anything encrypted, exporting the key, the
  * vault, changing the account, and handing the key on again.
  */
+/**
+ * Way 2: what a headset holding its own key may ask, and nothing more. Passes (signed by its key, the account's grant
+ * beside them), and keeping and checking its grant. Never a raw signature, a note, a save, a message or anything of the
+ * wallet: those are the phone's ("Do this from your phone").
+ */
+export const DEVICE_ACTIONS: ReadonlySet<string> = new Set(["configure", "getPublicKey", "getSessionStatus", "logout", "handoffBegin", "handoffAccept", "roomPass", "signerCheck", "signerForget", "signerKeep", "signerRestore", "signerTouch"]);
+
+/**
+ * VR way: what a signer frame may also ask where the person chose it at the pairing. The wallet's own records and the
+ * files' (read and kept, as BitLogin's pages do), the read of their pay limit, and what buying takes. Never the
+ * wallet's or the files' settings, the pay limit's, nor anything of the account: those stay on BitLogin's page.
+ */
+/**
+ * Buying in VR: the listing and its seller's name read, the buyer's permission note for a selling service BitLogin
+ * knows, the receipts read and kept, a purchase begun remembered, and what it delivers opened.
+ */
+export const VR_BUY_ACTIONS = ["payListing", "payProfile", "unlockAuth", "receiptsLoad", "receiptsKeep", "paySettingsSave", "nip44Decrypt"] as const;
+/**
+ * A note a world proposes, and a world owner's lists, put to the person in VR (the owner's "Yes to both"): their
+ * profile as it is now read, for what would change; and their list for a world found and signed, built in the worker
+ * from the world, which list, and who is on it. A profile or a relay list is signed by `signEvent`, held there to
+ * the floors in embedded/vrPost.ts (`vrProposeCheck` says beforehand whether it would be). A deletion is signed only
+ * by `vrDelete`, which fetches and checks every note it names.
+ */
+export const VR_POST_ACTIONS = ["profileContent", "guestListFind", "guestListSign", "vrProposeCheck", "vrDelete"] as const;
+export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek", "ecashRoll", "driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "paySettingsLoad", "vrOff", "vrNotice", ...VR_BUY_ACTIONS, ...VR_POST_ACTIONS]);
+
+/**
+ * Of those, the two a VR session may ask only narrowly (cryptoWorker.ts holds them to this): the pay settings are
+ * written only to remember a purchase begun or let one go, never the limit; and a sealed message is opened only from a
+ * selling service BitLogin knows, which is what a purchase delivers.
+ */
+export function vrNarrow(action: string, payload: unknown, knownService: (pubkey: string) => boolean): boolean {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  if (action === "paySettingsSave") return !("limitSats" in p) && ("addOrder" in p) !== ("removeOrder" in p);
+  if (action === "nip44Decrypt") return typeof p.peerPublicKey === "string" && knownService(p.peerPublicKey);
+  return true;
+}
+
 export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "configure",
   "getPublicKey",
@@ -60,6 +102,9 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "pairBegin",
   "pairPoll",
   "pairCancel",
+  // A guest's phrase sealed to the phone that will secure it ("Create an account using Phone"): only a guest's
+  // session, only for its own family's guest, and the page that asks never reads it.
+  "guestSeal",
   // The receipts BitLogin's page handed this site's signer, kept beside its grant (docs/paying.md; owner, 2026-11-21).
   "signerHold",
   "signerHeld",
@@ -121,7 +166,7 @@ export function sealHandoff(
   senderPrivateKey: Uint8Array,
   app?: { site: unknown; permissions: unknown },
   /** The site the hand-off is for, as the window was told by the signer, and the person's own profile. */
-  also: { site?: unknown; profile?: unknown; /** The user ticked "remember" in the window. */ remember?: unknown; /** The lock is on: nothing is kept for any site. */ visitOnly?: boolean; /** When Allow was pressed, in seconds, by the sealing worker's clock. */ at?: number; /** The user's own write relays (NIP-65). */ relays?: unknown; /** The user allowed every site of this family (docs/site-family.md). */ family?: unknown; /** What the user let this world do beyond a note and a reaction, by name. */ more?: unknown; /** A device signed in from a phone (docs/pair-a-headset.md): a random id, so it can be signed out alone. */ device?: unknown } = {}
+  also: { site?: unknown; profile?: unknown; /** The user ticked "remember" in the window. */ remember?: unknown; /** The lock is on: nothing is kept for any site. */ visitOnly?: boolean; /** When Allow was pressed, in seconds, by the sealing worker's clock. */ at?: number; /** The user's own write relays (NIP-65). */ relays?: unknown; /** The user allowed every site of this family (docs/site-family.md). */ family?: unknown; /** What the user let this world do beyond a note and a reaction, by name. */ more?: unknown; /** A device signed in from a phone (docs/pair-a-headset.md): a random id, so it can be signed out alone. */ device?: unknown; /** Way 2: the key handed over is the headset's own, D, and this is the account's grant for it (kind 27305). */ deviceGrant?: unknown; /** VR way: the person chose, at the pairing, to have their wallet and files drawn in VR here. */ vr?: unknown } = {}
 ): SealedHandoff {
   if (!HEX64.test(recipientPublicKey)) throw new Error("The hand-off has no usable recipient key.");
   if (everydayPrivateKey.length !== 32) throw new Error("No identity is unlocked in this session.");
@@ -150,10 +195,15 @@ export function sealHandoff(
   // set), and never for a family (sites the user has not seen). Refused whole, never sealed as less.
   const more = cleanMore(also.more);
   if (also.more !== undefined && (more.length === 0 || !forSite || sealedApp || family)) throw new Error("That is not something this site may be let do.");
+  // VR way: only with the account's own key (never a device key), never for an application, and only for a family
+  // or a site BitLogin knows. Refused whole, never sealed as less.
+  if (also.vr !== undefined && (also.vr !== true || also.deviceGrant !== undefined || sealedApp || !forSite || !vrAllowedFor(forSite, family || undefined))) throw new Error("VR way isn't offered for this.");
+  // Way 2: the key is the headset's own, and the grant must be for it and for this site, or nothing is sealed.
+  if (also.deviceGrant !== undefined && !checkDeviceGrant(also.deviceGrant, { device: getPublicKeyHex(everydayPrivateKey), site: forSite, now: Date.now() / 1000 }).ok) throw new Error("That device grant isn't for this key and this site.");
   // A signer wipes the key it was given when it is destroyed. It is given a copy: the caller's is the caller's to wipe.
   const sender = new NostrSigner(senderPrivateKey.slice());
   try {
-    const plaintext = JSON.stringify({ v: 1, purpose: HANDOFF_PURPOSE, key: toHex(everydayPrivateKey), ...(sealedApp ? { app: sealedApp } : {}), ...(forSite ? { site: forSite } : {}), ...(profile ? { profile } : {}), ...(remember ? { remember: true } : {}), ...(typeof also.at === "number" && Number.isFinite(also.at) ? { at: Math.floor(also.at) } : {}), ...(cleanRelays(also.relays).length ? { relays: cleanRelays(also.relays) } : {}), ...(family ? { family } : {}), ...(more.length ? { more } : {}), ...(typeof also.device === "string" && DEVICE.test(also.device) ? { device: also.device } : {}) });
+    const plaintext = JSON.stringify({ v: 1, purpose: HANDOFF_PURPOSE, key: toHex(everydayPrivateKey), ...(sealedApp ? { app: sealedApp } : {}), ...(forSite ? { site: forSite } : {}), ...(profile ? { profile } : {}), ...(remember ? { remember: true } : {}), ...(typeof also.at === "number" && Number.isFinite(also.at) ? { at: Math.floor(also.at) } : {}), ...(cleanRelays(also.relays).length ? { relays: cleanRelays(also.relays) } : {}), ...(family ? { family } : {}), ...(more.length ? { more } : {}), ...(typeof also.device === "string" && DEVICE.test(also.device) ? { device: also.device } : {}), ...(also.deviceGrant !== undefined ? { deviceGrant: also.deviceGrant } : {}), ...(also.vr === true ? { vr: true } : {}) });
     return { senderPublicKey: sender.getPublicKey(), payload: sender.nip44Encrypt(recipientPublicKey, plaintext) };
   } finally {
     sender.destroy();
@@ -178,7 +228,7 @@ export function openHandoff(sealed: SealedHandoff, recipientPrivateKey: Uint8Arr
 export function openAppHandoff(
   sealed: SealedHandoff,
   recipientPrivateKey: Uint8Array
-): { key: Uint8Array; app: HandoffApp | null; /** The site it was sealed for, or null where it names none. */ site: string | null; profile: Profile | null; /** Whether it may be kept across page loads. */ remember: boolean; /** When it was allowed, in seconds, or null where it does not say. */ at: number | null; /** The user's own write relays, cleaned. */ relays: string[]; /** The family of sites it is kept for, or null for this site alone. */ family: string | null; /** What this world was let do beyond a note and a reaction. */ more: WorldMore[]; /** The device it signs in, where a phone paired one. */ device?: string } {
+): { key: Uint8Array; app: HandoffApp | null; /** The site it was sealed for, or null where it names none. */ site: string | null; profile: Profile | null; /** Whether it may be kept across page loads. */ remember: boolean; /** When it was allowed, in seconds, or null where it does not say. */ at: number | null; /** The user's own write relays, cleaned. */ relays: string[]; /** The family of sites it is kept for, or null for this site alone. */ family: string | null; /** What this world was let do beyond a note and a reaction. */ more: WorldMore[]; /** The device it signs in, where a phone paired one. */ device?: string; /** Way 2: the account's grant for the key handed over, which is the headset's own. */ deviceGrant?: NostrEvent; /** VR way, chosen at the pairing. */ vr?: true } {
   if (!sealed || !HEX64.test(sealed.senderPublicKey) || typeof sealed.payload !== "string") {
     throw new Error("That is not a signer hand-off.");
   }
@@ -191,7 +241,7 @@ export function openAppHandoff(
   } finally {
     recipient.destroy();
   }
-  let parsed: { v?: unknown; purpose?: unknown; key?: unknown; app?: unknown; site?: unknown; profile?: unknown; remember?: unknown; at?: unknown; relays?: unknown; family?: unknown; more?: unknown; device?: unknown };
+  let parsed: { v?: unknown; purpose?: unknown; key?: unknown; app?: unknown; site?: unknown; profile?: unknown; remember?: unknown; at?: unknown; relays?: unknown; family?: unknown; more?: unknown; device?: unknown; deviceGrant?: unknown; vr?: unknown };
   try {
     parsed = JSON.parse(plaintext) as typeof parsed;
   } catch {
@@ -230,7 +280,25 @@ export function openAppHandoff(
     key.fill(0);
     throw new Error("The hand-off carries something this site may not be let do.");
   }
-  const device = typeof parsed.device === "string" && DEVICE.test(parsed.device) ? { device: parsed.device } : {};
+  const device: { device?: string; deviceGrant?: NostrEvent; vr?: true } = typeof parsed.device === "string" && DEVICE.test(parsed.device) ? { device: parsed.device } : {};
+  // Way 2: a grant that isn't for this key and this site is refused whole, the key with it.
+  if (parsed.deviceGrant !== undefined) {
+    // Not for an application, and for exactly what the hand-off is kept as: its family where it has one, else its site.
+    const checked = named ? checkDeviceGrant(parsed.deviceGrant, { device: getPublicKeyHex(key), site: named, now: Date.now() / 1000 }) : null;
+    if (!checked?.ok || parsed.app !== undefined || checked.origin !== (family || named)) {
+      key.fill(0);
+      throw new Error("The hand-off's device grant isn't for this key and this site.");
+    }
+    device.deviceGrant = parsed.deviceGrant as NostrEvent;
+  }
+  // VR way: as it was sealed, or refused whole.
+  if (parsed.vr !== undefined) {
+    if (parsed.vr !== true || parsed.deviceGrant !== undefined || parsed.app !== undefined || !named || !vrAllowedFor(named, family || undefined)) {
+      key.fill(0);
+      throw new Error("The hand-off asks for VR way where it isn't offered.");
+    }
+    device.vr = true;
+  }
   if (parsed.app === undefined) return { key, app: null, site: named, profile, remember, at, relays, family, more, ...device };
   const a = parsed.app as { site?: unknown; permissions?: unknown } | null;
   const site = a && typeof a === "object" ? grantSite(a.site) : "";

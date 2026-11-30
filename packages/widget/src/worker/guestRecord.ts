@@ -9,7 +9,7 @@
  */
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { deriveEverydayPrivateKey } from "@bitlogin/core/account";
-import { entropyToRecoveryPhrase, randomEntropy128, recoveryPhraseToSeed, wipe } from "@bitlogin/core/crypto";
+import { entropyToRecoveryPhrase, getPublicKeyHex, randomEntropy128, recoveryPhraseToSeed, wipe } from "@bitlogin/core/crypto";
 import { readFamily } from "../embedded/family.js";
 
 type GuestStore = KeyValueStore & Partial<{ getOrCreateDeviceKey(key: string): Promise<CryptoKey> }>;
@@ -80,4 +80,51 @@ export async function makeGuest(store: GuestStore, familyInput: string): Promise
 export async function forgetGuest(store: GuestStore, familyInput: string): Promise<void> {
   const family = readFamily(familyInput);
   if (family) await store.delete(GUEST_PREFIX + family);
+}
+
+/**
+ * A guest's phrase, come from a headset to this phone to be secured there ("Create an account using Phone"): kept for
+ * the few minutes the sign-up takes, sealed with this browser's own non-extractable key, so the page that received it
+ * and the sign-up that uses it need not be one worker. It is never shown to a page before the account is made, and it
+ * is forgotten once it is, or after twenty minutes.
+ */
+const PAIRED_KEY = "bitlogin:paired-guest:v1";
+const PAIRED_TTL_SEC = 1200;
+/** Keeps it, and says the public key its account will have: the answer to the headset is held to that account. */
+export async function keepPairedPhrase(store: GuestStore, phrase: string, nowSeconds: number): Promise<string> {
+  if (typeof store.getOrCreateDeviceKey !== "function") throw new Error("No storage here to keep it in.");
+  const key = await fromPhrase(phrase);
+  let pubkey: string;
+  try {
+    pubkey = getPublicKeyHex(key);
+  } finally {
+    wipe(key);
+  }
+  const deviceKey = await store.getOrCreateDeviceKey(GUEST_DEVICE_KEY);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, deviceKey, new TextEncoder().encode(JSON.stringify({ phrase, at: Math.floor(nowSeconds) })));
+  await store.set(PAIRED_KEY, JSON.stringify({ v: 1, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) }));
+  return pubkey;
+}
+export async function loadPairedPhrase(store: GuestStore, nowSeconds: number): Promise<string | null> {
+  if (typeof store.getOrCreateDeviceKey !== "function") return null;
+  try {
+    const raw = await store.get(PAIRED_KEY);
+    if (!raw) return null;
+    const sealed = JSON.parse(raw) as { v?: unknown; iv?: unknown; ciphertext?: unknown };
+    if (sealed.v !== 1 || typeof sealed.iv !== "string" || typeof sealed.ciphertext !== "string") return null;
+    const deviceKey = await store.getOrCreateDeviceKey(GUEST_DEVICE_KEY);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buffer(fromBase64(sealed.iv)) }, deviceKey, buffer(fromBase64(sealed.ciphertext)));
+    const p = JSON.parse(new TextDecoder().decode(plain)) as { phrase?: unknown; at?: unknown };
+    if (typeof p.phrase !== "string" || typeof p.at !== "number" || nowSeconds - p.at > PAIRED_TTL_SEC || nowSeconds < p.at - 60) {
+      await store.delete(PAIRED_KEY);
+      return null;
+    }
+    return p.phrase;
+  } catch {
+    return null;
+  }
+}
+export async function forgetPairedPhrase(store: GuestStore): Promise<void> {
+  await store.delete(PAIRED_KEY);
 }
