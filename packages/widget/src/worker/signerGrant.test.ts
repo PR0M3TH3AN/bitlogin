@@ -163,3 +163,51 @@ describe("what the embedded signer remembers for a site", () => {
     expect((await loadSignerGrant(store, SITE, NOW))?.permissions).toEqual(permissions);
   });
 });
+
+describe("which grant a signer frame takes up at an application's address (the rule per frame, 2026-11-30)", () => {
+  const set = { site: "https://portal.bitblocks.network", permissions: { sign: [1, 27300], read: [] } };
+  const plain = { site: "https://w1.bitblocks.network", more: ["follows"] };
+  const device = { site: "https://w1.bitblocks.network", deviceGrant: { kind: 27305 } };
+
+  it("gives an application's set only to a frame whose page declared a set", async () => {
+    const { ownGrantFor } = await import("./signerGrant.js");
+    // The application's own client declares its set: it is the application.
+    expect(ownGrantFor(set, true)).toBe(set);
+    // Any other frame at that address, the kit's world signer or a page that declares nothing: the set is passed
+    // over, and what it then takes up is the family's grant or nothing, exactly as a site of the family.
+    expect(ownGrantFor(set, false)).toBeNull();
+    // A grant with no set is the site's own either way: a world's, with or without more; a headset's own key.
+    for (const grant of [plain, device, { site: "https://w1.bitblocks.network" }] as { site: string; permissions?: unknown }[]) {
+      expect(ownGrantFor(grant, false)).toBe(grant);
+      expect(ownGrantFor(grant, true)).toBe(grant);
+    }
+    // Nothing kept is nothing, whatever the page declared: the family's is looked for next, or its guest.
+    expect(ownGrantFor(null, true)).toBeNull();
+    expect(ownGrantFor(null, false)).toBeNull();
+  });
+
+  it("is held by the worker where it restores, keeps and forgets, and by the frame where it declares", async () => {
+    const { readFileSync } = await import("node:fs");
+    const worker = readFileSync(new URL("./cryptoWorker.ts", import.meta.url), "utf8");
+    const restore = worker.slice(worker.indexOf('case "signerRestore"'), worker.indexOf('case "signerTouch"'));
+    // Restore: the own grant goes through the rule, and only where none is taken is the family's, or a guest, looked for.
+    expect(restore).toContain("const ownGrant = ownGrantFor(await loadSignerGrant(store, p.site, Date.now() / 1000), p.asApplication === true);");
+    expect(restore).toContain("const family = !ownGrant && p.family !== undefined");
+    // What is restored as a family's never carries a set: the session's set comes from the grant taken, and a family's has none.
+    expect(restore).toContain("session.app = grant.permissions ? { site: grant.site, permissions: grant.permissions } : null;");
+    const keep = worker.slice(worker.indexOf('case "signerKeep"'), worker.indexOf('case "signerRestore"'));
+    // Keep: a family site's sign-in never deletes an application's own set at that address, and an application
+    // allowed with its family leaves a family grant of the same account as it stands (its VR way, its device).
+    expect(keep).toContain("if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);");
+    expect(keep).toContain("if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;");
+    // VR way is written only from a session that has it, and an application's session never does (handoff.ts).
+    expect(keep).toContain("...(session.vr ? { vr: true } : {}),");
+    const forget = worker.slice(worker.indexOf('case "signerForget"'), worker.indexOf('case "signerHold"'));
+    // Forget: signing out at the address ends its own grant and the family's of the same account, so both frames.
+    expect(forget).toContain("const family = session.family ?? session.memberOf ?? (same ? named! : null);");
+    const signer = readFileSync(new URL("../embedded/signer.ts", import.meta.url), "utf8");
+    // The frame: VR asks are never answered where it is an application, whatever is kept.
+    expect(signer).toContain("if (!vr || app) return say({ t: \"refused\", id: ask.id, words: VR_REFUSED });");
+    expect(signer).toContain("if (vr && !app && isVrDrawn(ask)");
+  });
+});

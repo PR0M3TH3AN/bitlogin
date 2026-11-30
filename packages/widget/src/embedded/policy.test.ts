@@ -145,14 +145,20 @@ describe("the embedded signer and the window, as written", () => {
     // What it takes up is only what it kept for the site it is in, or for that site's family (docs/site-family.md):
     // and the family is worked out here, from the address the browser gave, never taken from a message.
     // A guest account (docs/guest-accounts.md) is taken up the same way, made only where the site asked for one.
-    expect(signer).toContain("restoreSignerGrant(site, familyOf(site) || undefined, makeGuest)");
+    // And an application's own set only by a frame whose page declared one (the rule per frame, signerGrant.ts).
+    expect(signer).toContain("restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares)");
+    expect(signer).toContain("if (taken && !declares) {");
+    expect(signer.split("declares = true").length - 1).toBe(1);
     expect(signer.split("restoreSignerGrant(").length - 1).toBe(1);
     expect(signer.split("familyOf(").length - 1).toBe(signer.split("familyOf(site)").length - 1);
     // A hand-off for a family is refused unless it is this site's own family.
     expect(signer).toContain('if (got.family && got.family !== familyOf(site)) throw new Error("for another family");');
     expect(signer).toContain("keepSignerGrant({ site, until");
     // Locking forgets the site.
-    expect(signer.slice(signer.indexOf("const lock = ()"), signer.indexOf("let remembering"))).toContain("forgetSignerGrant(forSite)");
+    expect(signer.slice(signer.indexOf("const lock = ()"), signer.indexOf("let remembering"))).toContain("forgetSignerGrant(forSite, forFamily)");
+    // Other signer frames at this address are told that what is kept changed, and nothing else: a site's address.
+    expect(signer.split("beside?.postMessage(").length - 1).toBe(1);
+    expect(signer).toContain("beside?.postMessage({ site });");
   });
 
   it("the signer answers the site only at the address the browser gave, and the window only at its own origin", () => {

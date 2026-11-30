@@ -25,7 +25,7 @@ export { familyDomain, familyOf, inFamily, knownFamily };
 export { SIGN_LIMITS, type Asked } from "./policy.js";
 export { deviceLabel, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAUSED_WORDS, type PairOffer } from "./pair.js";
 export { renderQrSvg } from "../qr.js";
-export { VR_CHOICES, VR_WAY, vrAllowedFor } from "./vrWay.js";
+export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, type AskedWords } from "./careful.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";
 export { askLockDevice } from "../lockDevice.js";
@@ -91,6 +91,8 @@ export interface FoundSigner {
   passOn(sealed: { senderPublicKey: string; payload: string }): Promise<boolean>;
   /** The signer is signed in as its family's guest account, not yet secured. */
   readonly guest: boolean;
+  /** This address has BitLogin inside VR, by the family's grant: said on the Allow screen for an application's set. */
+  readonly vr: boolean;
   /**
    * Have the signer seal its guest's phrase to a phone's throwaway key ("Create an account using Phone"). Asked only by
    * BitLogin's own headset page, once that phone typed the number the page shows. Null where it holds no guest.
@@ -135,6 +137,13 @@ export interface FindSignerOptions {
   inClient?: boolean;
   /** Take only a signer that reports this site. The panel is told which world it is for, and shows no other. */
   world?: string;
+  /**
+   * Which signer to take where a page has two (an application's own client, and a family site's signer beside it,
+   * as BitPortal's room has). "world": the one that declared no set, which is the one a headset is signed in to
+   * from a phone. Otherwise the one that has something to put to the person (a question, or a set to allow), which
+   * is what the sign-in window is opened for. One signer alone is taken either way.
+   */
+  prefer?: "world";
 }
 
 /**
@@ -185,7 +194,18 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       if (msg.t !== "frame" || frame) return;
       // The panel was told which world it is for: a signer in any other frame is not the one that asked.
       if (opts.world && msg.world !== opts.world) return;
-      frame = e.source as Window;
+      // A page may hold two signers. Each answers; a moment is given for the second, and one is chosen.
+      if (answers.some((a) => a.source === e.source)) return;
+      answers.push({ source: e.source as Window, msg });
+      if (answers.length === 1) setTimeout(choose, 250);
+    };
+    const answers: { source: Window; msg: Extract<NonNullable<ReturnType<typeof readHandoffMessage>>, { t: "frame" }> }[] = [];
+    const choose = () => {
+      if (frame || settled) return;
+      const picked =
+        (opts.prefer === "world" ? answers.find((a) => !a.msg.wants) : (answers.find((a) => a.msg.ask) ?? answers.find((a) => a.msg.wants))) ?? answers[0]!;
+      const msg = picked.msg;
+      frame = picked.source;
       clearInterval(again);
       clearTimeout(giveUp);
       settled = true;
@@ -226,6 +246,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         },
         recipient,
         guest: msg.guest === true,
+        vr: msg.vr === true,
         sealGuest(to) {
           const answered = new Promise<{ senderPublicKey: string; payload: string } | null>((done) => {
             onSealed = done;

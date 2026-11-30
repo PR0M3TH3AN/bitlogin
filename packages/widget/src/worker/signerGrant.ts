@@ -252,6 +252,17 @@ export function grantsToKeep(session: { site: string; app: { site: string; permi
   return [{ site: session.site, ...(session.more.length ? { more: cleanMore(session.more) } : {}) }];
 }
 
+/**
+ * Which of an address's kept grants a signer frame takes up (the rule per frame; the owner's "Yes, build it",
+ * 2026-11-30, for the VR way in BitPortal's own room). A grant that carries an application's set is taken up only
+ * by a frame whose page declared a set: the application's own client. Any other frame at that address (the kit's
+ * world signer beside it, or any page that declares nothing) passes it over and gets what a site of the family gets.
+ * So no session ever holds an application's set together with what a family site may have, the VR way above all.
+ */
+export function ownGrantFor<T extends { permissions?: unknown }>(own: T | null, declaresSet: boolean): T | null {
+  return own && own.permissions && !declaresSet ? null : own;
+}
+
 /** Forget a site, or a family. */
 export async function deleteSignerGrant(store: GrantStore, siteInput: string): Promise<void> {
   const site = grantKey(siteInput);

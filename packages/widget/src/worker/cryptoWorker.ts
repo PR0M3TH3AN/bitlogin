@@ -80,7 +80,7 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, saveSignerGrant } from "./signerGrant.js";
+import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -1004,10 +1004,18 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // (docs/site-family.md SF5a): its own set at its own address, and the family's, which holds no set.
       const family = session.family ?? session.memberOf;
       if (family && !inFamily(p.site, family)) throw new Error("This hand-off was for another site.");
-      if (session.family) await deleteSignerGrant(store, p.site);
+      // Never an application's own set, which is another frame's at this address (the rule per frame): a family site's
+      // sign-in leaves it be.
+      if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
       const grants = grantsToKeep({ site: p.site, app: session.app, family, more: cleanMore(session.more) });
       let kept = true;
       for (const g of grants) {
+        // An application allowed with its family, where the family is signed in already as this account (from a
+        // phone, with its choice of the VR way and its device's name): the family's grant stays exactly as it is.
+        if (session.app && family && g.site === family) {
+          const standing = await loadSignerGrant(store, family, now);
+          if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;
+        }
         kept =
           (await saveSignerGrant(
             store,
@@ -1049,7 +1057,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const p = payload as SignerSitePayload;
       // The site's own grant first. Where it has none, the family's, for a site in that family: the embedded
       // signer names the family, from the site's address, by the Public Suffix List (docs/site-family.md).
-      const ownGrant = await loadSignerGrant(store, p.site, Date.now() / 1000);
+      // An own grant that carries an application's set is this frame's only where its page declared a set.
+      const ownGrant = ownGrantFor(await loadSignerGrant(store, p.site, Date.now() / 1000), p.asApplication === true);
       const family = !ownGrant && p.family !== undefined && readFamily(p.family) && inFamily(p.site, p.family) ? p.family : null;
       const grant = ownGrant ?? (family ? await loadSignerGrant(store, family, Date.now() / 1000) : null);
       // Nobody signed in here for the site or its family: its guest account, for a family BitLogin knows
@@ -1130,8 +1139,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "signerForget": {
       const site = (payload as SignerSitePayload).site;
       await deleteSignerGrant(store, site);
-      // Its family too, where it was signed in by it, or allowed with it in the same press (SF5a).
-      const family = session.family ?? session.memberOf;
+      // Its family too, where it was signed in by it, or allowed with it in the same press (SF5a); and where this
+      // address has two frames (an application's client, and a family site's signer beside it), the family's grant
+      // of the same account, so signing out in one ends both.
+      const named = (payload as SignerSitePayload).family;
+      const beside = named && readFamily(named) && inFamily(site, named) ? await loadSignerGrant(store, named, Date.now() / 1000) : null;
+      const same = beside && session.everydayPrivateKey && getPublicKeyHex(beside.everydayPrivateKey) === getPublicKeyHex(session.everydayPrivateKey);
+      const family = session.family ?? session.memberOf ?? (same ? named! : null);
       if (family && inFamily(site, family)) await deleteSignerGrant(store, family);
       await store.delete(HELD_RECEIPTS + site).catch(() => {});
       // Its counts go with it: nothing is left here that says the site was ever used.

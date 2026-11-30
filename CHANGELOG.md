@@ -8,6 +8,18 @@ would plausibly want. Newest first.
 
 ## 2026-11-30
 
+- **An application's own room may have BitLogin inside VR beside its own
+  permissions, in two frames.** `createBitLoginClient`'s frame is the
+  application: its set, never VR way. A second signer frame on the same
+  page whose page declares no set (the kit's `createWorldSigner`) is a site
+  of the family: VR way where the person chose it, never the set. No one
+  session holds both. A frame takes up an application's set only once its
+  page has declared one (`want` with permissions); before that, and for any
+  page that declares none, it is a site of the family. The Allow screen and
+  the phone's pairing each say, in plain words, where a page will have both.
+- **The pairing's words say a world let in can read your files and save to
+  them.**
+
 - **A headset signed in from a phone is asked how it uses BitLogin, at
   every pairing.** Two presses of equal weight on the phone, no default:
   - *Use BitLogin inside VR* (for a family, or a site BitLogin knows): the

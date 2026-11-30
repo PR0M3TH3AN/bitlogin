@@ -51,7 +51,9 @@ const begin = async () => {
   $("again").hidden = true;
   $("step-code").hidden = true;
   say("Finding the world you came from.");
-  found ??= await findEmbeddedSigner().catch(() => null);
+  // Where the page has two signers (an application's client and a family site's beside it), the family site's: a
+  // headset is signed in from a phone as a site of the family, never with an application's set.
+  found ??= await findEmbeddedSigner({ prefer: "world" }).catch(() => null);
   if (!found) return say("This page finds the world that opened it. Open it from the world's \"Sign In using Phone\".");
   $("site").textContent = found.site;
   $("site-line").hidden = false;
