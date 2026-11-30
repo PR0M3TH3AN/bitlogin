@@ -44,10 +44,28 @@ export function normalizeCode(input: unknown): string {
   return `${plain.slice(0, 4)}-${plain.slice(4)}`;
 }
 
-/** What an offer names the code by: SHA-256 of the code as shown, in hex. "" for what isn't a code. */
-export function codeHash(input: unknown): string {
+/**
+ * What an offer says of its code (2026-11-30; names given by the orchestrator). The code is 40 bits, and one fast
+ * hash of it could be searched within the five minutes it lasts, so the offer names it by a slow hash, salted with
+ * 16 random bytes of the offer's own (`pairTag`, worker/pairing.ts: it is the worker's, with Argon2id). No table made
+ * once serves another offer. Beside it, a `hint`: the first 8 bits of a fast hash of the code with that salt. A phone
+ * runs the slow hash only on offers whose hint fits its code, so a flood of made-up offers can't keep it busy or
+ * crowd the real one out. The hint leaves 32 bits to search, each at the slow hash's cost.
+ */
+export const PAIR_COST = { memoryKiB: 19 * 1024, iterations: 2 } as const;
+/** The most offers a phone runs the slow hash on for one code, newest first. */
+export const PAIR_TRIED_MOST = 20;
+const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const makePairSalt = (): string => hex(crypto.getRandomValues(new Uint8Array(16)));
+/** The hint for a code under a salt: two hex characters. "" for what isn't a code or a salt. */
+export function pairHint(input: unknown, salt: unknown): string {
   const code = normalizeCode(input);
-  return code ? Array.from(labelSalt(`bitlogin/pair/v1:${code}`), (b) => b.toString(16).padStart(2, "0")).join("") : "";
+  return code && typeof salt === "string" && /^[0-9a-f]{32}$/u.test(salt) ? hex(labelSalt(`bitlogin/pair/v2:hint:${salt}:${code}`)).slice(0, 2) : "";
+}
+/** What the slow hash is taken over, for a code: its bytes. Null for what isn't a code. */
+export function pairSecret(input: unknown): Uint8Array | null {
+  const code = normalizeCode(input);
+  return code ? new TextEncoder().encode(`bitlogin/pair/v2:${code}`) : null;
 }
 
 /** The QR's address: the code in the fragment, which a browser sends to no server. */
@@ -58,7 +76,12 @@ export interface PairOffer {
   id: string;
   /** The headset's one-time public key: what the phone seals to. */
   key: string;
+  /** The code's slow hash under `salt` (the `nswp:pair` tag), the salt, and the hint. */
   hash: string;
+  salt: string;
+  hint: string;
+  /** When this note was made, in seconds: the newest are tried first. */
+  at: number;
   site: string;
   device: string;
   expires: number;
@@ -75,7 +98,7 @@ const tag = (tags: unknown, name: string): string | undefined => (Array.isArray(
 
 /** An offer, where the event is one and is in date: null otherwise. Its signature is checked where it is received. */
 export function readOffer(event: unknown, nowSeconds: number): PairOffer | null {
-  const e = event as { id?: unknown; kind?: unknown; pubkey?: unknown; tags?: unknown; content?: unknown } | null;
+  const e = event as { id?: unknown; kind?: unknown; pubkey?: unknown; tags?: unknown; content?: unknown; created_at?: unknown } | null;
   if (!e || e.kind !== PAIR_KIND || typeof e.id !== "string" || typeof e.pubkey !== "string" || !HEX64.test(e.pubkey)) return null;
   const hash = tag(e.tags, PAIR_TAG);
   const origin = tag(e.tags, "nswp:origin");
@@ -86,15 +109,22 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   if (!Number.isSafeInteger(expires) || expires <= nowSeconds || expires > nowSeconds + PAIR_TTL_SEC + 30) return null;
   let device = "a device";
   let to: string | undefined;
+  let salt = "";
+  let hint = "";
   try {
-    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown };
+    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; salt?: unknown; hint?: unknown };
+    if (typeof content.salt === "string" && /^[0-9a-f]{32}$/u.test(content.salt)) salt = content.salt;
+    if (typeof content.hint === "string" && /^[0-9a-f]{2}$/u.test(content.hint)) hint = content.hint;
     const said = content.device;
     if (typeof said === "string" && said.length > 0 && said.length <= 48 && /^[\p{L}\p{N} ._()-]+$/u.test(said)) device = said;
     if (typeof content.to === "string" && HEX64.test(content.to)) to = content.to;
   } catch {
     /* "a device" */
   }
-  return { id: e.id, key: e.pubkey, hash, site, device, expires, ...(to ? { to } : {}) };
+  // An offer with no salt or hint is of the kind before 2026-11-30, which named its code by a hash that could be
+  // searched: it is no offer.
+  if (!salt || !hint) return null;
+  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}) };
 }
 
 /** What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it. */
