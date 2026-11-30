@@ -2008,6 +2008,10 @@ export class BitLoginAuthElement extends HTMLElement {
       const result = await this.worker.restoreSession();
       this.lock = await this.worker.lockStatus().catch(() => null);
       void this.refreshAccounts();
+      // A sign-up or sign-in finished while this first look was still out (2026-11-30): that is the session, and its
+      // own screens are showing. Taking it up as "kept" would put the dashboard over them, and a new account's
+      // recovery phrase, shown once and kept nowhere, would never be seen.
+      if (this.session) return;
       if (result.locked) return this.goto("unlock");
       if (!result.restored || !result.everydayPublicKey) return;
       this.session = {

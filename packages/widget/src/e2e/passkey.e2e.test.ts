@@ -199,6 +199,49 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   });
 
   it(
+    "shows a new account its recovery phrase even where the sign-up finishes before the page's first look for a kept session comes back (2026-11-30)",
+    async () => {
+      const browser = await playwright!.chromium.launch();
+      try {
+        const context = await browser.newContext();
+        // The page's first look for a kept session is held back, as a worker slow to start holds it, until let go.
+        await context.addInitScript(() => {
+          const post = Worker.prototype.postMessage;
+          const held: (() => void)[] = [];
+          let letGo = false;
+          Worker.prototype.postMessage = function (this: Worker, message: any, ...rest: any[]) {
+            if (!letGo && message && message.action === "restoreSession") return void held.push(() => (post as any).call(this, message, ...rest));
+            return (post as any).call(this, message, ...rest);
+          } as any;
+          (window as any).__letGo = () => {
+            letGo = true;
+            const n = held.length;
+            for (const send of held.splice(0)) send();
+            return n;
+          };
+        });
+        const page = await context.newPage();
+        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        const widget = page.locator("bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').click();
+        await startPasswordSignUp(widget, `quick-${Date.now().toString(36)}`);
+        // The account is made, and its phrase is on the screen. Only now does the first look come back, finding it.
+        await widget.locator(".phrase-word").first().waitFor({ timeout: 60_000 });
+        expect(await page.evaluate(() => (window as any).__letGo())).toBe(1);
+        await page.waitForTimeout(2500);
+        // Still the phrase, shown once and kept nowhere: not the dashboard over it.
+        expect(await widget.locator(".phrase-word").count()).toBeGreaterThan(0);
+        expect(await widget.locator(".pubkey").count()).toBe(0);
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+      } finally {
+        await browser.close();
+      }
+    },
+    180_000
+  );
+
+  it(
     "creates a passkey, registers an account, and signs back in to the SAME identity",
     async () => {
       const browser = await playwright!.chromium.launch();
