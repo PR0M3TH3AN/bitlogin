@@ -281,8 +281,14 @@ export interface HeadlessSigner {
    * Way 1, on BitLogin's own /headset/ page: offer a code for the world's signer (`to`, its one-time hand-off key, from
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
-  headsetBegin(site: string, device: string, to: string): Promise<{ code: string; expires: number }>;
-  headsetPoll(): Promise<{ status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string } }>;
+  headsetBegin(site: string, device: string, to: string, /** The headset's guest is to be secured on the phone. */ create?: boolean): Promise<{ code: string; expires: number }>;
+  headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; phone?: string }>;
+  /** The guest's phrase, as the world's signer sealed it, to the phone that typed this headset's number. */
+  headsetSend(sealed: { senderPublicKey: string; payload: string }): Promise<void>;
+  /** In a signer frame signed in as a guest: its phrase, sealed to a phone's throwaway key. */
+  sealGuest(to: string): Promise<{ senderPublicKey: string; payload: string }>;
+  /** On the phone: the number the person typed. Resolves once the headset's guest is here to be secured; throws otherwise. */
+  pairPick(offer: string, number: number): Promise<void>;
   headsetCancel(): Promise<void>;
   pairFind(code: string): Promise<PairOffer[]>;
   pairFound(offer: string): Promise<number>;
@@ -632,8 +638,17 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairCancel() {
       await client.pairCancel();
     },
-    async headsetBegin(site, device, to) {
-      return client.headsetBegin(site, device, to);
+    async headsetBegin(site, device, to, create) {
+      return client.headsetBegin(site, device, to, create);
+    },
+    async headsetSend(sealed) {
+      await client.headsetSend(sealed);
+    },
+    async sealGuest(to) {
+      return (await client.guestSeal(to)).sealed;
+    },
+    async pairPick(offer, number) {
+      await client.pairPick(offer, number);
     },
     async headsetPoll() {
       return client.headsetPoll();
@@ -641,16 +656,15 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async headsetCancel() {
       await client.headsetCancel();
     },
+    // Found, numbered and ended with nobody signed in too: a guest is secured from a phone that has no account yet.
+    // The answer itself needs the account (the worker's own rule).
     async pairFind(code) {
-      await requirePubkey();
       return (await client.pairFind(code)).offers;
     },
     async pairFound(offer) {
-      await requirePubkey();
       return (await client.pairFound(offer)).number;
     },
     async pairEnd(offer) {
-      await requirePubkey();
       await client.pairEnd(offer);
     },
     async vrNotice(paid) {

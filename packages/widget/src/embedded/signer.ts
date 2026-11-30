@@ -636,7 +636,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const recipient = await (await load()).beginHandoff();
         asking = { nonce: msg.nonce, from: e.source };
       lastWindow = asking;
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }
@@ -687,6 +687,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       held = heldReceipts(msg.receipts, pubkey, services);
       keepHeld();
       return;
+    }
+    if (msg.t === "guestSeal") {
+      // Only from the window that said hello, with the word it gave, and for the site this is really in. That window is
+      // BitLogin's own headset page, which asks only once the phone typed the number it shows. At the pairing's pace.
+      if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
+      const sealed = guest && pubkey && pairGate.take(Date.now()) ? await (await load()).sealGuest(msg.to).catch(() => null) : null;
+      return back({ t: "guestSealed", nonce: msg.nonce, sealed });
     }
     if (msg.t !== "grant") return;
     // Only from the window that said hello, with the word it gave, and for the site this is really in.

@@ -143,6 +143,13 @@ export interface BitLoginClient {
    * here then, false otherwise (and at once where it never opened). The site is told nothing else.
    */
   signInFromPhone(): { opened: boolean; done: Promise<boolean> };
+  /**
+   * "Create an account using Phone": secure this headset's guest as an account made on the person's phone, keeping
+   * its key and everything it has. Opens BitLogin's own page, as `signInFromPhone` does, from the person's press.
+   * `done` settles once that page closes: true if this site is then signed in as an account, no longer a guest.
+   * Not offered yet: until it is, the page says so and nothing is changed.
+   */
+  createFromPhone(): { opened: boolean; done: Promise<boolean> };
   getPublicKey(): Promise<string>;
   signEvent(event: UnsignedEvent): Promise<NostrEvent>;
   nip44: { encrypt(peer: string, plaintext: string): Promise<string>; decrypt(peer: string, ciphertext: string): Promise<string> };
@@ -368,6 +375,24 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     decrypt: (peer: string, ciphertext: string) => text({ t: "decrypt", peer, text: ciphertext, scheme }, "decrypt that")
   });
 
+  /** BitLogin's own headset page, opened from the person's press: to sign in from a phone, or to secure the guest there. */
+  const fromPhone = (mode: "" | "#create", ok: () => boolean): { opened: boolean; done: Promise<boolean> } => {
+    // Opened first, in the press itself: a wait before it can cost the press, and the browser then refuses the window.
+    // Without `noopener`: the page finds this page's frame through its link back, as the sign-in window does.
+    const opened = window.open(`${at}/headset/${mode}`, "bitlogin-headset", "popup");
+    if (!opened) return { opened: false, done: Promise.resolve(false) };
+    void introduce().catch(() => {});
+    const done = new Promise<boolean>((resolve) => {
+      const watch = setInterval(() => {
+        if (!opened.closed) return;
+        clearInterval(watch);
+        void request({ t: "state" })
+          .catch(() => undefined)
+          .then(() => resolve(ok()));
+      }, 400);
+    });
+    return { opened: true, done };
+  };
   return {
     ready: () => introduce(),
     state: () => current,
@@ -401,21 +426,10 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       });
     },
     signInFromPhone() {
-      // Opened first, in the press itself: a wait before it can cost the press, and the browser then refuses the window.
-      // Without `noopener`: the page finds this page's frame through its link back, as the sign-in window does.
-      const opened = window.open(`${at}/headset/`, "bitlogin-headset", "popup");
-      if (!opened) return { opened: false, done: Promise.resolve(false) };
-      void introduce().catch(() => {});
-      const done = new Promise<boolean>((resolve) => {
-        const watch = setInterval(() => {
-          if (!opened.closed) return;
-          clearInterval(watch);
-          void request({ t: "state" })
-            .catch(() => undefined)
-            .then(() => resolve(current.signedIn));
-        }, 400);
-      });
-      return { opened: true, done };
+      return fromPhone("", () => current.signedIn);
+    },
+    createFromPhone() {
+      return fromPhone("#create", () => current.signedIn && !current.guest);
     },
     async switchAccount() {
       await introduce();

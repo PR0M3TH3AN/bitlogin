@@ -374,8 +374,17 @@ export class WorkerClient {
   pairCancel() {
     return this.call("pairCancel", {});
   }
-  headsetBegin(site: string, device: string, to: string) {
-    return this.call("headsetBegin", { site, device, to });
+  headsetBegin(site: string, device: string, to: string, create?: boolean) {
+    return this.call("headsetBegin", { site, device, to, ...(create ? { create: true } : {}) });
+  }
+  headsetSend(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("headsetSend", { sealed });
+  }
+  guestSeal(to: string) {
+    return this.call("guestSeal", { to });
+  }
+  pairPick(offer: string, number: number) {
+    return this.call("pairPick", { offer, number });
   }
   headsetPoll() {
     return this.call("headsetPoll", {});

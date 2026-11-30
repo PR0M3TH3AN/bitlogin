@@ -46,6 +46,11 @@ export interface RegisterPayload {
    * so its key is the guest's, and the family is then signed in as it, the guest forgotten.
    */
   fromGuest?: string;
+  /**
+   * Secure a headset's guest on this phone ("Create an account using Phone"): the account is made from the phrase the
+   * headset sealed to this phone, which this browser kept sealed for the sign-up. Nothing of the phone's is touched.
+   */
+  fromPaired?: boolean;
 }
 export interface RegisterResult {
   recoveryPhrase: string;
@@ -615,8 +620,11 @@ export type WorkerActionMap = {
   pairPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; everydayPublicKey?: string; site?: string; profile?: Profile; remember?: boolean; family?: string }];
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
-  headsetBegin: [{ site: string; device: string; to: string }, { code: string; expires: number }];
-  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string } }];
+  headsetBegin: [{ site: string; device: string; to: string; create?: boolean }, { code: string; expires: number }];
+  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; phone?: string }];
+  headsetSend: [{ sealed: { senderPublicKey: string; payload: string } }, Record<string, never>];
+  guestSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } }];
+  pairPick: [{ offer: string; number: number }, Record<string, never>];
   headsetCancel: [Record<string, never>, Record<string, never>];
   /** Way 2, on the phone: sign a headset's own key out, on the account's list of devices signed out (kind 37312). */
   devicesOut: [{ deviceKey: string }, { ok: boolean; accepted: number; of: number }];

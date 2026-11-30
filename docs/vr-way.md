@@ -164,7 +164,7 @@ The owner: "yes notification on phone is good". It is no limit and blocks nothin
 
 - Listings sold with shares, and tips: they need an address the frame doesn't reach.
 - `walletToken`: this wallet has no "send as a token" yet, on any page, so it is refused.
-- Securing a guest in VR, as "Create an account using Phone".
+- Securing a guest ("Create an account using Phone") is built behind the same switch: docs/pair-a-headset.md.
 - The daily VR-way cap stays out until the owner says.
 
 ## Tests

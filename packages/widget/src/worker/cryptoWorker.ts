@@ -80,7 +80,7 @@ import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type Ec
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, loadGuest, makeGuest } from "./guestRecord.js";
+import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
 
@@ -261,7 +261,7 @@ let deviceKeysHere = DEVICE_KEYS;
 /** VR way's switch: off, as `VR_WAY`; a test may turn it on where BitLogin runs at a local address. */
 let vrWayHere = VR_WAY;
 let pageOffer: HeadsetPairing | null = null;
-let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers: Map<string, number> } | null = null;
+let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers: Map<string, number>; /** A guest's offer whose number was typed right, and the account its phrase makes. */ picked?: { offer: string; pubkey: string } } | null = null;
 
 
 let vaultRelayUrls: string[] = [...BUILTIN_VAULT_RELAYS];
@@ -1164,19 +1164,60 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown };
+      if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
       const site = grantSite(p.site);
       if (!site) throw new Error("That is not a site.");
       if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("That is not a signer's key.");
       pageOffer?.cancel();
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to });
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to, ...(p.create === true ? { create: true } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {
       if (!pageOffer) return { status: "ended" };
       const state = pageOffer.state();
       if (state.status === "paired") pageOffer = null;
-      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}) };
+      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+    }
+    // The guest's phrase, sealed by the world's signer to the phone that typed this page's number: passed on, unread.
+    case "headsetSend": {
+      const s = (payload as { sealed?: { senderPublicKey?: unknown; payload?: unknown } }).sealed;
+      if (!pageOffer || !s || typeof s.senderPublicKey !== "string" || !/^[0-9a-f]{64}$/u.test(s.senderPublicKey) || typeof s.payload !== "string" || s.payload.length > 4000) throw new Error("Nothing to send.");
+      await pageOffer.send(JSON.stringify({ phrase: { senderPublicKey: s.senderPublicKey, payload: s.payload } }));
+      return {};
+    }
+    // In a world's signer frame, signed in as its family's guest: that guest's phrase, sealed to a phone's throwaway
+    // key with a key made for this alone. Asked by BitLogin's own headset page through the signer, never by a world.
+    case "guestSeal": {
+      const to = (payload as { to?: unknown }).to;
+      // The switch is held where this begins and ends: the headset page's offer (headsetBegin) and the phone's pick.
+      if (!session.signerOnly || !session.guest || typeof to !== "string" || !/^[0-9a-f]{64}$/u.test(to)) throw new Error("No guest account is signed in here.");
+      const guest = await loadGuest(store, session.guest);
+      if (!guest || getPublicKeyHex(guest.key) !== session.signer?.getPublicKey()) throw new Error("No guest account is signed in here.");
+      const sender = generatePrivateKey();
+      try {
+        const sealer = new NostrSigner(sender.slice());
+        return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(to, JSON.stringify({ phrase: guest.phrase })) } };
+      } finally {
+        wipe(sender);
+        wipe(guest.key);
+      }
+    }
+    // On the phone: the number the person typed from the headset's own page. Right, and the headset's guest arrives,
+    // sealed to this pairing's throwaway key; it is kept sealed in this browser for the sign-up, and no page reads it.
+    case "pairPick": {
+      const p = payload as { offer?: unknown; number?: unknown };
+      const offer = phonePaired?.offers.get(String(p.offer ?? ""));
+      if (!vrWayHere) throw new Error("That isn't offered yet.");
+      if (!phonePaired || !offer || !offer.create || !offer.to) throw new Error("That headset isn't asking for an account.");
+      if (!Number.isSafeInteger(p.number) || phonePaired.picked) throw new Error("Not the number the headset shows.");
+      const phrase = await phonePaired.phone.pick(offer, p.number as number);
+      if (!phrase) {
+        phonePaired = null;
+        throw new Error("Not the number the headset shows.");
+      }
+      phonePaired.picked = { offer: offer.id, pubkey: await keepPairedPhrase(store, phrase, Date.now() / 1000) };
+      return {};
     }
     case "headsetCancel": {
       pageOffer?.cancel();
@@ -1217,6 +1258,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Only an offer from BitLogin's own headset page, naming the world's signer (Way 1). One drawn in a world, of the
       // paused kind, is answered by no phone: a hostile world could show the code of its own headset's pairing.
       if (PAIRING_PAUSED && !offer.to) pairingPaused();
+      // A guest's offer is answered only by the account made from that guest, after its number was typed right.
+      if (offer.create && (phonePaired.picked?.offer !== offer.id || phonePaired.picked.pubkey !== session.signer?.getPublicKey())) throw new Error("That headset is waiting for the account made from its guest.");
       // Only once the person tapped the number the headset shows (docs/pair-a-headset.md P4a). Another, and it ends.
       const sent = phonePaired.numbers.get(offer.id);
       if (sent === undefined || p.number !== sent) {
@@ -1379,6 +1422,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       } finally {
         wipe(mine);
       }
+      // The guest here was secured as this very account (on a phone): its phrase is the account's now, and is not left
+      // in this browser. Any other account leaves the guest be, as before.
+      const wasGuest = session.guest;
+      const keptGuest = wasGuest ? await loadGuest(store, wasGuest).catch(() => null) : null;
+      if (wasGuest && keptGuest && getPublicKeyHex(keptGuest.key) === getPublicKeyHex(opened.key)) await forgetGuest(store, wasGuest);
       clearSession();
       session.signer = new NostrSigner(opened.key);
       session.everydayPrivateKey = opened.key;
@@ -1945,9 +1993,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (p.fromGuest !== undefined && !fromGuest) throw new Error("That is not a guest account kept here.");
       const guest = fromGuest ? await loadGuest(store, fromGuest) : null;
       if (fromGuest && !guest) throw new Error("No guest account is kept here to secure.");
+      // A headset's guest, secured on this phone: made from the phrase the headset sealed to it.
+      const paired = p.fromPaired === true && !p.importKey && !fromGuest ? await loadPairedPhrase(store, Date.now() / 1000) : null;
+      if (p.fromPaired === true && !paired) throw new Error("The headset's account isn't waiting here any more. Start again on the headset.");
       const result = p.importKey
         ? await importAccount({ nsecOrHex: p.importKey, loginName: p.loginName, password: p.password, vaultRelayUrls })
-        : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : {}) });
+        : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : paired ? { recoveryPhrase: paired } : {}) });
+      if (paired) await forgetPairedPhrase(store);
       if (fromGuest) {
         // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
         // and every world of the family takes the account up, the same key, no longer a guest.
@@ -2804,7 +2856,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

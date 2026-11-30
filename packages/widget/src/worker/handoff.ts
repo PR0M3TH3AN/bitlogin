@@ -101,6 +101,9 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "pairBegin",
   "pairPoll",
   "pairCancel",
+  // A guest's phrase sealed to the phone that will secure it ("Create an account using Phone"): only a guest's
+  // session, only for its own family's guest, and the page that asks never reads it.
+  "guestSeal",
   // The receipts BitLogin's page handed this site's signer, kept beside its grant (docs/paying.md; owner, 2026-11-21).
   "signerHold",
   "signerHeld",

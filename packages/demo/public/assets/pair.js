@@ -8,7 +8,7 @@ import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
 const $ = (id) => document.getElementById(id);
-const STEPS = ["step-out", "step-holding", "step-code", "step-number", "step-ask"];
+const STEPS = ["step-out", "step-holding", "step-code", "step-number", "step-type", "step-create", "step-secure", "step-ask"];
 /** The press guard, as on Allow: a button shown less than this long ago does nothing (a tap meant for what was there). */
 const GUARD_MS = 900;
 let shownAt = 0;
@@ -54,9 +54,11 @@ let lockOn = false;
 
 /** The code to look for, once the person says it is on BitLogin's own page on a headset they hold. */
 let asked = fromLink;
-const me = await readCachedSession().catch(() => null);
+let me = await readCachedSession().catch(() => null);
 // Asked for every code, typed or scanned (Way 1): the danger is the world in front of them, so typing is no check.
-if (!me) show("step-out");
+// Signed out, a code may still be a headset's guest asking for an account ("Create an account using Phone"), where
+// that is offered: what the code is for is known only once its headset is found.
+if (!me && !vrOn) show("step-out");
 else if (fromLink) show("step-holding");
 else {
   show("step-code");
@@ -88,8 +90,8 @@ const find = async (code) => {
     const lock = await worker.lockStatus().catch(() => null);
     lockOn = lock?.on === true;
     shownCode = code;
-    const restored = lock?.locked ? null : await worker.restore().catch(() => null);
-    if (!restored || restored.pubkey !== me.pubkey) {
+    const restored = !me || lock?.locked ? null : await worker.restore().catch(() => null);
+    if (me && (!restored || restored.pubkey !== me.pubkey)) {
       return end(lock?.locked ? "BitLogin is locked on this phone. Open your account page, unlock it, then come back to this page." : "Sign in to BitLogin on this phone first, then come back to this page.");
     }
     const offers = await worker.pairFind(code);
@@ -98,6 +100,17 @@ const find = async (code) => {
     offer = offers[0];
     // Only a code from BitLogin's own headset page, which names the world's signer: one a world drew is never answered.
     if (!offer.to) return end("That code wasn't made by BitLogin's own page, so it can't be used. In the world, press Sign In using Phone, and use the code on the bitlogin.network page it opens.");
+    if (offer.create) {
+      // An account is never written over or joined to another: with one signed in here, this isn't done here.
+      if (me) return end("This phone is signed in to BitLogin. Making the headset's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. Nothing was changed.");
+      number = await worker.pairFound(offer.id);
+      say("");
+      $("title").textContent = "Create an account for a headset";
+      show("step-type");
+      $("typed").focus();
+      return;
+    }
+    if (!me) return end("Sign in to BitLogin on this phone first, then come back to this page.");
     number = await worker.pairFound(offer.id);
     say("");
     $("numbers").replaceChildren(
@@ -127,6 +140,53 @@ const tapped = async (n) => {
   }
   ask();
 };
+
+// "Create an account using Phone": the number is the headset's own, shown on its bitlogin.network page only, and typed
+// here once. Right, and the headset's guest account comes to this phone's worker, sealed; no page reads it.
+$("step-type").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!shownLongEnough()) return;
+  const typed = Number($("typed").value.trim());
+  if (!Number.isSafeInteger(typed) || typed < 10 || typed > 99) return say("The number is two digits, like 47.");
+  show(null);
+  say("Checking with the headset.");
+  try {
+    await worker.pairPick(offer.id, typed);
+  } catch {
+    return end("That isn't the number the headset shows, or the headset didn't answer, so nothing was sent. If you are holding the headset, start again there.");
+  }
+  say("");
+  $("create-device").textContent = offer.device === "a device" ? "A headset" : `A headset (${offer.device})`;
+  $("create-site").textContent = `at ${offer.site}`;
+  show("step-create");
+});
+$("create-no").addEventListener("click", async () => {
+  if (!shownLongEnough()) return;
+  show(null);
+  await worker.pairEnd(offer.id).catch(() => {});
+  end("Nothing was made, and the headset was told. Its guest account is as it was.");
+});
+$("create-yes").addEventListener("click", async () => {
+  if (!shownLongEnough()) return;
+  // The ordinary sign-up, on BitLogin's own page: a login name, a generated password, and the phrase shown and
+  // checked. The worker makes it from the headset's guest, so the account keeps the key every world already knows.
+  await customElements.whenDefined("bitlogin-auth");
+  const widget = document.createElement("bitlogin-auth");
+  if (relays.vaultRelays.length) widget.setAttribute("vault-relays", relays.vaultRelays.join(","));
+  if (relays.discoveryRelays.length) widget.setAttribute("discovery-relays", relays.discoveryRelays.join(","));
+  widget.addEventListener("bitlogin-login", async () => {
+    me = await readCachedSession().catch(() => null);
+    const restored = await worker.restore().catch(() => null);
+    widget.remove();
+    if (!me || !restored || restored.pubkey !== me.pubkey) return end("The account was made, but this page couldn't take it up. On the headset, press Sign In using Phone, and use this phone.");
+    // Then the headset is signed in as it, as any headset is: the site or its family, and how it uses BitLogin in VR.
+    $("title").textContent = "Sign in the headset";
+    ask();
+  });
+  $("widget-slot").replaceChildren(widget);
+  show("step-secure");
+  widget.securePaired();
+});
 
 /** Whether a family's every site may be offered: the site's own, and one BitLogin knows, as the window offers it. */
 let family = "";

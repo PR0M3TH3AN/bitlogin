@@ -189,3 +189,51 @@ Stand-in relays only: the offer and answer through mock relays; one-time key dro
 answer opens nothing; two offers with one code refused; an expired offer refused; the lock on makes it one visit;
 a device take-back ends that headset alone; in Chromium, a routed world page as the "headset" and a second context as
 the phone.
+
+## Create an account using Phone: securing a headset's guest
+
+**Date:** 2026-11-30. **Status:** built behind VR way's switch, which is off. The owner: "It should be given the
+option: Sign In using Phone / Create an account using Phone, so we have both paths", and "can we do like a 'continue
+on phone' to secure the account that the headset is using?".
+
+A visitor in a headset is a guest of the world's family (docs/guest-accounts.md). The world's press opens BitLogin's
+own page, `/headset/#create` (`client.createFromPhone()`, which answers as `signInFromPhone()` does). The guest is then
+secured as an ordinary account made on the phone, with the same key and everything the guest has, and the headset is
+signed in as it. Nothing is typed in the headset.
+
+The secret goes the other way from a sign-in: the guest's recovery phrase goes from the headset to the phone. So the
+number is the headset's own.
+
+1. `/headset/#create` finds the world's signer, as for a sign-in. The signer says it is a guest (`frame` carries
+   `guest: true`). With no guest there, the page says so and offers nothing.
+2. The page shows the code and QR. Its offer says `create: true`, and names the world's signer (`to`), as Way 1's does.
+3. The phone opens `/pair/`. It need not be signed in. The address-bar question is asked first, as for every code.
+4. The phone finds the offer and says so (`found`). The headset's page then makes a number and shows it, on that page
+   only: "Type this number on your phone". It is sent to nobody.
+5. The person types it on the phone (`pick`). One try. A wrong number ends it on the headset, and nothing was sent.
+   A phone that can't see the headset's screen has one chance in ninety.
+6. On the right number, the page asks the world's signer to seal its guest's phrase to that phone's throwaway key
+   (`guestSeal` → `guestSealed`, between BitLogin's own page and its own frame). The page passes it on, sealed, and
+   never reads it. Only the first phone that found the code is listened to.
+7. The phone's worker opens it and keeps it sealed in the phone's browser, for twenty minutes at most. No page reads it.
+8. The phone asks "Create an account for this headset?", then runs the ordinary sign-up: a login name, a generated
+   password, and the phrase shown and checked. The account is made from the guest's phrase (`register` with
+   `fromPaired`), so its key is the guest's. The kept phrase is then forgotten.
+9. The phone then asks what it asks for any headset (this site or its family, and how the headset uses BitLogin in VR)
+   and sends the hand-off. It is answered only by the account made from that guest.
+10. The headset's signer takes the hand-off: the same key, an account now. Its copy of the guest's phrase is forgotten.
+    The headset's page waits twenty minutes for this, once the number was typed.
+
+**Where the phone is already signed in to BitLogin,** it is not done there: the sign-up would sign the phone in to the
+new account. The phone says so and changes nothing ("Sign out on this phone first, or use a private window"). No
+account is ever joined to another. Making the new account beside the phone's own, without signing the phone in to it,
+is not built.
+
+**Where the headset has no guest** (nobody there, or a family BitLogin doesn't know), the page says to sign in from the
+phone, or to make an account on the phone first. Making a brand-new account for such a headset from this page is not
+built.
+
+Tests, stand-in relays only: the pairing (`e2e/pairingCreate.e2e.test.ts`: the offer's `create` only with `to`; the phrase
+only after the right number; an answer not heard before it; one wrong number ends it; a second phone gets nothing; the
+phone's kept phrase sealed, read for twenty minutes, forgotten), and one Chromium case from the world's press to the
+world signed in as the account with the guest's key, and still so after a reload.

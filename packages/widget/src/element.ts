@@ -123,6 +123,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private importKey = "";
   /** The family whose guest account this sign-up secures (docs/guest-accounts.md G6), or "". */
   private guestFamily = "";
+  /** The sign-up under way is for a headset's guest, from the phrase it sealed to this phone. */
+  private pairedGuest = false;
   private importPreviewNpub = "";
   /** The user ticked that they read how an imported key is kept (on relays, encrypted) before going on. */
   private importAck = false;
@@ -395,7 +397,20 @@ export class BitLoginAuthElement extends HTMLElement {
    * name, a generated password and the recovery phrase, made from the guest's own phrase, so the account keeps the
    * key every world already knows. For BitLogin's own panel only: the worker refuses where no guest is kept.
    */
+  /**
+   * Secure a headset's guest on this phone ("Create an account using Phone"): the same sign-up, made from the phrase
+   * the headset sealed to this phone, which the worker kept. For BitLogin's own /pair page only: the worker refuses
+   * where no such phrase is waiting.
+   */
+  securePaired(): void {
+    this.pairedGuest = true;
+    this.guestFamily = "";
+    this.importKey = "";
+    this.errorMessage = "";
+    this.goto("create-name");
+  }
   secureGuest(family: string): void {
+    this.pairedGuest = false;
     this.guestFamily = family;
     this.importKey = "";
     this.errorMessage = "";
@@ -1620,9 +1635,11 @@ export class BitLoginAuthElement extends HTMLElement {
       loginName: this.loginName,
       password,
       importKey: this.importKey || undefined,
-      ...(this.guestFamily && !this.importKey ? { fromGuest: this.guestFamily } : {})
+      ...(this.guestFamily && !this.importKey ? { fromGuest: this.guestFamily } : {}),
+      ...(this.pairedGuest && !this.guestFamily && !this.importKey ? { fromPaired: true } : {})
     });
     this.guestFamily = "";
+    this.pairedGuest = false;
     // The pasted key is now wrapped in the capsules; drop the main-thread copy (§11.10).
     this.importKey = "";
     this.importPreviewNpub = "";
@@ -2706,7 +2723,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "create-name":
         return `
-          ${this.renderScreenHead(this.guestFamily ? "Secure this account" : this.importKey ? "Set up your login" : "Create your BitLogin")}
+          ${this.renderScreenHead(this.guestFamily || this.pairedGuest ? "Secure this account" : this.importKey ? "Set up your login" : "Create your BitLogin")}
           <p class="sub">${
             this.importKey
               ? "Choose a login name for your imported identity. It's a convenience, not a secret."
