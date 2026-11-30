@@ -35,7 +35,7 @@ import { knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
 import { createVrHandler, isVrAsk, isVrDrawn, VR_REFUSED, type VrAsk } from "./vrSigner.js";
-import { VR_PARTS } from "./vrWay.js";
+import { VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, type AppPermissions } from "./permissions.js";
 import type { Profile } from "./profile.js";
@@ -305,7 +305,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // What can be asked for here at all, said locked or unlocked. Not to an application: it is held to its set.
       ...(!app ? { offers: [...WORLD_MORE] } : {}),
       ...(pubkey && deviceGrant ? { device: true as const } : {}),
-      ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => part !== "buy" || buyingOpenAt(me)) } : {})
+      ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => (part !== "buy" || buyingOpenAt(me)) && (part !== "lists" || VR_LISTS)) } : {})
     };
   };
 
@@ -446,7 +446,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
 
     // The careful asks that are the wallet's and the files', where the person chose BitLogin inside VR: drawn by the
     // kit through a `confirm`, at the pace any ask is held to. With VR way off, they go to BitLogin's page, below.
-    if (vr && !app && isVrDrawn(ask)) {
+    if (vr && !app && isVrDrawn(ask) && (ask.t !== "guests" || VR_LISTS)) {
       const what = ask.t === "file-save" ? "save" : ask.t === "file-pick" ? "pick" : ask.t === "propose" ? "sign" : ask.t;
       // A note the world proposes is prepared here, as for BitLogin's page: only a careful kind that may be asked,
       // with this site's mark. Anything else is refused, as there.

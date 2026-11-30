@@ -10,8 +10,8 @@ immersive VR site to site limitation". Names given by the orchestrator. NSWP `do
 At the pairing, which is the one moment they are out of VR anyway, the phone asks, for the world's family, with two
 presses of equal weight and no default:
 
-- **Use BitLogin inside VR.** Convenient. A world you're in could show you anything, and act on your wallet and files
-  and post as you, within your limits.
+- **Use BitLogin inside VR.** Convenient. A world you're in could show you anything, and act on your wallet and files,
+  change your profile and relay list, and delete what you've published, within your limits.
 - **Step out to BitLogin each time.** Safer. Your wallet and files open on BitLogin's own page.
 
 `/headset/` shows the same two lines while its code is up. The choice is sealed in the hand-off (`vr: true`) and kept
@@ -39,14 +39,15 @@ The world's kit draws the screens to match BitLogin's flat ones, from these answ
 | `fileSave` {name, type, bytes, private} | `confirm` {what:"save"} → `confirmed` → `file-saved`, into the world's own folder |
 | `vrOff` | `state`, without `vr` |
 
-`state` says `vr: ["wallet", "files", "buy", "post", "lists"]` where VR way is on (`"buy"` only where buying is open
-at this address). `"post"` is a note the world proposes, and `"lists"` a world owner's guest and block lists.
+`state` says `vr: ["wallet", "files", "buy", "post", "lists"]` where VR way is on (`"buy"` only where buying is open at this
+address). `"post"` is a note the world proposes: a profile, a relay list or a deletion. `"lists"` is a world owner's
+guest and block lists (`VR_LISTS`, on with VR way).
 
 ## The careful asks, drawn in VR
 
 A world asks these of any signer, and with VR way off each is put to the person on BitLogin's own page. Where VR way
-is on, these are drawn by the kit instead, through a `confirm`, at the pace any ask is held to (`ASK_LIMITS`). The
-last two are the owner's "Yes to both" (2026-11-30), and the pairing's words say "and post as you" for them:
+is on, these are drawn by the kit instead, through a `confirm`, at the pace any ask is held to (`ASK_LIMITS`). A
+proposed note is the owner's "Allow them in VR" (2026-11-30), and the pairing's words say so plainly:
 
 | Ask | Answer |
 | --- | --- |
@@ -59,9 +60,34 @@ last two are the owner's "Yes to both" (2026-11-30), and the pairing's words say
 | `guests` {world, list, change, key} | `confirm` {what:"list", title, words:[…], starting?} → `confirmed` → `signed` {event} |
 
 **A proposed note** is one of the careful kinds that may be asked (a profile, a deletion, a relay list), prepared by
-the signer with this site's mark. `title`, `warning` and `words` are BitLogin's own (`describeAsked`): a profile is
-shown as what would change against the one relays hold now. It is signed by the frame's session exactly as it was put,
-and the worker prepares it again for the session's own site. `NEVER_KINDS` and `SIGN_LIMITS` hold as on the page.
+the signer with this site's mark. `title`, `warning` and `words` are BitLogin's own (`describeAsked`). `NEVER_KINDS`
+and `SIGN_LIMITS` hold as on the page.
+
+In VR the world draws the question and presses the answer itself. So "within your limits" is kept by floors a world
+can't talk past (`embedded/vrPost.ts`), held by the worker before a word is shown and again where it signs:
+
+- **A profile** keeps `lud16`, `lud06` and `nip05` exactly as they are now: where money is sent, and the verified
+  name. The frame sets them back before anything is shown; the worker refuses a profile that changes one. It is shown
+  as what would change against the one relays hold now. Where that can't be read, it is refused.
+- **A relay list** may add relays, and must keep every relay the present list has, for what it was for. Where the
+  present list can't be read, it is refused. Removing a relay is done on BitLogin's own page.
+- **A deletion** is signed by `vrDelete` alone; the general `signEvent` never signs one for a signer-only session.
+  - Only `e` targets, at most 20. Any `a` target refuses the whole ask: it covers every version of a record.
+  - The worker fetches each note from the person's relays. Each must be found, verify, and be theirs.
+  - Its kind must be one a world may itself post (`signClass` "ordinary"). So never the wallet's records, the
+    account's or Vault's, receipts, take-backs, the sign-out list, a profile or a list.
+  - It must carry the mark of this site or its family: only what was posted through these worlds.
+  - One note that fails refuses the whole ask: "Only notes you posted through this world can be deleted from here.
+    Do this on BitLogin's own page."
+  - What is signed is built in the worker: the ids, their kinds, this site's mark, and the reason in one line.
+  - `words` is a first line of each note, as BitLogin read it.
+
+Each is told on the phone, by the same note to self as a payment: "Your profile was changed in {site}.", "Your relay
+list was changed in {site}.", "{n} things you published were deleted in {site}.", then the off line.
+
+**`guests` needs one address,** the description file of the world the frame is in, and the owner said "Yes, allow it"
+(2026-11-30). It has its own switch, `VR_LISTS`, on with VR way: off, `guests` is put on BitLogin's own page, and the
+frame reaches nothing of the world.
 
 **A world owner's list** is checked as the page checks it: this account must keep the world by the world's own
 `/.well-known/nswp.json`, read from the world's own address; the list handed over must be the newest relays hold; and
@@ -111,9 +137,9 @@ Never, VR way or not:
 
 The worker opens to the frame only `VR_ACTIONS`: the wallet's and files' own records, the read of the pay limit, and
 what buying takes (the listing and its seller's name read, the buyer's permission note for a service BitLogin knows,
-the receipts read and kept), and what a proposed note and a world's lists take (the profile as it is now read; the
-list found, and signed as the worker builds it). `signEvent` signs a careful kind for a signer-only session only where
-VR way is on, and only one that may be asked. Two of those only narrowly (`vrNarrow`): the pay settings are written only to remember a
+the receipts read and kept), and what a proposed note and a world's lists take (the profile as it is now read;
+`vrProposeCheck` and `vrDelete`; the list found, and signed as the worker builds it). `signEvent` signs a profile or a
+relay list for a signer-only session only where VR way is on, held to its floor, and never a deletion. Two of those only narrowly (`vrNarrow`): the pay settings are written only to remember a
 purchase begun or let one go, never the limit; and a sealed message is opened only from a selling service BitLogin
 knows, which is what a purchase delivers.
 
@@ -123,9 +149,10 @@ knows, which is what a purchase delivers.
 starts, VR way or not. It lets through only BitLogin's own address and, in a signed-in session with VR way on, the
 person's own mints (from the wallet's record) and file servers (from their server list), by exact https origin. For
 buying it also lets through the selling service BitLogin itself knows (`UNLOCK_SERVICES`: api.bitunlock.network), and
-never one a world or a listing named (the owner's "Yes to both"). And of the world the frame is in, one file: its own
-`/.well-known/nswp.json`, by exact address, which says who keeps its lists. Everything else is refused before it is
-asked.
+never one a world or a listing named (the owner's "Yes to both"). And one file of the world the frame is in (the
+owner's "Yes, allow it"): its own `/.well-known/nswp.json`, by exact https address, which says who keeps its lists.
+It is only read: a GET, with no credentials and nothing of the person in it. Any other path there, another origin's
+file, or VR way off: refused. Everything else is refused before it is asked.
 
 `connect-src` covers more than `fetch` (the orchestrator's review of 63684d9). The frame's own code uses none of the
 other ways, so each is refused outright as the signer starts: XMLHttpRequest, EventSource, WebSocket (relays are the
@@ -185,8 +212,12 @@ Stand-in relays only:
   - a no buys nothing; something bought elsewhere is shown to a world only at a press;
   - the refusals, with nothing spent, and nothing asked of a service BitLogin doesn't know;
   - `pay` and `walletSend` held to the limit;
-  - a proposed profile in BitLogin's own words, signed only at the press and exactly as put;
-  - a world's list changed only for the account its own file names, and only that file read from its address;
+  - a proposed profile with a slipped-in lightning address: not shown, not signed;
+  - a deletion put as the notes found, and an `a` target refused whole;
+  - a world's list: only for the account its own file names; only that file read, and only read; with the lists'
+    switch off, nothing asked of the world's address;
+- The floors themselves (`vrPost.test.ts`): the kept profile fields; a relay list that adds and keeps; a deletion's
+  targets, kinds, mark and owner; what is built; the notices' words.
   - the guard's reach to a selling service, and `vrNarrow`.
 - In Chromium:
   - the phone's choice, with no default, then the family's grant;

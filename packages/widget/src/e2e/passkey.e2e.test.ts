@@ -4815,6 +4815,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(proposed).toMatchObject({ t: "confirm", what: "sign" });
         expect(String(proposed.title)).toMatch(/your Nostr profile\?$/u);
         expect((await world.evaluate(() => (window as any).ask({ t: "propose", event: { kind: 1, content: "from a world", tags: [] } }))).t).toBe("refused");
+        // A deletion naming a note nobody has deletes nothing: the worker fetches what it names, and found none. (One
+        // naming a record by its address is refused before that: vrBuy.test.ts. A third ask here would be over the
+        // pace asks are held to.)
+        expect(await world.evaluate((id) => (window as any).ask({ t: "propose", event: { kind: 5, content: "", tags: [["e", id]] } }), "cd".repeat(32))).toMatchObject({ t: "refused", words: "Only notes you posted through this world can be deleted from here. Do this on BitLogin's own page." });
+        // A world owner's lists are drawn in VR too. This page is no world by its own file, so nothing is changed; and
+        // of the world's address the frame reaches that one file and nothing else.
+        expect(await world.evaluate((w) => (window as any).ask({ t: "guests", world: w, list: null, change: "allow", key: "ef".repeat(32), none: true }), `37300:${"ab".repeat(32)}:home`)).toMatchObject({ t: "refused", words: "This site's own file doesn't say it is that world, so its list can't be changed from here. Nothing was changed." });
         // The frame reaches nothing over https but the person's own mints and servers.
         const signerFrame = world.frames().find((f) => f.url().startsWith(`${origin}/signer/`))!;
         expect(await signerFrame.evaluate(() => fetch("https://stranger.example/").then(() => "reached", (e) => String(e.message)))).toBe("That address isn't one of your mints or file servers.");

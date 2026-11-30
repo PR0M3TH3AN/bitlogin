@@ -14,6 +14,8 @@ import { overPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { isLocalAddress } from "./permissions.js";
 import type { SignerReply, UnsignedForSite } from "./policy.js";
 import { describeAsked } from "./careful.js";
+import { deletionTargets, keepMoneyFields, VR_OWN_PAGE } from "./vrPost.js";
+import { VR_LISTS } from "./vrWay.js";
 import { applyChange, isListAsked, keepersOf, readOwnerList, scopeOf, type GuestChange, type ListScope } from "./guests.js";
 import { createConfirmGate, createVrFetchGuard, refuseOtherWays } from "./vrWay.js";
 
@@ -67,6 +69,7 @@ type Confirming =
   | { what: "have"; id: string; receipt: NostrEvent }
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
+  | { what: "delete"; id: string; ids: string[]; reason: string }
   | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces?: number; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
 
 /** The fetch guard, installed once over this frame's own `fetch`: every https request goes through it, VR way or not. */
@@ -89,6 +92,8 @@ export function createVrHandler(deps: {
   services?: () => readonly UnlockService[];
   /** A receipt this purchase ended in, checked by the signer as one from BitLogin's page is, and kept if it is good. */
   tookReceipt?: (receipt: NostrEvent, listing: string) => boolean;
+  /** Whether a world owner's lists are drawn here. `VR_LISTS`, which is off, unless a test says otherwise. */
+  lists?: () => boolean;
 }) {
   installVrGuard();
   type Wallet = ReturnType<typeof import("../ecash/wallet.js").createEcashWallet>;
@@ -102,7 +107,10 @@ export function createVrHandler(deps: {
   /** The selling services BitLogin itself knows, by address: never one a world or a listing named. */
   const sellers = () => (deps.services?.() ?? []).map((service) => service.endpoint);
   /** The guard is told the person's own mints and servers, as BitLogin read them, and nothing a world said. */
-  const reach = (on: boolean) => guard.set(on ? { vr: true, signedIn: !!deps.signer(), mints: wallet?.state().mints ?? [], servers, services: sellers(), site: deps.site() } : null);
+  const listsOn = () => deps.lists?.() ?? VR_LISTS;
+  /** The world's own file is reached only where its lists are drawn here at all. */
+  const ownSite = () => (listsOn() ? { site: deps.site() } : {});
+  const reach = (on: boolean) => guard.set(on ? { vr: true, signedIn: !!deps.signer(), mints: wallet?.state().mints ?? [], servers, services: sellers(), ...ownSite() } : null);
   /** The most a site may ask for at once with no receipt, kept with the account: read at most once a minute. */
   let limit: { sats: number; at: number } | null = null;
   const payLimit = async (h: HeadlessSigner): Promise<number> => {
@@ -118,7 +126,7 @@ export function createVrHandler(deps: {
     // The mints come from the wallet's own record, read again each time (one added on BitLogin's page since is
     // seen), and before any mint is asked.
     const state = await h.ecash.load();
-    guard.set({ vr: true, signedIn: true, mints: state.mints, servers, services: sellers(), site: deps.site() });
+    guard.set({ vr: true, signedIn: true, mints: state.mints, servers, services: sellers(), ...ownSite() });
     const w = wallet ?? createEcashWallet(h.ecash);
     await w.open({ check: false });
     wallet = w;
@@ -314,12 +322,29 @@ export function createVrHandler(deps: {
    * A note the world proposes (a profile, a deletion, a relay list), as the signer prepared it: put in BitLogin's own
    * words (careful.ts), never the world's. A profile is shown as what would change against the one relays hold now.
    */
-  const askSign = async (h: HeadlessSigner, id: string, event: UnsignedForSite) => {
+  const askSign = async (h: HeadlessSigner, id: string, proposed: UnsignedForSite) => {
+    let event = proposed;
+    // In VR the world draws the question and presses the answer, so each kind is held to a floor a world can't talk
+    // past (vrPost.ts), by the worker, before a word is shown and again where it is signed.
+    if (event.kind === 5) {
+      // A deletion: only notes posted through this world, which the worker itself fetches and reads. Never an `a`.
+      const ids = deletionTargets(event.tags);
+      if (!ids) return refuse(id, VR_OWN_PAGE);
+      const found = await h.vrDelete(ids, event.content, true);
+      const words = describeAsked(event);
+      return deps.say({ t: "confirm", id, confirm: gate.issue({ what: "delete", id, ids, reason: event.content }), what: "sign", title: words.title, warning: words.warning, words: found.lines } as SignerReply);
+    }
     let current: string | null | undefined;
     if (event.kind === 0) {
+      // A profile: shown as what would change, and where money and the verified name point are kept as they are.
       const read = await Promise.race([h.profileContent(), new Promise<null>((done) => setTimeout(() => done(null), 5000))]).catch(() => null);
-      current = read?.answered ? (read.content ?? "{}") : null;
+      if (!read?.answered) return refuse(id, `Your profile as it is now couldn't be read, so it can't be changed from here. Try again, or ${VR_OWN_PAGE[0]!.toLowerCase()}${VR_OWN_PAGE.slice(1)}`);
+      current = read.content ?? "{}";
+      const kept = keepMoneyFields(event.content, current);
+      if (kept === null) return refuse(id, VR_OWN_PAGE);
+      event = { ...event, content: kept };
     }
+    await h.vrProposeCheck(event);
     const words = describeAsked(event, current);
     return deps.say({ t: "confirm", id, confirm: gate.issue({ what: "sign", id, event }), what: "sign", title: words.title, warning: words.warning, words: words.lines } as SignerReply);
   };
@@ -332,7 +357,7 @@ export function createVrHandler(deps: {
     const me = deps.pubkey?.() ?? null;
     const site = deps.site();
     const stop = (words: string) => refuse(ask.id, words);
-    if (!me) return refuse(ask.id);
+    if (!me || !listsOn()) return refuse(ask.id);
     reach(true);
     const { world, change, key } = ask;
     const list = ask.list ?? null;
@@ -446,6 +471,15 @@ export function createVrHandler(deps: {
           // Held already, and the person said the world may see it: checked by the signer as any receipt is.
           if (!deps.tookReceipt?.(c.receipt, "")) return refuse(ask.id, "Nothing was done.");
           return deps.say({ t: "bought", id: ask.id, receipt: c.receipt } as SignerReply);
+        }
+        if (c.what === "delete") {
+          // Fetched and checked again by the worker, which builds what is signed: the notes it found, and no others.
+          const me = deps.pubkey?.() ?? null;
+          const done = await h.vrDelete(c.ids, c.reason);
+          const signed = done.event;
+          const named = signed ? signed.tags.filter((tag) => tag[0] === "e").map((tag) => tag[1]) : [];
+          if (!signed || !verifyNostrEvent(signed) || signed.pubkey !== me || signed.kind !== 5 || JSON.stringify(named) !== JSON.stringify(c.ids) || signed.tags.some((tag) => tag[0] === "a")) return refuse(ask.id, "Nothing was done.");
+          return deps.say({ t: "signed", id: ask.id, event: signed } as SignerReply);
         }
         if (c.what === "sign") {
           // Signed by this frame's session, exactly as it was put: the worker prepares it again, for this site alone.

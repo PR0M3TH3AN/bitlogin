@@ -631,6 +631,10 @@ export type WorkerActionMap = {
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff: [Record<string, never>, Record<string, never>];
   vrNotice: [{ paid: number }, { sent: number }];
+  /** Whether a profile or relay list a world proposes would be signed in VR. Throws, in words, where it wouldn't. */
+  vrProposeCheck: [{ event: { kind: number; content: string; tags: string[][] } }, Record<string, never>];
+  /** A deletion in VR: `dry` says what would be deleted, a line each, and signs nothing. */
+  vrDelete: [{ ids: string[]; reason?: string; dry?: boolean }, { lines: string[]; event?: NostrEvent }];
   vrPayments: [Record<string, never>, { payments: { sats: number; site: string; at: number }[] }];
   /** And the phone's, at BitLogin's own /pair. */
   pairFind: [{ code: string }, { offers: PairOffer[] }];

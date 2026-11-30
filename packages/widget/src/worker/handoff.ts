@@ -70,10 +70,11 @@ export const VR_BUY_ACTIONS = ["payListing", "payProfile", "unlockAuth", "receip
 /**
  * A note a world proposes, and a world owner's lists, put to the person in VR (the owner's "Yes to both"): their
  * profile as it is now read, for what would change; and their list for a world found and signed, built in the worker
- * from the world, which list, and who is on it. The note itself is signed by `signEvent`, held there to the careful
- * kinds that may be asked, for the session's own site.
+ * from the world, which list, and who is on it. A profile or a relay list is signed by `signEvent`, held there to
+ * the floors in embedded/vrPost.ts (`vrProposeCheck` says beforehand whether it would be). A deletion is signed only
+ * by `vrDelete`, which fetches and checks every note it names.
  */
-export const VR_POST_ACTIONS = ["profileContent", "guestListFind", "guestListSign"] as const;
+export const VR_POST_ACTIONS = ["profileContent", "guestListFind", "guestListSign", "vrProposeCheck", "vrDelete"] as const;
 export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek", "ecashRoll", "driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "paySettingsLoad", "vrOff", "vrNotice", ...VR_BUY_ACTIONS, ...VR_POST_ACTIONS]);
 
 /**

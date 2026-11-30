@@ -102,7 +102,7 @@ const find = async (code) => {
     if (!offer.to) return end("That code wasn't made by BitLogin's own page, so it can't be used. In the world, press Sign In using Phone, and use the code on the bitlogin.network page it opens.");
     if (offer.create) {
       // An account is never written over or joined to another: with one signed in here, this isn't done here.
-      if (me) return end("This phone is signed in to BitLogin. Making the headset's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. Nothing was changed.");
+      if (me) return end("This phone is signed in to BitLogin. Making the headset's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. If the account signed in here is the one you want on the headset, press Sign In using Phone on the headset instead. Nothing was changed.");
       number = await worker.pairFound(offer.id);
       say("");
       $("title").textContent = "Create an account for a headset";

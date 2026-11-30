@@ -56,6 +56,7 @@ import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock,
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
+import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_OWN_PAGE } from "../embedded/vrPost.js";
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
@@ -784,6 +785,60 @@ function adoptNip46Client(client: Nip46Client, userPubkey: string): void {
   nip46 = { client, userPubkey };
 }
 
+/**
+ * VR way's notice on the phone: the account tells itself, sealed and wrapped, on its own DM relays, what was done in
+ * VR here: a payment, a profile or relay list changed, notes deleted. The site is the session's. With no DM relays
+ * named, nothing is sent. It is no limit and blocks nothing.
+ */
+async function tellPhoneInVr(what: Parameters<typeof vrNoticeText>[0]): Promise<number> {
+  const { signer } = requireUnlocked();
+  if (!session.signerOnly || !session.vr || !session.site) throw new Error("refused");
+  const me = signer.getPublicKey();
+  const finder = readPool([...new Set([...session.relays, ...vaultRelayUrls])].slice(0, 12));
+  let dmRelays: string[] = [];
+  try {
+    const found = await finder.queryQuorum({ kinds: [MESSAGE_RELAYS_KIND], authors: [me], limit: 2 }, 4000);
+    const newest = found.outcomes.flatMap((o) => o.events).filter((e) => e.kind === MESSAGE_RELAYS_KIND && e.pubkey === me && verifyNostrEvent(e)).sort((a, b) => b.created_at - a.created_at)[0];
+    dmRelays = [...new Set((newest?.tags ?? []).filter((t) => t[0] === "relay").map((t) => cleanMessageRelay(t[1])).filter(Boolean))].slice(0, 8);
+  } finally {
+    finder.closeAll();
+  }
+  if (!dmRelays.length) return 0;
+  const wrap = selfNotice(signer, vrNoticeText(what, session.site), Date.now() / 1000);
+  const pool = readPool(dmRelays);
+  try {
+    return (await pool.publishAll(wrap, 6000)).filter((o) => o.result.ok).length;
+  } finally {
+    pool.closeAll();
+  }
+}
+
+/**
+ * The floor under a profile or a relay list signed in VR (embedded/vrPost.ts): read against what the person's relays
+ * hold now, by this worker. A profile keeps where money and its verified name point; a relay list keeps every relay
+ * it has. Where what is there now can't be read, nothing is signed. Throws in words a world can show.
+ */
+async function vrFloor(asked: { kind: number; content: string; tags: string[][] }): Promise<void> {
+  const { signer } = requireUnlocked();
+  const me = signer.getPublicKey();
+  if (asked.kind !== 0 && asked.kind !== 10002) throw new Error(VR_OWN_PAGE);
+  const relayUrls = [...new Set([...session.relays, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 12);
+  if (relayUrls.length === 0) throw new Error(`What you have now couldn't be read, so it can't be changed from here. ${VR_OWN_PAGE}`);
+  const pool = readPool(relayUrls);
+  let newest: NostrEvent | undefined;
+  let answered = false;
+  try {
+    const found = await pool.queryQuorum({ kinds: [asked.kind], authors: [me], limit: 2 }, 4000);
+    answered = found.respondedCount > 0;
+    newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === asked.kind && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+  } finally {
+    pool.closeAll();
+  }
+  if (!answered) throw new Error(`What you have now couldn't be read, so it can't be changed from here. Try again, or ${VR_OWN_PAGE[0]!.toLowerCase()}${VR_OWN_PAGE.slice(1)}`);
+  if (asked.kind === 0 && !profileKeepsMoney(asked.content, newest?.content ?? "{}")) throw new Error(`Your lightning address and verified name are changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
+  if (asked.kind === 10002 && !relayListKeeps(asked.tags, newest?.tags ?? [])) throw new Error(`A relay can be added from here, and one you have is removed only on BitLogin's own page. ${VR_OWN_PAGE}`);
+}
+
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
   // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
@@ -1313,29 +1368,49 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // VR way's notice on the phone: the account tells itself, sealed and wrapped, on its own DM relays, that a payment
     // was made in VR here. The amount is the frame's own reading; the site is the session's. No relays named: no notice.
     case "vrNotice": {
-      const { signer } = requireUnlocked();
-      if (!session.signerOnly || !session.vr || !session.site) throw new Error("refused");
       const p = payload as { paid?: unknown };
       if (!Number.isSafeInteger(p.paid) || (p.paid as number) <= 0) throw new Error("refused");
+      return { sent: await tellPhoneInVr({ paid: p.paid as number }) };
+    }
+
+    // Whether a profile or relay list a world proposes would be signed in VR: asked before it is put to the person,
+    // so a no comes before the press. The same floor is held again where it is signed (`signEvent`).
+    case "vrProposeCheck": {
+      requireUnlocked();
+      if (!session.signerOnly || !session.vr || !session.site) throw new Error(VR_OWN_PAGE);
+      const asked = prepareAsked((payload as { event?: unknown }).event, session.site, Date.now() / 1000);
+      if (!asked || asked.kind === 5) throw new Error(VR_OWN_PAGE);
+      await vrFloor(asked);
+      return {};
+    }
+
+    // A deletion in VR. Only notes this worker fetched from the person's relays and found to be theirs, of a kind a
+    // world may post, and posted through this world or its family. Built and signed here: nothing a world wrote is in
+    // it but the reason. One note not found, or not that, and nothing is deleted.
+    case "vrDelete": {
+      const { signer } = requireUnlocked();
+      if (!session.signerOnly || !session.vr || !session.site) throw new Error(VR_OWN_PAGE);
+      const p = payload as { ids?: unknown; reason?: unknown; dry?: unknown };
+      const ids = Array.isArray(p.ids) ? [...new Set(p.ids.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{64}$/u.test(id)))] : [];
+      if (!Array.isArray(p.ids) || ids.length !== p.ids.length || ids.length === 0 || ids.length > VR_DELETE_MOST) throw new Error(VR_OWN_PAGE);
       const me = signer.getPublicKey();
-      const finder = readPool([...new Set([...session.relays, ...vaultRelayUrls])].slice(0, 12));
-      let dmRelays: string[] = [];
+      const relayUrls = [...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12);
+      if (relayUrls.length === 0) throw new Error("Your relays couldn't be asked just now, so nothing was deleted. Try again.");
+      const pool = readPool(relayUrls);
+      let found: NostrEvent[] = [];
       try {
-        const found = await finder.queryQuorum({ kinds: [MESSAGE_RELAYS_KIND], authors: [me], limit: 2 }, 4000);
-        const newest = found.outcomes.flatMap((o) => o.events).filter((e) => e.kind === MESSAGE_RELAYS_KIND && e.pubkey === me && verifyNostrEvent(e)).sort((a, b) => b.created_at - a.created_at)[0];
-        dmRelays = [...new Set((newest?.tags ?? []).filter((t) => t[0] === "relay").map((t) => cleanMessageRelay(t[1])).filter(Boolean))].slice(0, 8);
-      } finally {
-        finder.closeAll();
-      }
-      if (!dmRelays.length) return { sent: 0 };
-      const wrap = selfNotice(signer, vrNoticeText({ paid: p.paid as number }, session.site), Date.now() / 1000);
-      const pool = readPool(dmRelays);
-      try {
-        const outcomes = await pool.publishAll(wrap, 6000);
-        return { sent: outcomes.filter((o) => o.result.ok).length };
+        found = (await pool.queryQuorum({ ids, limit: ids.length * 2 }, 5000)).outcomes.flatMap((o) => o.events);
       } finally {
         pool.closeAll();
       }
+      const family = session.family ?? session.guest ?? null;
+      const targets = ids.map((id) => found.find((event) => event.id === id && deletableInVr(event, { me, site: session.site!, family })) ?? null);
+      if (targets.some((event) => !event)) throw new Error(`Only notes you posted through this world can be deleted from here. ${VR_OWN_PAGE}`);
+      const lines = (targets as NostrEvent[]).map(firstLine);
+      if (p.dry === true) return { lines };
+      const event = signer.signEvent(deletionTemplate(targets as NostrEvent[], p.reason, session.site, Date.now() / 1000));
+      void tellPhoneInVr({ deleted: ids.length }).catch(() => 0);
+      return { lines, event };
     }
 
     // "Payments made in VR", on BitLogin's own pages: read from the wallet's own history, where a payment made in VR
@@ -2194,10 +2269,18 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           if (!allowed) throw new Error("refused");
           return signer.signEvent(allowed);
         }
-        // VR way: a careful kind that may be asked (a profile, a deletion, a relay list), for this session's own
-        // site, after the kit's press on the frame's confirm. Prepared again here, with the site's mark and the time.
+        // VR way: a profile or a relay list, for this session's own site, after the kit's press on the frame's
+        // confirm. Prepared again here, with the site's mark and the time.
         const asked = session.vr && session.site ? prepareAsked(p, session.site, Date.now() / 1000) : null;
-        if (asked) return signer.signEvent(asked);
+        if (asked) {
+          // Never a deletion: that is `vrDelete`'s alone, which fetches and checks what it names. A profile and a
+          // relay list are held to their floor again here, whatever the page checked. Then the phone is told.
+          if (asked.kind === 5) throw new Error("refused");
+          await vrFloor(asked);
+          const signed = signer.signEvent(asked);
+          void tellPhoneInVr({ changed: asked.kind === 0 ? "profile" : "relays" }).catch(() => 0);
+          return signed;
+        }
         if (signClass(p.kind) !== "ordinary") throw new Error("refused");
       }
       return signer.signEvent({ kind: p.kind, tags: p.tags, content: p.content, created_at: p.created_at });
@@ -2856,7 +2939,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

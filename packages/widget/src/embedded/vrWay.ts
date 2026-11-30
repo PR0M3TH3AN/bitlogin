@@ -24,11 +24,17 @@ export const VR_WAY = false;
  * note the world proposes (a profile, a deletion, a relay list), and "lists" a world owner's guest and block lists.
  */
 export const VR_PARTS = ["wallet", "files", "buy", "post", "lists"] as const;
+/**
+ * A world owner's lists drawn in VR, with VR way: the owner's "Yes, allow it" (2026-11-30) to the one address it
+ * needs, the description file of the world the frame is in. Off, `guests` is put on BitLogin's page, and the frame
+ * reaches nothing of the world.
+ */
+export const VR_LISTS = true;
 export type VrPart = (typeof VR_PARTS)[number];
 
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {
-  inside: { label: "Use BitLogin inside VR", line: "Convenient. A world you're in could show you anything, and act on your wallet and files and post as you, within your limits." },
+  inside: { label: "Use BitLogin inside VR", line: "Convenient. A world you're in could show you anything, and act on your wallet and files, change your profile and relay list, and delete what you've published, within your limits." },
   out: { label: "Step out to BitLogin each time", line: "Safer. Your wallet and files open on BitLogin's own page." }
 } as const;
 
@@ -70,10 +76,16 @@ export function createVrFetchGuard(selfOrigin = "") {
       return "";
     }
   };
+  /** The description file of the world the frame is in, by its exact address: read, and nothing else of that world. */
+  const worldFile = (url: unknown): boolean => {
+    if (!reach || !reach.vr || !reach.signedIn || !reach.site) return false;
+    const origin = originOf(url);
+    return !!origin && origin === originOf(reach.site) && String(url) === `${origin}${WORLD_FILE}`;
+  };
   const allows = (url: unknown): boolean => {
     if (!reach || !reach.vr || !reach.signedIn) return false;
     const origin = originOf(url);
-    if (origin && reach.site && origin === originOf(reach.site) && String(url) === `${origin}${WORLD_FILE}`) return true;
+    if (worldFile(url)) return true;
     return !!origin && origins.has(origin);
   };
   return {
@@ -93,6 +105,12 @@ export function createVrFetchGuard(selfOrigin = "") {
           own = false;
         }
         if (!own && !allows(raw)) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
+        // The world's own file is only read: a GET, with no credentials and nothing of the person in it.
+        if (!own && worldFile(raw) && !origins.has(originOf(raw))) {
+          const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
+          if (method !== "GET" || init?.body != null) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
+          return inner(raw, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+        }
         return inner(input, init);
       }) as typeof fetch;
     }

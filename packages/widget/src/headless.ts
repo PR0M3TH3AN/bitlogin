@@ -189,6 +189,10 @@ export interface HeadlessSigner {
   vrOff(): Promise<void>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
   vrNotice(paid: number): Promise<{ sent: number }>;
+  /** VR way: whether a profile or relay list a world proposes would be signed here. Throws, in words, where not. */
+  vrProposeCheck(event: { kind: number; content: string; tags: string[][] }): Promise<void>;
+  /** VR way: a deletion of notes posted through this world. `dry` says what would go, and signs nothing. */
+  vrDelete(ids: string[], reason: string, dry?: boolean): Promise<{ lines: string[]; event?: NostrEvent }>;
   /** "Payments made in VR", from the wallet's own history: for BitLogin's own pages. */
   vrPayments(): Promise<{ sats: number; site: string; at: number }[]>;
   /**
@@ -669,6 +673,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async vrNotice(paid) {
       return client.vrNotice(paid);
+    },
+    async vrProposeCheck(event) {
+      await client.vrProposeCheck(event);
+    },
+    async vrDelete(ids, reason, dry) {
+      return client.vrDelete(ids, reason, dry === true);
     },
     async vrPayments() {
       await requirePubkey();

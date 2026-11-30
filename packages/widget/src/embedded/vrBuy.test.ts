@@ -61,7 +61,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
   });
 
   /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
-  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string } = {}) => {
+  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean } = {}) => {
     const SITE = o.site ?? "https://w1.bitblocks.network";
     const signer = new NostrSigner(generatePrivateKey());
     const me = signer.getPublicKey();
@@ -94,6 +94,9 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         if (!asked) throw new Error("refused");
         return signer.signEvent(asked);
       },
+      // The worker's floors are its own (vrPost.test.ts); here they pass, and a deletion signs what it was given.
+      vrProposeCheck: async () => undefined,
+      vrDelete: async (ids: string[], reason: string, dry?: boolean) => ({ lines: ids.map((id) => `"a note ${id.slice(0, 4)}"`), ...(dry ? {} : { event: signer.signEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [...ids.map((id) => ["e", id]), ["k", "1"], ["nswp:world", SITE]], content: reason }) }) }),
       guests: {
         find: async () => ({ event: null, answered: true }),
         sign: async (subject: string, scope: "user-allow" | "user-deny", people: string[], replaces?: number) => signer.signEvent(ownerListTemplate({ scope, subject, people, createdAt: Math.floor(Date.now() / 1000), ...(replaces !== undefined ? { notBefore: replaces } : {}) })!)
@@ -119,6 +122,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       say: (reply: SignerReply) => void said.push(reply as Record<string, any>),
       pubkey: () => me,
       services: () => services,
+      ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
       tookReceipt: (event, listing) => {
         const receipt = readReceipt(event, services);
         if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -244,18 +248,36 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const put = await f.ask({ t: "propose", event });
     expect(put).toMatchObject({ t: "confirm", what: "sign", title: "Change your Nostr profile?" });
     // What would change, against the profile as it is now: the world's own words are nowhere in it.
-    expect(put.words).toContain("Lightning address, added: thief@evil.example");
-    expect(put.warning).toContain("A lightning address is where people send you money");
+    // The lightning address a world slipped in is not in what is put, nor in what is signed: it stays as it is (none).
+    expect(JSON.stringify(put.words)).not.toContain("thief");
+    expect(put.words[0]).toBe("Nothing would change: it says what your profile says now.");
     expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
     await pressGuard();
     const signed = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
     expect(signed.t).toBe("signed");
     expect(verifyNostrEvent(signed.event)).toBe(true);
-    expect(signed.event).toMatchObject({ kind: 0, pubkey: f.me, content: event.content, tags: event.tags });
+    expect(signed.event).toMatchObject({ kind: 0, pubkey: f.me, tags: event.tags });
+    expect(JSON.parse(signed.event.content)).toEqual({ name: "Ada", about: "Here." });
     // A no signs nothing.
     const again = await f.ask({ t: "propose", event });
     await pressGuard();
     expect(await f.ask({ t: "confirmed", confirm: again.confirm, yes: false })).toMatchObject({ t: "refused", words: "Nothing was done." });
+  }, 30_000);
+
+  it("puts a deletion as the notes the worker found, signs only those, and never takes an `a` target", async () => {
+    const f = await frame(0);
+    const ids = ["11".repeat(32), "22".repeat(32)];
+    const event = prepareAsked({ kind: 5, content: "tidying up", tags: ids.map((id) => ["e", id]) }, SITE, Date.now() / 1000)!;
+    const put = await f.ask({ t: "propose", event });
+    expect(put).toMatchObject({ t: "confirm", what: "sign", title: "Ask relays to delete these 2 things?", words: ['"a note 1111"', '"a note 2222"'] });
+    await pressGuard();
+    const signed = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+    expect(signed.t).toBe("signed");
+    expect(signed.event.tags.filter((tag: string[]) => tag[0] === "e").map((tag: string[]) => tag[1])).toEqual(ids);
+    // An `a` target covers every version of a record: refused whole, before anything is fetched.
+    for (const tags of [[["a", `30078:${f.me}:bitlogin`]], [["e", ids[0]!], ["a", `7375:${f.me}:`]]]) {
+      expect(await f.ask({ t: "propose", event: prepareAsked({ kind: 5, content: "", tags }, SITE, Date.now() / 1000)! })).toMatchObject({ t: "refused", words: "Do this on BitLogin's own page." });
+    }
   }, 30_000);
 
   it("changes a world owner's list only for the account the world's own file says keeps it, at the press", async () => {
@@ -270,7 +292,11 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
     const site = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     try {
-      const f = await frame(0, { site });
+      // With the lists' own switch off, nothing is asked of the world's address and nothing is changed.
+      const off = await frame(0, { site, lists: false });
+      expect((await off.ask({ t: "guests", world: `37300:${off.me}:home`, list: null, change: "allow", key: person, none: true })).t).toBe("refused");
+      expect(asked).toEqual([]);
+      const f = await frame(0, { site, lists: true });
       const world = `37300:${f.me}:home`;
       const change = { t: "guests", world, list: null, change: "allow", key: person, none: true };
       // The world's own file doesn't say it is that world: nothing is changed.
@@ -289,6 +315,8 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       // Only the world's own file was read from its address, and nothing else of it can be.
       expect([...new Set(asked)]).toEqual(["/.well-known/nswp.json"]);
       expect(await fetch(`${site}/anything-else`).then(() => "reached", (e) => String((e as Error).message))).toBe("That address isn't one of your mints or file servers.");
+      // And it is only read: nothing is sent to it, whatever the frame's own code asked.
+      expect(await fetch(`${site}/.well-known/nswp.json`, { method: "POST", body: "x" }).then(() => "reached", (e) => String((e as Error).message))).toBe("That address isn't one of your mints or file servers.");
     } finally {
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
@@ -331,6 +359,12 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
     // A careful kind is signed for a signer-only session only where VR way is on, and only one that may be asked.
     expect(worker).toContain("const asked = session.vr && session.site ? prepareAsked(p, session.site, Date.now() / 1000) : null;");
+    // Then held to its floor, and never a deletion: that is vrDelete's alone, which fetches and checks what it names.
+    const at = worker.indexOf("const asked = session.vr && session.site ? prepareAsked(p");
+    expect(worker.slice(at, at + 700)).toContain('if (asked.kind === 5) throw new Error("refused");');
+    expect(worker.slice(at, at + 700)).toContain("await vrFloor(asked);");
+    expect(worker).toContain("const targets = ids.map((id) => found.find((event) => event.id === id && deletableInVr(event, { me, site: session.site!, family })) ?? null);");
+    expect(worker).toContain("if (targets.some((event) => !event)) throw new Error(");
     expect(worker).toContain("if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !vrNarrow(action, payload, (key) => UNLOCK_SERVICES.some((service) => service.pubkey === key) || isLocalAddress(selfOrigin()))) {");
   });
 });

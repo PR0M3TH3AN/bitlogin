@@ -66,9 +66,14 @@ describe("where the notice and the history's site come from", () => {
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
     // The history line's site is the session's, and only in a VR session, whatever the page passed.
     expect(worker).toContain('if (roll.history) roll.history = { direction: roll.history.direction, amount: roll.history.amount, ...(session.signerOnly && session.vr && session.site && roll.history.direction === "out" ? { vr: session.site } : {}) };');
-    const notice = worker.slice(worker.indexOf('case "vrNotice": {'), worker.indexOf('case "vrPayments": {'));
+    // One place tells the phone, for a payment, a profile or relay list changed, and notes deleted: a VR session
+    // only, and the site is the session's own.
+    const notice = worker.slice(worker.indexOf("async function tellPhoneInVr("), worker.indexOf("async function vrFloor("));
     expect(notice).toContain("if (!session.signerOnly || !session.vr || !session.site) throw new Error(\"refused\");");
-    expect(notice).toContain("vrNoticeText({ paid: p.paid as number }, session.site)");
+    expect(notice).toContain("selfNotice(signer, vrNoticeText(what, session.site), Date.now() / 1000)");
+    expect(worker).toContain("return { sent: await tellPhoneInVr({ paid: p.paid as number }) };");
+    expect(worker).toContain('void tellPhoneInVr({ changed: asked.kind === 0 ? "profile" : "relays" }).catch(() => 0);');
+    expect(worker).toContain("void tellPhoneInVr({ deleted: ids.length }).catch(() => 0);");
     // The list is read from history, on BitLogin's own page only.
     const list = worker.slice(worker.indexOf('case "vrPayments": {'));
     expect(list).toContain('if (session.signerOnly) throw new Error("This is listed on BitLogin\'s own page.");');

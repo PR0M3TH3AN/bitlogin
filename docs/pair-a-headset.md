@@ -226,8 +226,11 @@ number is the headset's own.
 
 **Where the phone is already signed in to BitLogin,** it is not done there: the sign-up would sign the phone in to the
 new account. The phone says so and changes nothing ("Sign out on this phone first, or use a private window"). No
-account is ever joined to another. Making the new account beside the phone's own, without signing the phone in to it,
-is not built.
+account is ever joined to another. It also points the other way: "If the account signed in here is the one you want on the headset,
+press Sign In using Phone on the headset instead."
+
+**Later work:** making the new account beside the phone's own, in a worker of its own and never saved as the phone's
+session, so a phone that is signed in can secure a headset's guest without signing out.
 
 **Where the headset has no guest** (nobody there, or a family BitLogin doesn't know), the page says to sign in from the
 phone, or to make an account on the phone first. Making a brand-new account for such a headset from this page is not
