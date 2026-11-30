@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import { CONFIRM_LIMITS, createConfirmGate, createVrFetchGuard, VR_CHOICES, VR_PARTS, VR_WAY, vrAllowedFor } from "./vrWay.js";
 
 describe("VR way", () => {
-  it("is built behind a switch that is off, with the words given for the choice", () => {
-    expect(VR_WAY).toBe(false);
+  it("is on (2026-11-30), with the words given for the choice", () => {
+    expect(VR_WAY).toBe(true);
     expect(VR_PARTS).toEqual(["wallet", "files", "buy", "post", "lists"]);
     expect(VR_CHOICES.inside.label).toBe("Use BitLogin inside VR");
     expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet and files, change your profile and relay list, and delete what you've published, within your limits.");

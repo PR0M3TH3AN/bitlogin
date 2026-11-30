@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, pairUrl, renderQrSvg, VR_CHOICES } from "../vendor/bitlogin/bitlogin-window.js";
+import { deviceLabel, findEmbeddedSigner, pairUrl, renderQrSvg, VR_CHOICES, VR_WAY } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +19,8 @@ const relays = {
   // VR way's switch, for tests: the worker takes it only where BitLogin runs at a local address.
   ...(document.documentElement.dataset.vrWay === "on" ? { vrWay: true } : {})
 };
+/** VR way and "Create an account using Phone": on, as the worker has them (`VR_WAY`). */
+const vrOn = VR_WAY || document.documentElement.dataset.vrWay === "on";
 
 // The first line is the trust: said again whenever this page is looked at again, as a world may have moved it.
 const recheck = () => {
@@ -72,7 +74,7 @@ const begin = async () => {
     const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));
     $("lasts").textContent = `The code lasts ${minutes} minutes and works once.`;
     // VR way: the same two lines the phone asks about, read here while the code is up.
-    if (document.documentElement.dataset.vrWay === "on" && !creating) {
+    if (vrOn && !creating) {
       $("vr-inside-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line}`;
       $("vr-out-line").textContent = `${VR_CHOICES.out.label}: ${VR_CHOICES.out.line}`;
       $("vr-lines").hidden = false;
@@ -81,8 +83,8 @@ const begin = async () => {
     say("");
     look();
   } catch {
-    say(creating && document.documentElement.dataset.vrWay !== "on" ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this headset is online, then show a new code.");
-    $("again").hidden = creating && document.documentElement.dataset.vrWay !== "on";
+    say(creating && !vrOn ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this headset is online, then show a new code.");
+    $("again").hidden = creating && !vrOn;
   }
 };
 

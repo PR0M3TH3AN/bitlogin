@@ -8,6 +8,21 @@ would plausibly want. Newest first.
 
 ## 2026-11-30
 
+- **A headset signed in from a phone is asked how it uses BitLogin, at
+  every pairing.** Two presses of equal weight on the phone, no default:
+  - *Use BitLogin inside VR* (for a family, or a site BitLogin knows): the
+    world's signer answers the wallet, files, buying and the careful asks
+    for the kit to draw, each at a press on a `confirm` the signer makes.
+    `state.vr` lists the parts. See `docs/vr-way.md`.
+  - *Step out to BitLogin each time*: as a paired headset has been until
+    now. The account's key, and the careful things on BitLogin's own page.
+  A headset's own key (device grants, kind 27305) is built and **not on**.
+- **A new account is always shown its recovery phrase.** A sign-up finished
+  before the page's first look for a kept session came back was taken up as
+  that session, and the phrase screen never showed.
+- **`client.createFromPhone()`**: "Create an account using Phone", for a
+  headset's guest. Answers as `signInFromPhone()` does.
+
 - **Signing in a headset from a phone hears only a phone that knows the
   code.** The pairing offer is a public note, and the headset took the first
   phone that answered it, so someone listening on the relays could answer

@@ -4643,15 +4643,22 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
         expect(await pair.locator("#ask-site").textContent()).toBe("at https://w1.bitblocks.network");
         expect(await pair.locator("#ask-device").textContent()).toBe("A headset (Meta Quest Browser)");
+        // How the headset uses BitLogin is asked at every pairing now (2026-11-30): no sign-in until one is pressed.
+        expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
         await pair.waitForTimeout(1000);
+        await pair.locator("#vr-out").click();
         await pair.locator("#ask-site-only").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
 
-        // BitLogin's page passes it to the world's signer, says so, and closes; the world is signed in as the phone's account.
+        // BitLogin's page passes it to the world's signer, says so, and closes; the world is signed in as the phone's
+        // account. Stepping out each time is what a paired headset has always been: the account's own key in the
+        // headset's BitLogin, with the careful things on BitLogin's own page, one press out. No VR way, no device key.
         await page.waitForEvent("close", { timeout: 60_000 });
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         const state = await world.evaluate(() => (window as any).ask({ t: "state" }));
         expect(state).toMatchObject({ unlocked: true, remembered: true });
+        expect(state.vr).toBeUndefined();
+        expect(state.device).toBeUndefined();
         expect(encodeNpub(state.pubkey)).toBe(npub);
         expect(await world.evaluate(() => (window as any).ask({ t: "sign", event: { kind: 1, content: "from a headset", tags: [] } }))).toMatchObject({ t: "signed", event: { pubkey: state.pubkey } });
         // In-world pairing stays refused.
@@ -4725,6 +4732,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#numbers button", { hasText: number }).click();
         await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
         await pair.waitForTimeout(1000);
+        await pair.locator("#vr-out").click();
         await pair.locator("#ask-site-only").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
         await page.waitForEvent("close", { timeout: 60_000 });
@@ -5084,10 +5092,6 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const account = await phone.newPage();
         await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
-        // A moment first: served through the https name the page's worker is slow to start, and a sign-up finished
-        // before the page's first look for a kept session comes back is taken up as that session, past the phrase
-        // screen (reported to the orchestrator, 2026-11-30; the other cases, on the plain local address, never meet it).
-        await account.waitForTimeout(4000);
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `kit-${Date.now().toString(36)}`);
         await completeRecoveryCeremony(widget);

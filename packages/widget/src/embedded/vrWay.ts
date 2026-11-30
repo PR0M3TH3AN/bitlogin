@@ -18,7 +18,7 @@ import { knownFamily, readFamily } from "./family.js";
 import { isLocalAddress, knownAppName } from "./permissions.js";
 
 /** Off until it is released on the owner's word. */
-export const VR_WAY = false;
+export const VR_WAY = true;
 /**
  * What VR way draws in a world. Buying is said only where buying is open at this address (signer.ts). "post" is a
  * note the world proposes (a profile, a deletion, a relay list), and "lists" a world owner's guest and block lists.

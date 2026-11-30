@@ -264,7 +264,14 @@ export function createVrHandler(deps: {
       return refuse(id, `${open?.title || listing.title} was withdrawn by its seller, and can't be finished. Anything you paid toward it went to the seller or to ${host(listing.service.endpoint)}, and can't be taken back from here: ask the seller.`);
     }
     const key = open?.key ?? newOrderKey();
-    plan ??= await client.quote(listing, key, "");
+    try {
+      plan ??= await client.quote(listing, key, "");
+    } catch (err) {
+      // The real service won't quote something kept for good to a buyer who already holds it (`already_owned`). Said
+      // to the world as anything not on sale is said, never as "you have this".
+      if (heldElsewhere) return refuse(id, "This isn't for sale just now. Nothing was spent.");
+      throw err;
+    }
     holdToListing(plan, listing, { client: "", fee: policy.fee });
 
     // What each unpaid part costs to send, from the mint: before anything is spent, and before anything is shown.

@@ -1,7 +1,7 @@
 # VR way: BitLogin inside VR
 
-**Date:** 2026-11-25, with buying and the wallet's and files' careful asks added 2026-11-30. **Status:** built, behind
-`VR_WAY`, which is off. Designed with the orchestrator, from
+**Date:** 2026-11-25, with buying and the wallet's and files' careful asks added 2026-11-30. **Status:** on (`VR_WAY`,
+turned on 2026-11-30, after the kit that draws it went live; `DEVICE_KEYS` stays off). Designed with the orchestrator, from
 the owner's words: "the only thing that should force us out of VR is the initial phone pairing and the browsers
 immersive VR site to site limitation". Names given by the orchestrator. NSWP `docs/backlog/everything-in-vr.md`.
 
@@ -17,9 +17,12 @@ presses of equal weight and no default:
 `/headset/` shows the same two lines while its code is up. The choice is sealed in the hand-off (`vr: true`) and kept
 in the grant.
 
-- **Inside VR means the account's own key in that world's signer frame**, as an Allow gives it. A device key (Way 2)
-  can't open the wallet or the files, so the two never go together. "Step out" gets the device key, once
-  `DEVICE_KEYS` is on.
+- **Inside VR means the account's own key in that world's signer frame**, as an Allow gives it.
+- **"Step out" is what a paired headset has always been** (the owner's "In 2D, safer: BitLogin's real page, one press
+  out of VR and one back"): the account's own key in the headset's BitLogin, with the wallet, Files, buying and the
+  careful asks on BitLogin's own page, one press out. It is not a device key.
+- A device key (Way 2, built, `DEVICE_KEYS` off) can't open the wallet or the files, so it never goes with VR way.
+  It is kept for a third choice at the pairing, for a lent or shared headset, which the owner has yet to be asked.
 - It is offered for a family, or a site BitLogin knows: one storage partition, one wallet copy, one seed lane.
 - The first sign-in is always that pairing.
 
@@ -116,8 +119,16 @@ VR the world presses its own confirm, so it could name any listing, learn that t
 receipt. Off, such a `buy` is answered exactly as one for something not held: the same checks, the same `confirm`
 {what:"buy"}, field for field. The press then buys nothing and shows nothing: "Do this on BitLogin's own page." So
 before a press a world can't tell held elsewhere from not held; and pressing to find out buys, for real, whatever is
-not held. Two limits, said plainly: after a press that refuses, a world can guess; and it rests on the selling
-service quoting for a buyer who already holds, as the stand-in does. Turned on (the owner's to say), it is put as
+not held. Its limits, said plainly:
+
+- After a press that refuses, a world can guess.
+- The real selling service won't quote something kept for good (a file, with no term) to a buyer who already holds
+  it: it answers `already_owned` (bitunlock `src/api/quote.ts`; the stand-in quotes regardless). For those the
+  world gets no confirm, and is told what it is told of anything not on sale: "This isn't for sale just now. Nothing
+  was spent." A world that checks with a key of its own that the listing is on sale can tell the difference. Only
+  the service could close that (a quote for a holder that can't be paid). Things sold for a term, or run each time,
+  are quoted again and are closed as above.
+ Turned on (the owner's to say), it is put as
 `confirm` {what:"have", title} → `confirmed` → `bought`, told on the phone ("{site} was shown your receipt for
 {title}, which you bought elsewhere."), held to 5 a day for one world, and the pairing's words gain "It can also find
 out what you bought elsewhere."

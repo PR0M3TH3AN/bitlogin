@@ -3,7 +3,7 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { familyDomain, familyOf, knownAppName, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { familyDomain, familyOf, knownAppName, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -39,7 +39,7 @@ const relays = {
   ...(document.documentElement.dataset.vrWay === "on" ? { vrWay: true } : {})
 };
 /** VR way: offered where its switch is on, for a family or a site BitLogin knows. Chosen here, never in a world. */
-const vrOn = document.documentElement.dataset.vrWay === "on";
+const vrOn = VR_WAY || document.documentElement.dataset.vrWay === "on";
 let vrChoice = null;
 
 // The code from the address, and then out of it: it is not left in the history, or shown to a screen reader again.

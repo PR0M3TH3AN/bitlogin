@@ -78,7 +78,10 @@ pass (27300). Sent to BitLogin's own vault relays (the built-in list both ends a
     salt, hint and tag are public) then fits nothing, so it can neither spoil a pairing by standing beside the real
     one nor, standing alone, be sent the code; and one that fits can't be made without the code.
   - `hint` is the first 8 bits of a fast hash of the code with the salt. The phone reads every offer, keeps those
-    whose hint fits the code it was given, and runs the slow hash on the newest 20 of those. So a flood of made-up
+    whose hint fits the code it was given, and runs the slow hash on the newest 20 of those. One guess took 121 ms
+    on a laptop (2026-11-30), so perhaps 350 to 500 ms on a phone: once a pairing on each side, and at the worst 20
+    guesses, about 10 s on a phone, where someone has posted offers whose hints happen to fit. The cost is one
+    constant, left as it is until it has been timed on a Quest and a phone. So a flood of made-up
     offers can't keep a phone busy or crowd the real one out (it would take 256 times as many). The hint leaves 32
     bits to search, each at the slow hash's cost.
   - Nothing else in the offer is secret: a one-time public key, a site, a device label.
@@ -211,7 +214,7 @@ the phone.
 
 ## Create an account using Phone: securing a headset's guest
 
-**Date:** 2026-11-30. **Status:** built behind VR way's switch, which is off. The owner: "It should be given the
+**Date:** 2026-11-30. **Status:** on, with VR way (it shares VR way's switch). The owner: "It should be given the
 option: Sign In using Phone / Create an account using Phone, so we have both paths", and "can we do like a 'continue
 on phone' to secure the account that the headset is using?".
 
