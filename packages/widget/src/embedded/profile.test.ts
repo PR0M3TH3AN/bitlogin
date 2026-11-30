@@ -84,6 +84,23 @@ describe("a room pass (§SW16)", () => {
     expect(buildRoomPass({ session, site, identity: me, nowSeconds: 10 })?.tags).toHaveLength(3);
   });
 
+  it("carries the banner by the picture's rules, after the picture, and never for a guest", () => {
+    const banner = "https://pictures.example/wide.jpg";
+    const event = kind0({ name: "Ada", picture: "https://pictures.example/ada.png", banner, about: "Notes." });
+    const profile = profileFromMetadata(event, me);
+    expect(profile).toEqual({ name: "Ada", picture: "https://pictures.example/ada.png", banner, about: "Notes." });
+    expect(buildRoomPass({ session, site, identity: me, nowSeconds: 10, profile })?.tags.slice(3)).toEqual([["name", "Ada"], ["picture", "https://pictures.example/ada.png"], ["banner", banner], ["about", "Notes."]]);
+    // A banner alone is a profile, and is the only thing on the pass.
+    expect(buildRoomPass({ session, site, identity: me, nowSeconds: 10, profile: { banner } })?.tags.slice(3)).toEqual([["banner", banner]]);
+    for (const bad of ["http://pictures.example/wide.jpg", "https://user:pw@pictures.example/wide.jpg", "https://localhost/wide.jpg", "data:image/png;base64,AAAA", `https://pictures.example/${"a".repeat(300)}`, 7, null]) {
+      expect(readProfile({ name: "Ada", banner: bad })).toEqual({ name: "Ada" });
+      expect(buildRoomPass({ session, site, identity: me, nowSeconds: 10, profile: { name: "Ada", banner: bad } as never })?.tags.slice(3)).toEqual([["name", "Ada"]]);
+    }
+    const guest = buildRoomPass({ session, site, identity: me, nowSeconds: 10, profile: { name: "Ada", banner }, guest: true });
+    expect(guest?.tags.some((t) => t[0] === "banner")).toBe(false);
+    expect(guest?.tags.some((t) => t[0] === "nswp:guest")).toBe(true);
+  });
+
   it("is not made without a site, for something that is no key, or for the identity key itself", () => {
     expect(buildRoomPass({ session, site: "", identity: me, nowSeconds: 10 })).toBeNull();
     expect(buildRoomPass({ session, site: "ftp://world.example", identity: me, nowSeconds: 10 })).toBeNull();
@@ -116,6 +133,14 @@ describe("the site and the profile inside a sealed hand-off (§SW16)", () => {
     expect(opened.app).toBeNull();
     expect(opened.site).toBe("https://world.example");
     expect(opened.profile).toEqual({ name: "Ada" });
+  });
+
+  it("carries a banner with the picture, cleaned on each side", () => {
+    const banner = "https://pictures.example/wide.jpg";
+    const kept = openAppHandoff(sealHandoff(everyday, to, generatePrivateKey(), undefined, { site: "https://world.example", profile: { name: "Ada", banner } }), recipient);
+    expect(kept.profile).toEqual({ name: "Ada", banner });
+    const dropped = openAppHandoff(sealHandoff(everyday, to, generatePrivateKey(), undefined, { site: "https://world.example", profile: { name: "Ada", banner: "http://no.example/wide.jpg" } }), recipient);
+    expect(dropped.profile).toEqual({ name: "Ada" });
   });
 
   it("names no site and no profile when given none", () => {

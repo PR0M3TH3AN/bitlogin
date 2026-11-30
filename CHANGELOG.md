@@ -8,6 +8,13 @@ would plausibly want. Newest first.
 
 ## 2026-11-30
 
+- **A room pass carries the person's banner.** Kind 0's `banner` goes on the
+  pass as a `banner` tag, by exactly the picture's rules: an `https` address
+  with no credentials, at most 300 characters, anything else left out, and
+  absent where there is none. A guest's pass carries none. The signer's
+  `state` reply is as it was. A verifier that doesn't know the tag loses
+  nothing. A headset or site signed in before this shows a banner from its
+  next sign-in, as the profile is fetched at the sign-in address only.
 - **An application's own room may have BitLogin inside VR beside its own
   permissions, in two frames.** `createBitLoginClient`'s frame is the
   application: its set, never VR way. A second signer frame on the same

@@ -801,7 +801,16 @@ signer → site     { nswp: "nswp-signer", v: 1, id, t: "signed", event }   or  
 
 The event is NSWP's room pass (kind 27300, `protocol/10-identity.md`):
 `["nswp:session", session]`, `["nswp:origin", site]`, `["expiration", …]`,
-then `name`, `picture`, `about` where the profile has them. Content empty.
+then `name`, `picture`, `banner`, `about` where the profile has them. Content
+empty.
+
+- **The banner** (2026-11-30, for NSWP's Docent figure, whose chest may show
+  it): kind 0's `banner`, by exactly the picture's rules: an `https` address
+  with no credentials, at most 300 characters, anything else left out. It is
+  sealed into the hand-off and kept with the grant as the picture is. A
+  guest's pass carries none. The signer's `state` reply does not carry it:
+  a world reads it from the pass. A verifier that doesn't know the tag
+  ignores it.
 
 - **The site supplies the session key and nothing else.** Anything more it
   sends with the request is not read.
