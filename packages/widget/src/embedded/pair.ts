@@ -47,8 +47,8 @@ export function normalizeCode(input: unknown): string {
 /**
  * What an offer says of its code (2026-11-30; names given by the orchestrator). The code is 40 bits, and one fast
  * hash of it could be searched within the five minutes it lasts, so the offer names it by a slow hash, salted with
- * 16 random bytes of the offer's own (`pairTag`, worker/pairing.ts: it is the worker's, with Argon2id). No table made
- * once serves another offer. Beside it, a `hint`: the first 8 bits of a fast hash of the code with that salt. A phone
+ * 16 random bytes of the offer's own and with the offer's own key (`pairTag`, worker/pairing.ts: it is the worker's,
+ * with Argon2id). No table made once serves another offer, and no offer can be copied under another key. Beside it, a `hint`: the first 8 bits of a fast hash of the code with that salt. A phone
  * runs the slow hash only on offers whose hint fits its code, so a flood of made-up offers can't keep it busy or
  * crowd the real one out. The hint leaves 32 bits to search, each at the slow hash's cost.
  */
@@ -57,10 +57,15 @@ export const PAIR_COST = { memoryKiB: 19 * 1024, iterations: 2 } as const;
 export const PAIR_TRIED_MOST = 20;
 const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 export const makePairSalt = (): string => hex(crypto.getRandomValues(new Uint8Array(16)));
-/** The hint for a code under a salt: two hex characters. "" for what isn't a code or a salt. */
-export function pairHint(input: unknown, salt: unknown): string {
+/**
+ * The hint for a code, under an offer's salt and that offer's own key: two hex characters. "" for what isn't a code,
+ * a salt or a key. The key is the one that signed the note the offer came in: an offer copied word for word under
+ * another key (its salt, hint and tag are public) then fits nothing, and one that fits can't be made without the code.
+ */
+export function pairHint(input: unknown, salt: unknown, key: unknown): string {
   const code = normalizeCode(input);
-  return code && typeof salt === "string" && /^[0-9a-f]{32}$/u.test(salt) ? hex(labelSalt(`bitlogin/pair/v2:hint:${salt}:${code}`)).slice(0, 2) : "";
+  const good = typeof salt === "string" && /^[0-9a-f]{32}$/u.test(salt) && typeof key === "string" && /^[0-9a-f]{64}$/u.test(key);
+  return code && good ? hex(labelSalt(`bitlogin/pair/v2:hint:${salt}:${key}:${code}`)).slice(0, 2) : "";
 }
 /** What the slow hash is taken over, for a code: its bytes. Null for what isn't a code. */
 export function pairSecret(input: unknown): Uint8Array | null {

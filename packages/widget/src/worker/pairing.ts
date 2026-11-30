@@ -21,13 +21,16 @@ type Opened = ReturnType<typeof openAppHandoff>;
 
 /**
  * What an offer names its code by: Argon2id over the code, salted with the offer's own 16 random bytes, in hex. Slow
- * on purpose (embedded/pair.ts): what is published can't be searched for the code while the code lasts. "" for what
- * isn't a code or a salt.
+ * on purpose (embedded/pair.ts): what is published can't be searched for the code while the code lasts. `key` is the
+ * key the offer's note is signed with, so a copy of the offer under another key never fits. "" for what isn't a code,
+ * a salt or a key.
  */
-export async function pairTag(code: unknown, salt: string): Promise<string> {
+export async function pairTag(code: unknown, salt: string, key: string): Promise<string> {
   const secret = pairSecret(code);
-  if (!secret || !/^[0-9a-f]{32}$/u.test(salt)) return "";
-  return Array.from(await deriveArgon2idAt(secret, hexToBytes(salt), PAIR_COST), (b) => b.toString(16).padStart(2, "0")).join("");
+  if (!secret || !/^[0-9a-f]{32}$/u.test(salt) || !/^[0-9a-f]{64}$/u.test(key)) return "";
+  // Bound to the key the offer is signed with: the salt Argon2id runs under is SHA-256(the 16 bytes || that key).
+  const bound = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...hexToBytes(salt), ...hexToBytes(key)])));
+  return Array.from(await deriveArgon2idAt(secret, bound, PAIR_COST), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 const now = (): number => Math.floor(Date.now() / 1000);
 
@@ -96,8 +99,8 @@ export async function startHeadsetPairing(opts: {
   const signer = new NostrSigner(key.slice());
   const code = normalizeCode(opts.code) || makeCode();
   const salt = makePairSalt();
-  const hash = await pairTag(code, salt);
-  const hint = pairHint(code, salt);
+  const hash = await pairTag(code, salt, me);
+  const hint = pairHint(code, salt, me);
   const expires = now() + Math.min(opts.ttlSec ?? PAIR_TTL_SEC, PAIR_TTL_SEC);
   const pool = new RelayPool([...opts.relayUrls]);
   let status: HeadsetStatus = "waiting";
@@ -229,7 +232,8 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
         const overall = setTimeout(end, waitMs);
         void listen(opts.relayUrls, { kinds: [PAIR_KIND], since: now() - PAIR_TTL_SEC }, (event) => {
           const offer = readOffer(event, now());
-          if (!offer || offer.hint !== pairHint(code, offer.salt)) return;
+          // Against the key that signed this note, never one it names: a copy under another key fits nothing.
+          if (!offer || offer.hint !== pairHint(code, offer.salt, offer.key)) return;
           const before = fits.get(offer.key);
           if (!before || before.at <= offer.at) fits.set(offer.key, offer);
           // Once one fits, a moment more for any other device showing the same code.
@@ -244,7 +248,7 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       // Then the slow hash, on the newest of those and no more than a few: the offer is this code's only if it fits.
       const offers: PairOffer[] = [];
       for (const offer of [...fits.values()].sort((a, b) => b.at - a.at).slice(0, PAIR_TRIED_MOST)) {
-        if ((await pairTag(code, offer.salt)) !== offer.hash) continue;
+        if ((await pairTag(code, offer.salt, offer.key)) !== offer.hash) continue;
         codes.set(offer.key, code);
         offers.push(offer);
       }

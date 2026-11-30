@@ -26,12 +26,15 @@ describe("a pairing code", () => {
     const salt = makePairSalt();
     expect(salt).toMatch(/^[0-9a-f]{32}$/u);
     expect(makePairSalt()).not.toBe(salt);
-    expect(pairHint("k7qf 3mpx", salt)).toBe(pairHint("K7QF-3MPX", salt));
-    expect(pairHint("K7QF-3MPX", salt)).toMatch(/^[0-9a-f]{2}$/u);
-    expect(pairHint("K7QF-3MPX", "nope")).toBe("");
-    expect(pairHint("K7QF", salt)).toBe("");
+    expect(pairHint("k7qf 3mpx", salt, KEY)).toBe(pairHint("K7QF-3MPX", salt, KEY));
+    expect(pairHint("K7QF-3MPX", salt, KEY)).toMatch(/^[0-9a-f]{2}$/u);
+    expect(pairHint("K7QF-3MPX", "nope", KEY)).toBe("");
+    expect(pairHint("K7QF", salt, KEY)).toBe("");
+    // And under the offer's own key: for another key it is another hint, more often than not, and none without a key.
+    expect(pairHint("K7QF-3MPX", salt, "nope")).toBe("");
+    expect(new Set(Array.from({ length: 40 }, (_, i) => pairHint("K7QF-3MPX", salt, i.toString(16).padStart(64, "0")))).size).toBeGreaterThan(10);
     // Under other salts the same code's hint is another, more often than not: nothing fixed names a code.
-    expect(new Set(Array.from({ length: 40 }, () => pairHint("K7QF-3MPX", makePairSalt()))).size).toBeGreaterThan(10);
+    expect(new Set(Array.from({ length: 40 }, () => pairHint("K7QF-3MPX", makePairSalt(), KEY))).size).toBeGreaterThan(10);
     expect(new TextDecoder().decode(pairSecret("k7qf 3mpx")!)).toBe("bitlogin/pair/v2:K7QF-3MPX");
     expect(pairSecret("K7QF")).toBeNull();
     // The QR's address: the code in the fragment, which reaches no server.

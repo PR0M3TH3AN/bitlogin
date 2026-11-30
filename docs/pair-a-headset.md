@@ -60,6 +60,11 @@ pass (27300). Sent to BitLogin's own vault relays (the built-in list both ends a
     the offer's own `salt`, at a cost of about 100 ms on a phone (`PAIR_COST`). It was one SHA-256, and the code is 40
     bits: one graphics card could search that inside the code's five minutes. A salt per offer means no table made
     once serves another offer.
+  - **Both are bound to the offer's own key.** The salt Argon2id runs under is SHA-256(the 16 bytes || the key that
+    signed the note), and the hint is taken over the code, the salt and that key. The phone checks them against the
+    key of the note they came in, never one the note names. An offer copied word for word under another key (its
+    salt, hint and tag are public) then fits nothing, so it can neither spoil a pairing by standing beside the real
+    one nor, standing alone, be sent the code; and one that fits can't be made without the code.
   - `hint` is the first 8 bits of a fast hash of the code with the salt. The phone reads every offer, keeps those
     whose hint fits the code it was given, and runs the slow hash on the newest 20 of those. So a flood of made-up
     offers can't keep a phone busy or crowd the real one out (it would take 256 times as many). The hint leaves 32
