@@ -203,13 +203,16 @@ describe("pairing a headset from a phone", () => {
       expect(a.salt).toMatch(/^[0-9a-f]{32}$/u);
       expect(a.salt).not.toBe(b.salt);
       expect(a.tag).not.toBe(b.tag);
-      expect(a.tag).toBe(await pairTag("K7QF-3MPX", a.salt));
-      expect(a.hint).toBe(pairHint("K7QF-3MPX", a.salt));
+      expect(a.tag).toBe(await pairTag("K7QF-3MPX", a.salt, first.key));
+      // Bound to the key that signed the offer: under another key the same code and salt name something else.
+      expect(a.tag).not.toBe(await pairTag("K7QF-3MPX", a.salt, second.key));
+      expect(a.hint).toBe(pairHint("K7QF-3MPX", a.salt, first.key));
       // Slow on purpose: tens of milliseconds at the least for one guess, here.
       const began = performance.now();
-      for (let i = 0; i < 3; i++) await pairTag("K7QF-3MPX", makePairSalt());
+      for (let i = 0; i < 3; i++) await pairTag("K7QF-3MPX", makePairSalt(), first.key);
       expect((performance.now() - began) / 3).toBeGreaterThan(10);
-      expect(await pairTag("K7QF", a.salt)).toBe("");
+      expect(await pairTag("K7QF", a.salt, first.key)).toBe("");
+      expect(await pairTag("K7QF-3MPX", a.salt, "nope")).toBe("");
     } finally {
       two.cancel();
     }
@@ -225,8 +228,9 @@ describe("pairing a headset from a phone", () => {
       const at = Math.floor(Date.now() / 1000) + 5;
       const fakes = Array.from({ length: PAIR_TRIED_MOST }, () => {
         const salt = makePairSalt();
-        const right = pairHint(headset.code, salt);
-        return new NostrSigner(generatePrivateKey()).signEvent({ kind: PAIR_KIND, created_at: at, tags: [["nswp:pair", "ff".repeat(32)], ["nswp:origin", "https://evil.example"], ["expiration", String(at + 200)]], content: JSON.stringify({ device: "a browser", salt, hint: right === "00" ? "01" : "00", to: "dd".repeat(32) }) });
+        const faker = new NostrSigner(generatePrivateKey());
+        const right = pairHint(headset.code, salt, faker.getPublicKey());
+        return faker.signEvent({ kind: PAIR_KIND, created_at: at, tags: [["nswp:pair", "ff".repeat(32)], ["nswp:origin", "https://evil.example"], ["expiration", String(at + 200)]], content: JSON.stringify({ device: "a browser", salt, hint: right === "00" ? "01" : "00", to: "dd".repeat(32) }) });
       });
       const say = () => Promise.all(fakes.map((fake) => flood.publishAll(fake, 3000)));
       const flooding = setInterval(() => void say().catch(() => {}), 400);
@@ -244,6 +248,38 @@ describe("pairing a headset from a phone", () => {
       }
       expect(PAIR_TRIED_MOST).toBe(20);
     } finally {
+      flood.closeAll();
+      headset.cancel();
+    }
+  }, 40_000);
+
+  it("is not taken in by its offer copied word for word under another key: the copy fits nothing, and is never sent the code", async () => {
+    const TO = getPublicKeyHex(generatePrivateKey());
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: TO });
+    const copier = new NostrSigner(generatePrivateKey());
+    const flood = new RelayPool([...urls]);
+    // What a listener can do: the real offer's tags and content, salt, hint and tag and all, signed by a key of theirs.
+    const real = await overheard();
+    const copy = () => flood.publishAll(copier.signEvent({ kind: PAIR_KIND, created_at: Math.floor(Date.now() / 1000) + 5, tags: real.tags, content: real.content }), 3000);
+    const copying = setInterval(() => void copy().catch(() => {}), 250);
+    await copy();
+    try {
+      // Beside the real one: the phone finds one offer, the headset's own, and pairs with it. (Before, the copy fit
+      // too, and "two devices show that code" spoiled the pairing.)
+      const phone = phonePairing({ relayUrls: urls });
+      const offers = await phone.find(headset.code, { waitMs: 4000, settleMs: 800 });
+      expect(offers.map((offer) => offer.key)).toEqual([real.key]);
+      const number = await phone.found(offers[0]!);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      expect(headset.state().number).toBe(number);
+      // The copy alone (the real note never reaching this phone): nothing is found, so the code is sent to nobody.
+      headset.cancel();
+      await sleep(400);
+      const alone = phonePairing({ relayUrls: urls });
+      expect(await alone.find(headset.code, { waitMs: 2000, settleMs: 500 })).toEqual([]);
+      await expect(alone.found({ ...offers[0]!, key: copier.getPublicKey() })).rejects.toThrow("wasn't found by its code");
+    } finally {
+      clearInterval(copying);
       flood.closeAll();
       headset.cancel();
     }
