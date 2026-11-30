@@ -5000,6 +5000,159 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     300_000
   );
 
+  // The two real halves together (asked by the orchestrator, 2026-11-30): BitLogin's own signer and worker, and the
+  // kit's own built signer client (NSWP's `createWorldSigner`), which until now had each met only a stand-in of the
+  // other. Opt-in, as the kit is another repository's: bundle its SDK from a checkout of your own and name the file.
+  //   npx esbuild packages/sdk/src/signer.ts --bundle --format=esm --platform=browser --outfile=<file>
+  //   NSWP_SDK_BUNDLE=<file> npx vitest run packages/widget/src/e2e/passkey.e2e.test.ts -t "the kit's own signer client"
+  it.skipIf(!process.env.NSWP_SDK_BUNDLE)(
+    "VR way with the kit's own signer client (opt-in): paired on /headset/ with BitLogin inside VR, the wallet drawn, a payment at the kit's own confirm, and off from VR and from the phone",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      vrWayOn = true;
+      // The kit takes a sign-in address only over https. This copy of BitLogin is served to the browser under a name
+      // that is this machine's own (.localhost), so its test switches still hold.
+      const SIGNIN = "https://signin.localhost";
+      const sdk = readFileSync(process.env.NSWP_SDK_BUNDLE!, "utf8");
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a world, with the kit</title>
+<button id="phone">Sign In using Phone</button>
+<script type="module">
+  import { createWorldSigner } from "/nswp-sdk.js";
+  const signer = createWorldSigner({ at: { signer: "${SIGNIN}/signer/", window: "${SIGNIN}/connect/" } });
+  window.kit = signer;
+  window.words = [];
+  signer.onRefusedWords((w) => window.words.push(w));
+  document.getElementById("phone").onclick = () => { window.phoned = signer.signInFromPhone(); };
+</script>`;
+      const served = async (context: any) => {
+        await context.route(`${SIGNIN}/**`, async (route: any) => {
+          const url = new URL(route.request().url());
+          const response = await route.fetch({ url: `${origin}${url.pathname}${url.search}` });
+          await route.fulfill({ response });
+        });
+      };
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      const mint = await startMockMint();
+      try {
+        // The phone: an account, with a mint and 100 sats, all on BitLogin's own pages.
+        // No service worker: under an https name the site would install its own and load the page again mid sign-up.
+        const phone = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+        await served(phone);
+        const account = await phone.newPage();
+        await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+        const widget = account.locator("bitlogin-auth");
+        // A moment first: served through the https name the page's worker is slow to start, and a sign-up finished
+        // before the page's first look for a kept session comes back is taken up as that session, past the phrase
+        // screen (reported to the orchestrator, 2026-11-30; the other cases, on the plain local address, never meet it).
+        await account.waitForTimeout(4000);
+        await widget.locator('[data-action="goto-create"]').click();
+        await startPasswordSignUp(widget, `kit-${Date.now().toString(36)}`);
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+        const funding = await phone.newPage();
+        await funding.goto(`${SIGNIN}/pair/`);
+        await funding.evaluate(`(async () => {
+          const { createHeadlessSigner } = await import("/vendor/bitlogin/bitlogin-headless.js");
+          const { createEcashWallet } = await import("/vendor/bitlogin/bitlogin-ecash.js");
+          const list = (v) => (v || "").split(",").filter(Boolean);
+          const s = await createHeadlessSigner({ vaultRelays: list(document.documentElement.dataset.vaultRelays), discoveryRelays: list(document.documentElement.dataset.discoveryRelays) });
+          await s.restore();
+          await s.ecash.setMints(["${mint.url}"]);
+          const w = createEcashWallet(s.ecash);
+          await w.open();
+          window.__w = w;
+          window.__f = await w.fund("${mint.url}", 100);
+        })()`);
+        mint.payAllFunding();
+        expect(await funding.evaluate(`window.__w.claim(window.__f)`)).toBe(true);
+
+        // The headset: a family world built on the kit. Its signer is the kit's; the frame it makes is BitLogin's.
+        const headset = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+        await served(headset);
+        await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route: any) =>
+          new URL(route.request().url()).pathname === "/nswp-sdk.js"
+            ? route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: sdk })
+            : route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage })
+        );
+        const world = await headset.newPage();
+        await world.goto("https://w8.bitblocks.network/");
+        await world.waitForFunction(() => (window as any).kit?.state === "locked", null, { timeout: 30_000 });
+        const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#phone").click()]);
+        expect(await world.evaluate(() => (window as any).phoned.opened)).toBe(true);
+        await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
+        expect(await page.locator("#site").textContent()).toBe("https://w8.bitblocks.network");
+        const code = ((await page.locator("#code").textContent()) ?? "").trim();
+        const pair = await phone.newPage();
+        await pair.goto(`${SIGNIN}/pair/#${code}`);
+        await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+        await pair.waitForTimeout(1000);
+        await pair.locator("#holding-yes").click();
+        await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+        await page.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+        const number = ((await page.locator("#number").textContent()) ?? "").trim();
+        await pair.waitForTimeout(1000);
+        await pair.locator("#numbers button", { hasText: number }).click();
+        await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+        await pair.waitForTimeout(1000);
+        await pair.locator("#vr-inside").click();
+        await pair.locator("#ask-family").click();
+        await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
+        await page.waitForEvent("close", { timeout: 60_000 });
+        // The kit's own answer to its press: signed in, and the parts BitLogin said it may draw.
+        expect(await world.evaluate(() => (window as any).phoned.done)).toBe(true);
+        // (`guest` is null, not false: BitLogin's state says `guest` only where it is one, and the kit reads silence as "doesn't say".)
+        expect(await world.evaluate(() => ({ state: (window as any).kit.state, vr: [...(window as any).kit.vr], guest: (window as any).kit.guest, device: (window as any).kit.device }))).toEqual({ state: "unlocked", vr: ["wallet", "files", "buy", "post", "lists"], guest: null, device: false });
+
+        // The wallet, as the kit reads it for its screens.
+        const wallet = await world.evaluate(() => (window as any).kit.walletState());
+        expect(wallet).toMatchObject({ balance: 100 });
+        expect(JSON.stringify(wallet)).toContain(new URL(mint.url).host);
+        // A payment: put to the kit as a question in BitLogin's own amounts, and made only at the kit's own confirm.
+        const invoice = mint.invoice(21);
+        await world.evaluate((i) => { (window as any).paying = (window as any).kit.walletSend(i); }, invoice);
+        await world.waitForFunction(() => (window as any).kit.confirming !== null, null, { timeout: 30_000 });
+        expect(await world.evaluate(() => (window as any).kit.confirming)).toMatchObject({ what: "pay", sats: 21 });
+        // A press at once is not sent, by the kit's own guard; nothing is paid.
+        expect(await world.evaluate(() => (window as any).kit.confirm(true))).toBe(false);
+        expect(mint.paid).toHaveLength(0);
+        await world.waitForTimeout(1100);
+        expect(await world.evaluate(() => (window as any).kit.confirm(true))).toBe(true);
+        expect(await world.evaluate(() => (window as any).paying)).not.toBeNull();
+        expect(mint.paid).toEqual([invoice]);
+        expect(await world.evaluate(() => (window as any).kit.walletState())).toMatchObject({ balance: 100 - 22 });
+        // Over the person's limit, BitLogin says no in words, and the kit passes them on.
+        expect(await world.evaluate((i) => (window as any).kit.walletSend(i), mint.invoice(2000))).toBeNull();
+        expect(await world.evaluate(() => (window as any).words.at(-1))).toBe("That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own page.");
+
+        // The phone's list shows the headset with its way to turn VR way off, and the payment made in VR.
+        const sites = await phone.newPage();
+        await sites.goto(`${SIGNIN}/sites/`);
+        await sites.locator("#vr-payments-list li").filter({ hasText: "22 sats in w8.bitblocks.network" }).waitFor({ timeout: 30_000 });
+        const off = sites.locator("#sites li button", { hasText: "Turn off BitLogin inside VR" });
+        await off.waitFor({ timeout: 30_000 });
+        // Off from VR, by the kit: at once, and the wallet is no longer the world's to draw.
+        await world.evaluate(() => (window as any).kit.vrOff());
+        expect(await world.evaluate(() => [...(window as any).kit.vr])).toEqual([]);
+        expect(await world.evaluate(() => (window as any).kit.walletState())).toBeNull();
+        // Loaded again: still signed in, still off.
+        await world.reload();
+        await world.waitForFunction(() => (window as any).kit?.state === "unlocked", null, { timeout: 30_000 });
+        expect(await world.evaluate(() => [...(window as any).kit.vr])).toEqual([]);
+        // And from the phone: the press is taken, and written down for every device.
+        const before = relays.flatMap((r) => r.storedEventKinds()).filter((k) => k === 30078).length;
+        await sites.waitForTimeout(1000);
+        await off.first().click();
+        await expect.poll(() => relays.flatMap((r) => r.storedEventKinds()).filter((k) => k === 30078).length, { timeout: 30_000 }).toBeGreaterThan(before);
+      } finally {
+        vrWayOn = false;
+        for (const relay of relays) relay.keepsEphemeral = true;
+        await mint.close();
+        await browser.close();
+      }
+    },
+    300_000
+  );
+
   it(
     "client.signInFromPhone() says whether the window opened, and settles once it closes (for the kit's outOfVr)",
     async () => {
