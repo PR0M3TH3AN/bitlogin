@@ -32,9 +32,22 @@ export const VR_PARTS = ["wallet", "files", "buy", "post", "lists"] as const;
 export const VR_LISTS = true;
 export type VrPart = (typeof VR_PARTS)[number];
 
+/**
+ * Whether a world in VR may be shown a receipt for something bought elsewhere (through another site, or on another
+ * device). Off: in VR the world draws the question and presses its own answer, so a world could name any listing,
+ * learn that the person holds it, and take the receipt. Off, such a listing is answered exactly as one not held, up to
+ * the press, and the press then buys nothing and shows nothing: "Do this on BitLogin's own page." The owner's to
+ * turn on: then it is put as a question in VR, told on the phone, and held to `VR_SHOWN_ELSEWHERE_A_DAY`.
+ */
+export const VR_SHOWS_BOUGHT_ELSEWHERE = false;
+/** The most receipts for things bought elsewhere that one world may be shown in a day, where that is on at all. */
+export const VR_SHOWN_ELSEWHERE_A_DAY = 5;
+/** The line the pairing's words gain where that is on. */
+export const VR_ELSEWHERE_LINE = "It can also find out what you bought elsewhere.";
+
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {
-  inside: { label: "Use BitLogin inside VR", line: "Convenient. A world you're in could show you anything, and act on your wallet and files, change your profile and relay list, and delete what you've published, within your limits." },
+  inside: { label: "Use BitLogin inside VR", line: `Convenient. A world you're in could show you anything, and act on your wallet and files, change your profile and relay list, and delete what you've published, within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}` },
   out: { label: "Step out to BitLogin each time", line: "Safer. Your wallet and files open on BitLogin's own page." }
 } as const;
 

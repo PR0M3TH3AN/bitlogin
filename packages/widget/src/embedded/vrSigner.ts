@@ -15,7 +15,7 @@ import { isLocalAddress } from "./permissions.js";
 import type { SignerReply, UnsignedForSite } from "./policy.js";
 import { describeAsked } from "./careful.js";
 import { deletionTargets, keepMoneyFields, VR_OWN_PAGE } from "./vrPost.js";
-import { VR_LISTS } from "./vrWay.js";
+import { VR_LISTS, VR_SHOWN_ELSEWHERE_A_DAY, VR_SHOWS_BOUGHT_ELSEWHERE } from "./vrWay.js";
 import { applyChange, isListAsked, keepersOf, readOwnerList, scopeOf, type GuestChange, type ListScope } from "./guests.js";
 import { createConfirmGate, createVrFetchGuard, refuseOtherWays } from "./vrWay.js";
 
@@ -65,8 +65,8 @@ type Confirming =
   | { what: "pay"; id: string; quoted: unknown; sats: number; fee: number }
   | { what: "take"; id: string; token: string; sats: number; mint: string }
   | { what: "save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
-  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote> }
-  | { what: "have"; id: string; receipt: NostrEvent }
+  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true }
+  | { what: "have"; id: string; receipt: NostrEvent; title: string }
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
   | { what: "delete"; id: string; ids: string[]; reason: string }
@@ -92,8 +92,10 @@ export function createVrHandler(deps: {
   services?: () => readonly UnlockService[];
   /** A receipt this purchase ended in, checked by the signer as one from BitLogin's page is, and kept if it is good. */
   tookReceipt?: (receipt: NostrEvent, listing: string) => boolean;
-  /** Whether a world owner's lists are drawn here. `VR_LISTS`, which is off, unless a test says otherwise. */
+  /** Whether a world owner's lists are drawn here. `VR_LISTS`, unless a test says otherwise. */
   lists?: () => boolean;
+  /** Whether a receipt for something bought elsewhere may be shown here. `VR_SHOWS_BOUGHT_ELSEWHERE`, unless a test says otherwise. */
+  showsElsewhere?: () => boolean;
 }) {
   installVrGuard();
   type Wallet = ReturnType<typeof import("../ecash/wallet.js").createEcashWallet>;
@@ -103,6 +105,8 @@ export function createVrHandler(deps: {
   let servers: string[] = [];
   const fundings = new Map<string, Awaited<ReturnType<Wallet["fund"]>>>();
   const gate = createConfirmGate<Confirming>();
+  /** Receipts for things bought elsewhere shown to this world today, where that is on. Counted when asked. */
+  let shown = { day: 0, count: 0 };
   const refuse = (id: string, words = VR_REFUSED) => deps.say({ t: "refused", id, words });
   /** The selling services BitLogin itself knows, by address: never one a world or a listing named. */
   const sellers = () => (deps.services?.() ?? []).map((service) => service.endpoint);
@@ -184,16 +188,38 @@ export function createVrHandler(deps: {
     const clients = services.map((service) => ({ service, client: createUnlockClient(service, keys) }));
     const policiesSoon = Promise.all(clients.map(({ client }) => client.policy().catch(() => null)));
     const now = () => Date.now() / 1000;
-    /** Held already: handed over where it was bought through this world, and asked about first where it wasn't. */
-    const have = (receipt: NostrEvent, via: string, title: string) => {
-      if (via === site && deps.tookReceipt?.(receipt, coordinate)) return deps.say({ t: "bought", id, receipt } as SignerReply);
-      return deps.say({ t: "confirm", id, confirm: gate.issue({ what: "have", id, receipt }), what: "have", title: title || coordinate.slice(71) } as SignerReply);
+    /**
+     * Held already. Bought through this world: handed over, as `have` would. Bought elsewhere: in VR the world draws
+     * the question and presses its own answer, so unless the owner turned that on, the world is told nothing of it:
+     * the ask goes on exactly as for something not held (false: carry on), and the press at its end buys nothing.
+     */
+    let heldElsewhere = false;
+    const have = (receipt: NostrEvent, via: string, title: string): boolean => {
+      if (via === site && deps.tookReceipt?.(receipt, coordinate)) {
+        deps.say({ t: "bought", id, receipt } as SignerReply);
+        return true;
+      }
+      if (!(deps.showsElsewhere?.() ?? VR_SHOWS_BOUGHT_ELSEWHERE)) {
+        heldElsewhere = true;
+        return false;
+      }
+      // On: a few a day for one world, each put as a question.
+      const day = Math.floor(Date.now() / 86_400_000);
+      if (shown.day !== day) shown = { day, count: 0 };
+      if (shown.count >= VR_SHOWN_ELSEWHERE_A_DAY) {
+        refuse(id);
+        return true;
+      }
+      shown.count += 1;
+      const named = title || coordinate.slice(71);
+      deps.say({ t: "confirm", id, confirm: gate.issue({ what: "have", id, receipt, title: named }), what: "have", title: named } as SignerReply);
+      return true;
     };
     const mine = (await h.pay.receipts()).receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
     const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
     if (held) {
       const item = mine.find((entry) => entry.receipt!.event.id === held.event.id);
-      return have(held.event, item?.via ?? "", item?.title ?? "");
+      if (have(held.event, item?.via ?? "", item?.title ?? "")) return;
     }
 
     const policies = await policiesSoon;
@@ -217,7 +243,7 @@ export function createVrHandler(deps: {
     const already = theirs.find((row) => row.status === "active" && receiptGood(row.receipt, { buyer: me, listing: listing.coordinate, now: now() }));
     if (already) {
       await h.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
-      return have(already.receipt.event, "", listing.title);
+      if (have(already.receipt.event, "", listing.title)) return;
     }
 
     const w = await openWallet(h);
@@ -255,7 +281,7 @@ export function createVrHandler(deps: {
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
     if (w.balance() < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(w.balance())}. Add sats, then ask again.`);
     const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
-    const c = { what: "buy" as const, id, listing, plan, client, key, quotes };
+    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}) };
     return deps.say({
       t: "confirm",
       id,
@@ -276,6 +302,8 @@ export function createVrHandler(deps: {
   };
   /** The press on a purchase: the order written down first, each part paid, the receipt kept, then the world told. */
   const finishBuy = async (h: HeadlessSigner, id: string, c: Extract<Confirming, { what: "buy" }>) => {
+    // Held already, bought elsewhere: nothing is bought again, and the world is shown nothing of it.
+    if (c.held) return refuse(id);
     const { completePurchase } = await import("../pay/unlock.js");
     const { listing, plan, client } = c;
     const site = deps.site();
@@ -470,6 +498,7 @@ export function createVrHandler(deps: {
         if (c.what === "have") {
           // Held already, and the person said the world may see it: checked by the signer as any receipt is.
           if (!deps.tookReceipt?.(c.receipt, "")) return refuse(ask.id, "Nothing was done.");
+          setTimeout(() => void h.vrNoticeShown(c.title).catch(() => {}), 0);
           return deps.say({ t: "bought", id: ask.id, receipt: c.receipt } as SignerReply);
         }
         if (c.what === "delete") {

@@ -125,6 +125,12 @@ describe("VR way in the hand-off and the worker", () => {
     const seal = (also: Record<string, unknown>) => sealHandoff(generatePrivateKey(), to, generatePrivateKey(), undefined, also);
     expect(openAppHandoff(seal({ site: "https://w1.bitblocks.network", remember: true, family: "https://*.bitblocks.network", vr: true }), recipient).vr).toBe(true);
     expect(openAppHandoff(seal({ site: "https://w1.bitblocks.network", remember: true }), recipient).vr).toBeUndefined();
+    // BitPortal's own room is one place of the family (the owner: every flat function in VR): signed in from a phone
+    // for the family, it is a plain family site with VR way on. The rule is where it has its purpose: never together
+    // with an application's permission set.
+    const portal = "https://portal.bitblocks.network";
+    expect(openAppHandoff(seal({ site: portal, remember: true, family: "https://*.bitblocks.network", vr: true }), recipient)).toMatchObject({ vr: true, app: null, site: portal });
+    expect(() => sealHandoff(generatePrivateKey(), to, generatePrivateKey(), { site: portal, permissions: { sign: [27300] } }, { site: portal, remember: true, family: "https://*.bitblocks.network", vr: true })).toThrow("VR way isn't offered for this.");
     // A site BitLogin doesn't know, or anything but `true`: refused whole.
     expect(() => seal({ site: "https://stranger.example", remember: true, vr: true })).toThrow();
     expect(() => seal({ site: "https://w1.bitblocks.network", remember: true, family: "https://*.bitblocks.network", vr: "yes" })).toThrow();

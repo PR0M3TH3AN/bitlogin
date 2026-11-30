@@ -392,6 +392,9 @@ export class WorkerClient {
   vrNotice(paid: number) {
     return this.call("vrNotice", { paid });
   }
+  vrNoticeShown(title: string) {
+    return this.call("vrNotice", { shown: title });
+  }
   vrProposeCheck(event: { kind: number; content: string; tags: string[][] }) {
     return this.call("vrProposeCheck", { event });
   }

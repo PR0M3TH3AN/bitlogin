@@ -52,7 +52,7 @@ proposed note is the owner's "Allow them in VR" (2026-11-30), and the pairing's 
 | Ask | Answer |
 | --- | --- |
 | `buy` {listing} | `confirm` {what:"buy", title, seller, sellerKey, sats, total, fee, service, mint, lasts, lines:[{role, sats, paid, label?}]} → `confirmed` → `bought` {receipt, delivery?} |
-| `buy`, for something held already | `bought` at once where it was bought through this world. Otherwise `confirm` {what:"have", title} → `confirmed` → `bought` |
+| `buy`, for something held already | `bought` at once where it was bought through this world. Bought elsewhere: below |
 | `pay` {invoice} | `confirm` {what:"pay", sats, fee} → `confirmed` → `paid` |
 | `file-save` {name, type, bytes, private} | `confirm` {what:"save"} → `confirmed` → `file-saved` |
 | `file-pick` | `confirm` {what:"pick", files:[…]} → `confirmed` {file} → `file`, the one pressed and no other |
@@ -109,6 +109,23 @@ between several people (who the world's share goes to is read from the world's o
 reach: "Do this on BitLogin's own page."), a test service, no wallet, and not enough sats ("Add sats, then ask again.").
 A purchase that stops part way says what was paid, as the page does, and is finished from Purchases on BitLogin's page
 or by asking again.
+
+**Something held already but bought elsewhere** (through another site, or on another device) is not shown to a world
+in VR (`VR_SHOWS_BOUGHT_ELSEWHERE`, off). Outside VR that question ("show this world?") is on BitLogin's own page. In
+VR the world presses its own confirm, so it could name any listing, learn that the person holds it, and take the
+receipt. Off, such a `buy` is answered exactly as one for something not held: the same checks, the same `confirm`
+{what:"buy"}, field for field. The press then buys nothing and shows nothing: "Do this on BitLogin's own page." So
+before a press a world can't tell held elsewhere from not held; and pressing to find out buys, for real, whatever is
+not held. Two limits, said plainly: after a press that refuses, a world can guess; and it rests on the selling
+service quoting for a buyer who already holds, as the stand-in does. Turned on (the owner's to say), it is put as
+`confirm` {what:"have", title} → `confirmed` → `bought`, told on the phone ("{site} was shown your receipt for
+{title}, which you bought elsewhere."), held to 5 a day for one world, and the pairing's words gain "It can also find
+out what you bought elsewhere."
+
+**BitPortal's own room** is one place of the family. Signed in from a phone for the family with VR way, it is a plain
+family site with VR way on: the wallet, files, buying and the rest are answered there as in any world. The rule that
+VR way is never for an application holds where it has its purpose: a hand-off never carries `vr` together with an
+application's permission set, and a phone's pairing sends no such set.
 
 **A `pay`, and the kit's own `walletSend`,** are held to the person's limit for a payment with no receipt (1,000 sats
 unless they changed it): over it, "That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own

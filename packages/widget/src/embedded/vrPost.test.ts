@@ -9,7 +9,7 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { deletableInVr, deletionTargets, deletionTemplate, firstLine, keepMoneyFields, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_RELAYS } from "./vrPost.js";
 import { SITE_TAG } from "./policy.js";
 import { vrNoticeText } from "./vrNotice.js";
-import { VR_LISTS } from "./vrWay.js";
+import { VR_LISTS, VR_SHOWN_ELSEWHERE_A_DAY, VR_SHOWS_BOUGHT_ELSEWHERE } from "./vrWay.js";
 
 const SITE = "https://w1.bitblocks.network";
 const FAMILY = "https://*.bitblocks.network";
@@ -122,6 +122,11 @@ describe("the notice on the phone for each, and the lists' own switch", () => {
     expect(vrNoticeText({ changed: "relays" }, SITE)).toMatch(/^Your relay list was changed in w1\.bitblocks\.network\. /u);
     expect(vrNoticeText({ deleted: 3 }, SITE)).toMatch(/^3 things you published were deleted in w1\.bitblocks\.network\. /u);
     expect(vrNoticeText({ deleted: 1 }, SITE)).toMatch(/^1 thing you published was deleted in /u);
+  });
+  it("says of a receipt shown, where that is on at all, which world saw what", () => {
+    expect(vrNoticeText({ shown: "A  lamp" }, SITE)).toBe("w1.bitblocks.network was shown your receipt for A lamp, which you bought elsewhere. To turn off BitLogin inside VR: https://bitlogin.network/sites/#vr-off");
+    expect(VR_SHOWS_BOUGHT_ELSEWHERE).toBe(false);
+    expect(VR_SHOWN_ELSEWHERE_A_DAY).toBe(5);
   });
   it("draws a world owner's lists in VR, on the owner's yes to the one address they need", () => {
     expect(VR_LISTS).toBe(true);

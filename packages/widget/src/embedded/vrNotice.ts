@@ -25,10 +25,12 @@ const hostOf = (site: string): string => {
   }
 };
 /** The notice's words, as given: the amount and the site, then the off line. */
-export function vrNoticeText(what: { paid: number } | { token: number } | { bought: { title: string; sats: number } } | { changed: "profile" | "relays" } | { deleted: number }, site: string): string {
+export function vrNoticeText(what: { paid: number } | { token: number } | { bought: { title: string; sats: number } } | { changed: "profile" | "relays" } | { deleted: number } | { shown: string }, site: string): string {
   const at = hostOf(site);
   const line =
-    "changed" in what
+    "shown" in what
+      ? `${at} was shown your receipt for ${what.shown.replace(/\s+/gu, " ").slice(0, 80)}, which you bought elsewhere.`
+      : "changed" in what
       ? `Your ${what.changed === "profile" ? "profile" : "relay list"} was changed in ${at}.`
       : "deleted" in what
         ? `${what.deleted} ${what.deleted === 1 ? "thing" : "things"} you published ${what.deleted === 1 ? "was" : "were"} deleted in ${at}.`

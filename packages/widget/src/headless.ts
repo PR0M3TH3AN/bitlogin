@@ -189,6 +189,8 @@ export interface HeadlessSigner {
   vrOff(): Promise<void>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
   vrNotice(paid: number): Promise<{ sent: number }>;
+  /** VR way: tell the phone that this world was shown a receipt for something bought elsewhere. */
+  vrNoticeShown(title: string): Promise<{ sent: number }>;
   /** VR way: whether a profile or relay list a world proposes would be signed here. Throws, in words, where not. */
   vrProposeCheck(event: { kind: number; content: string; tags: string[][] }): Promise<void>;
   /** VR way: a deletion of notes posted through this world. `dry` says what would go, and signs nothing. */
@@ -673,6 +675,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async vrNotice(paid) {
       return client.vrNotice(paid);
+    },
+    async vrNoticeShown(title) {
+      return client.vrNoticeShown(title);
     },
     async vrProposeCheck(event) {
       await client.vrProposeCheck(event);

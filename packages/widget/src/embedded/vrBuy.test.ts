@@ -61,7 +61,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
   });
 
   /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
-  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean } = {}) => {
+  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean } = {}) => {
     const SITE = o.site ?? "https://w1.bitblocks.network";
     const signer = new NostrSigner(generatePrivateKey());
     const me = signer.getPublicKey();
@@ -82,6 +82,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const kept: { event: NostrEvent; title: string; via: string }[] = [];
     const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string }[] = [];
     const notices: number[] = [];
+    const shownNotices: string[] = [];
     const said: Record<string, any>[] = [];
     const taken: NostrEvent[] = [];
     const h = {
@@ -102,6 +103,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         sign: async (subject: string, scope: "user-allow" | "user-deny", people: string[], replaces?: number) => signer.signEvent(ownerListTemplate({ scope, subject, people, createdAt: Math.floor(Date.now() / 1000), ...(replaces !== undefined ? { notBefore: replaces } : {}) })!)
       },
       vrNotice: async (paid: number) => (notices.push(paid), { sent: 1 }),
+      vrNoticeShown: async (title: string) => (shownNotices.push(title), { sent: 1 }),
       pay: {
         auth: async ({ url, method, payload }: { url: string; method: string; payload?: string }) => {
           const event = signer.signEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["u", url], ["method", method], ["bitunlock:nonce", crypto.randomUUID()], ...(payload ? [["payload", payload]] : [])] });
@@ -123,6 +125,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       pubkey: () => me,
       services: () => services,
       ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
+      ...(o.showsElsewhere !== undefined ? { showsElsewhere: () => o.showsElsewhere! } : {}),
       tookReceipt: (event, listing) => {
         const receipt = readReceipt(event, services);
         if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -141,7 +144,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       listed.set(made.coordinate, made.event);
       return made.coordinate;
     };
-    return { ask, sell, kept, orders, notices, taken, me, store, signer };
+    return { ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer };
   };
 
   it("buys only at the press on its own confirm: the price as BitLogin read it, the order written first, the receipt kept, the phone told", async () => {
@@ -181,7 +184,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(mint.paid.length).toBe(before + put.lines.length);
   }, 60_000);
 
-  it("a no buys nothing, and something bought elsewhere is shown to a world only at a press", async () => {
+  it("a no buys nothing, and a world can't find out what was bought elsewhere: it is asked as if not held, and the press buys and shows nothing", async () => {
     const f = await frame(3000);
     const listing = f.sell(`map-${Date.now()}`, 700, "A map");
     const before = mint.paid.length;
@@ -196,12 +199,41 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect((await f.ask({ t: "confirmed", confirm: second.confirm, yes: true })).t).toBe("bought");
     f.kept[0]!.via = "https://elsewhere.example";
     const paid = mint.paid.length;
+    // In VR the world presses its own confirm. So what it is put is what it would be put for something not held, field
+    // for field, with nothing of the receipt in it.
     const held = await f.ask({ t: "buy", listing });
-    expect(held).toMatchObject({ t: "confirm", what: "have", title: "A map" });
+    const other = await f.ask({ t: "buy", listing: f.sell(`other-${Date.now()}`, 700, "A map") });
+    expect(held).toMatchObject({ t: "confirm", what: "buy", title: "A map", total: 700, sats: 700 });
+    expect(Object.keys(held).sort()).toEqual(Object.keys(other).sort());
+    expect(JSON.stringify(held)).not.toContain(f.kept[0]!.event.id);
+    // The press: nothing is bought again, nothing is shown, and the words are those of anything not done in VR.
+    await pressGuard();
+    expect(await f.ask({ t: "confirmed", confirm: held.confirm, yes: true })).toMatchObject({ t: "refused", words: "Do this on BitLogin's own page." });
+    expect(mint.paid.length).toBe(paid);
+    expect(f.orders).toEqual([]);
+    expect(f.taken).toHaveLength(1);
+    expect(f.shownNotices).toEqual([]);
+  }, 60_000);
+
+  it("where the owner turns it on, shows a receipt bought elsewhere only at a press, tells the phone, and only five a day", async () => {
+    const f = await frame(3000, { showsElsewhere: true });
+    const listing = f.sell(`lamp-${Date.now()}`, 700, "A lamp");
+    const first = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: first.confirm, yes: true })).t).toBe("bought");
+    f.kept[0]!.via = "https://elsewhere.example";
+    const paid = mint.paid.length;
+    const held = await f.ask({ t: "buy", listing });
+    expect(held).toMatchObject({ t: "confirm", what: "have", title: "A lamp" });
     expect(held.receipt).toBeUndefined();
     await pressGuard();
     expect((await f.ask({ t: "confirmed", confirm: held.confirm, yes: true })).t).toBe("bought");
     expect(mint.paid.length).toBe(paid);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(f.shownNotices).toEqual(["A lamp"]);
+    // Five such questions in a day for one world, and then no more.
+    for (let i = 0; i < 4; i++) expect((await f.ask({ t: "buy", listing })).what).toBe("have");
+    expect((await f.ask({ t: "buy", listing })).t).toBe("refused");
   }, 60_000);
 
   it("refuses in words what it can't check or can't pay for, with nothing spent", async () => {

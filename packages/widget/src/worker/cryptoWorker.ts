@@ -1368,7 +1368,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // VR way's notice on the phone: the account tells itself, sealed and wrapped, on its own DM relays, that a payment
     // was made in VR here. The amount is the frame's own reading; the site is the session's. No relays named: no notice.
     case "vrNotice": {
-      const p = payload as { paid?: unknown };
+      const p = payload as { paid?: unknown; shown?: unknown };
+      // A receipt for something bought elsewhere, shown to this world at the person's press in VR: named in a line.
+      if (typeof p.shown === "string" && p.shown.length > 0 && p.shown.length <= 200 && p.paid === undefined) return { sent: await tellPhoneInVr({ shown: p.shown }) };
       if (!Number.isSafeInteger(p.paid) || (p.paid as number) <= 0) throw new Error("refused");
       return { sent: await tellPhoneInVr({ paid: p.paid as number }) };
     }
