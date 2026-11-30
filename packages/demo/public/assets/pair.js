@@ -3,7 +3,7 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { familyDomain, familyOf, knownAppName, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { familyDomain, familyOf, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -212,6 +212,7 @@ const ask = () => {
     $("vr-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line} ${VR_CHOICES.out.label}: ${VR_CHOICES.out.line}`;
     for (const id of ["vr-inside", "vr-out"]) $(id).setAttribute("aria-pressed", "false");
   }
+  $("vr-apps").hidden = true;
   $("ask-family").disabled = $("ask-site-only").disabled = offerVr;
   show("step-ask");
 };
@@ -250,6 +251,10 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     $("vr-inside").setAttribute("aria-pressed", String(choice === "inside"));
     $("vr-out").setAttribute("aria-pressed", String(choice === "out"));
     $("vr-line").textContent = choice === "inside" ? VR_CHOICES.inside.line : VR_CHOICES.out.line;
+    // An application in these worlds that has, or is later given, its own permissions has both: named, before the press.
+    const apps = choice === "inside" ? knownAppsIn(family && knownFamily(family) ? family : undefined) : [];
+    $("vr-apps").hidden = apps.length === 0;
+    $("vr-apps").textContent = apps.length ? VR_WITH_SET.pairing(apps) : "";
     $("ask-family").disabled = false;
     // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be.
     $("ask-site-only").disabled = choice === "inside" && knownAppName(offer.site) === null;

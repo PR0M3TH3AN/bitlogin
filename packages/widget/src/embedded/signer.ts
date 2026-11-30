@@ -227,6 +227,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     dropPending();
     const was = headless;
     const forSite = site;
+    const forFamily = familyOf(site) || undefined;
     headless = null;
     pubkey = null;
     name = null;
@@ -240,7 +241,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     devicePub = null;
     vr = false;
     forgetHeld();
-    if (was) void (forSite ? was.forgetSignerGrant(forSite) : Promise.resolve()).catch(() => {}).finally(() => was.destroy());
+    if (was) void (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
   };
   /**
    * Take up what was kept for this site, once, as soon as it is known which
@@ -248,12 +249,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * again is answered "unlocked" from the first question.
    */
   let remembering: Promise<void> | null = null;
+  /**
+   * Whether this frame's page declared an application's set (`want` with permissions). Only such a frame takes up a
+   * grant that carries a set; any other at the same address is a site of the family (signerGrant.ts, `ownGrantFor`).
+   */
+  let declares = false;
   /** This signer is a guest account (docs/guest-accounts.md): its bag with no press, nothing more than a site's else. */
   let guest = false;
   /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
   const takeUp = async (makeGuest = false): Promise<void> => {
     if (!site) return;
-    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest);
+    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares);
     if (!kept) return;
     guest = kept.guest === true;
     deviceGrant = kept.deviceGrant ?? null;
@@ -286,6 +292,31 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const say = (reply: SignerReply) => {
     if (site) window.parent.postMessage(signerMessage(reply), site);
   };
+  /**
+   * Take up again what is kept now, from nothing: after this frame's page declared a set, or after another signer
+   * frame at this address changed what is kept (a page may hold two: an application's client and a family site's
+   * signer beside it). What is in hand is let go without being forgotten.
+   */
+  const again = async (): Promise<void> => {
+    vrHandler.reset();
+    drop();
+    guest = false;
+    more = [];
+    remembering = null;
+    await remember();
+  };
+  /** The other signer frames of this address, in this browser and under this site: told when what is kept changes. */
+  const beside = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("bitlogin-signer:v1");
+  const tellBeside = () => {
+    if (site) beside?.postMessage({ site });
+  };
+  if (beside) {
+    beside.onmessage = (e: MessageEvent) => {
+      // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
+      if (!site || (e.data as { site?: unknown } | null)?.site !== site || !remembering) return;
+      void again().then(() => say(state()));
+    };
+  }
   const state = (id?: string): SignerReply => {
     if (pubkey && Date.now() / 1000 >= until) lock();
     return {
@@ -362,6 +393,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const taken = mayHold(site, ask.permissions);
       wanted = taken ? ask.permissions : null;
       turnedDown = !taken;
+      // The page is an application's own client: from here this frame may take up the address's own set, where one
+      // was allowed. Until it said so, it was a site of the family, as any frame here that declares nothing stays.
+      if (taken && !declares) {
+        declares = true;
+        if (!app) await again();
+      }
       // The site is told whether the set can be shown at all, so it need not open the window to find out.
       return say({ ...(state(ask.id) as Extract<SignerReply, { t: "state" }>), taken });
     }
@@ -428,6 +465,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         vr = false;
         vrHandler.reset();
         await headless.vrOff().catch(() => {});
+        tellBeside();
       }
       return say(state(ask.id));
     }
@@ -619,6 +657,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Way 2: never past the account's grant for the headset's own key.
     if (deviceGrant) until = Math.min(until, Number(deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
     remembered = got.remember === true && (await signer.keepSignerGrant({ site, until, ...(name ? { name } : {}) }).catch(() => false));
+    // Another signer frame at this address takes up what is kept now (a sign-in for the family reaches both).
+    tellBeside();
     if (!remembered) until = Math.min(until, Math.floor(Date.now() / 1000) + SIGN_LIMITS.visitSec);
     // What an account before this one held here is written over: nothing of theirs is left for this one.
     keepHeld();
@@ -636,7 +676,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const recipient = await (await load()).beginHandoff();
         asking = { nonce: msg.nonce, from: e.source };
       lastWindow = asking;
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }

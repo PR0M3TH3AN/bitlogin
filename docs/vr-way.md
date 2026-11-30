@@ -10,8 +10,9 @@ immersive VR site to site limitation". Names given by the orchestrator. NSWP `do
 At the pairing, which is the one moment they are out of VR anyway, the phone asks, for the world's family, with two
 presses of equal weight and no default:
 
-- **Use BitLogin inside VR.** Convenient. A world you're in could show you anything, and act on your wallet and files,
-  change your profile and relay list, and delete what you've published, within your limits.
+- **Use BitLogin inside VR.** Convenient. A world you're in could show you anything, and act on your wallet, read your
+  files and save to them, change your profile and relay list, and delete what you've published, within your limits.
+  (The files are said outright: `filesList` and `fileOpen` answer with no confirm, private files included.)
 - **Step out to BitLogin each time.** Safer. Your wallet and files open on BitLogin's own page.
 
 `/headset/` shows the same two lines while its code is up. The choice is sealed in the hand-off (`vr: true`) and kept
@@ -133,10 +134,36 @@ not held. Its limits, said plainly:
 {title}, which you bought elsewhere."), held to 5 a day for one world, and the pairing's words gain "It can also find
 out what you bought elsewhere."
 
-**BitPortal's own room** is one place of the family. Signed in from a phone for the family with VR way, it is a plain
-family site with VR way on: the wallet, files, buying and the rest are answered there as in any world. The rule that
-VR way is never for an application holds where it has its purpose: a hand-off never carries `vr` together with an
-application's permission set, and a phone's pairing sends no such set.
+**An application's own room (BitPortal's is one): the rule per frame.** The owner's "Yes, build it" (2026-11-30),
+with the widening said to him. `vr` is never together with an application's permission set **in one session**; an
+application's page may hold two of BitLogin's signers, and so both.
+
+- **The application's own client** (`createBitLoginClient`, which declares its set with `want`) is the application:
+  it takes up the address's own grant, with the set, and never has VR way. Every VR ask there is refused in words.
+- **A family site's signer beside it** (the kit's `createWorldSigner`, or any frame whose page declares no set) passes
+  the application's grant over and takes up the family's: exactly a site of the family, with VR way where the person
+  chose it, and never the set (`ownGrantFor`, worker/signerGrant.ts).
+- So a page at a known application's address that declares no set, kit or not, gets what a family site gets and
+  nothing of the application's. A frame is the application only from the moment its page declares a set that
+  address may hold; until then it too is a site of the family.
+- Each keeps the other's grant whole: a family sign-in never deletes the application's set, and an application
+  allowed with its family leaves the family's grant of the same account as it stands.
+- **Where two signers are on a page:** the sign-in window answers the one with something to put (a question, or a
+  set to allow); `/headset/` answers the family site's. Signer frames at one address tell each other when what is
+  kept changes (a `BroadcastChannel`, carrying the site's address and nothing else), and each takes up again what is
+  kept. So a sign-in from the phone reaches both, VR way turned off reaches both, and signing out in either ends
+  both: the address's own grant and the family's of the same account.
+- **The words, which are the condition of that yes.** On the Allow screen for an application's set, where its family
+  has BitLogin inside VR in this browser: "You chose BitLogin inside VR for these worlds. If you allow this, {app} has
+  both at once: everything listed here, done without asking you, and your wallet, your files and the rest of BitLogin
+  inside VR, at its own press." On the phone, on choosing BitLogin inside VR for a family with applications BitLogin
+  knows: "{apps} is an application in these worlds. Where you have allowed it its own permissions on this headset, or
+  allow them later, it has both at once: those, done without asking you, and BitLogin inside VR, at its own press."
+- **What it lets a page at a known application's address do that it couldn't:** hold both at once, where before it
+  had one or the other. Nothing beyond that union. It applies to every known application in a known family, since
+  the rule is by what a page declares, not by name.
+- Tested: the rule's cases (signerGrant.test.ts), and one opt-in Chromium case with BitLogin's application client and
+  the kit's signer on one page at the portal's address.
 
 **A `pay`, and the kit's own `walletSend`,** are held to the person's limit for a payment with no receipt (1,000 sats
 unless they changed it): over it, "That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own

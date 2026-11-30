@@ -362,6 +362,12 @@ export interface SignerSitePayload {
   family?: string;
   /** For signerRestore: make the family's guest account where nobody is signed in here and none is kept (docs/guest-accounts.md). */
   guest?: boolean;
+  /**
+   * For signerRestore: the frame's page declared an application's set (`want` with permissions). Only then is an own
+   * grant that carries a set taken up; otherwise the family's is (signerGrant.ts, `ownGrantFor`).
+   * For signerForget: nothing.
+   */
+  asApplication?: boolean;
 }
 
 export interface SignerTouchPayload {

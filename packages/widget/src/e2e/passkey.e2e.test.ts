@@ -36,7 +36,7 @@ import { NostrSigner } from "../../../core/src/account/signer.js";
 import { sealMessage } from "../embedded/messages.js";
 import { PAIRING_PAUSED, PAUSED_WORDS } from "../embedded/pair.js";
 import { checkDeviceGrant, DEVICES_OUT_KIND, FROM_PHONE, readDevicesOut } from "../embedded/deviceGrant.js";
-import { VR_CHOICES } from "../embedded/vrWay.js";
+import { VR_CHOICES, VR_WITH_SET } from "../embedded/vrWay.js";
 import { VR_REFUSED } from "../embedded/vrSigner.js";
 import { startMockMint } from "../ecash/mockMint.js";
 import { startMockUnlock } from "../pay/mockUnlock.js";
@@ -5194,6 +5194,187 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         vrWayOn = false;
         for (const relay of relays) relay.keepsEphemeral = true;
         await mint.close();
+        await browser.close();
+      }
+    },
+    300_000
+  );
+
+  // The VR way in an application's own room (the owner's "Yes, build it", 2026-11-30): one page, two of BitLogin's
+  // signers. BitLogin's application client has the application's set and never VR way; the kit's world signer beside
+  // it has VR way and never the set. Opt-in, as the kit case above is: it needs the kit's bundle.
+  it.skipIf(!process.env.NSWP_SDK_BUNDLE)(
+    "an application's own room with the kit's signer beside its client (opt-in): VR way in one frame, the application's set in the other, never both in one; off and signed out reach both",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      const SIGNIN = "https://signin.localhost";
+      const PORTAL = "https://portal.bitblocks.network";
+      const sdk = readFileSync(process.env.NSWP_SDK_BUNDLE!, "utf8");
+      const roomPage = `<!doctype html><meta charset="utf-8"><title>an application's own room</title>
+<button id="phone">Sign In using Phone</button><button id="here">Sign in here</button>
+<script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  import { createWorldSigner } from "/nswp-sdk.js";
+  window.bl = createBitLoginClient({ at: "${SIGNIN}", family: "https://*.bitblocks.network", permissions: { name: "BitPortal", sign: [1, 27300], read: [] } });
+  window.blState = null;
+  window.bl.onChange((state) => { window.blState = state; });
+  window.kit = createWorldSigner({ at: { signer: "${SIGNIN}/signer/", window: "${SIGNIN}/connect/" } });
+  document.getElementById("phone").onclick = () => { window.phoned = window.kit.signInFromPhone(); };
+  document.getElementById("here").onclick = () => { window.here = window.bl.signIn(); };
+  // Each of BitLogin's frames on this page, asked directly: what it says of itself, and of the wallet.
+  window.frames2 = async (message) => {
+    const out = [];
+    for (const frame of document.querySelectorAll("iframe")) {
+      out.push(await new Promise((done) => {
+        const id = "q" + Math.random().toString(36).slice(2, 8);
+        const on = (e) => { if (e.source === frame.contentWindow && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+        addEventListener("message", on);
+        frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, "${SIGNIN}");
+        setTimeout(() => done({ t: "no answer" }), 8000);
+      }));
+    }
+    return out;
+  };
+</script>`;
+      const served = async (context: any) => {
+        await context.route(`${SIGNIN}/**`, async (route: any) => {
+          const url = new URL(route.request().url());
+          await route.fulfill({ response: await route.fetch({ url: `${origin}${url.pathname}${url.search}` }) });
+        });
+      };
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        // The phone: an account.
+        const phone = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+        await served(phone);
+        const account = await phone.newPage();
+        await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+        const widget = account.locator("bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').click();
+        const loginName = `room-${Date.now().toString(36)}`;
+        await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(loginName);
+        await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+        const password: string = await widget.locator("#generatedPassword").inputValue();
+        await widget.locator("#saved-check").check();
+        await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+
+        // The headset: the application's own room, with both signers.
+        const headset = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
+        await served(headset);
+        await headset.route(`${PORTAL}/**`, async (route: any) => {
+          const path = new URL(route.request().url()).pathname;
+          if (path === "/nswp-sdk.js") return route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: sdk });
+          if (path.startsWith("/vendor/")) return route.fulfill({ response: await route.fetch({ url: `${origin}${path}` }) });
+          return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: roomPage });
+        });
+        const room = await headset.newPage();
+        await room.goto(`${PORTAL}/`);
+        await room.waitForFunction(() => (window as any).kit?.state === "locked" && (window as any).blState !== null, null, { timeout: 30_000 });
+        const both = (message: Record<string, unknown>) => room.evaluate((m) => (window as any).frames2(m), message) as Promise<Record<string, any>[]>;
+        expect(await room.evaluate(() => document.querySelectorAll("iframe").length)).toBe(2);
+
+        // Signed in from the phone, with BitLogin inside VR, for the family. BitLogin's page answers the family site's
+        // signer (the kit's), though the application's client is on the page too.
+        const [page] = await Promise.all([headset.waitForEvent("page"), room.locator("#phone").click()]);
+        await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
+        const code = ((await page.locator("#code").textContent()) ?? "").trim();
+        const pair = await phone.newPage();
+        await pair.goto(`${SIGNIN}/pair/#${code}`);
+        await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+        await pair.waitForTimeout(1000);
+        await pair.locator("#holding-yes").click();
+        await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+        await page.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+        const number = ((await page.locator("#number").textContent()) ?? "").trim();
+        await pair.waitForTimeout(1000);
+        await pair.locator("#numbers button", { hasText: number }).click();
+        await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+        await pair.waitForTimeout(1000);
+        await pair.locator("#vr-inside").click();
+        // The phone names the application of these worlds, before the press.
+        expect(await pair.locator("#vr-apps").textContent()).toBe(VR_WITH_SET.pairing(["BitPortal", "Tessera"]));
+        await pair.locator("#ask-family").click();
+        await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
+        await page.waitForEvent("close", { timeout: 60_000 });
+        expect(await room.evaluate(() => (window as any).phoned.done)).toBe(true);
+        expect(await room.evaluate(() => [...(window as any).kit.vr])).toEqual(["wallet", "files", "buy", "post", "lists"]);
+        // The application's client hears of it too. Its frame is a site of the family, like the other: it has no set
+        // yet, and says so (`needsMore`: "Sign in here").
+        await room.waitForFunction(() => (window as any).blState?.needsMore === true, null, { timeout: 30_000 });
+        expect(await room.evaluate(() => (window as any).blState.signedIn)).toBe(false);
+        let states = await both({ t: "state" });
+        expect(states.every((state) => state.unlocked && !state.permissions)).toBe(true);
+
+        // "Sign in here": the headset's own BitLogin, signed in, and the application's set allowed in the window.
+        const own = await headset.newPage();
+        await own.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+        const there = own.locator("bitlogin-auth");
+        await there.locator('[data-action="goto-login"]').click();
+        await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
+        await there.locator('form[data-form="login"] input[name="password"]').fill(password);
+        await there.locator('form[data-form="login"] button[type="submit"]').click();
+        await there.locator(".pubkey").waitFor({ timeout: 120_000 });
+        const [allow] = await Promise.all([headset.waitForEvent("page"), room.locator("#here").click()]);
+        await allow.locator("#allow-app").waitFor({ state: "visible", timeout: 30_000 });
+        // The window answers the frame that asked for the set, and says outright that this page will have both.
+        expect(await allow.locator("#app-site").textContent()).toBe(PORTAL);
+        expect(await allow.locator("#app-vr").isVisible()).toBe(true);
+        expect(await allow.locator("#app-vr").textContent()).toBe(VR_WITH_SET.allow("BitPortal"));
+        await allow.waitForTimeout(1000);
+        await allow.locator("#allow-app").click();
+        expect(await room.evaluate(() => (window as any).here)).toBe(true);
+
+        // One frame has the set and no VR way; the other has VR way and no set. Never both in one.
+        await room.waitForFunction(() => (window as any).blState?.signedIn === true, null, { timeout: 30_000 });
+        states = await both({ t: "state" });
+        const application = states.filter((state) => state.permissions);
+        const familySite = states.filter((state) => state.vr);
+        expect(application).toHaveLength(1);
+        expect(familySite).toHaveLength(1);
+        expect(application[0]!.vr).toBeUndefined();
+        expect(familySite[0]!.permissions).toBeUndefined();
+        expect(application[0]!.pubkey).toBe(familySite[0]!.pubkey);
+        // The wallet is answered by the family site's signer only; the application's says it in words.
+        const wallets = await both({ t: "walletState" });
+        expect(wallets.map((reply) => reply.t).sort()).toEqual(["refused", "wallet-state"]);
+        expect(wallets.find((reply) => reply.t === "refused")!.words).toBe(VR_REFUSED);
+        expect(await room.evaluate(() => [...(window as any).kit.vr])).toEqual(["wallet", "files", "buy", "post", "lists"]);
+        expect(await room.evaluate(() => (window as any).kit.walletState())).toMatchObject({ balance: 0 });
+        // Loaded again: the same, each frame its own.
+        await room.reload();
+        await room.waitForFunction(() => (window as any).kit?.state === "unlocked" && (window as any).blState?.signedIn === true, null, { timeout: 30_000 });
+        states = await both({ t: "state" });
+        expect(states.filter((state) => state.permissions && !state.vr)).toHaveLength(1);
+        expect(states.filter((state) => state.vr && !state.permissions)).toHaveLength(1);
+
+        // VR way off, from the world: no frame here has it, and the application keeps its set.
+        await room.evaluate(() => (window as any).kit.vrOff());
+        await room.waitForTimeout(1500);
+        states = await both({ t: "state" });
+        expect(states.some((state) => state.vr)).toBe(false);
+        expect(states.filter((state) => state.permissions)).toHaveLength(1);
+        expect((await both({ t: "walletState" })).every((reply) => reply.t === "refused")).toBe(true);
+
+        // Signed out, from the application: the account is gone from both. The kit then does what it does in any
+        // world of the family with nobody signed in, and takes the family's guest: another key, no set, no VR way.
+        const me = application[0]!.pubkey;
+        await room.evaluate(() => (window as any).bl.signOut());
+        await room.waitForFunction(() => (window as any).blState?.signedIn === false && ((window as any).kit.state === "locked" || (window as any).kit.guest === true), null, { timeout: 30_000 });
+        const out = async () => {
+          const now = await both({ t: "state" });
+          expect(now.some((state) => state.pubkey === me)).toBe(false);
+          expect(now.some((state) => state.permissions || state.vr)).toBe(false);
+          expect(now.every((state) => !state.unlocked || state.guest === true)).toBe(true);
+        };
+        await out();
+        await room.reload();
+        await room.waitForFunction(() => (window as any).kit?.state !== undefined && (window as any).blState !== null, null, { timeout: 30_000 });
+        await room.waitForTimeout(1500);
+        await out();
+      } finally {
+        for (const relay of relays) relay.keepsEphemeral = true;
         await browser.close();
       }
     },

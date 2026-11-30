@@ -18,6 +18,7 @@ import {
   askLockDevice,
   declineFamily,
   describeAsked,
+  VR_WITH_SET,
   describePermissions,
   familyDeclined,
   familyDomain,
@@ -323,6 +324,9 @@ const askApp = () => {
   // Its own name is shown only where BitLogin has none for it: beside a known name it would only confuse.
   $("app-name-line").hidden = !found.wants.name || !!known;
   $("app-local").hidden = !found.local;
+  // Its family has BitLogin inside VR in this browser: with its set too, this one page has both. Said before the press.
+  $("app-vr").hidden = !found.vr;
+  $("app-vr").textContent = found.vr ? VR_WITH_SET.allow(known || found.site) : "";
   paintWho();
   lasting("application", "remember-app-row", "remember-app", "remember-app-label", "app-lasts");
   // Its family too, where it asked and BitLogin knows the family (docs/site-family.md SF5a): the application keeps its

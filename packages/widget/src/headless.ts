@@ -267,12 +267,14 @@ export interface HeadlessSigner {
     /** The family the site is in (publicSuffix.ts): its grant is taken up where the site has none of its own. */
     family?: string,
     /** Make the family's guest account where nobody is signed in here and none is kept (docs/guest-accounts.md). */
-    guest?: boolean
+    guest?: boolean,
+    /** The frame's page declared an application's set: only then is an own grant that carries one taken up. */
+    asApplication?: boolean
   ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
   touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
   /** Forget a site. */
-  forgetSignerGrant(site: string): Promise<void>;
+  forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string): Promise<void>;
   /** Whether a guest account is kept here for a family: its public key, or null (docs/guest-accounts.md). */
   guestStatus(family: string): Promise<string | null>;
   /**
@@ -597,8 +599,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async keepSignerGrant(grant) {
       return (await client.signerKeep(grant)).kept;
     },
-    async restoreSignerGrant(site, family, guest) {
-      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}) });
+    async restoreSignerGrant(site, family, guest, asApplication) {
+      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}) });
       if (!res.restored || !res.everydayPublicKey || typeof res.until !== "number") return null;
       pubkey = res.identity ?? res.everydayPublicKey;
       return {
@@ -626,8 +628,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async heldReceipts(site) {
       return (await client.signerHeld(site)).receipts;
     },
-    async forgetSignerGrant(site) {
-      await client.signerForget({ site });
+    async forgetSignerGrant(site, family) {
+      await client.signerForget({ site, ...(family ? { family } : {}) });
     },
     async guestStatus(family) {
       return (await client.guestStatus(family)).pubkey ?? null;

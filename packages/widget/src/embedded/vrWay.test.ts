@@ -11,7 +11,7 @@ describe("VR way", () => {
     expect(VR_WAY).toBe(true);
     expect(VR_PARTS).toEqual(["wallet", "files", "buy", "post", "lists"]);
     expect(VR_CHOICES.inside.label).toBe("Use BitLogin inside VR");
-    expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet and files, change your profile and relay list, and delete what you've published, within your limits.");
+    expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published, within your limits.");
     expect(VR_CHOICES.out.label).toBe("Step out to BitLogin each time");
     expect(VR_CHOICES.out.line).toBe("Safer. Your wallet and files open on BitLogin's own page.");
   });

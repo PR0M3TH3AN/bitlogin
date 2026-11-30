@@ -15,7 +15,8 @@
  * Built behind `VR_WAY`, off.
  */
 import { knownFamily, readFamily } from "./family.js";
-import { isLocalAddress, knownAppName } from "./permissions.js";
+import { isLocalAddress, KNOWN_APPS, knownAppName } from "./permissions.js";
+import { inFamily } from "./family.js";
 
 /** Off until it is released on the owner's word. */
 export const VR_WAY = true;
@@ -47,9 +48,29 @@ export const VR_ELSEWHERE_LINE = "It can also find out what you bought elsewhere
 
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {
-  inside: { label: "Use BitLogin inside VR", line: `Convenient. A world you're in could show you anything, and act on your wallet and files, change your profile and relay list, and delete what you've published, within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}` },
+  inside: { label: "Use BitLogin inside VR", line: `Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published, within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}` },
   out: { label: "Step out to BitLogin each time", line: "Safer. Your wallet and files open on BitLogin's own page." }
 } as const;
+
+/**
+ * An application's own room in a family with VR way (BitPortal's is one; the owner's "Yes, build it", 2026-11-30).
+ * An application's page may hold two of BitLogin's signers: its own client, which has the application's set and
+ * never VR way, and a family site's signer beside it, which has VR way and never the set. No one session holds both;
+ * the one page does. So each screen that grants one half where the other stands says so, plainly.
+ */
+export const VR_WITH_SET = {
+  /** On the Allow screen for an application's set, where its family already has BitLogin inside VR in this browser. */
+  allow: (app: string): string =>
+    `You chose BitLogin inside VR for these worlds. If you allow this, ${app} has both at once: everything listed here, done without asking you, and your wallet, your files and the rest of BitLogin inside VR, at its own press.`,
+  /** On the phone, choosing BitLogin inside VR for a family that has applications BitLogin knows. */
+  pairing: (apps: readonly string[]): string =>
+    `${apps.join(" and ")} ${apps.length === 1 ? "is an application" : "are applications"} in these worlds. Where you have allowed ${apps.length === 1 ? "it its" : "one its"} own permissions on this headset, or allow them later, ${apps.length === 1 ? "it has" : "it then has"} both at once: those, done without asking you, and BitLogin inside VR, at its own press.`
+} as const;
+/** The applications BitLogin knows at addresses of a family, by name. */
+export function knownAppsIn(family: string | undefined): string[] {
+  if (!family) return [];
+  return [...new Set(Object.keys(KNOWN_APPS).filter((site) => inFamily(site, family)).map((site) => KNOWN_APPS[site]!.name))];
+}
 
 /** VR way is offered for a family, or a site BitLogin knows: one storage partition, so one wallet copy and one lane. */
 export function vrAllowedFor(site: string, family: string | undefined): boolean {
