@@ -6,6 +6,19 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-11-30
+
+- **Signing in a headset from a phone hears only a phone that knows the
+  code.** The pairing offer is a public note, and the headset took the first
+  phone that answered it, so someone listening on the relays could answer
+  first and sign the headset in as an account of their own. The phone's
+  first note now carries the code, sealed to the headset, and the headset
+  ignores any without it. The offer also names its code by a salted slow
+  hash (Argon2id) in place of one SHA-256, which could be searched inside
+  the code's five minutes. It is all inside BitLogin's own pages and worker:
+  a site calls `signInFromPhone()` as before. A page from before this finds
+  no headset until it is loaded again.
+
 ## 2026-11-26
 
 - **`client.signInFromPhone()` returns `{ opened, done }`** in place of a

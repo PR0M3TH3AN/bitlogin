@@ -6,6 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
+import { NostrSigner } from "@bitlogin/core/account";
+import { RelayPool, type NostrEvent } from "@bitlogin/core/nostr";
+import { makePairSalt, PAIR_KIND, PAIR_TRIED_MOST, pairHint } from "../embedded/pair.js";
+import { pairTag } from "../worker/pairing.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
 import { phonePairing, startHeadsetPairing } from "../worker/pairing.js";
 
@@ -111,13 +115,185 @@ describe("pairing a headset from a phone", () => {
       const [offer] = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
       const number = await phone.found(offer!);
       expect(await until(() => headset.state().status === "found")).toBe(true);
-      // Another phone, someone else's: its number, its end and its answer are not heard.
+      // Another phone, someone else's, that knows the code too: its number, its end and its answer are not heard.
       const other = phonePairing({ relayUrls: urls });
+      expect(await other.find(headset.code, { waitMs: 2500, settleMs: 600 })).toHaveLength(1);
       await other.found(offer!);
       await other.end(offer!);
       await other.answer(offer!, sealHandoff(generatePrivateKey(), offer!.key, generatePrivateKey(), undefined, { site: SITE, remember: true }));
       await sleep(800);
       expect(headset.state()).toMatchObject({ status: "found", number });
+    } finally {
+      headset.cancel();
+    }
+  }, 30_000);
+
+  /** Someone listening on the relays, who sees every offer and knows no code: what they can send a headset. */
+  const listener = () => {
+    const signer = new NostrSigner(generatePrivateKey());
+    const send = async (offer: { key: string; id: string }, content: string) => {
+      const pool = new RelayPool([...urls]);
+      try {
+        await pool.publishAll(signer.signEvent({ kind: PAIR_KIND, created_at: Math.floor(Date.now() / 1000), tags: [["p", offer.key], ["e", offer.id], ["expiration", String(Math.floor(Date.now() / 1000) + 120)]], content }), 4000);
+      } finally {
+        pool.closeAll();
+      }
+    };
+    return { signer, sealed: (offer: { key: string }, said: unknown) => signer.nip44Encrypt(offer.key, JSON.stringify(said)), send };
+  };
+  /** The offers on the relays just now, as anyone can read them. */
+  const overheard = async (): Promise<{ key: string; id: string; content: string; tags: string[][] }> =>
+    new Promise((done) => {
+      const ws = new WebSocket(urls[0]!);
+      ws.onopen = () => ws.send(JSON.stringify(["REQ", "q", { kinds: [PAIR_KIND] }]));
+      ws.onmessage = (m) => {
+        const msg = JSON.parse(String(m.data)) as [string, string, NostrEvent];
+        if (msg[0] !== "EVENT" || !msg[2].tags.some((t) => t[0] === "nswp:pair")) return;
+        ws.close();
+        done({ key: msg[2].pubkey, id: msg[2].id, content: msg[2].content, tags: msg[2].tags });
+      };
+    });
+
+  it("is not answered by someone who only overheard the offer: without the code their `found` is not heard, and their hand-off is not taken (2026-11-30)", async () => {
+    const TO = getPublicKeyHex(generatePrivateKey());
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: TO });
+    try {
+      const offer = await overheard();
+      const them = listener();
+      // First, before any phone: a number with no code, with a wrong code, and with what isn't one.
+      await them.send(offer, them.sealed(offer, { found: 42 }));
+      await them.send(offer, them.sealed(offer, { found: 42, code: "0000-0000" }));
+      await them.send(offer, them.sealed(offer, { found: 42, code: 7 }));
+      // And the hand-off they would sign the headset in with: an account of their own, sealed to the world's signer.
+      await them.send(offer, JSON.stringify(sealHandoff(generatePrivateKey(), TO, generatePrivateKey(), undefined, { site: SITE, remember: true })));
+      await sleep(900);
+      // Nothing was heard, nothing is shown, and nothing ended.
+      expect(headset.state()).toEqual({ status: "waiting" });
+      // The person's own phone, coming second, still pairs: being first cost it nothing.
+      const phone = phonePairing({ relayUrls: urls });
+      const [found] = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+      const number = await phone.found(found!);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      expect(headset.state().number).toBe(number);
+      // The listener's hand-off is still not taken, now that a phone is heard: it isn't that phone.
+      await them.send(offer, JSON.stringify(sealHandoff(generatePrivateKey(), TO, generatePrivateKey(), undefined, { site: SITE, remember: true })));
+      await sleep(600);
+      expect(headset.state().status).toBe("found");
+      const mine = sealHandoff(generatePrivateKey(), TO, generatePrivateKey(), undefined, { site: SITE, remember: true });
+      await phone.answer(found!, mine);
+      expect(await until(() => headset.state().status === "paired")).toBe(true);
+      expect(headset.state().sealed).toEqual(mine);
+    } finally {
+      headset.cancel();
+    }
+  }, 30_000);
+
+  it("names its code by a slow hash under a salt of its own, with an 8-bit hint: nothing fixed, and nothing a fast hash finds", async () => {
+    const one = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, code: "K7QF-3MPX" });
+    const first = await overheard();
+    one.cancel();
+    const two = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, code: "K7QF-3MPX" });
+    try {
+      let second = await overheard();
+      while (second.key === first.key) second = await overheard();
+      const read = (o: { content: string; tags: string[][] }) => ({ ...(JSON.parse(o.content) as { salt: string; hint: string }), tag: o.tags.find((t) => t[0] === "nswp:pair")![1]! });
+      const a = read(first);
+      const b = read(second);
+      // The same code, twice: another salt, and so another tag.
+      expect(a.salt).toMatch(/^[0-9a-f]{32}$/u);
+      expect(a.salt).not.toBe(b.salt);
+      expect(a.tag).not.toBe(b.tag);
+      expect(a.tag).toBe(await pairTag("K7QF-3MPX", a.salt, first.key));
+      // Bound to the key that signed the offer: under another key the same code and salt name something else.
+      expect(a.tag).not.toBe(await pairTag("K7QF-3MPX", a.salt, second.key));
+      expect(a.hint).toBe(pairHint("K7QF-3MPX", a.salt, first.key));
+      // Slow on purpose: tens of milliseconds at the least for one guess, here.
+      const began = performance.now();
+      for (let i = 0; i < 3; i++) await pairTag("K7QF-3MPX", makePairSalt(), first.key);
+      expect((performance.now() - began) / 3).toBeGreaterThan(10);
+      expect(await pairTag("K7QF", a.salt, first.key)).toBe("");
+      expect(await pairTag("K7QF-3MPX", a.salt, "nope")).toBe("");
+    } finally {
+      two.cancel();
+    }
+  }, 30_000);
+
+  it("is still found where twenty made-up offers, newer than it, are said beside it: only those whose hint fits are tried", async () => {
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300 });
+    const flood = new RelayPool([...urls]);
+    try {
+      // Twenty made-up offers, newer than the real one and said again and again. Their hints are wrong for this
+      // code, as all but one in 256 of a stranger's would be: they are not among the twenty the phone tries, so they
+      // can't crowd the real one out.
+      const at = Math.floor(Date.now() / 1000) + 5;
+      const fakes = Array.from({ length: PAIR_TRIED_MOST }, () => {
+        const salt = makePairSalt();
+        const faker = new NostrSigner(generatePrivateKey());
+        const right = pairHint(headset.code, salt, faker.getPublicKey());
+        return faker.signEvent({ kind: PAIR_KIND, created_at: at, tags: [["nswp:pair", "ff".repeat(32)], ["nswp:origin", "https://evil.example"], ["expiration", String(at + 200)]], content: JSON.stringify({ device: "a browser", salt, hint: right === "00" ? "01" : "00", to: "dd".repeat(32) }) });
+      });
+      const say = () => Promise.all(fakes.map((fake) => flood.publishAll(fake, 3000)));
+      const flooding = setInterval(() => void say().catch(() => {}), 400);
+      await say();
+      try {
+        const phone = phonePairing({ relayUrls: urls });
+        const offers = await phone.find(headset.code, { waitMs: 6000, settleMs: 800 });
+        expect(offers).toHaveLength(1);
+        expect(offers[0]).toMatchObject({ site: SITE });
+        const number = await phone.found(offers[0]!);
+        expect(await until(() => headset.state().status === "found")).toBe(true);
+        expect(headset.state().number).toBe(number);
+      } finally {
+        clearInterval(flooding);
+      }
+      expect(PAIR_TRIED_MOST).toBe(20);
+    } finally {
+      flood.closeAll();
+      headset.cancel();
+    }
+  }, 40_000);
+
+  it("is not taken in by its offer copied word for word under another key: the copy fits nothing, and is never sent the code", async () => {
+    const TO = getPublicKeyHex(generatePrivateKey());
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: TO });
+    const copier = new NostrSigner(generatePrivateKey());
+    const flood = new RelayPool([...urls]);
+    // What a listener can do: the real offer's tags and content, salt, hint and tag and all, signed by a key of theirs.
+    const real = await overheard();
+    const copy = () => flood.publishAll(copier.signEvent({ kind: PAIR_KIND, created_at: Math.floor(Date.now() / 1000) + 5, tags: real.tags, content: real.content }), 3000);
+    const copying = setInterval(() => void copy().catch(() => {}), 250);
+    await copy();
+    try {
+      // Beside the real one: the phone finds one offer, the headset's own, and pairs with it. (Before, the copy fit
+      // too, and "two devices show that code" spoiled the pairing.)
+      const phone = phonePairing({ relayUrls: urls });
+      const offers = await phone.find(headset.code, { waitMs: 4000, settleMs: 800 });
+      expect(offers.map((offer) => offer.key)).toEqual([real.key]);
+      const number = await phone.found(offers[0]!);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      expect(headset.state().number).toBe(number);
+      // The copy alone (the real note never reaching this phone): nothing is found, so the code is sent to nobody.
+      headset.cancel();
+      await sleep(400);
+      const alone = phonePairing({ relayUrls: urls });
+      expect(await alone.find(headset.code, { waitMs: 2000, settleMs: 500 })).toEqual([]);
+      await expect(alone.found({ ...offers[0]!, key: copier.getPublicKey() })).rejects.toThrow("wasn't found by its code");
+    } finally {
+      clearInterval(copying);
+      flood.closeAll();
+      headset.cancel();
+    }
+  }, 40_000);
+
+  it("never tells a headset the code unless that headset's offer was found to fit it", async () => {
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300 });
+    try {
+      const phone = phonePairing({ relayUrls: urls });
+      const [offer] = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+      // An offer that only asks, with a key of its own: the phone sends it nothing.
+      await expect(phone.found({ ...offer!, key: getPublicKeyHex(generatePrivateKey()) })).rejects.toThrow("wasn't found by its code");
+      // And a phone that found nothing sends the real one nothing either.
+      await expect(phonePairing({ relayUrls: urls }).found(offer!)).rejects.toThrow("wasn't found by its code");
     } finally {
       headset.cancel();
     }

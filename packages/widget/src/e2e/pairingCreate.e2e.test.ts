@@ -49,9 +49,9 @@ describe("securing a headset's guest from a phone: the pairing", () => {
 
   it("says it asks for an account only in an offer from BitLogin's own page, which names the world's signer", () => {
     const base = { id: "a".repeat(64), kind: 27304, pubkey: "b".repeat(64), tags: [["nswp:pair", "c".repeat(64)], ["nswp:origin", SITE], ["expiration", String(Math.floor(Date.now() / 1000) + 200)]] };
-    expect(readOffer({ ...base, content: JSON.stringify({ device: "x", to: TO, create: true }) }, Date.now() / 1000)?.create).toBe(true);
-    expect(readOffer({ ...base, content: JSON.stringify({ device: "x", create: true }) }, Date.now() / 1000)?.create).toBeUndefined();
-    expect(readOffer({ ...base, content: JSON.stringify({ device: "x", to: TO, create: "yes" }) }, Date.now() / 1000)?.create).toBeUndefined();
+    expect(readOffer({ ...base, content: JSON.stringify({ device: "x", salt: "ab".repeat(16), hint: "7f", to: TO, create: true }) }, Date.now() / 1000)?.create).toBe(true);
+    expect(readOffer({ ...base, content: JSON.stringify({ device: "x", salt: "ab".repeat(16), hint: "7f", create: true }) }, Date.now() / 1000)?.create).toBeUndefined();
+    expect(readOffer({ ...base, content: JSON.stringify({ device: "x", salt: "ab".repeat(16), hint: "7f", to: TO, create: "yes" }) }, Date.now() / 1000)?.create).toBeUndefined();
   });
 
   it("hands the guest's phrase only to the phone that typed the headset's own number, and hears its answer only then", async () => {

@@ -36,6 +36,17 @@ export async function deriveArgon2id(password: Uint8Array, salt: Uint8Array): Pr
   return hash instanceof Uint8Array ? hash : new Uint8Array(hash);
 }
 
+/**
+ * Argon2id at a cost named by the caller, for something that is not a password: a short-lived code that must not be
+ * searchable from what is published about it (the widget's headset pairing). Never for a password: that is
+ * `deriveArgon2id`, at the one cost accounts are made with.
+ */
+export async function deriveArgon2idAt(secret: Uint8Array, salt: Uint8Array, cost: { memoryKiB: number; iterations: number }): Promise<Uint8Array> {
+  if (salt.length < 8) throw new Error("Argon2id salt must be at least 8 bytes.");
+  const hash = await argon2idHash({ password: secret, salt, parallelism: 1, iterations: cost.iterations, memorySize: cost.memoryKiB, hashLength: 32, outputType: "binary" });
+  return hash instanceof Uint8Array ? hash : new Uint8Array(hash);
+}
+
 /** NFKC-normalizes a password string to bytes before Argon2id (§11.4). */
 export function normalizePasswordToBytes(password: string): Uint8Array {
   return new TextEncoder().encode(password.normalize("NFKC"));

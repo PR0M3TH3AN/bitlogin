@@ -66,9 +66,28 @@ pass (27300). Sent to BitLogin's own vault relays (the built-in list both ends a
 - **The offer**, published by the headset's signer, signed by its one-time key:
   - tags: `["nswp:pair", "<code hash>"]`, `["nswp:origin", "<site, as the browser gave it>"]`,
     `["expiration", "<now + 300>"]`;
-  - content: `{ "device": "<a label from the browser, e.g. Meta Quest Browser>" }`.
-  - The code hash is SHA-256 of the code: a relay sees no code, and the phone finds the offer by it. Nothing in the
-    offer is secret, by design: a one-time public key, a site, a device label.
+  - content: `{ "device": "<a label from the browser>", "salt": "<16 random bytes, hex>", "hint": "<2 hex>" }`
+    (and `to`, Way 1).
+  - **The code hash (2026-11-30, a live fix; names given by the orchestrator)** is Argon2id over the code, salted with
+    the offer's own `salt`, at a cost of about 100 ms on a phone (`PAIR_COST`). It was one SHA-256, and the code is 40
+    bits: one graphics card could search that inside the code's five minutes. A salt per offer means no table made
+    once serves another offer.
+  - **Both are bound to the offer's own key.** The salt Argon2id runs under is SHA-256(the 16 bytes || the key that
+    signed the note), and the hint is taken over the code, the salt and that key. The phone checks them against the
+    key of the note they came in, never one the note names. An offer copied word for word under another key (its
+    salt, hint and tag are public) then fits nothing, so it can neither spoil a pairing by standing beside the real
+    one nor, standing alone, be sent the code; and one that fits can't be made without the code.
+  - `hint` is the first 8 bits of a fast hash of the code with the salt. The phone reads every offer, keeps those
+    whose hint fits the code it was given, and runs the slow hash on the newest 20 of those. So a flood of made-up
+    offers can't keep a phone busy or crowd the real one out (it would take 256 times as many). The hint leaves 32
+    bits to search, each at the slow hash's cost.
+  - Nothing else in the offer is secret: a one-time public key, a site, a device label.
+- **`found`**, the phone's first note, sealed to the headset's one-time key: `{ "found": <number>, "code": "<the
+  code>" }`. **The headset hears only a phone that knows the code.** The offer is public, so before this anyone
+  listening could be "the first phone", and then answer with a hand-off of an account of their own: the headset would
+  be signed in as someone else's account. A `found` without the right code is not heard: nothing ends and nothing is
+  shown, so it costs the real phone nothing. The phone sends the code only to an offer it found to fit it, never to
+  one that merely asked.
 - **The answer**, published by the phone, signed by a throwaway key (so relays never link the person's key to the
   headset):
   - tags: `["p", "<the offer's one-time key>"]`, `["e", "<the offer's id>"]`, `["expiration", "<now + 120>"]`;

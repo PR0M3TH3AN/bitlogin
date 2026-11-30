@@ -13,10 +13,25 @@
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey, getPublicKeyHex, wipe } from "@bitlogin/core/crypto";
 import { RelayConnection, RelayPool, type NostrEvent, type NostrFilter } from "@bitlogin/core/nostr";
-import { ANSWER_TTL_SEC, codeHash, CREATE_WAIT_SEC, makeCode, normalizeCode, PAIR_KIND, PAIR_TAG, PAIR_TTL_SEC, pairNumber, readOffer, type PairOffer } from "../embedded/pair.js";
+import { deriveArgon2idAt, hexToBytes } from "@bitlogin/core/crypto";
+import { ANSWER_TTL_SEC, CREATE_WAIT_SEC, makeCode, makePairSalt, normalizeCode, PAIR_COST, PAIR_KIND, PAIR_TAG, PAIR_TRIED_MOST, PAIR_TTL_SEC, pairHint, pairNumber, pairSecret, readOffer, type PairOffer } from "../embedded/pair.js";
 import { openAppHandoff, type SealedHandoff } from "./handoff.js";
 
 type Opened = ReturnType<typeof openAppHandoff>;
+
+/**
+ * What an offer names its code by: Argon2id over the code, salted with the offer's own 16 random bytes, in hex. Slow
+ * on purpose (embedded/pair.ts): what is published can't be searched for the code while the code lasts. `key` is the
+ * key the offer's note is signed with, so a copy of the offer under another key never fits. "" for what isn't a code,
+ * a salt or a key.
+ */
+export async function pairTag(code: unknown, salt: string, key: string): Promise<string> {
+  const secret = pairSecret(code);
+  if (!secret || !/^[0-9a-f]{32}$/u.test(salt) || !/^[0-9a-f]{64}$/u.test(key)) return "";
+  // Bound to the key the offer is signed with: the salt Argon2id runs under is SHA-256(the 16 bytes || that key).
+  const bound = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...hexToBytes(salt), ...hexToBytes(key)])));
+  return Array.from(await deriveArgon2idAt(secret, bound, PAIR_COST), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 const now = (): number => Math.floor(Date.now() / 1000);
 
 /** Listen live on every relay that will connect: each event once. Closed by what it returns. */
@@ -91,7 +106,9 @@ export async function startHeadsetPairing(opts: {
   const me = getPublicKeyHex(key);
   const signer = new NostrSigner(key.slice());
   const code = normalizeCode(opts.code) || makeCode();
-  const hash = codeHash(code);
+  const salt = makePairSalt();
+  const hash = await pairTag(code, salt, me);
+  const hint = pairHint(code, salt, me);
   const expires = now() + Math.min(opts.ttlSec ?? PAIR_TTL_SEC, PAIR_TTL_SEC);
   const pool = new RelayPool([...opts.relayUrls]);
   let status: HeadsetStatus = "waiting";
@@ -120,7 +137,7 @@ export async function startHeadsetPairing(opts: {
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };
@@ -152,13 +169,17 @@ export async function startHeadsetPairing(opts: {
       stop("paired");
       return;
     }
-    let said: { found?: unknown; end?: unknown; pick?: unknown };
+    let said: { found?: unknown; end?: unknown; code?: unknown; pick?: unknown };
     try {
-      said = JSON.parse(signer.nip44Decrypt(event.pubkey, event.content)) as { found?: unknown; end?: unknown; pick?: unknown };
+      said = JSON.parse(signer.nip44Decrypt(event.pubkey, event.content)) as { found?: unknown; end?: unknown; code?: unknown; pick?: unknown };
     } catch {
       return;
     }
     if (status === "waiting" && Number.isSafeInteger(said.found) && (said.found as number) >= 10 && (said.found as number) <= 99) {
+      // Only a phone that knows the code this headset shows (2026-11-30): the offer is public, and anyone listening
+      // could otherwise be "the first phone", and sign this headset in as an account of their own. One that doesn't
+      // is not heard: nothing ends and nothing is shown, so it costs the real phone nothing.
+      if (normalizeCode(said.code) !== code) return;
       phone = event.pubkey;
       // Securing a guest: the number is this headset's own, and what the phone sent is not used.
       number = opts.create ? pairNumber() : (said.found as number);
@@ -195,7 +216,7 @@ export async function startHeadsetPairing(opts: {
 export interface PhonePairing {
   /** The offers showing this code, in date: one, or more where another device copied it (refuse them all), or none. */
   find(code: string, opts?: { waitMs?: number; settleMs?: number }): Promise<PairOffer[]>;
-  /** Tell the headset a number to show, and say it here: the person taps the same. */
+  /** Tell the headset a number to show, with the code it shows (sealed to its key), and say the number here: the person taps the same. */
   found(offer: PairOffer): Promise<number>;
   /** A wrong tap, or "Not this one": the headset stops. */
   end(offer: PairOffer): Promise<void>;
@@ -211,6 +232,8 @@ export interface PhonePairing {
 export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairing {
   // A throwaway key for this pairing alone: relays never see the person's own key beside the headset's.
   const signer = new NostrSigner(generatePrivateKey());
+  /** The code the person gave, for the offers it was found to fit: sent only to those, sealed to their own key. */
+  const codes = new Map<string, string>();
   const note = async (offer: PairOffer, content: string) => {
     const pool = new RelayPool([...opts.relayUrls]);
     try {
@@ -222,22 +245,26 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
   };
   return {
     async find(input, { waitMs = 6000, settleMs = 2000 } = {}) {
-      const hash = codeHash(input);
-      if (!hash) return [];
-      const offers = new Map<string, PairOffer>();
-      return new Promise<PairOffer[]>((done) => {
+      const code = normalizeCode(input);
+      if (!code) return [];
+      // Every offer whose hint fits this code, the newest note of each headset. Most made-up offers fall here, at the
+      // cost of one fast hash each.
+      const fits = new Map<string, PairOffer>();
+      await new Promise<void>((done) => {
         let finish: ReturnType<typeof setTimeout> | null = null;
         let stop: () => void = () => {};
         const end = () => {
           stop();
-          done([...offers.values()]);
+          done();
         };
         const overall = setTimeout(end, waitMs);
         void listen(opts.relayUrls, { kinds: [PAIR_KIND], since: now() - PAIR_TTL_SEC }, (event) => {
           const offer = readOffer(event, now());
-          if (!offer || offer.hash !== hash) return;
-          offers.set(offer.key, offer);
-          // Once one is found, a moment more for any other device showing the same code.
+          // Against the key that signed this note, never one it names: a copy under another key fits nothing.
+          if (!offer || offer.hint !== pairHint(code, offer.salt, offer.key)) return;
+          const before = fits.get(offer.key);
+          if (!before || before.at <= offer.at) fits.set(offer.key, offer);
+          // Once one fits, a moment more for any other device showing the same code.
           if (!finish) {
             finish = setTimeout(() => {
               clearTimeout(overall);
@@ -246,10 +273,22 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
           }
         }).then((close) => (stop = close));
       });
+      // Then the slow hash, on the newest of those and no more than a few: the offer is this code's only if it fits.
+      const offers: PairOffer[] = [];
+      for (const offer of [...fits.values()].sort((a, b) => b.at - a.at).slice(0, PAIR_TRIED_MOST)) {
+        if ((await pairTag(code, offer.salt, offer.key)) !== offer.hash) continue;
+        codes.set(offer.key, code);
+        offers.push(offer);
+      }
+      return offers;
     },
     async found(offer) {
+      // The code goes only to an offer it was found to fit, sealed to that headset's key: never to one that merely
+      // asked, which would be told the code and could use it on the real headset.
+      const code = codes.get(offer.key);
+      if (!code) throw new Error("That headset wasn't found by its code here.");
       const n = pairNumber();
-      await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ found: n })));
+      await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ found: n, code })));
       return n;
     },
     async end(offer) {

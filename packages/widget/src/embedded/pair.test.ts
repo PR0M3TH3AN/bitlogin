@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { codeHash, deviceLabel, makeCode, normalizeCode, numberChoices, PAIR_KIND, PAIRING_PAUSED, pairingPaused, PAUSED_WORDS, pairUrl, readOffer } from "./pair.js";
+import { makePairSalt, pairHint, pairSecret, deviceLabel, makeCode, normalizeCode, numberChoices, PAIR_KIND, PAIRING_PAUSED, pairingPaused, PAUSED_WORDS, pairUrl, readOffer } from "./pair.js";
 import { isTakenBack, mergeTakenBack, NOTHING_TAKEN_BACK, readTakenBack, takeBack, writeTakenBack } from "./takeBack.js";
 
 const SITE = "https://portal.bitblocks.network";
@@ -22,36 +22,54 @@ describe("a pairing code", () => {
     expect(normalizeCode("i1lL-0000")).toBe("1111-0000");
     expect(normalizeCode("K7QF-3MP")).toBe("");
     expect(normalizeCode("K7QF-3MPU")).toBe("");
-    expect(codeHash("k7qf 3mpx")).toBe(codeHash("K7QF-3MPX"));
-    expect(codeHash("K7QF-3MPX")).toMatch(/^[0-9a-f]{64}$/u);
-    expect(codeHash("K7QF-3MPX")).not.toBe(codeHash("K7QF-3MPY"));
+    // What an offer says of it: a hint of 8 bits, under the offer's own salt, the same however the code was typed.
+    const salt = makePairSalt();
+    expect(salt).toMatch(/^[0-9a-f]{32}$/u);
+    expect(makePairSalt()).not.toBe(salt);
+    expect(pairHint("k7qf 3mpx", salt, KEY)).toBe(pairHint("K7QF-3MPX", salt, KEY));
+    expect(pairHint("K7QF-3MPX", salt, KEY)).toMatch(/^[0-9a-f]{2}$/u);
+    expect(pairHint("K7QF-3MPX", "nope", KEY)).toBe("");
+    expect(pairHint("K7QF", salt, KEY)).toBe("");
+    // And under the offer's own key: for another key it is another hint, more often than not, and none without a key.
+    expect(pairHint("K7QF-3MPX", salt, "nope")).toBe("");
+    expect(new Set(Array.from({ length: 40 }, (_, i) => pairHint("K7QF-3MPX", salt, i.toString(16).padStart(64, "0")))).size).toBeGreaterThan(10);
+    // Under other salts the same code's hint is another, more often than not: nothing fixed names a code.
+    expect(new Set(Array.from({ length: 40 }, () => pairHint("K7QF-3MPX", makePairSalt(), KEY))).size).toBeGreaterThan(10);
+    expect(new TextDecoder().decode(pairSecret("k7qf 3mpx")!)).toBe("bitlogin/pair/v2:K7QF-3MPX");
+    expect(pairSecret("K7QF")).toBeNull();
     // The QR's address: the code in the fragment, which reaches no server.
     expect(pairUrl("https://bitlogin.network", "K7QF-3MPX")).toBe("https://bitlogin.network/pair/#K7QF-3MPX");
   });
 
   it("is found by an offer that says nothing secret, read only while it is in date", () => {
     const now = 1_000_000;
+    const TAG = "ee".repeat(32);
+    const SALT = "ab".repeat(16);
     const offer = (o: Partial<{ kind: number; tags: string[][]; content: string; pubkey: string }> = {}) => ({
       id: "bb".repeat(32),
       kind: PAIR_KIND,
       pubkey: KEY,
       created_at: now - 10,
-      tags: [["nswp:pair", codeHash("K7QF-3MPX")], ["nswp:origin", SITE], ["expiration", String(now + 290)]],
-      content: JSON.stringify({ device: "Meta Quest Browser" }),
+      tags: [["nswp:pair", TAG], ["nswp:origin", SITE], ["expiration", String(now + 290)]],
+      content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f" }),
       sig: "cc".repeat(64),
       ...o
     });
-    expect(readOffer(offer(), now)).toEqual({ id: "bb".repeat(32), key: KEY, hash: codeHash("K7QF-3MPX"), site: SITE, device: "Meta Quest Browser", expires: now + 290 });
-    expect(readOffer(offer({ tags: [["nswp:pair", codeHash("K7QF-3MPX")], ["nswp:origin", SITE], ["expiration", String(now - 1)]] }), now)).toBeNull();
-    expect(readOffer(offer({ tags: [["nswp:pair", codeHash("K7QF-3MPX")], ["nswp:origin", "javascript:x"], ["expiration", String(now + 10)]] }), now)).toBeNull();
+    expect(readOffer(offer(), now)).toEqual({ id: "bb".repeat(32), key: KEY, hash: TAG, salt: SALT, hint: "7f", at: now - 10, site: SITE, device: "Meta Quest Browser", expires: now + 290 });
+    // An offer with no salt or no hint is of the kind before 2026-11-30, whose code could be searched for: no offer.
+    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser" }) }), now)).toBeNull();
+    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT }) }), now)).toBeNull();
+    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: "short", hint: "7f" }) }), now)).toBeNull();
+    expect(readOffer(offer({ tags: [["nswp:pair", TAG], ["nswp:origin", SITE], ["expiration", String(now - 1)]] }), now)).toBeNull();
+    expect(readOffer(offer({ tags: [["nswp:pair", TAG], ["nswp:origin", "javascript:x"], ["expiration", String(now + 10)]] }), now)).toBeNull();
     expect(readOffer(offer({ kind: 1 }), now)).toBeNull();
     // A device label that is too long, or not text, is said as "a device".
-    expect(readOffer(offer({ content: JSON.stringify({ device: "x".repeat(200) }) }), now)?.device).toBe("a device");
+    expect(readOffer(offer({ content: JSON.stringify({ device: "x".repeat(200), salt: SALT, hint: "7f" }) }), now)?.device).toBe("a device");
     // Way 1: an offer may name the world's signer's hand-off key, as \`to\`; one that isn't a key is left out.
-    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", to: "dd".repeat(32) }) }), now)?.to).toBe("dd".repeat(32));
-    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", to: "nope" }) }), now)?.to).toBeUndefined();
+    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f", to: "dd".repeat(32) }) }), now)?.to).toBe("dd".repeat(32));
+    expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f", to: "nope" }) }), now)?.to).toBeUndefined();
     // An offer that lasts more than five minutes is not one.
-    expect(readOffer(offer({ tags: [["nswp:pair", codeHash("K7QF-3MPX")], ["nswp:origin", SITE], ["expiration", String(now + 3600)]] }), now)).toBeNull();
+    expect(readOffer(offer({ tags: [["nswp:pair", TAG], ["nswp:origin", SITE], ["expiration", String(now + 3600)]] }), now)).toBeNull();
   });
 
   it("names the headset's browser, and offers three numbers, the right one among them", () => {
