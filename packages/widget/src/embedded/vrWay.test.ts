@@ -187,3 +187,59 @@ describe("every other way under connect-src (the review of 63684d9)", () => {
     expect(frame.indexOf("refuseOtherWays(globalThis")).toBeGreaterThan(frame.indexOf("globalThis.fetch = guard.wrap("));
   });
 });
+
+describe("the frame's guard, where an allowed address answers by sending the request on (the orchestrator's review of e4661ae)", () => {
+  it("follows no redirect from a mint, a selling service or the world's file, nor a file server's for anything but a plain GET of a blob, which is checked by its hash", async () => {
+    const { createServer } = await import("node:http");
+    const { createHash } = await import("node:crypto");
+    const { downloadBlob } = await import("../drive/blossom.js");
+    const blob = new TextEncoder().encode("a file's bytes");
+    const sha = createHash("sha256").update(blob).digest("hex");
+    const start = (answer: (req: { method?: string; url?: string }, res: import("node:http").ServerResponse) => void) =>
+      new Promise<{ url: string; seen: string[]; close(): Promise<void> }>((done) => {
+        const seen: string[] = [];
+        const server = createServer((req, res) => {
+          seen.push(`${req.method} ${req.url}`);
+          req.resume();
+          answer(req, res);
+        });
+        server.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen, close: () => new Promise((closed) => (server.closeAllConnections(), server.close(() => closed()))) }));
+      });
+    // Somewhere else: not one of the person's addresses. It hands back the blob, or something that isn't it.
+    let honest = true;
+    const elsewhere = await start((req, res) => {
+      res.writeHead(200, { "content-type": "application/octet-stream", connection: "close" });
+      res.end(req.url === `/cdn/${sha}` && honest ? Buffer.from(blob) : "something else");
+    });
+    const sendsOn = (to: (req: { url?: string }) => string, status = 307) => start((req, res) => (res.writeHead(status, { location: to(req), connection: "close" }), res.end()));
+    const mint = await sendsOn(() => `${elsewhere.url}/v1/info`);
+    const files = await sendsOn((req) => `${elsewhere.url}/cdn${req.url}`);
+    const world = await sendsOn(() => `${elsewhere.url}/nswp.json`, 302);
+    const plain = globalThis.fetch;
+    const guard = createVrFetchGuard("http://127.0.0.1:9");
+    guard.set({ vr: true, signedIn: true, mints: [mint.url], servers: [files.url], site: world.url });
+    const guarded = guard.wrap(plain);
+    const tried = (p: Promise<unknown>) => p.then(() => "reached", () => "refused");
+    try {
+      // A mint: asked, and what it sends on is not followed, with a body or without.
+      expect(await tried(guarded(`${mint.url}/v1/info`))).toBe("refused");
+      expect(await tried(guarded(`${mint.url}/v1/melt/bolt11`, { method: "POST", body: "{}" }))).toBe("refused");
+      // The world's own file.
+      expect(await tried(guarded(`${world.url}/.well-known/nswp.json`))).toBe("refused");
+      // A file server: an upload or a delete sent on is refused.
+      expect(await tried(guarded(`${files.url}/upload`, { method: "PUT", body: "bytes" }))).toBe("refused");
+      expect(await tried(guarded(`${files.url}/${sha}`, { method: "DELETE" }))).toBe("refused");
+      expect(mint.seen.length + world.seen.length + files.seen.length).toBe(5);
+      expect(elsewhere.seen).toEqual([]);
+      // A blob fetched by its hash may be sent on (a CDN), and is believed only as far as the hash goes.
+      globalThis.fetch = guarded;
+      expect(await downloadBlob(files.url, sha)).toEqual(blob);
+      expect(elsewhere.seen).toEqual([`GET /cdn/${sha}`]);
+      honest = false;
+      await expect(downloadBlob(files.url, sha)).rejects.toMatchObject({ code: "mismatch" });
+    } finally {
+      globalThis.fetch = plain;
+      await Promise.all([mint.close(), files.close(), world.close(), elsewhere.close()]);
+    }
+  });
+});

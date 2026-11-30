@@ -69,8 +69,10 @@ can't talk past (`embedded/vrPost.ts`), held by the worker before a word is show
 - **A profile** keeps `lud16`, `lud06` and `nip05` exactly as they are now: where money is sent, and the verified
   name. The frame sets them back before anything is shown; the worker refuses a profile that changes one. It is shown
   as what would change against the one relays hold now. Where that can't be read, it is refused.
-- **A relay list** may add relays, and must keep every relay the present list has, for what it was for. Where the
-  present list can't be read, it is refused. Removing a relay is done on BitLogin's own page.
+- **A relay list** keeps the relays it has: first, in their order, each for what it was for. New ones come after
+  them, at most 4 in one change, and none once the list has 24 (the kit asks only the first 24 listed). So a world
+  can't put its own relays in front of the person's or bury them. Where the present list can't be read, it is
+  refused. Anything else is done on BitLogin's own page.
 - **A deletion** is signed by `vrDelete` alone; the general `signEvent` never signs one for a signer-only session.
   - Only `e` targets, at most 20. Any `a` target refuses the whole ask: it covers every version of a record.
   - The worker fetches each note from the person's relays. Each must be found, verify, and be theirs.
@@ -154,6 +156,13 @@ owner's "Yes, allow it"): its own `/.well-known/nswp.json`, by exact https addre
 It is only read: a GET, with no credentials and nothing of the person in it. Any other path there, another origin's
 file, or VR way off: refused. Everything else is refused before it is asked.
 
+**An allowed address that answers with a redirect is not followed** (the orchestrator's review of e4661ae): "only
+these addresses" holds for where an answer sends the request on, and a 307 or 308 would carry what was sent. The guard
+sets `redirect: "error"` on the world's file, on every request to a mint or a selling service, and on every request
+to a file server but one: a plain GET of a blob may be served from elsewhere (BUD-01). What comes back from that is
+checked against the hash it was asked for by (`downloadBlob`, drive/blossom.ts), it has no body, and the browser drops
+its permission note when it is sent on to another address.
+
 `connect-src` covers more than `fetch` (the orchestrator's review of 63684d9). The frame's own code uses none of the
 other ways, so each is refused outright as the signer starts: XMLHttpRequest, EventSource, WebSocket (relays are the
 worker's), WebTransport, and `navigator.sendBeacon` (answers false). Each is made read-only, so it can't be set back.
@@ -199,7 +208,8 @@ The owner: "yes notification on phone is good". It is no limit and blocks nothin
 Stand-in relays only:
 
 - The switch, the words, and who it's offered for.
-- The fetch guard: other hosts, look-alikes, ports, `vr` off, no session, its own address.
+- The fetch guard: other hosts, look-alikes, ports, `vr` off, no session, its own address; and redirects: a mint's,
+  the world's file's and a file server's upload and delete refused, a blob's GET followed and held to its hash.
 - The confirm gate: too soon, late, another id, once, and a no.
 - The take-back's `vr` scope.
 - The hand-off's `vr`: refused for an unknown site or a wrong value.

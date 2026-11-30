@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
-import { deletableInVr, deletionTargets, deletionTemplate, firstLine, keepMoneyFields, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST } from "./vrPost.js";
+import { deletableInVr, deletionTargets, deletionTemplate, firstLine, keepMoneyFields, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_RELAYS } from "./vrPost.js";
 import { SITE_TAG } from "./policy.js";
 import { vrNoticeText } from "./vrNotice.js";
 import { VR_LISTS } from "./vrWay.js";
@@ -36,8 +36,10 @@ describe("a relay list changed in VR", () => {
   const now = [["r", "wss://one.example"], ["r", "wss://two.example/", "read"], ["r", "wss://three.example", "write"]];
   it("may add relays, and keeps every relay the present list has, for what it was for", () => {
     expect(relayListKeeps([...now, ["r", "wss://new.example"]], now)).toBe(true);
-    // Written a little differently, it is the same relay; a narrower one made wider is kept.
-    expect(relayListKeeps([["r", "wss://ONE.example/"], ["r", "wss://two.example"], ["r", "wss://three.example", "write"]], now)).toBe(true);
+    // Written a little differently, it is the same relay.
+    expect(relayListKeeps([["r", "wss://ONE.example/"], ["r", "wss://two.example", "read"], ["r", "wss://three.example", "write"]], now)).toBe(true);
+    // What a relay is for is not changed from here, wider or narrower.
+    expect(relayListKeeps([now[0]!, ["r", "wss://two.example"], now[2]!], now)).toBe(false);
     // One left out, or all of them replaced.
     expect(relayListKeeps(now.slice(1), now)).toBe(false);
     expect(relayListKeeps([["r", "wss://attacker.example"]], now)).toBe(false);
@@ -45,8 +47,30 @@ describe("a relay list changed in VR", () => {
     // One made read-only, or its use swapped: that takes away what it was for.
     expect(relayListKeeps([["r", "wss://one.example", "read"], now[1]!, now[2]!], now)).toBe(false);
     expect(relayListKeeps([now[0]!, ["r", "wss://two.example", "write"], now[2]!], now)).toBe(false);
-    // With no list now, any list keeps it.
+    // With no list now, a short one may be started.
     expect(relayListKeeps([["r", "wss://new.example"]], [])).toBe(true);
+  });
+
+  it("keeps the present relays first and in their order, so a world can't put its own in front or bury them", () => {
+    const add = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ["r", `wss://added${from + i}.example`]);
+    // New ones in front, or between, or the present ones in another order: the first asked would not be the person's.
+    expect(relayListKeeps([...add(1), ...now], now)).toBe(false);
+    expect(relayListKeeps([now[0]!, ...add(1), now[1]!, now[2]!], now)).toBe(false);
+    expect(relayListKeeps([now[1]!, now[0]!, now[2]!], now)).toBe(false);
+    // At most four added in one change.
+    expect(relayListKeeps([...now, ...add(VR_RELAYS.added)], now)).toBe(true);
+    expect(relayListKeeps([...now, ...add(VR_RELAYS.added + 1)], now)).toBe(false);
+    // Never past the 24 anything reads, and none added to a list that long.
+    const long = add(22, 100);
+    expect(relayListKeeps([...long, ...add(2)], long)).toBe(true);
+    expect(relayListKeeps([...long, ...add(3)], long)).toBe(false);
+    const full = add(VR_RELAYS.listed, 100);
+    expect(relayListKeeps([...full, ...add(1)], full)).toBe(false);
+    expect(relayListKeeps(full, full)).toBe(true);
+    // One the list already has is not added again, under any use, and what isn't a relay's address is not added.
+    expect(relayListKeeps([...now, ["r", "wss://one.example", "read"]], now)).toBe(false);
+    expect(relayListKeeps([...now, now[0]!], now)).toBe(false);
+    expect(relayListKeeps([...now, ["r", "https://not-a-relay.example"]], now)).toBe(false);
   });
 });
 

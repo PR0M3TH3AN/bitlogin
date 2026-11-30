@@ -4,7 +4,7 @@
  * draws the question and presses the answer, so "within your limits" is kept here, by rules a world can't talk past:
  *
  * - a profile keeps where money and a verified name point (`lud16`, `lud06`, `nip05`) exactly as they are now;
- * - a relay list may add relays, and keeps every relay the present list has;
+ * - a relay list keeps the relays it has, first and in their order, and may add a few after them;
  * - a deletion names only notes the worker itself fetched and found to be this person's, of a kind a world may post,
  *   and posted through this world or its family. Never an `a` target, which covers every version of a record.
  *
@@ -57,17 +57,22 @@ const relayOf = (url: unknown): string => {
     return "";
   }
 };
-/** Whether a proposed relay list has every relay the present one has, for at least what it was for there. */
+/** The most relays one change in VR may add, and the size past which none is added: the kit asks only the first 24 listed. */
+export const VR_RELAYS = { added: 4, listed: 24 } as const;
+/**
+ * Whether a proposed relay list keeps the present one: its relays first, in their order and each for what it was for,
+ * with new ones only after them, a few at a time, and none once the list is as long as anything reads. So a world
+ * can't put its own relays in front of the person's, or bury them in a long list.
+ */
 export function relayListKeeps(proposed: readonly string[][], current: readonly string[][]): boolean {
-  const next = new Map<string, string>();
-  for (const tag of proposed) if (tag[0] === "r" && relayOf(tag[1])) next.set(relayOf(tag[1]), tag[2] ?? "");
-  for (const tag of current) {
-    if (tag[0] !== "r" || !relayOf(tag[1])) continue;
-    const kept = next.get(relayOf(tag[1]));
-    // Kept, and not narrowed: one read and written stays so, and one read-only or write-only keeps that use at least.
-    if (kept === undefined || (kept !== "" && kept !== (tag[2] ?? ""))) return false;
-  }
-  return true;
+  const rows = (tags: readonly string[][]) => tags.filter((tag) => tag[0] === "r").map((tag) => `${relayOf(tag[1]) || String(tag[1])} ${tag[2] ?? ""}`);
+  const now = rows(current);
+  const next = rows(proposed);
+  if (next.length < now.length || now.some((row, i) => next[i] !== row)) return false;
+  const added = next.slice(now.length);
+  if (added.length === 0) return true;
+  const urls = new Set(now.map((row) => row.split(" ")[0]));
+  return added.length <= VR_RELAYS.added && now.length < VR_RELAYS.listed && next.length <= VR_RELAYS.listed && added.every((row) => !!relayOf(row.split(" ")[0]) && !urls.has(row.split(" ")[0]!));
 }
 
 /** The ids a proposed deletion names, where it is one that may be made in VR at all: `e` targets only, and not too many. */

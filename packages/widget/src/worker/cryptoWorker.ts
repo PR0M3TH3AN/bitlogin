@@ -836,7 +836,7 @@ async function vrFloor(asked: { kind: number; content: string; tags: string[][] 
   }
   if (!answered) throw new Error(`What you have now couldn't be read, so it can't be changed from here. Try again, or ${VR_OWN_PAGE[0]!.toLowerCase()}${VR_OWN_PAGE.slice(1)}`);
   if (asked.kind === 0 && !profileKeepsMoney(asked.content, newest?.content ?? "{}")) throw new Error(`Your lightning address and verified name are changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
-  if (asked.kind === 10002 && !relayListKeeps(asked.tags, newest?.tags ?? [])) throw new Error(`A relay can be added from here, and one you have is removed only on BitLogin's own page. ${VR_OWN_PAGE}`);
+  if (asked.kind === 10002 && !relayListKeeps(asked.tags, newest?.tags ?? [])) throw new Error(`A few relays can be added from here, after the ones you have. Anything else in your relay list is changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
 }
 
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {

@@ -64,6 +64,8 @@ const WORLD_FILE = "/.well-known/nswp.json";
 export function createVrFetchGuard(selfOrigin = "") {
   let reach: VrReach | null = null;
   let origins = new Set<string>();
+  /** The person's file servers, apart: a blob fetched from one may be sent on to a CDN (BUD-01), and nothing else may. */
+  let fileServers = new Set<string>();
   // Only where BitLogin itself runs at a local address (a test, or a developer's own copy) may a person's own mint be
   // a local one, over http with a port. Never on a live address.
   const local = isLocalAddress(selfOrigin);
@@ -92,6 +94,8 @@ export function createVrFetchGuard(selfOrigin = "") {
     set(next: VrReach | null) {
       reach = next;
       origins = new Set([...(next?.mints ?? []), ...(next?.servers ?? []), ...(next?.services ?? [])].map(originOf).filter(Boolean));
+      const strict = new Set([...(next?.mints ?? []), ...(next?.services ?? [])].map(originOf).filter(Boolean));
+      fileServers = new Set((next?.servers ?? []).map(originOf).filter((origin) => origin && !strict.has(origin)));
     },
     allows,
     /** A fetch that asks only what `allows`, and BitLogin's own address (its own files, never a third party). */
@@ -105,13 +109,20 @@ export function createVrFetchGuard(selfOrigin = "") {
           own = false;
         }
         if (!own && !allows(raw)) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
+        if (own) return inner(input, init);
+        const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
         // The world's own file is only read: a GET, with no credentials and nothing of the person in it.
-        if (!own && worldFile(raw) && !origins.has(originOf(raw))) {
-          const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
+        if (worldFile(raw) && !origins.has(originOf(raw))) {
           if (method !== "GET" || init?.body != null) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
-          return inner(raw, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+          return inner(raw, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error" });
         }
-        return inner(input, init);
+        // "Only these addresses" holds for where an answer sends the request on, too: an allowed address that answers
+        // with a redirect is not followed (a 307 or 308 would carry what was sent with it). The one exception is a
+        // plain GET of a blob from a file server, which may be served from elsewhere (BUD-01): what comes back is
+        // checked against the hash it was asked for by (drive/blossom.ts, downloadBlob). It has no body, and the
+        // browser drops its permission note when it is sent on to another address.
+        const mayFollow = method === "GET" && init?.body == null && fileServers.has(originOf(raw));
+        return inner(input, mayFollow ? init : { ...init, redirect: "error" });
       }) as typeof fetch;
     }
   };
