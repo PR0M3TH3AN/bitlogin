@@ -67,6 +67,7 @@ import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
 import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList } from "../embedded/follows.js";
+import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
 import { keepReceipts, loadReceipts, peekReceipts } from "./receiptStore.js";
@@ -116,6 +117,8 @@ import type {
   WorldFindPayload,
   WorldOpenPayload,
   WorldFollowPayload,
+  WorldBagAddPayload,
+  WorldBagAddResult,
   WorldScorePayload,
   WorldAchievePayload,
   WorldSealPayload,
@@ -376,6 +379,10 @@ function requireWorld(): { signer: NostrSigner; everydayPrivateKey: Uint8Array; 
 const WORLD_COUNTS = "bitlogin:world-counts:v1:";
 /** The time of the newest follow list of an account that this signer has signed, been handed or found: by public key. */
 const FOLLOWS_SEEN = "bitlogin:follows-seen:v1:";
+/** The newest bag of an account that this signer has signed or found, whole: by public key. A world may not have published the last one. */
+const BAG_KEPT = "bitlogin:bag-kept:v1:";
+/** When one world added to a bag in the last day: by site. */
+const BAG_DAY = "bitlogin:bag-day:v1:";
 const worldCounts = new Map<string, number[]>();
 async function takeWorldCount(what: string, site: string, limits: { burst: number; perMs: number; hourly: number }, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
   const key = `${WORLD_COUNTS}${what}:${site}`;
@@ -1831,6 +1838,86 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return signed;
     }
 
+    // ---- One thing a world offers, put in its visitor's bag (docs/bag-add.md; embedded/bag.ts). For a guest,
+    // unasked; for an account, only for a world the user let do this, by name, in the window. The world names one
+    // item. The bag it is put in is this worker's own finding: the newest of what the person's relays hold, what
+    // this signer last signed or found, and what the world handed over, each believed only by its signature. A bag
+    // replaces the last, so nothing is signed unless enough relays answered. Never a removal, never a reorder.
+    case "worldBagAdd": {
+      const { signer, site } = requireWorld();
+      const let_ = () => session.signer === signer && (!!session.guest || session.more.includes("items"));
+      if (!let_()) throw new Error("refused");
+      const p = payload as WorldBagAddPayload;
+      const no = (why: "full" | "unread" | "item" | "slow"): WorldBagAddResult => ({ why });
+      const item = itemCoordinate(p.item);
+      if (!item) return no("item");
+      const [, maker, name] = item.split(":") as [string, string, string];
+      // Looking costs relays a question each time, whatever comes of it: counted apart from adding, and not kept.
+      if (!(await takeWorldCount("bag-look", site, BAG_LOOK_LIMITS, false))) return no("slow");
+      const me = signer.getPublicKey();
+      const theirs = cleanRelays(session.relays);
+      // Asked of where they write, and of the usual relays. A world's own choice of relays is not asked.
+      const relayUrls = [...new Set([...theirs, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 12);
+      if (relayUrls.length === 0) return no("unread");
+      // The item's note alone is also asked of the relay hints the world's own file gives for it, three at most,
+      // after those: a note is believed by its maker's signature, wherever it was kept. The bag never is asked there.
+      const hinted = (Array.isArray(p.hints) ? p.hints : []).filter((url): url is string => typeof url === "string" && url.length <= BAG_LIMITS.hintChars);
+      const local = isLocalAddress(selfOrigin());
+      const hints = [...new Set([...cleanRelays(hinted, BAG_LIMITS.hints), ...(local ? hinted.filter((url) => /^ws:\/\/127\.0\.0\.1:\d{1,5}$/u.test(url)) : [])])].filter((url) => !relayUrls.includes(url)).slice(0, BAG_LIMITS.hints);
+      let found: NostrEvent | null = null;
+      let enough = false;
+      let note: NostrEvent | null = null;
+      const pool = readPool(relayUrls);
+      const hintPool = hints.length ? readPool(hints) : null;
+      try {
+        const [bags, items, more] = await Promise.all([
+          pool.queryQuorum({ kinds: [BAG_KIND], authors: [me], "#d": [BAG_D], limit: 2 }, 4000),
+          pool.queryQuorum({ kinds: [ITEM_KIND], authors: [maker], "#d": [name], limit: 2 }, 4000),
+          hintPool ? hintPool.queryQuorum({ kinds: [ITEM_KIND], authors: [maker], "#d": [name], limit: 2 }, 4000).catch(() => null) : null
+        ]);
+        enough = enoughAnswered(bags.outcomes, theirs);
+        found = newestBag(bags.outcomes.flatMap((o) => o.events), me);
+        note = newestItem([...items.outcomes, ...(more?.outcomes ?? [])].flatMap((o) => o.events), item);
+      } catch {
+        /* no relay could be asked: as if none answered */
+      } finally {
+        pool.closeAll();
+        hintPool?.closeAll();
+      }
+      // The page was closed, or the site signed out of, while relays were answering.
+      if (!let_()) throw new Error("refused");
+      if (!enough) return no("unread");
+      // Only an item whose own note was found and is its maker's; and for a guest, one its maker lets guests have.
+      if (!note || (session.guest && keptFromGuests(note))) return no("item");
+      const keptKey = BAG_KEPT + me;
+      let kept: unknown = null;
+      try {
+        kept = JSON.parse((await store.get(keptKey)) ?? "null");
+      } catch {
+        /* nothing kept: what relays and the world gave is all that is known */
+      }
+      const base = newestBag([found, kept, p.bag], me);
+      if (base && base !== readBag(kept, me)) await store.set(keptKey, JSON.stringify(base)).catch(() => {});
+      const made = addToBag(base, item, Date.now() / 1000);
+      if (!made) return no("item");
+      if ("had" in made) return { event: base!, had: true };
+      if ("full" in made) return no("full");
+      // Counted only now, when there is something to sign: by the minute and the hour, and by the day.
+      const dayKey = BAG_DAY + site;
+      let day = dayCount(null, Date.now());
+      try {
+        day = dayCount(JSON.parse((await store.get(dayKey)) ?? "[]"), Date.now());
+      } catch {
+        /* nothing kept */
+      }
+      if (!day.ok || !(await takeWorldCount("bag-add", site, BAG_ADD_LIMITS))) return no("slow");
+      await store.set(dayKey, JSON.stringify([...day.times, Date.now()])).catch(() => {});
+      // No mark of the site on it: a bag that named the world it was last changed in would say where its owner had been.
+      const signed = signer.signEvent(made.next);
+      await store.set(keptKey, JSON.stringify(signed)).catch(() => {});
+      return { event: signed };
+    }
+
     // ---- A score on one of a world's boards (NSWP-15; embedded/scores.ts). For any world its visitor allowed: it
     // is less than a note. The world names its coordinate, a board and a number; the note and the mark that says
     // which site asked are this worker's own.
@@ -2957,7 +3044,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
-  "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
+  "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",

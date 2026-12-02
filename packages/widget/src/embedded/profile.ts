@@ -2,7 +2,7 @@
  * Who someone is, as a site they allowed may be told, and the pass that says
  * so to the other people in a room (docs/sign-in-window.md §SW16).
  *
- * The pure parts. A name, a picture and a few words come from one place
+ * The pure parts. A name, a picture, a banner and a few words come from one place
  * only: the person's own signed profile (kind 0), fetched and checked by
  * BitLogin's worker at the sign-in address. A site never supplies them, and
  * never fetches them.
@@ -18,7 +18,7 @@ import { cleanName, cleanOrigin, type UnsignedForSite } from "./policy.js";
 export const ROOM_PASS_KIND = 27300;
 
 export const PROFILE_LIMITS = {
-  /** The longest address a picture may have. */
+  /** The longest address a picture, or a banner, may have. */
   pictureChars: 300,
   /** The most that is said about someone, in their own words. */
   aboutChars: 280,
@@ -31,10 +31,12 @@ export const PROFILE_LIMITS = {
 export interface Profile {
   name?: string;
   picture?: string;
+  /** The wide picture of their profile (kind 0's `banner`), by the picture's rules. A world's kit may draw it. */
+  banner?: string;
   about?: string;
 }
 
-/** Where a picture is, as it may be fetched: an https address with no credentials in it. "" for anything else. */
+/** Where a picture, or a banner, is, as it may be fetched: an https address with no credentials in it. "" for anything else. */
 export function cleanPicture(url: unknown): string {
   if (typeof url !== "string" || url.length > PROFILE_LIMITS.pictureChars) return "";
   try {
@@ -67,9 +69,10 @@ export function readProfile(input: unknown): Profile | null {
   const p = input as Record<string, unknown>;
   const name = cleanName(p.name);
   const picture = cleanPicture(p.picture);
+  const banner = cleanPicture(p.banner);
   const about = cleanAbout(p.about);
-  if (!name && !picture && !about) return null;
-  return { ...(name ? { name } : {}), ...(picture ? { picture } : {}), ...(about ? { about } : {}) };
+  if (!name && !picture && !banner && !about) return null;
+  return { ...(name ? { name } : {}), ...(picture ? { picture } : {}), ...(banner ? { banner } : {}), ...(about ? { about } : {}) };
 }
 
 /**
@@ -89,7 +92,7 @@ export function profileFromMetadata(event: unknown, pubkey: string): Profile | n
   if (!content || typeof content !== "object" || Array.isArray(content)) return null;
   const c = content as Record<string, unknown>;
   // The name a person shows: `display_name`, then the older `displayName`, then the short `name`, as other Nostr clients and BitPortal show it.
-  return readProfile({ name: cleanName(c.display_name) || cleanName(c.displayName) || c.name, picture: c.picture, about: c.about });
+  return readProfile({ name: cleanName(c.display_name) || cleanName(c.displayName) || c.name, picture: c.picture, banner: c.banner, about: c.about });
 }
 
 /** The newest validly signed profile among what relays returned, or null. */
@@ -125,6 +128,8 @@ export function buildRoomPass(input: { session: unknown; site: string; identity:
   ];
   if (profile.name) tags.push(["name", profile.name]);
   if (profile.picture) tags.push(["picture", profile.picture]);
+  // The banner (NSWP-10: a picture comes from a pass and nowhere else). A guest's pass carries none.
+  if (profile.banner && !input.guest) tags.push(["banner", profile.banner]);
   if (profile.about) tags.push(["about", profile.about]);
   return { kind: ROOM_PASS_KIND, created_at: created, tags, content: "" };
 }

@@ -34,7 +34,7 @@ import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
-import { createVrHandler, isVrAsk, isVrDrawn, VR_REFUSED, type VrAsk } from "./vrSigner.js";
+import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, type AppPermissions } from "./permissions.js";
@@ -61,6 +61,7 @@ import {
   type SignerReply
 } from "./policy.js";
 import { WORLD_MORE, type WorldMore } from "./follows.js";
+import { offeredWith, type BagRefusal } from "./bag.js";
 
 export interface EmbeddedSignerHandle {
   /** Whether it is running embedded. False when the page was opened on its own: then it does nothing. */
@@ -546,6 +547,23 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const list = await headless.worldFollow(ask.list, ask.add ? { add: ask.add } : { remove: ask.remove! });
         if (list.pubkey !== pubkey) return refuse();
         return say({ t: "signed", id: ask.id, event: list });
+      } catch {
+        return refuse();
+      }
+    }
+
+    if (ask.t === "bagAdd") {
+      // For a guest, unasked; for an account, only a world it let put things in its bag, by name, in the window.
+      // Only an item the world's own file says it offers. The worker finds the bag, checks the item and counts.
+      if (app || !(guest || more.includes("items"))) return refuse();
+      const no = (why: BagRefusal) => say({ t: "refused", id: ask.id, why });
+      const offered = offeredWith(await readWorldFile(site)).find((one) => one.item === ask.item);
+      if (!offered) return no("item");
+      try {
+        const answer = await headless.worldBagAdd(ask.item, ask.bag, offered.relays);
+        if ("why" in answer) return no(answer.why);
+        if (answer.event.pubkey !== pubkey) return refuse();
+        return say({ t: "bagAdded", id: ask.id, event: answer.event, ...(answer.had ? { had: true as const } : {}) });
       } catch {
         return refuse();
       }

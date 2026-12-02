@@ -249,3 +249,33 @@ describe("the frame's guard, where an allowed address answers by sending the req
     }
   });
 });
+
+describe("the world's own file, read outside VR way too (docs/bag-add.md)", () => {
+  const asked: { url: string; init?: RequestInit }[] = [];
+  const inner = (answer: () => Response | Promise<Response>) =>
+    ((url: RequestInfo | URL, init?: RequestInit) => {
+      asked.push({ url: String(url), ...(init ? { init } : {}) });
+      return Promise.resolve(answer());
+    }) as typeof fetch;
+
+  it("reads exactly that file of exactly the frame's world: a GET with nothing of the person in it, never sent on", async () => {
+    asked.length = 0;
+    const guard = createVrFetchGuard("https://bitlogin.network");
+    // No reach was ever set: VR way is off, and nobody need be signed in to the wallet.
+    expect(await guard.readWorldFile(inner(() => new Response('{"items_offered":["x"]}')), "https://world.example")).toEqual({ items_offered: ["x"] });
+    expect(asked).toEqual([{ url: "https://world.example/.well-known/nswp.json", init: { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error" } }]);
+    // The guard on every other fetch is as it was: that same address is still refused through it.
+    await expect(guard.wrap(inner(() => new Response("{}")))("https://world.example/.well-known/nswp.json")).rejects.toThrow();
+  });
+
+  it("is nothing for a site that isn't a plain https origin, an answer that isn't the file, or one too long", async () => {
+    asked.length = 0;
+    const guard = createVrFetchGuard("https://bitlogin.network");
+    for (const site of ["https://world.example/path", "http://world.example", "https://world.example:8443", "https://user:pw@world.example", "", "world.example"]) expect(await guard.readWorldFile(inner(() => new Response("{}")), site)).toBeNull();
+    expect(asked).toEqual([]);
+    expect(await guard.readWorldFile(inner(() => new Response("nope", { status: 404 })), "https://world.example")).toBeNull();
+    expect(await guard.readWorldFile(inner(() => new Response("not json")), "https://world.example")).toBeNull();
+    expect(await guard.readWorldFile(inner(() => new Response(`{"x":"${"a".repeat(256 * 1024)}"}`)), "https://world.example")).toBeNull();
+    expect(await guard.readWorldFile(inner(() => Promise.reject(new TypeError("redirected"))), "https://world.example")).toBeNull();
+  });
+});

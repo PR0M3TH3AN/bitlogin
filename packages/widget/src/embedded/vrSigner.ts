@@ -72,12 +72,24 @@ type Confirming =
   | { what: "delete"; id: string; ids: string[]; reason: string }
   | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces?: number; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
 
+/**
+ * The world's own description file (`/.well-known/nswp.json`), read whether VR way is on or not: `site` is the frame's
+ * own word for the world it is in. Null where it can't be read.
+ */
+export function readWorldFile(site: string): Promise<unknown> {
+  const inner = plainFetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+  return inner ? guard.readWorldFile(inner, site) : Promise.resolve(null);
+}
+
 /** The fetch guard, installed once over this frame's own `fetch`: every https request goes through it, VR way or not. */
 const guard = createVrFetchGuard(typeof location === "undefined" ? "" : location.origin);
 let installed = false;
+/** The frame's `fetch` as it was before the guard: kept for the one read below, and for nothing else. */
+let plainFetch: typeof fetch | null = null;
 export function installVrGuard(): void {
   if (installed || typeof globalThis.fetch !== "function") return;
   installed = true;
+  plainFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = guard.wrap(globalThis.fetch.bind(globalThis));
   // Every other way under connect-src, refused outright: this frame's own code uses none of them.
   refuseOtherWays(globalThis as unknown as Record<string, unknown>);

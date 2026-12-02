@@ -6,8 +6,34 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-02
+
+- **A world can put one thing it offers in its visitor's bag**
+  (`docs/bag-add.md`). A new ask, `bagAdd`, with one item's coordinate; the
+  answer is `bagAdded` with the signed bag (`had: true` where it was there
+  already), or `refused` with `why`: `full`, `unread`, `item` or `slow`. The
+  signer finds the newest bag itself and adds that one item last: never a
+  removal, never a reorder. An account is asked once for that world (`want`
+  with `more: ["items"]`; `offers` in `state` now names `items`); a guest is
+  not asked. Only an item listed under `items_offered` in the world's own
+  `/.well-known/nswp.json` (a coordinate, or an `naddr` whose relay hints
+  say where its note is kept), whose note verifies; three a minute, twenty an
+  hour, twenty a day for one world. A site that asks for nothing new is
+  unchanged.
+- **The signer's page reads a world's `/.well-known/nswp.json` outside VR way
+  too,** for that one purpose: a GET of that exact file at the world's own
+  address, with nothing of the person in it. Every other request the frame
+  makes is guarded as before.
+
 ## 2026-11-30
 
+- **A room pass carries the person's banner.** Kind 0's `banner` goes on the
+  pass as a `banner` tag, by exactly the picture's rules: an `https` address
+  with no credentials, at most 300 characters, anything else left out, and
+  absent where there is none. A guest's pass carries none. The signer's
+  `state` reply is as it was. A verifier that doesn't know the tag loses
+  nothing. A headset or site signed in before this shows a banner from its
+  next sign-in, as the profile is fetched at the sign-in address only.
 - **An application's own room may have BitLogin inside VR beside its own
   permissions, in two frames.** `createBitLoginClient`'s frame is the
   application: its set, never VR way. A second signer frame on the same

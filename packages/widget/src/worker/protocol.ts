@@ -298,6 +298,16 @@ export interface WorldFollowPayload {
   add?: string;
   remove?: string;
 }
+/** One thing a world offers, put in its visitor's bag (docs/bag-add.md). */
+export interface WorldBagAddPayload {
+  /** The item's coordinate. */
+  item: string;
+  /** The visitor's bag as the world found it, where it has one: weighed only as a newer one than relays gave. */
+  bag?: unknown;
+  /** Where the item's note may be found besides the usual relays: the relay hints of the world's own file, for that item. Asked for the note only, never for the bag. */
+  hints?: string[];
+}
+export type WorldBagAddResult = { event: NostrEvent; had?: true } | { why: "full" | "unread" | "item" | "slow" };
 /** Private messages, for a world the user let do that (NSWP-14). The writer is the worker's own: the key it holds. */
 export interface WorldSealPayload {
   to: string;
@@ -678,6 +688,7 @@ export type WorkerActionMap = {
   worldFind: [WorldFindPayload, { d: string }];
   worldOpen: [WorldOpenPayload, WorldOpenResult];
   worldFollow: [WorldFollowPayload, NostrEvent];
+  worldBagAdd: [WorldBagAddPayload, WorldBagAddResult];
   worldScore: [WorldScorePayload, NostrEvent];
   worldAchieve: [WorldAchievePayload, NostrEvent];
   worldSeal: [WorldSealPayload, WorldSealResult];

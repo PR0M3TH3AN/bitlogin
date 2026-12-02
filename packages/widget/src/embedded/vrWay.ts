@@ -132,6 +132,24 @@ export function createVrFetchGuard(selfOrigin = "") {
       fileServers = new Set((next?.servers ?? []).map(originOf).filter((origin) => origin && !strict.has(origin)));
     },
     allows,
+    /**
+     * A world's own description file, read for the frame's own code outside VR way too (docs/bag-add.md: what the
+     * world says it offers). One door, for one address: `site` is the frame's own word for the world it is in, never
+     * a caller's choice of path. A GET with no credentials and nothing of the person in it, never sent on, and not
+     * read past 256 KB. Null for anything that isn't that file, or isn't JSON.
+     */
+    async readWorldFile(inner: typeof fetch, site: string): Promise<unknown> {
+      const origin = originOf(site);
+      if (!origin || origin !== site) return null;
+      try {
+        const response = await inner(`${origin}${WORLD_FILE}`, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error" });
+        if (!response.ok) return null;
+        const text = await response.text();
+        return text.length <= 256 * 1024 ? (JSON.parse(text) as unknown) : null;
+      } catch {
+        return null;
+      }
+    },
     /** A fetch that asks only what `allows`, and BitLogin's own address (its own files, never a third party). */
     wrap(inner: typeof fetch): typeof fetch {
       return ((input: RequestInfo | URL, init?: RequestInit) => {

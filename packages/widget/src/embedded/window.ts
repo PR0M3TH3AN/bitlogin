@@ -49,7 +49,7 @@ export interface FoundSigner {
   grant(session: Pick<HeadlessSigner, "exportHandoff">, name?: string, remember?: boolean, forFamily?: boolean, withMore?: boolean): Promise<boolean>;
   /**
    * What a world asked to be let do beyond a note and a reaction, by name
-   * (today only "follows": change who the person follows, one at a time).
+   * ("follows", "messages", "items": follows.ts).
    * Say it on the page in BitLogin's own words, and give the user a way to
    * allow the site without it. It is handed over only where `grant` is
    * called with `withMore`. Empty for an application, and never with a

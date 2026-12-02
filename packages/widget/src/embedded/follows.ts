@@ -38,8 +38,9 @@ export const FOLLOW_LIST_LIMITS = {
  *
  * - "follows": follow and unfollow people for them, one at a time (this file).
  * - "messages": send and read their private messages (messages.ts).
+ * - "items": put things the world offers in their bag, one at a time, never taking one out (bag.ts).
  */
-export const WORLD_MORE = ["follows", "messages"] as const;
+export const WORLD_MORE = ["follows", "messages", "items"] as const;
 export type WorldMore = (typeof WORLD_MORE)[number];
 
 /** The names that are on the list, each once, in the list's order. Empty for anything else. */

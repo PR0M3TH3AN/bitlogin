@@ -38,6 +38,7 @@ import type {
   WorldFindPayload,
   WorldOpenPayload,
   WorldFollowPayload,
+  WorldBagAddPayload,
   WorldScorePayload,
   WorldAchievePayload,
   WorldSealPayload,
@@ -340,6 +341,9 @@ export class WorkerClient {
   }
   worldFollow(payload: WorldFollowPayload) {
     return this.call("worldFollow", payload);
+  }
+  worldBagAdd(payload: WorldBagAddPayload) {
+    return this.call("worldBagAdd", payload);
   }
   worldSeal(payload: WorldSealPayload) {
     return this.call("worldSeal", payload);

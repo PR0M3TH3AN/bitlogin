@@ -121,6 +121,8 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "worldOpen",
   // One person followed or unfollowed, for a world the user let do that (NSWP-14; embedded/follows.ts).
   "worldFollow",
+  // One thing a world offers, put in its visitor's bag (embedded/bag.ts).
+  "worldBagAdd",
   // A score on one of a world's boards, built whole in the worker (embedded/scores.ts).
   "worldScore",
   // An achievement held in a world, built whole in the worker (embedded/achievements.ts).
