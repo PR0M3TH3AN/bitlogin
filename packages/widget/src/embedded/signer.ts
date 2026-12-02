@@ -61,7 +61,7 @@ import {
   type SignerReply
 } from "./policy.js";
 import { WORLD_MORE, type WorldMore } from "./follows.js";
-import { offeredIn, type BagRefusal } from "./bag.js";
+import { offeredWith, type BagRefusal } from "./bag.js";
 
 export interface EmbeddedSignerHandle {
   /** Whether it is running embedded. False when the page was opened on its own: then it does nothing. */
@@ -557,9 +557,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Only an item the world's own file says it offers. The worker finds the bag, checks the item and counts.
       if (app || !(guest || more.includes("items"))) return refuse();
       const no = (why: BagRefusal) => say({ t: "refused", id: ask.id, why });
-      if (!offeredIn(await readWorldFile(site)).includes(ask.item)) return no("item");
+      const offered = offeredWith(await readWorldFile(site)).find((one) => one.item === ask.item);
+      if (!offered) return no("item");
       try {
-        const answer = await headless.worldBagAdd(ask.item, ask.bag);
+        const answer = await headless.worldBagAdd(ask.item, ask.bag, offered.relays);
         if ("why" in answer) return no(answer.why);
         if (answer.event.pubkey !== pubkey) return refuse();
         return say({ t: "bagAdded", id: ask.id, event: answer.event, ...(answer.had ? { had: true as const } : {}) });

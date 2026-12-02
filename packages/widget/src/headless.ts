@@ -222,7 +222,7 @@ export interface HeadlessSigner {
    * In the same kind of session, for a guest or for a world the user let put things in their bag (docs/bag-add.md):
    * their newest bag with that one item put last, signed; or why not.
    */
-  worldBagAdd(item: string, bag?: unknown): Promise<WorldBagAddResult>;
+  worldBagAdd(item: string, bag?: unknown, hints?: readonly string[]): Promise<WorldBagAddResult>;
   /** In the same kind of session: a score on one of a world's boards (NSWP-15), built whole in the worker and marked with the site the session serves. */
   worldScore(world: string, board: string, score: number, more?: { title?: string; format?: "time" }): Promise<NostrEvent>;
   /** In the same kind of session: an achievement held in a world (NSWP-16), built whole in the worker and marked with the site the session serves. */
@@ -568,8 +568,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async worldFollow(list, change) {
       return client.worldFollow({ list, ...change });
     },
-    async worldBagAdd(item, bag) {
-      return client.worldBagAdd({ item, ...(bag ? { bag } : {}) });
+    async worldBagAdd(item, bag, hints) {
+      return client.worldBagAdd({ item, ...(bag ? { bag } : {}), ...(hints?.length ? { hints: [...hints] } : {}) });
     },
     async worldSeal(to, text) {
       return client.worldSeal({ to, text });

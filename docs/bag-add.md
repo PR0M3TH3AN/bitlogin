@@ -52,18 +52,25 @@ application, or the page closed meanwhile. It says nothing.
 ## Which items
 
 - **Only what the world's own file offers.** `items_offered` in the world's
-  `/.well-known/nswp.json`: an array of item coordinates, the first 60 read.
+  `/.well-known/nswp.json`: an array, the first 60 read. Each entry is an
+  item's coordinate, or an `naddr` that names one (below).
   The signer's page reads that file itself, from the exact address the
-  browser says the world is at: a GET with no credentials and nothing of the
+  browser says the world is at (the page this frame is in, by the browser's
+  own word; never anything a message says): a GET with no credentials and nothing of the
   person in it, never sent on by a redirect, not read past 256 KB. The file
   must be served so another address may read it (`Access-Control-Allow-Origin`),
   as it already must for a world's lists. This is weak as a stop, since the
   world writes that file. What it does is bind what was added to an address.
 - **Only an item whose own note is found and verifies:** kind 37303, signed
   by the maker its coordinate names, under the name it names. It is looked
-  for on the visitor's own write relays and BitLogin's usual ones. A world's
-  own choice of relays is not asked, so an item kept only on some other relay
-  is refused as `item`.
+  for on the visitor's own write relays and BitLogin's usual ones.
+- **An item kept elsewhere is offered as an `naddr`.** Its relay hints are
+  asked too, for that item's note alone: three at most for one item, after
+  the relays above, each a `wss://` address at a public name. No new word is
+  needed, since an `naddr` already carries relays. A note found there is
+  believed by its maker's signature, as anywhere. The bag is never looked
+  for at a relay a world named. An item given as a plain coordinate whose
+  note is on none of the usual relays is refused as `item`.
 - **For a guest, only where its maker lets guests have it:** an item whose
   note says `["guests", "no"]` is refused.
 

@@ -297,7 +297,13 @@ describe("widget security policy", () => {
     expect(vrPage).toContain("const inner = plainFetch ?? ");
     expect(vrPage).toContain("return inner ? guard.readWorldFile(inner, site) : Promise.resolve(null);");
     expect(signerPage.match(/readWorldFile\(/gu)).toHaveLength(1);
-    expect(signerPage).toContain("offeredIn(await readWorldFile(site))");
+    expect(signerPage).toContain("offeredWith(await readWorldFile(site))");
+    // And the world it reads is the browser's own word for the page this frame is in, taken once as the frame starts:
+    // the same `site` the guard is given. Never anything a message says.
+    expect(signerPage).toContain("let site = cleanOrigin((location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins?.[0] ?? \"\");");
+    expect(signerPage.match(/\bsite = /gu)).toHaveLength(1);
+    expect(signerPage).toContain("site: () => site,");
+    expect(signerPage).not.toMatch(/readWorldFile\((?!site\))/u);
     expect(vrPage.indexOf("installVrGuard();")).toBeGreaterThan(vrPage.indexOf("export function createVrHandler("));
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).not.toContain(" 'unsafe-eval'");

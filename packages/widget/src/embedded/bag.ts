@@ -9,7 +9,7 @@
  * The shapes match NSWP's `itemCoordinate`, `bagIn` and `changeBag` (core `bag.ts`), so a bag made here is one a
  * world's kit reads.
  */
-import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
+import { decodeNaddr, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 
 export const BAG_KIND = 37308;
 export const BAG_D = "bag";
@@ -21,6 +21,9 @@ export const BAG_LIMITS = {
   items: 200,
   /** A world's own file is not read past this many offered items. */
   offered: 60,
+  /** No more than this many relay hints are taken for one offered item (an `naddr`'s), each this long at most. */
+  hints: 3,
+  hintChars: 200,
   /** A bag is not read past this many tags, or tags this wide. */
   tags: 2000,
   tagItems: 16,
@@ -104,11 +107,34 @@ export function enoughAnswered(outcomes: readonly { relayUrl: string; responded:
   return asked.length === 0 || answered.some((o) => own.has(o.relayUrl));
 }
 
-/** The items a world's own file (`/.well-known/nswp.json`) says it offers: `items_offered`, the first 60 read. */
-export function offeredIn(manifest: unknown): string[] {
+/** One thing a world offers: its coordinate, and where its note may be found besides the usual relays. */
+export interface OfferedItem {
+  item: string;
+  /** Relay hints, as the world's file wrote them (an `naddr`'s): three at most. The worker cleans them before any is asked. */
+  relays: string[];
+}
+
+/**
+ * The items a world's own file (`/.well-known/nswp.json`) says it offers: `items_offered`, the first 60 read. Each
+ * entry is an item's coordinate, or an `naddr` naming one, whose relay hints say where its note is kept. Each item
+ * once: the first entry that names it.
+ */
+export function offeredWith(manifest: unknown): OfferedItem[] {
   const list = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? (manifest as { items_offered?: unknown }).items_offered : null;
   if (!Array.isArray(list)) return [];
-  return [...new Set(list.slice(0, BAG_LIMITS.offered).map(itemCoordinate).filter(Boolean))];
+  const out = new Map<string, OfferedItem>();
+  for (const entry of list.slice(0, BAG_LIMITS.offered)) {
+    const named = decodeNaddr(entry);
+    const item = named ? itemCoordinate(`${named.kind}:${named.pubkey}:${named.identifier}`) : itemCoordinate(entry);
+    if (!item || out.has(item)) continue;
+    out.set(item, { item, relays: (named?.relays ?? []).filter((relay) => relay.length <= BAG_LIMITS.hintChars).slice(0, BAG_LIMITS.hints) });
+  }
+  return [...out.values()];
+}
+
+/** Those items, by coordinate alone. */
+export function offeredIn(manifest: unknown): string[] {
+  return offeredWith(manifest).map((offered) => offered.item);
 }
 
 /**

@@ -67,7 +67,7 @@ import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
 import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList } from "../embedded/follows.js";
-import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
+import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
 import { keepReceipts, loadReceipts, peekReceipts } from "./receiptStore.js";
@@ -1859,22 +1859,30 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Asked of where they write, and of the usual relays. A world's own choice of relays is not asked.
       const relayUrls = [...new Set([...theirs, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 12);
       if (relayUrls.length === 0) return no("unread");
+      // The item's note alone is also asked of the relay hints the world's own file gives for it, three at most,
+      // after those: a note is believed by its maker's signature, wherever it was kept. The bag never is asked there.
+      const hinted = (Array.isArray(p.hints) ? p.hints : []).filter((url): url is string => typeof url === "string" && url.length <= BAG_LIMITS.hintChars);
+      const local = isLocalAddress(selfOrigin());
+      const hints = [...new Set([...cleanRelays(hinted, BAG_LIMITS.hints), ...(local ? hinted.filter((url) => /^ws:\/\/127\.0\.0\.1:\d{1,5}$/u.test(url)) : [])])].filter((url) => !relayUrls.includes(url)).slice(0, BAG_LIMITS.hints);
       let found: NostrEvent | null = null;
       let enough = false;
       let note: NostrEvent | null = null;
       const pool = readPool(relayUrls);
+      const hintPool = hints.length ? readPool(hints) : null;
       try {
-        const [bags, items] = await Promise.all([
+        const [bags, items, more] = await Promise.all([
           pool.queryQuorum({ kinds: [BAG_KIND], authors: [me], "#d": [BAG_D], limit: 2 }, 4000),
-          pool.queryQuorum({ kinds: [ITEM_KIND], authors: [maker], "#d": [name], limit: 2 }, 4000)
+          pool.queryQuorum({ kinds: [ITEM_KIND], authors: [maker], "#d": [name], limit: 2 }, 4000),
+          hintPool ? hintPool.queryQuorum({ kinds: [ITEM_KIND], authors: [maker], "#d": [name], limit: 2 }, 4000).catch(() => null) : null
         ]);
         enough = enoughAnswered(bags.outcomes, theirs);
         found = newestBag(bags.outcomes.flatMap((o) => o.events), me);
-        note = newestItem(items.outcomes.flatMap((o) => o.events), item);
+        note = newestItem([...items.outcomes, ...(more?.outcomes ?? [])].flatMap((o) => o.events), item);
       } catch {
         /* no relay could be asked: as if none answered */
       } finally {
         pool.closeAll();
+        hintPool?.closeAll();
       }
       // The page was closed, or the site signed out of, while relays were answering.
       if (!let_()) throw new Error("refused");

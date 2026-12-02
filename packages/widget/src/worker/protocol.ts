@@ -304,6 +304,8 @@ export interface WorldBagAddPayload {
   item: string;
   /** The visitor's bag as the world found it, where it has one: weighed only as a newer one than relays gave. */
   bag?: unknown;
+  /** Where the item's note may be found besides the usual relays: the relay hints of the world's own file, for that item. Asked for the note only, never for the bag. */
+  hints?: string[];
 }
 export type WorldBagAddResult = { event: NostrEvent; had?: true } | { why: "full" | "unread" | "item" | "slow" };
 /** Private messages, for a world the user let do that (NSWP-14). The writer is the worker's own: the key it holds. */

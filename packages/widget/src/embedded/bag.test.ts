@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
-import { signNostrEvent } from "@bitlogin/core/nostr";
-import { addToBag, bagIn, BAG_ADD_A_DAY, BAG_LIMITS, dayCount, enoughAnswered, itemCoordinate, keptFromGuests, newestBag, newestItem, offeredIn, readBag, readItem } from "./bag.js";
+import { decodeNaddr, encodeNaddr, signNostrEvent } from "@bitlogin/core/nostr";
+import { addToBag, bagIn, BAG_ADD_A_DAY, BAG_LIMITS, dayCount, enoughAnswered, itemCoordinate, keptFromGuests, newestBag, newestItem, offeredIn, offeredWith, readBag, readItem } from "./bag.js";
 import { cleanMore } from "./follows.js";
 import { readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 
@@ -113,6 +113,29 @@ describe("the item itself, and the world's word that it offers it", () => {
     expect(offeredIn({ items_offered: [item("a"), "junk", item("a"), item("b"), 7] })).toEqual([item("a"), item("b")]);
     expect(offeredIn({ items_offered: Array.from({ length: 70 }, (_, i) => item(`n-${i}`)) })).toHaveLength(BAG_LIMITS.offered);
     for (const none of [null, [], "x", {}, { items_offered: item("a") }, { worlds: { x: { items_offered: [item("a")] } } }]) expect(offeredIn(none)).toEqual([]);
+  });
+});
+
+describe("an offered item written as an naddr, with where its note is kept", () => {
+  it("names the same item, and carries three relay hints at most", () => {
+    const relays = ["wss://one.example", "wss://two.example", "wss://three.example", "wss://four.example"];
+    const named = encodeNaddr({ kind: 37303, pubkey: maker, identifier: "brass-lantern", relays });
+    expect(decodeNaddr(named)).toEqual({ kind: 37303, pubkey: maker, identifier: "brass-lantern", relays });
+    expect(offeredWith({ items_offered: [named, item("old-book"), item("brass-lantern")] })).toEqual([
+      { item: item("brass-lantern"), relays: relays.slice(0, 3) },
+      { item: item("old-book"), relays: [] }
+    ]);
+    expect(offeredIn({ items_offered: [named] })).toEqual([item("brass-lantern")]);
+    // A hint too long to be a relay is left out; the item is still offered.
+    expect(offeredWith({ items_offered: [encodeNaddr({ kind: 37303, pubkey: maker, identifier: "x", relays: [`wss://${"a".repeat(220)}.example`] })] })).toEqual([{ item: item("x"), relays: [] }]);
+  });
+
+  it("is nothing where it names something that isn't an item, or isn't an naddr whole", () => {
+    const world = encodeNaddr({ kind: 37300, pubkey: maker, identifier: "brass-lantern" });
+    const loud = encodeNaddr({ kind: 37303, pubkey: maker, identifier: "Brass Lantern" });
+    const good = encodeNaddr({ kind: 37303, pubkey: maker, identifier: "brass-lantern" });
+    expect(offeredWith({ items_offered: [world, loud, good.slice(0, -4), `${good}x`, "naddr1", "npub1qqqq"] })).toEqual([]);
+    for (const bad of [good.slice(0, -4), "naddr1", 7, null, `naddr1${"q".repeat(3000)}`]) expect(decodeNaddr(bad)).toBeNull();
   });
 });
 

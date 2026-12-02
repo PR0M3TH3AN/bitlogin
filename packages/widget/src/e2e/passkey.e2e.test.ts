@@ -30,7 +30,7 @@ import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { registerAccount } from "../../../core/src/account/create.js";
 import { generatePassphrase } from "../../../core/src/account/passphrase.js";
 import { generatePrivateKey, getPublicKeyHex } from "../../../core/src/crypto/secp256k1.js";
-import { encodeNpub, encodeNsec } from "../../../core/src/nostr/nip19.js";
+import { encodeNaddr, encodeNpub, encodeNsec } from "../../../core/src/nostr/nip19.js";
 import { signNostrEvent, verifyNostrEvent, type NostrEvent } from "../../../core/src/nostr/event.js";
 import { NostrSigner } from "../../../core/src/account/signer.js";
 import { sealMessage } from "../embedded/messages.js";
@@ -2763,7 +2763,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const item = (name: string) => `37303:${maker}:${name}`;
       const noteOf = (name: string, tags: string[][] = []) => signNostrEvent({ kind: 37303, pubkey: maker, created_at: Math.floor(Date.now() / 1000) - 60, tags: [["d", name], ...tags], content: "" }, makerKey);
       // The world's own file: what it says it offers. "ghost" has no note anywhere; "unlisted" has a note and is not offered.
-      const manifest = JSON.stringify({ items_offered: [item("brass-lantern"), item("old-book"), item("tin-cup"), item("fourth"), item("ghost"), item("members-only")] });
+      // "tin-cup" is written as an naddr: its note is kept on a relay of its maker's choosing, which the naddr names.
+      const far = await MockRelay.start();
+      const manifest = JSON.stringify({ items_offered: [item("brass-lantern"), item("old-book"), encodeNaddr({ kind: 37303, pubkey: maker, identifier: "tin-cup", relays: [far.url] }), item("fourth"), item("ghost"), item("members-only")] });
       const sitePage = `<!doctype html><meta charset="utf-8"><title>a world</title><button id="open">Sign in with BitLogin</button>
 <iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
 <script type="module">
@@ -2856,7 +2858,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // Only what the world's own file offers, and only an item whose note is found and is its maker's.
         expect(await shop.ask({ t: "bagAdd", item: item("unlisted") })).toMatchObject({ t: "refused", why: "item" });
         expect(await shop.ask({ t: "bagAdd", item: item("ghost") })).toMatchObject({ t: "refused", why: "item" });
-        for (const note of [noteOf("brass-lantern"), noteOf("old-book"), noteOf("tin-cup"), noteOf("fourth"), noteOf("unlisted"), noteOf("members-only", [["guests", "no"]])]) await pool.publishAll(note, 5000);
+        for (const note of [noteOf("brass-lantern"), noteOf("old-book"), noteOf("fourth"), noteOf("unlisted"), noteOf("members-only", [["guests", "no"]])]) await pool.publishAll(note, 5000);
+        const farPool = new RelayPool([far.url]);
+        try {
+          await farPool.publishAll(noteOf("tin-cup"), 5000);
+        } finally {
+          farPool.closeAll();
+        }
 
         // A first bag: their relays answered and had none. Signed by their key, the item last, no mark of the world.
         const bag1 = await shop.ask({ t: "bagAdd", item: item("brass-lantern"), remove: item("x"), tags: [["a", item("fourth")]] });
@@ -2872,7 +2880,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const again = await shop.ask({ t: "bagAdd", item: item("brass-lantern") });
         expect(again).toMatchObject({ t: "bagAdded", had: true });
         expect(again.event.id).toBe(bag2.event.id);
-        // An older bag of theirs handed over takes nothing back; a bag changed by the world is not theirs.
+        // An older bag of theirs handed over takes nothing back; a bag changed by the world is not theirs. And this
+        // item's note is on none of the usual relays: it is found at the relay its naddr in the world's file names.
         const bag3 = await shop.ask({ t: "bagAdd", item: item("tin-cup"), bag: { ...bag1.event, tags: [["d", "bag"]], created_at: bag2.event.created_at + 500 } });
         expect(items(bag3.event)).toEqual([item("brass-lantern"), item("old-book"), item("tin-cup")]);
         // Three in a minute, and then "try later".
@@ -2898,6 +2907,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       } finally {
         pool.closeAll();
         await browser.close();
+        await far.close();
       }
     },
     240_000

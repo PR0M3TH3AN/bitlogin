@@ -16,7 +16,8 @@ would plausibly want. Newest first.
   removal, never a reorder. An account is asked once for that world (`want`
   with `more: ["items"]`; `offers` in `state` now names `items`); a guest is
   not asked. Only an item listed under `items_offered` in the world's own
-  `/.well-known/nswp.json`, whose note verifies; three a minute, twenty an
+  `/.well-known/nswp.json` (a coordinate, or an `naddr` whose relay hints
+  say where its note is kept), whose note verifies; three a minute, twenty an
   hour, twenty a day for one world. A site that asks for nothing new is
   unchanged.
 - **The signer's page reads a world's `/.well-known/nswp.json` outside VR way
