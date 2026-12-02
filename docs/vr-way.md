@@ -211,6 +211,9 @@ owner's "Yes, allow it"): its own `/.well-known/nswp.json`, by exact https addre
 It is only read: a GET, with no credentials and nothing of the person in it. Any other path there, another origin's
 file, or VR way off: refused. Everything else is refused before it is asked.
 
+Since 2026-12-02 the signer's page reads that same file outside VR way too, for a world putting one thing in a
+bag (`docs/bag-add.md`): one read of that exact address, made apart from the guard, which is otherwise as it was.
+
 **An allowed address that answers with a redirect is not followed** (the orchestrator's review of e4661ae): "only
 these addresses" holds for where an answer sends the request on, and a 307 or 308 would carry what was sent. The guard
 sets `redirect: "error"` on the world's file, on every request to a mint or a selling service, and on every request

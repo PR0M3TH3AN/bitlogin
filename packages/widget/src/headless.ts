@@ -27,7 +27,7 @@ import type { PairOffer } from "./embedded/pair.js";
 import type { DriveSave, DriveState, RankedServer } from "./worker/driveStore.js";
 import type { KeptReceipt, ReceiptsState } from "./worker/receiptStore.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
-import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignEventPayload } from "./worker/protocol.js";
+import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
@@ -218,6 +218,11 @@ export interface HeadlessSigner {
    * signed. `list` is their newest as the world found it, or null.
    */
   worldFollow(list: unknown, change: { add?: string; remove?: string }): Promise<NostrEvent>;
+  /**
+   * In the same kind of session, for a guest or for a world the user let put things in their bag (docs/bag-add.md):
+   * their newest bag with that one item put last, signed; or why not.
+   */
+  worldBagAdd(item: string, bag?: unknown): Promise<WorldBagAddResult>;
   /** In the same kind of session: a score on one of a world's boards (NSWP-15), built whole in the worker and marked with the site the session serves. */
   worldScore(world: string, board: string, score: number, more?: { title?: string; format?: "time" }): Promise<NostrEvent>;
   /** In the same kind of session: an achievement held in a world (NSWP-16), built whole in the worker and marked with the site the session serves. */
@@ -562,6 +567,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async worldFollow(list, change) {
       return client.worldFollow({ list, ...change });
+    },
+    async worldBagAdd(item, bag) {
+      return client.worldBagAdd({ item, ...(bag ? { bag } : {}) });
     },
     async worldSeal(to, text) {
       return client.worldSeal({ to, text });

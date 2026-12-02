@@ -2512,7 +2512,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // ---- Saves. Nothing is kept for a world that was not allowed.
         const arcade = await visit(ARCADE);
         // Locked, it still says what it can be asked for, so a world opens the window only for a question it has.
-        expect(await arcade.ask({ t: "state" })).toMatchObject({ unlocked: false, offers: ["follows", "messages"] });
+        expect(await arcade.ask({ t: "state" })).toMatchObject({ unlocked: false, offers: ["follows", "messages", "items"] });
         expect((await arcade.ask({ t: "save", slot: "main", data: '{"level":1}' })).t).toBe("refused");
         expect((await arcade.ask({ t: "find", slot: "main" })).t).toBe("refused");
         const first = await arcade.window();
@@ -2747,6 +2747,156 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         for (const site of [arcade, other]) expect(JSON.stringify(await site.page.evaluate(() => (window as any).heard))).not.toMatch(/nsec1|"payload"|senderPublicKey/u);
         expect(errors).toEqual([]);
       } finally {
+        await browser.close();
+      }
+    },
+    240_000
+  );
+
+  it(
+    "a world puts one thing it offers in its visitor's bag: an account that let it by name, and a guest unasked (docs/bag-add.md)",
+    async () => {
+      const FAMILY = "https://*.bitblocks.network";
+      const SHOP = "https://shop.bag-a.example";
+      const makerKey = generatePrivateKey();
+      const maker = getPublicKeyHex(makerKey);
+      const item = (name: string) => `37303:${maker}:${name}`;
+      const noteOf = (name: string, tags: string[][] = []) => signNostrEvent({ kind: 37303, pubkey: maker, created_at: Math.floor(Date.now() / 1000) - 60, tags: [["d", name], ...tags], content: "" }, makerKey);
+      // The world's own file: what it says it offers. "ghost" has no note anywhere; "unlisted" has a note and is not offered.
+      const manifest = JSON.stringify({ items_offered: [item("brass-lantern"), item("old-book"), item("tin-cup"), item("fourth"), item("ghost"), item("members-only")] });
+      const sitePage = `<!doctype html><meta charset="utf-8"><title>a world</title><button id="open">Sign in with BitLogin</button>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  let n = 0;
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  document.getElementById("open").onclick = () => { window.popup = window.open(SIGNIN + "/connect/index.html", "bitlogin-connect", "popup,width=460,height=660"); };
+  window.ask = (message, wait = 12000) => new Promise((done) => {
+    const id = "q" + (++n);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const pool = new RelayPool(relays.map((r) => r.url));
+      // The guest's world is "public" and the sign-in address this machine's: Chromium's check is off for the test only.
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      const routed = (context: import("playwright").BrowserContext) =>
+        context.route(/^https:\/\/([a-z0-9]+\.bitblocks\.network|shop\.bag-a\.example)\//u, (route) =>
+          new URL(route.request().url()).pathname === "/.well-known/nswp.json"
+            ? route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*", "cache-control": "no-store" }, body: manifest })
+            : route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: sitePage })
+        );
+      const visit = async (context: import("playwright").BrowserContext, site: string) => {
+        const page = await context.newPage();
+        await page.goto(`${site}/`);
+        await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+        const ask = (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>>;
+        const window_ = async () => {
+          const [popup] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
+          await popup.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
+          await popup.waitForTimeout(1000);
+          return popup;
+        };
+        const until = async (want: (state: Record<string, any>) => boolean) => {
+          for (let i = 0; i < 100; i++) {
+            const state = await ask({ t: "state" });
+            if (want(state)) return state;
+            await page.waitForTimeout(150);
+          }
+          throw new Error(`the signer at ${site} never said what was expected`);
+        };
+        return { page, ask, window: window_, until };
+      };
+      const items = (event: { tags: string[][] }) => event.tags.filter((t) => t[0] === "a").map((t) => t[1]);
+      try {
+        // ---- An account.
+        const context = await browser.newContext();
+        await routed(context);
+        const cdp = await context.newCDPSession(await context.newPage());
+        await cdp.send("WebAuthn.enable");
+        await cdp.send("WebAuthn.addVirtualAuthenticator", {
+          options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
+        });
+        const account = context.pages()[0]!;
+        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        const widget = account.locator("bitlogin-auth");
+        await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
+        if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
+        await widget.locator('[data-action="goto-passkey"]').click();
+        await widget.locator('[data-action="passkey-register"]').click();
+        await widget.locator('[data-action="passkey-new"]').waitFor({ timeout: 30_000 });
+        await widget.locator('[data-action="passkey-new"]').click();
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 60_000 });
+        const me = (await account.evaluate(() => window.bitlogin?.activeSession()))!.publicKey;
+
+        const shop = await visit(context, SHOP);
+        expect((await shop.ask({ t: "state" })).offers).toContain("items");
+        // Allowed as any site is: that is not being let add to a bag. A refusal for that says nothing.
+        const first = await shop.window();
+        expect(await first.locator("#more-items").isVisible()).toBe(false);
+        await first.locator("#allow").click();
+        await first.waitForEvent("close", { timeout: 30_000 }).catch(() => {});
+        await shop.until((s) => s.unlocked === true);
+        expect(await shop.ask({ t: "bagAdd", item: item("brass-lantern") })).toEqual(expect.objectContaining({ t: "refused" }));
+        expect((await shop.ask({ t: "bagAdd", item: item("brass-lantern") })).why).toBeUndefined();
+        // Asked by name: the window says it in BitLogin's own words, and Allow with it lets it.
+        await shop.ask({ t: "want", more: ["items"] });
+        const withIt = await shop.window();
+        expect(await withIt.locator("#more-items").isVisible()).toBe(true);
+        expect(await withIt.locator("#more-items").textContent()).toContain("Let this world put things it offers in your bag.");
+        expect(await withIt.locator("#allow-more").textContent()).toBe("Allow, and let it put things it offers in my bag");
+        await withIt.locator("#allow-more").click();
+        expect((await shop.until((s) => Array.isArray(s.more))).more).toEqual(["items"]);
+
+        // Only what the world's own file offers, and only an item whose note is found and is its maker's.
+        expect(await shop.ask({ t: "bagAdd", item: item("unlisted") })).toMatchObject({ t: "refused", why: "item" });
+        expect(await shop.ask({ t: "bagAdd", item: item("ghost") })).toMatchObject({ t: "refused", why: "item" });
+        for (const note of [noteOf("brass-lantern"), noteOf("old-book"), noteOf("tin-cup"), noteOf("fourth"), noteOf("unlisted"), noteOf("members-only", [["guests", "no"]])]) await pool.publishAll(note, 5000);
+
+        // A first bag: their relays answered and had none. Signed by their key, the item last, no mark of the world.
+        const bag1 = await shop.ask({ t: "bagAdd", item: item("brass-lantern"), remove: item("x"), tags: [["a", item("fourth")]] });
+        expect(bag1).toMatchObject({ t: "bagAdded" });
+        expect(bag1.had).toBeUndefined();
+        expect(verifyNostrEvent(bag1.event)).toBe(true);
+        expect(bag1.event).toMatchObject({ kind: 37308, pubkey: me, content: "", tags: [["d", "bag"], ["a", item("brass-lantern")], ["alt", "A bag: the items this person has"]] });
+        // The world never published it. The next is still added to it: the signer keeps the last bag it signed.
+        const bag2 = await shop.ask({ t: "bagAdd", item: item("old-book") });
+        expect(items(bag2.event)).toEqual([item("brass-lantern"), item("old-book")]);
+        expect(bag2.event.created_at).toBeGreaterThan(bag1.event.created_at);
+        // One that is there: their bag as it is, nothing signed, nothing counted.
+        const again = await shop.ask({ t: "bagAdd", item: item("brass-lantern") });
+        expect(again).toMatchObject({ t: "bagAdded", had: true });
+        expect(again.event.id).toBe(bag2.event.id);
+        // An older bag of theirs handed over takes nothing back; a bag changed by the world is not theirs.
+        const bag3 = await shop.ask({ t: "bagAdd", item: item("tin-cup"), bag: { ...bag1.event, tags: [["d", "bag"]], created_at: bag2.event.created_at + 500 } });
+        expect(items(bag3.event)).toEqual([item("brass-lantern"), item("old-book"), item("tin-cup")]);
+        // Three in a minute, and then "try later".
+        expect(await shop.ask({ t: "bagAdd", item: item("fourth") })).toMatchObject({ t: "refused", why: "slow" });
+        // `sign` still refuses a bag from a world for an account, and nothing names the world.
+        expect((await shop.ask({ t: "sign", event: { kind: 37308, content: "", tags: [["d", "bag"]] } })).t).toBe("refused");
+        expect(JSON.stringify([bag1.event, bag2.event, bag3.event])).not.toMatch(/bag-a\.example/u);
+        await context.close();
+
+        // ---- A guest: unasked, and only what its maker lets guests have.
+        const fresh = await browser.newContext();
+        await routed(fresh);
+        const room = await visit(fresh, "https://g7.bitblocks.network");
+        const made = await room.ask({ t: "want", family: FAMILY, guest: true });
+        expect(made).toMatchObject({ unlocked: true, guest: true });
+        const added = await room.ask({ t: "bagAdd", item: item("old-book") });
+        expect(added).toMatchObject({ t: "bagAdded" });
+        expect(verifyNostrEvent(added.event)).toBe(true);
+        expect(added.event).toMatchObject({ kind: 37308, pubkey: made.pubkey });
+        expect(items(added.event)).toEqual([item("old-book")]);
+        expect(await room.ask({ t: "bagAdd", item: item("members-only") })).toMatchObject({ t: "refused", why: "item" });
+        expect(JSON.stringify(await room.page.evaluate(() => (window as any).heard))).not.toMatch(/nsec1|"payload"|senderPublicKey/u);
+      } finally {
+        pool.closeAll();
         await browser.close();
       }
     },

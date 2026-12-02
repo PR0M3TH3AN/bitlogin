@@ -263,7 +263,7 @@ const lasting = (what, row, box, label, line, after) => {
  */
 let familyAsked = false;
 /** What a world may ask to be let do, as it is put on the button. */
-const MORE_WORDS = { follows: "change who I follow", messages: "send and read my private messages" };
+const MORE_WORDS = { follows: "change who I follow", messages: "send and read my private messages", items: "put things it offers in my bag" };
 const familyShown = () => !lockOn && (familyAsked || (!!offer && $("remember").checked));
 const showFamily = () => {
   const shown = familyShown();
@@ -274,6 +274,7 @@ const showFamily = () => {
   const asked = found ? found.more : [];
   $("more-follows").hidden = !asked.includes("follows");
   $("more-messages").hidden = !asked.includes("messages");
+  $("more-items").hidden = !asked.includes("items");
   $("allow-more").hidden = asked.length === 0;
   // The plain grant's "it can't" is not said flatly beside a question that would let it, or beside what it has.
   const had = found ? found.has : [];

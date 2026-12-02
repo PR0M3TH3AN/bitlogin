@@ -287,9 +287,17 @@ describe("widget security policy", () => {
     expect(csp).not.toMatch(/connect-src[^;]*(http:|ws: |ws:;|\*)/u);
     const signerPage = readFileSync(new URL("./embedded/signer.ts", import.meta.url), "utf8");
     const vrPage = readFileSync(new URL("./embedded/vrSigner.ts", import.meta.url), "utf8");
-    // The guard is put over the frame's fetch as the signer starts, VR way or not: so with it off, nothing is reached.
+    // The guard is put over the frame's fetch as the signer starts, VR way or not: so with it off, nothing is reached
+    // through `fetch`. One read is made apart from it, by one function: the world's own description file, at the
+    // frame's own word for the world (docs/bag-add.md; embedded/vrWay.test.ts holds what that read may be).
     expect(signerPage).toContain("const vrHandler = createVrHandler(");
     expect(vrPage).toContain("globalThis.fetch = guard.wrap(globalThis.fetch.bind(globalThis));");
+    // The frame's fetch as it was before the guard is named three times and no more: kept, set, and used by that read.
+    expect(vrPage.match(/\bplainFetch\b/gu)).toHaveLength(3);
+    expect(vrPage).toContain("const inner = plainFetch ?? ");
+    expect(vrPage).toContain("return inner ? guard.readWorldFile(inner, site) : Promise.resolve(null);");
+    expect(signerPage.match(/readWorldFile\(/gu)).toHaveLength(1);
+    expect(signerPage).toContain("offeredIn(await readWorldFile(site))");
     expect(vrPage.indexOf("installVrGuard();")).toBeGreaterThan(vrPage.indexOf("export function createVrHandler("));
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).not.toContain(" 'unsafe-eval'");

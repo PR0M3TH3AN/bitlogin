@@ -19,6 +19,7 @@ import { GUEST_CHANGES, isListSubject, type GuestChange } from "./guests.js";
 import { cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
+import { itemCoordinate, type BagRefusal } from "./bag.js";
 import { readFamily } from "./family.js";
 export { WORLD_MORE } from "./follows.js";
 import { cleanMessage, type ReadMessage, type WrittenMessage } from "./messages.js";
@@ -281,6 +282,9 @@ export type SignerRequest =
   | { t: "wantFamily"; id: string; family: string; /** And a guest account, where nobody is signed in here (docs/guest-accounts.md). */ guest?: true }
   /** Follow or unfollow one person: the visitor's newest follow list as the world found it (or null), and the one change. */
   | { t: "follow"; id: string; list: unknown; add?: string; remove?: string }
+  // One thing the world offers, put in the visitor's bag (bag.ts). `bag` is their bag as the world found it, weighed
+  // only as a newer one than relays gave; it is never signed as handed over.
+  | { t: "bagAdd"; id: string; item: string; bag?: unknown }
   /** A score on one of a world's boards (NSWP-15; scores.ts). For any world its visitor allowed: less than a note. */
   | { t: "score"; id: string; world: string; board: string; score: number; /** What the board is called. */ title?: string; /** "time" where the score counts thousandths of a second. */ format?: "time" }
   /** An achievement held in a world (NSWP-16; achievements.ts). For any world its visitor allowed, as a score is. */
@@ -359,7 +363,9 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal }
+  /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
+  | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
   | { t: "wallet-state"; id: string; balance: number; mints: { mint: string; sats: number }[]; claimed?: boolean }
   | { t: "invoice"; id: string; invoice: string; quote: string; sats: number }
@@ -417,6 +423,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "want" && d.permissions === undefined && Array.isArray(d.more)) return { t: "wantMore", id: d.id, more: cleanMore(d.more) };
   // A world asking for its family, and nothing else with it.
   if (d.t === "want" && d.permissions === undefined && d.more === undefined && d.family !== undefined) return { t: "wantFamily", id: d.id, family: readFamily(d.family), ...(d.guest === true ? { guest: true as const } : {}) };
+  if (d.t === "bagAdd") return itemCoordinate(d.item) ? { t: "bagAdd", id: d.id, item: itemCoordinate(d.item), ...(d.bag && typeof d.bag === "object" ? { bag: d.bag } : {}) } : null;
   if (d.t === "follow" && (d.list === null || (!!d.list && typeof d.list === "object"))) {
     const add = typeof d.add === "string" && HEX64.test(d.add);
     const remove = typeof d.remove === "string" && HEX64.test(d.remove);
