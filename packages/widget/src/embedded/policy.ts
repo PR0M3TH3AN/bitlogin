@@ -142,12 +142,16 @@ export function passAllowed(app: { sign: readonly number[] } | null): boolean {
 
 /**
  * What a guest account's signer signs with no press (docs/guest-accounts.md G4, the owner's word of 2026-11-25): a
- * note and a reaction, as any site may, and its bag (NSWP-17: kind 37308, `d` "bag"), and nothing else.
+ * note and a reaction, as any site may, and nothing else. Its bag (NSWP-17: kind 37308, `d` "bag") whole only at
+ * BitPortal's own address, the family's own client (docs/bag-add.md, "A guest's whole bag", the owner's word of
+ * 2026-12-02): a world could otherwise empty a guest's bag or fill it. A world puts one thing in with `bagAdd`.
  */
 export const GUEST_BAG_KIND = 37308;
+/** Where a guest's bag may be signed whole: the family's own client, by its exact address. */
+export const GUEST_BAG_SITES: readonly string[] = ["https://portal.bitblocks.network"];
 export function prepareForGuest(input: unknown, site: string, nowSeconds: number): UnsignedForSite | null {
   const e = input as { kind?: unknown; tags?: unknown } | null;
-  const bag = e?.kind === GUEST_BAG_KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === "d") && e.tags.filter((t) => Array.isArray(t) && t[0] === "d").every((t) => (t as unknown[])[1] === "bag" && (t as unknown[]).length === 2);
+  const bag = GUEST_BAG_SITES.includes(site) && e?.kind === GUEST_BAG_KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === "d") && e.tags.filter((t) => Array.isArray(t) && t[0] === "d").every((t) => (t as unknown[])[1] === "bag" && (t as unknown[]).length === 2);
   return prepare(input, site, nowSeconds, (kind) => signClass(kind) === "ordinary" || (kind === GUEST_BAG_KIND && bag));
 }
 

@@ -1847,7 +1847,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             const file = join(DIST, normalize(url.pathname).replace(/^(\.\.[/\\])+/u, ""));
             return route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: await readFile(file) });
           }
-          return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: url.hostname.startsWith("gapp") ? appPage : worldPage });
+          return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: url.hostname.startsWith("gapp") || url.hostname === "portal.bitblocks.network" ? appPage : worldPage });
         });
       const world = async (context: import("playwright").BrowserContext, host: string) => {
         const page = await context.newPage();
@@ -1871,11 +1871,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(guest).toMatch(/^[0-9a-f]{64}$/u);
         // No window was opened: the world's own page is the only one.
         expect(context.pages().length).toBe(1);
-        // Its bag, with no press; a note; and nothing beyond.
-        const bag = await one.ask({ t: "sign", event: { kind: 37308, content: "{}", tags: [["d", "bag"]] } });
-        expect(bag).toMatchObject({ t: "signed", event: { kind: 37308, pubkey: guest } });
+        // A note, with no press; and nothing beyond. Not its bag whole: that is BitPortal's own address's alone
+        // (docs/bag-add.md), and a world puts one thing in with bagAdd.
         expect((await one.ask({ t: "sign", event: { kind: 1, content: "hello", tags: [] } })).t).toBe("signed");
-        for (const event of [{ kind: 37308, content: "{}", tags: [["d", "other"]] }, { kind: 0, content: "{}", tags: [] }, { kind: 3, content: "", tags: [] }]) {
+        for (const event of [{ kind: 37308, content: "{}", tags: [["d", "bag"]] }, { kind: 37308, content: "{}", tags: [["d", "other"]] }, { kind: 0, content: "{}", tags: [] }, { kind: 3, content: "", tags: [] }]) {
           expect((await one.ask({ t: "sign", event })).t, JSON.stringify(event.tags)).toBe("refused");
         }
         // The pass a world gets says it is a guest.
@@ -1906,6 +1905,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(appPass).toMatchObject({ kind: 27300, pubkey: guest });
         expect(appPass.tags).toContainEqual(["nswp:origin", "https://gapp1.bitblocks.network"]);
         expect(appPass.tags).toContainEqual(["nswp:guest", "1"]);
+        // An application elsewhere in the family is not BitPortal: no bag whole there either.
+        await expect(app.evaluate(() => (window as any).bl.signEvent({ kind: 37308, content: "", tags: [["d", "bag"]] }))).rejects.toThrow();
+        // BitPortal's own address, the family's own client: the guest's bag, whole, with no press.
+        const portal = await context.newPage();
+        await portal.goto("https://portal.bitblocks.network/");
+        expect(await portal.evaluate(() => (window as any).isReady)).toMatchObject({ guest: true, pubkey: guest });
+        const bag = (await portal.evaluate(() => (window as any).bl.signEvent({ kind: 37308, content: "", tags: [["d", "bag"], ["a", `37303:${"a".repeat(64)}:lantern`]] }))) as NostrEvent;
+        expect(bag).toMatchObject({ kind: 37308, pubkey: guest });
+        expect(verifyNostrEvent(bag)).toBe(true);
         await context.close();
 
         // A browser where an account was allowed for the family: the account wins, and no guest is made.
@@ -2903,6 +2911,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(added.event).toMatchObject({ kind: 37308, pubkey: made.pubkey });
         expect(items(added.event)).toEqual([item("old-book")]);
         expect(await room.ask({ t: "bagAdd", item: item("members-only") })).toMatchObject({ t: "refused", why: "item" });
+        // Its bag whole is not a world's to sign: bagAdd is the one way in.
+        expect((await room.ask({ t: "sign", event: { kind: 37308, content: "", tags: [["d", "bag"]] } })).t).toBe("refused");
         expect(JSON.stringify(await room.page.evaluate(() => (window as any).heard))).not.toMatch(/nsec1|"payload"|senderPublicKey/u);
       } finally {
         pool.closeAll();

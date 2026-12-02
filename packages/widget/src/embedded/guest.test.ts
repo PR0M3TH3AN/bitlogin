@@ -57,6 +57,16 @@ describe("a guest account", () => {
     for (const kind of [0, 3, 37303, 30078]) expect(prepareForGuest({ kind, content: "{}", tags: [["d", "bag"]] }, SITE, 1000), String(kind)).toBeNull();
   });
 
+  it("has its bag signed whole only at BitPortal's own address: a world puts one thing in with bagAdd", () => {
+    const bag = { kind: 37308, content: "", tags: [["d", "bag"], ["a", `37303:${"a".repeat(64)}:lantern`]] };
+    expect(prepareForGuest(bag, "https://portal.bitblocks.network", 1000)).toMatchObject({ kind: 37308 });
+    for (const world of ["https://w1.bitblocks.network", "https://grove.bitblocks.network", "https://bitblocks.network", "https://portal.bitblocks.network.example", "http://portal.bitblocks.network", "https://portal.bitblocks.network:8443", "https://evil.example"]) {
+      expect(prepareForGuest(bag, world, 1000), world).toBeNull();
+      // A note is still a note, wherever the guest is.
+      expect(prepareForGuest({ kind: 1, content: "hello", tags: [] }, world, 1000), world).toMatchObject({ kind: 1 });
+    }
+  });
+
   it("is said on the room pass a world gets", () => {
     const identity = "aa".repeat(32);
     const session = "bb".repeat(32);

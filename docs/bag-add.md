@@ -129,13 +129,21 @@ There is no removal here. Taking a thing out stays at the person's own
 client. A record of what each world added, with "take these out" on Sites
 you allowed, is a later piece.
 
-## Known gap: a guest's whole bag
+## A guest's whole bag
 
-For a guest, `sign` still signs a bag whole (kind 37308, `d` `bag`, any
-tags), from any world of the family. So today a world can empty or fill a
-guest's bag, the thing refused here for accounts. It is left open on
-purpose: the kit's Bag and BitPortal's room change a guest's bag that way.
-It is to be closed once `bagAdd` is live and the kit uses it.
+Until 2026-12-02, for a guest, `sign` signed a bag whole (kind 37308, `d`
+`bag`, any tags) from any world of the family, so a world could empty or
+fill a guest's bag. Since then (the owner's word of 2026-12-02), a guest's
+bag is signed whole only at BitPortal's own address,
+`https://portal.bitblocks.network`: the family's own client, which writes a
+new guest's starter set. Anywhere else a guest's bag changes only by
+`bagAdd`.
+
+This breaks nothing in the kit: in a world opened without BitPortal's
+shell, the kit's Bag writes nothing to a guest's bag. Taking a thing out is
+not offered there, a colour is kept on the device and said to the room,
+never signed, and things not offered come only through the shell (the
+kit's builder read it, relayed by the orchestrator on 2026-12-02).
 
 ## Where it is
 

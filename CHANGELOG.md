@@ -8,6 +8,11 @@ would plausibly want. Newest first.
 
 ## 2026-12-02
 
+- **A guest's bag is signed whole only at BitPortal's own address**
+  (`https://portal.bitblocks.network`). From any other site of the family,
+  `sign` of a guest's bag (kind 37308, `d` `bag`) is refused; a world puts
+  one thing in with `bagAdd`. A guest's notes and reactions are as before.
+
 - **A world can put one thing it offers in its visitor's bag**
   (`docs/bag-add.md`). A new ask, `bagAdd`, with one item's coordinate; the
   answer is `bagAdded` with the signed bag (`had: true` where it was there
