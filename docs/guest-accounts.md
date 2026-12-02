@@ -53,6 +53,10 @@ phrase like any account, and nothing else: no login name, no password, no passke
   owner's word: a guest has nothing of value to lose, and a press in BitLogin's window before a guest's first bag
   would be the sign-in the owner wants gone. Paying, messages, reading anything private, and every other kind
   are still asked at first use; a guest has no wallet at all (G5).
+- **Since 2026-12-02, only at BitPortal's own address** (`https://portal.bitblocks.network`, the family's own
+  client; the owner's word of 2026-12-02, docs/bag-add.md). A world could otherwise empty a guest's bag or fill it.
+  A world puts one thing it offers in with `bagAdd`, and nothing else; in a world opened without BitPortal's shell
+  the kit writes nothing else to a guest's bag (colours are kept on the device, never signed).
 - **The starter items.** BitPortal writes the guest's first bag with the curator's starter set it already
   bundles: a plain `sign` of kind 37308 through the signer, allowed by the rule above, the moment the guest is
   made. BitLogin does not know or choose items.
