@@ -422,3 +422,26 @@ was seller 1,764, the service 21, client 105, maker 210, paid in the order
 service's signed fee, and the first, held to a division that names no
 client, was refused. Then the same purchase on the buy screen in a real
 browser, the client named by the page showing the panel. All passed.
+
+## PY15. A maker's own thing, sold through a platform (on a branch; the sandbox only)
+
+BitUnlock's `docs/PLATFORM_SELLING_SHAPES.md` (sections 1, 3 and 8a) and NSWP-10 as settled at a7759d1. Tried end to
+end against BitUnlock's local sandbox: `docs/reviews/platform-sandbox-2026-12-03/`.
+
+- **The listing is the thing's own note,** a maker's item (37303) or world (37300), read when it is signed by the key
+  its coordinate names, says `br:status active`, names the pinned service, names **exactly one** `nswp:platform`,
+  which is its seller, and gives the maker a share of their own. The maker is the author: they keep what is left.
+- **The plan** is held to the note read, by `listingCoordinate` and `listingEventId`, never by its
+  `productCoordinate`, which is the service's own handle. A note changed since it was read is not paid for.
+- **The unlock** is held to the order and the buyer, and the receipt to the thing.
+- **The receipt** is BitUnlock's second form: `holderPubkey` for the holder, `makerPubkey` for the maker whose key the
+  thing's coordinate names. `have` answers by the thing's own coordinate.
+- **The words on the buy screen** (the orchestrator, 2026-12-03): "Made by <maker>. Sold through <platform>.", each
+  with their key, and "Who gets what" under them. Never "sold by" for either, until the owner has the lawyer's answer
+  on who is the seller of record.
+- **Not on bitlogin.network:** every such listing shares its price, and shares are switched off there (PY14).
+
+**Open, not built: a note naming several platforms.** Refused today: which of them sells it would be a page's word.
+The rule when it opens, to be settled with the kit: a thing is sold through the platform of the client showing
+BitLogin's panel, where its note names that one, and through none otherwise. Never "the first it names", and never a
+page's word.

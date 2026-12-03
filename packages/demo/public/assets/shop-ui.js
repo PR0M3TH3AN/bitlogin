@@ -309,13 +309,25 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       row.append(dt, dd);
       return row;
     };
+    // A maker's own thing sold under a platform: said in words true whichever way the lawyer answers (the orchestrator,
+    // 2026-12-03): "Made by <maker>. Sold through <platform>." Never "sold by" for either.
+    const thing = lib.isThing(listing.coordinate);
+    const platform = thing ? await worker.pay.profile(listing.seller).catch(() => ({ name: "" })) : null;
     const sellerWord = listing.shares?.find((share) => share.to === listing.seller)?.label;
-    const who = { seller: sellerWord && sellerWord !== "seller" ? `To the seller, for the ${sellerWord}` : "To the seller", service: `To ${host(listing.service.endpoint)}, its fee` };
+    const who = {
+      seller: thing ? `To ${platform?.name || "the platform"}, the platform it is sold through` : sellerWord && sellerWord !== "seller" ? `To the seller, for the ${sellerWord}` : "To the seller",
+      service: `To ${host(listing.service.endpoint)}, its fee`
+    };
     /** A share: the seller's word for it, the name in that person's own profile, and their key shortened beside it. */
     const shareLine = (leg) => `To ${shareNames.get(leg.to) || "an account with no name"} (${leg.to.slice(0, 8)}…${leg.to.slice(-4)}), for the ${leg.label}`;
     $("shop-title").textContent = listing.title;
-    $("shop-seller").textContent = seller.name || "an account with no name";
-    $("shop-seller-key").textContent = listing.seller;
+    $("shop-by").textContent = thing ? "Made by" : "Sold by";
+    $("shop-seller").textContent = `${seller.name || "an account with no name"}${thing ? "." : ""}`;
+    $("shop-seller-key").textContent = thing ? listing.author : listing.seller;
+    $("shop-through-line").hidden = !thing;
+    $("shop-through-key").hidden = !thing;
+    $("shop-through").textContent = thing ? platform?.name || "an account with no name" : "";
+    $("shop-through-key").textContent = thing ? listing.seller : "";
     $("shop-price").textContent = plan.totalSats.toLocaleString();
     $("shop-lines").replaceChildren(
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
