@@ -27,6 +27,15 @@ import { cleanBoard, cleanBoardTitle, cleanScore, worldCoordinate } from "./scor
 import { cleanAchievementId, cleanTitle } from "./achievements.js";
 
 export const SIGNER_PROTOCOL = "nswp-signer";
+/**
+ * A room is never handed a receipt (settled 2026-12-03): the second form says too much for people standing near (the
+ * order, the payment hashes, who paid for a gift). With each receipt BitUnlock signs a short proof
+ * (`bitunlock:proof:v1`): only "this key has this thing until then", bound to the thing and the holder, with the
+ * receipt's mark on the cancelled list. Wherever the holder's own kit is handed a receipt (`have`, `show`, `bought`),
+ * the proof goes beside it as `proof`. Its form is BitUnlock's, still being settled: nothing fills this field yet, and
+ * nothing reads it, until it is. Kept with the receipt; fetched as the holder where one is held without it.
+ */
+export const RECEIPT_PROOF = "bitunlock:proof:v1";
 /** Words a world can show where `show` is asked in VR way (the owner's decision 7): the world draws what is seen there. */
 export const SHOW_IN_VR = "Show this on BitLogin's page, or from your phone.";
 export const HANDOFF_PROTOCOL = "nswp-handoff";
@@ -353,9 +362,9 @@ export type SignerReply =
   /** Answers `pay`, once it was paid: the proof of payment, where the mint gave one. Nothing about the wallet. */
   | { t: "paid"; id: string; preimage?: string }
   /** Answers `buy`, once bought (or already held): the receipt, whole, and what the purchase delivers, where it delivers something. */
-  | { t: "bought"; id: string; receipt: NostrEvent; delivery?: string }
+  | { t: "bought"; id: string; receipt: NostrEvent; delivery?: string; /** BitUnlock's short proof beside it (RECEIPT_PROOF). */ proof?: NostrEvent }
   /** Answers `have`: the receipt held for that listing. */
-  | { t: "receipt"; id: string; receipt: NostrEvent }
+  | { t: "receipt"; id: string; receipt: NostrEvent; /** BitUnlock's short proof beside it (RECEIPT_PROOF). */ proof?: NostrEvent }
   /** Answers `have`: none is held that this site may be told of. */
   | { t: "none"; id: string }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
