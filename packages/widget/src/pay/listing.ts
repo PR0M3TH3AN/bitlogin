@@ -247,14 +247,3 @@ export function bestReceipt(receipts: readonly Receipt[], want: { buyer: string;
   good.sort((a, b) => (a.expiresAt === 0 ? -1 : b.expiresAt === 0 ? 1 : b.expiresAt - a.expiresAt));
   return good[0] ?? null;
 }
-
-/**
- * Whether a listing belongs to a world: its seller is a key that world
- * publishes with (its own `/.well-known/nswp.json` says which), or the
- * receipt was bought through that world. Only such a receipt is ever handed
- * to a world unasked, so a world can't go through what a person bought
- * elsewhere.
- */
-export function belongsTo(listing: string, world: { publishers: readonly string[]; site: string }, boughtThrough?: string): boolean {
-  return world.publishers.includes(sellerOf(listing)) || (!!boughtThrough && boughtThrough === world.site);
-}

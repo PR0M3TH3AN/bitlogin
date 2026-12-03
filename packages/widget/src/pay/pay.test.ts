@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
-import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
+import { bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
@@ -84,11 +84,11 @@ describe("a tip, and the limit on a payment with no receipt (docs/paying.md)", (
       expect(url).toBe("https://world.example/.well-known/nswp.json");
       return new Response(JSON.stringify({ tip: "World@Pay.example", share: key, publishers: { [key]: { worlds: ["w"] }, nonsense: {} } }));
     };
-    expect(await readWorld("https://world.example", { fetch: fetcher })).toEqual({ tip: "world@pay.example", publishers: [key], share: key, world: "" });
+    expect(await readWorld("https://world.example", { fetch: fetcher })).toEqual({ tip: "world@pay.example", publishers: [key], share: key, world: "", sells: [] });
     expect((await readWorld("https://world.example", { fetch: async () => new Response(JSON.stringify({ share: "client" })) })).share).toBe("");
-    expect(await readWorld("https://world.example/path", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", world: "" });
-    expect(await readWorld("http://world.example", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", world: "" });
-    expect(await readWorld("https://gone.example", { fetch: async () => new Response("no", { status: 404 }) })).toEqual({ tip: "", publishers: [], share: "", world: "" });
+    expect(await readWorld("https://world.example/path", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", world: "", sells: [] });
+    expect(await readWorld("http://world.example", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", world: "", sells: [] });
+    expect(await readWorld("https://gone.example", { fetch: async () => new Response("no", { status: 404 }) })).toEqual({ tip: "", publishers: [], share: "", world: "", sells: [] });
   });
 
   it("holds a payment with no receipt to a limit that is one of a few steps", () => {
@@ -282,15 +282,6 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     bad(plan({ legs: [same, same] }));
     bad(plan({ legs: [] }));
     bad(null);
-  });
-
-  it("says which listings are a world's own", () => {
-    const seller = "cd".repeat(32);
-    const listing = `30078:${seller}:thing`;
-    expect(belongsTo(listing, { publishers: [seller], site: "https://w.example" })).toBe(true);
-    expect(belongsTo(listing, { publishers: ["ef".repeat(32)], site: "https://w.example" })).toBe(false);
-    expect(belongsTo(listing, { publishers: [], site: "https://w.example" }, "https://w.example")).toBe(true);
-    expect(belongsTo(listing, { publishers: [], site: "https://w.example" }, "https://other.example")).toBe(false);
   });
 
   it("keeps the same order when asked again with the same key, gives a run-out part a new invoice, and says when it was withdrawn", async () => {

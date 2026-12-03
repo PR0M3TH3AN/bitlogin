@@ -11,6 +11,8 @@
  * This runs on BitLogin's sign-in page and panel, which may reach an https
  * address. Nothing here holds a key or a token.
  */
+import { offeredIn } from "../embedded/bag.js";
+import { cleanCoordinate } from "./listing.js";
 
 export class TipError extends Error {
   constructor(
@@ -134,6 +136,11 @@ export interface WorldWord {
    * `entry.url` is at this address and whose publisher lists it. Empty where there is none, or more than one.
    */
   world: string;
+  /**
+   * What it sells, by its own file: the `access` listings of its own entry (the one `world` names) and its
+   * `items_offered`, by coordinate. A world is told of a receipt for one of these (pay/own.ts).
+   */
+  sells: string[];
 }
 
 /**
@@ -141,6 +148,14 @@ export interface WorldWord {
  * address the browser says the question came from, so it is that world's
  * word and no other's. Where it can't be read, the world has said nothing.
  */
+/** What a file says is sold at this address: its world's own `access` listings, and its `items_offered`. */
+function sellsAt(found: Record<string, unknown> | null, world: string): string[] {
+  const d = world ? world.split(":")[2]! : "";
+  const entry = d ? (found?.worlds as Record<string, { access?: unknown }> | undefined)?.[d] : undefined;
+  const access = Array.isArray(entry?.access) ? entry.access.slice(0, 16).map(cleanCoordinate).filter(Boolean) : [];
+  return [...new Set([...access, ...offeredIn(found)])];
+}
+
 /** The one world a file says is at this address (`readWorld`'s `world`), or "". */
 function worldAt(found: Record<string, unknown> | null, origin: string): string {
   const doc = found as { publishers?: Record<string, { worlds?: unknown }>; worlds?: Record<string, { entry?: { url?: unknown } }> } | null;
@@ -164,10 +179,10 @@ function worldAt(found: Record<string, unknown> | null, origin: string): string 
 
 export async function readWorld(origin: string, options: { fetch?: Fetch; local?: boolean } = {}): Promise<WorldWord> {
   const base = webAddress(origin, options.local === true);
-  if (!base || base.origin !== origin) return { tip: "", publishers: [], share: "", world: "" };
+  if (!base || base.origin !== origin) return { tip: "", publishers: [], share: "", world: "", sells: [] };
   const found = await getJson(options.fetch ?? ((url, init) => fetch(url, init)), `${base.origin}/.well-known/nswp.json`);
   const named = found?.publishers && typeof found.publishers === "object" && !Array.isArray(found.publishers) ? Object.keys(found.publishers) : [];
-  return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "", world: worldAt(found, base.origin) };
+  return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "", world: worldAt(found, base.origin), sells: sellsAt(found, worldAt(found, base.origin)) };
 }
 
 /**

@@ -167,9 +167,15 @@ page hands it receipts, by message, the way it hands over the session:
 - at sign-in, once the person presses Allow; after each purchase; and
   whenever BitLogin's page is shown for a site that is signed in already
   (it put a question), so something bought on another device reaches it;
-- only receipts for **that site's own listings**: sold by a key in the
-  site's own `/.well-known/nswp.json` `publishers`, or bought through that
-  site. A site is never told what was bought elsewhere;
+- only receipts **the world is told of** (the owner's decision 7, settled
+  2026-12-03; `pay/own.ts`): it **sells** it (its own entry's `access` or its
+  `items_offered`, in its own `/.well-known/nswp.json`), it **stocks** it
+  (`stock` in its own signed announcement, an item only where the world takes
+  it), or it was **bought there**. The fourth, the visitor's own press, is
+  `show`. **Never by the seller's key**, which under a platform is
+  BitPortal's for everything (until 2026-12-03 a key in the site's
+  `publishers` counted). A site is never told what was bought elsewhere. In
+  VR way, only what was bought there, as before;
 - each is checked by the signer again: a known service's signature, and
   this account as the buyer;
 - kept by the worker beside the site's grant, where the site is

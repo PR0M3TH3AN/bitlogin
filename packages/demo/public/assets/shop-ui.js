@@ -117,18 +117,29 @@ const keptFrom = async (worker, pubkey, read) => {
 const kept = (worker, pubkey) => keptFrom(worker, pubkey, worker.pay.receipts());
 
 /**
- * The receipts a site's signer is handed, so that it can answer "do they have this?" with no question: those for
- * listings that are the site's own (sold by a key it publishes with, or bought through it), and no others. None
- * where the person turned that off.
+ * What a world says of itself, for which receipts it is told of (pay/own.ts, the owner's decision 7): what its own
+ * file says it sells, and its own signed announcement, for what it stocks. Never its seller's key. Where the
+ * announcement can't be found, it stocks nothing.
+ */
+const worldSays = async (worker, site) => {
+  const word = await lib.readWorld(site, { local });
+  const found = word.world ? await worker.pay.listing(word.world, []).catch(() => ({ event: null })) : { event: null };
+  return { site, sells: word.sells, announcement: found.event ? lib.readAnnouncement(found.event, word.world) : null };
+};
+
+/**
+ * The receipts a site's signer is handed, so that it can answer "do they have this?" with no question: those the
+ * world is told of by the four rules (pay/own.ts): it sells it, it stocks it, or it was bought there. The fourth, the
+ * visitor's own press, is `show`. Never by the seller's key. None where the person turned that off.
  */
 export async function receiptsFor(worker, pubkey, site, { always = false } = {}) {
   // At sign-in, an account not known to hold any receipt has nothing looked up. Where BitLogin's page is shown for
   // a site that is signed in already, they are always looked up: something bought on another device is found then.
   if (!tellsWorlds(pubkey) || (!always && !hasAny(pubkey))) return [];
   await load();
-  const [mine, world] = await Promise.all([kept(worker, pubkey), lib.readWorld(site, { local })]);
+  const [mine, world] = await Promise.all([kept(worker, pubkey), worldSays(worker, site)]);
   const now = Date.now() / 1000;
-  return mine.receipts.filter(({ receipt, via }) => lib.belongsTo(receipt.listing, { publishers: world.publishers, site }, via) && lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now })).map(({ receipt }) => receipt.event);
+  return mine.receipts.filter(({ receipt, via }) => lib.isOwn(receipt.listing, world, via) && lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now })).map(({ receipt }) => receipt.event);
 }
 
 /**
@@ -193,9 +204,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const held = lib.bestReceipt(mine.receipts.filter((item) => item.receipt.listing === request.listing).map((item) => item.receipt), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
     if (held) {
       const item = mine.receipts.find((entry) => entry.receipt.event.id === held.event.id);
-      const world = request.site ? await lib.readWorld(request.site, { local }) : { publishers: [] };
-      // Its own listing, and the person lets worlds be told: the receipt is handed over as `have` would hand it.
-      if (!request.site || (tellsWorlds(pubkey) && lib.belongsTo(held.listing, { publishers: world.publishers, site: request.site }, item?.via))) {
+      // A world's own, by the four rules, and the person lets worlds be told: the receipt is handed over as `have` would.
+      if (!request.site || (tellsWorlds(pubkey) && lib.isOwn(held.listing, await worldSays(worker, request.site), item?.via))) {
         // Said for a moment, so a press isn't met with nothing.
         stop(`You already have this. ${lasts(held)} Nothing was charged.`);
         $("shop-nav").hidden = true;
