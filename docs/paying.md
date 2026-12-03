@@ -368,7 +368,7 @@ settings. Nothing about signing in, or the account's own records, changes.
 Asked for by the owner on 2026-11-21: "build and test adjustable splits
 and leave it disabled for now." The rule is NSWP's (`protocol/10-identity.md`,
 "Shares"); `pay/shares.ts` is written from it and run against NSWP's own
-vectors (`pay/vectors/shares.json`, copied unchanged at NSWP f3ffc86), the
+vectors (`pay/vectors/shares.json`, copied unchanged at NSWP a7759d1), the
 same file the kit and BitUnlock are run against.
 
 **Where it is open:** on a local copy only (`SHARES_OPEN_AT`, empty). On

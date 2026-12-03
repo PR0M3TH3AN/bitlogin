@@ -84,11 +84,11 @@ describe("a tip, and the limit on a payment with no receipt (docs/paying.md)", (
       expect(url).toBe("https://world.example/.well-known/nswp.json");
       return new Response(JSON.stringify({ tip: "World@Pay.example", share: key, publishers: { [key]: { worlds: ["w"] }, nonsense: {} } }));
     };
-    expect(await readWorld("https://world.example", { fetch: fetcher })).toEqual({ tip: "world@pay.example", publishers: [key], share: key });
+    expect(await readWorld("https://world.example", { fetch: fetcher })).toEqual({ tip: "world@pay.example", publishers: [key], share: key, world: "" });
     expect((await readWorld("https://world.example", { fetch: async () => new Response(JSON.stringify({ share: "client" })) })).share).toBe("");
-    expect(await readWorld("https://world.example/path", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "" });
-    expect(await readWorld("http://world.example", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "" });
-    expect(await readWorld("https://gone.example", { fetch: async () => new Response("no", { status: 404 }) })).toEqual({ tip: "", publishers: [], share: "" });
+    expect(await readWorld("https://world.example/path", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", world: "" });
+    expect(await readWorld("http://world.example", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", world: "" });
+    expect(await readWorld("https://gone.example", { fetch: async () => new Response("no", { status: 404 }) })).toEqual({ tip: "", publishers: [], share: "", world: "" });
   });
 
   it("holds a payment with no receipt to a limit that is one of a few steps", () => {
@@ -125,6 +125,20 @@ describe("a tip, and the limit on a payment with no receipt (docs/paying.md)", (
 });
 
 describe("a listing, and a receipt (docs/paying.md)", () => {
+  it("reads which world is at an address from its own file: one, or none where it names several or none here", async () => {
+    const pub = "ab".repeat(32);
+    const other = "cd".repeat(32);
+    const fileOf = (doc: unknown) => ({ fetch: async () => new Response(JSON.stringify(doc)) });
+    const one = { publishers: { [pub]: { worlds: ["grove"] } }, worlds: { grove: { entry: { url: "https://world.example/enter" } } } };
+    expect((await readWorld("https://world.example", fileOf(one))).world).toBe(`37300:${pub}:grove`);
+    // An entry at another address, a world no publisher lists, two worlds here, nonsense: none.
+    expect((await readWorld("https://world.example", fileOf({ ...one, worlds: { grove: { entry: { url: "https://elsewhere.example/" } } } }))).world).toBe("");
+    expect((await readWorld("https://world.example", fileOf({ ...one, publishers: { [pub]: { worlds: [] } } }))).world).toBe("");
+    expect((await readWorld("https://world.example", fileOf({ publishers: { [pub]: { worlds: ["grove", "cave"] } }, worlds: { grove: { entry: { url: "https://world.example/" } }, cave: { entry: { url: "https://world.example/cave" } } } }))).world).toBe("");
+    expect((await readWorld("https://world.example", fileOf({ publishers: { [pub]: { worlds: ["grove"] }, [other]: { worlds: ["grove"] } }, worlds: one.worlds }))).world).toBe("");
+    expect((await readWorld("https://world.example", fileOf({ worlds: "x" }))).world).toBe("");
+  });
+
   it("pins the real service by its key", () => {
     expect(UNLOCK_SERVICES).toEqual([{ endpoint: "https://api.bitunlock.network", pubkey: "66be61cf5b8d286391f7b1a72ffa7c799ec2dc49eff0830c40df1cc964e6787d" }]);
     expect(localService(service.named)).toEqual({ endpoint: service.url, pubkey: service.pubkey });

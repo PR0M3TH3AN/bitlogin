@@ -26,21 +26,24 @@ export const SHARE_LIMITS = { most: 4, whole: 10_000, least: 10, label: 32 } as 
  * - `SHARE_PLACE`: the word in a listing's `nswp:share` for the world it sold in, as `client` is for the client;
  * - the key it is paid at is the world's own `/.well-known/nswp.json` `share`, the same field a client is paid at,
  *   read from the world the browser says the question came from (never the client's word, nor the world's message);
- * - `PLACE_PARAM`: the field in the quote that names it to the selling service, beside `clientPubkey`.
+ * - `PLACE_PARAM`: the field in the quote that names it to the selling service, beside `clientPubkey`; and
+ *   `PLACE_WORLD_PARAM`, the world's own coordinate, from that world's own file (lightning.ts, `readWorld`).
  *
  * The service pays a place only where its terms let that world be a shop, the world stocks the item, and the key is
  * none of the buyer's, the seller's or the maker's. Where it doesn't, the sale still goes through: so nothing may
  * promise a world its share before the service's plan says so.
  *
- * PENDING (NSWP-10, being written with vectors): an unpaid `client` or `place` share falls to the listing's author,
- * not its seller. For every listing that exists they are the same key. Until those vectors land, it falls to the
- * seller here, as the client's always has; it is not guessed ahead of them.
+ * An unpaid `client` or `place` share falls to the listing's author, who also keeps what rounding leaves (NSWP-10,
+ * settled 2026-12-03, NSWP a7759d1's vectors). For every listing that exists the author is the seller.
  *
  * Off (`PLACE_SHARE_OPEN`): a listing naming the place reads as one whose shares don't read, as any listing naming a
  * word BitLogin doesn't know is today, and is not sold. The quote never names a place.
  */
 export const SHARE_PLACE = "place";
 export const PLACE_PARAM = "placePubkey";
+/** Beside it, the world's coordinate (`37300:<key>:<d>`): a key may publish several worlds, and the service reads that one's stock. */
+export const PLACE_WORLD_PARAM = "placeWorld";
+export const WORLD_COORDINATE = /^37300:[0-9a-f]{64}:[a-z0-9][a-z0-9-]{0,63}$/u;
 export const PLACE_SHARE_OPEN = false;
 
 export interface Share {
@@ -86,7 +89,7 @@ export function readShares(tags: unknown, seller: unknown, o: { /** For tests: t
     if (t.length < 3 || t.length > 4) return no("not-a-share");
     if (typeof to !== "string" || (to !== SHARE_CLIENT && !(placeOpen && to === SHARE_PLACE) && !HEX64.test(to))) return no("not-a-share");
     if (typeof parts !== "string" || !/^[1-9][0-9]{0,4}$/u.test(parts) || Number(parts) > SHARE_LIMITS.whole) return no("not-a-share");
-    const word = label === undefined ? (to === SHARE_CLIENT ? "client" : to === SHARE_PLACE ? "shop" : to === seller ? "seller" : "share") : cleanShareLabel(label);
+    const word = label === undefined ? (to === SHARE_CLIENT ? "client" : to === SHARE_PLACE ? "place" : to === seller ? "seller" : "share") : cleanShareLabel(label);
     if (!word) return no("not-a-share");
     if (shares.some((s) => s.to === to)) return no("twice");
     shares.push({ to, parts: Number(parts), label: word });
@@ -102,39 +105,55 @@ export interface SharePart {
   label: string;
   seller: boolean;
 }
-export type SplitRead = { ok: true; parts: SharePart[] } | { ok: false; why: "not-a-price" | "no-seller" | "too-small" };
+export type SplitRead = { ok: true; parts: SharePart[] } | { ok: false; why: "not-a-price" | "no-seller" | "no-author" | "too-small" };
 
 /**
- * Divide a price. Each person but the seller gets their parts of it, rounded
- * down; the seller gets what is left, less the service's charge, which comes
- * out of the seller's part and nobody else's. The client's share goes to the
- * client that brought the buyer; with none, or where the client is the
- * seller, it is the seller's. No part may be under ten sats. Given smallest
- * first, two of a size by key, and the seller last: the order they are paid in.
+ * Divide a price, as NSWP's `splitPrice` does (core `shares.ts` at a7759d1, run against its vectors).
+ *
+ * `author` is whoever signed the listing: left out, or the seller, it is the seller, which is every listing today.
+ * Everyone but the author is paid exactly their parts, rounded down, the seller among them, with the service's charge
+ * out of the seller's part. The author is paid what is left: their own parts, any client or place share that isn't
+ * paid, and what rounding left. An author who isn't the seller and has no share of their own: refused.
+ *
+ * `client` is the client that brought the buyer; `place` the world the buyer stood in (shares.ts, above). Either is
+ * not paid where it is the seller or the author, nor a place that is the `buyer`: then that share is the author's. A
+ * key named twice is one person, paid once. No part under ten sats. Given smallest first, two of a size by key, and
+ * the seller last: the order they are paid in.
  */
-export function splitPrice(price: unknown, shares: readonly Share[], seller: unknown, o: { client?: string; /** The world it sold in, by the key its own file names. */ place?: string; charge?: number } = {}): SplitRead {
+export function splitPrice(price: unknown, shares: readonly Share[], seller: unknown, o: { client?: string; place?: string; buyer?: string; author?: string; charge?: number } = {}): SplitRead {
   const no = (why: Exclude<SplitRead, { ok: true }>["why"]): SplitRead => ({ ok: false, why });
   const charge = o.charge ?? 0;
   if (typeof price !== "number" || !Number.isSafeInteger(price) || price < 1 || !Number.isSafeInteger(price * SHARE_LIMITS.whole)) return no("not-a-price");
   if (!Number.isSafeInteger(charge) || charge < 0) return no("not-a-price");
   if (typeof seller !== "string" || !HEX64.test(seller)) return no("no-seller");
   if (shares.length > 0 && !shares.some((s) => s.to === seller)) return no("no-seller");
-  const client = typeof o.client === "string" && HEX64.test(o.client) && o.client !== seller ? o.client : null;
-  // The place's share, like the client's: with no place, or where the place is the seller, it is the seller's.
-  const place = typeof o.place === "string" && HEX64.test(o.place) && o.place !== seller ? o.place : null;
-  const others = new Map<string, { sats: number; label: string }>();
+  if (o.author !== undefined && !(typeof o.author === "string" && HEX64.test(o.author))) return no("no-author");
+  const author = o.author ?? seller;
+  if (author !== seller && !shares.some((s) => s.to === author)) return no("no-author");
+  const key = (k: unknown): k is string => typeof k === "string" && HEX64.test(k);
+  const client = key(o.client) && o.client !== seller && o.client !== author ? o.client : null;
+  const place = key(o.place) && o.place !== seller && o.place !== author && o.place !== o.buyer ? o.place : null;
+  const paid = new Map<string, { sats: number; label: string }>();
   for (const s of shares) {
-    if (s.to === seller) continue;
+    if (s.to === author) continue;
     const to = s.to === SHARE_CLIENT ? client : s.to === SHARE_PLACE ? place : s.to;
     if (!to) continue;
     const sats = Math.floor((price * s.parts) / SHARE_LIMITS.whole);
-    const had = others.get(to);
-    others.set(to, had ? { sats: had.sats + sats, label: had.label } : { sats, label: s.label });
+    const had = paid.get(to);
+    paid.set(to, had ? { sats: had.sats + sats, label: had.label } : { sats, label: s.label });
   }
-  const given = [...others.values()].reduce((sum, p) => sum + p.sats, 0);
-  const parts: SharePart[] = [...others].map(([to, p]) => ({ to, sats: p.sats, label: p.label, seller: false }));
+  const given = [...paid.values()].reduce((sum, p) => sum + p.sats, 0);
+  const left = price - given - (author === seller ? charge : 0);
+  const authorLabel = shares.find((s) => s.to === author)?.label ?? "seller";
+  if (author !== seller) {
+    const own = paid.get(seller) ?? { sats: 0, label: "seller" };
+    paid.set(seller, { sats: own.sats - charge, label: own.label });
+    paid.set(author, { sats: left, label: authorLabel });
+  }
+  const parts: SharePart[] = [...paid].filter(([to]) => to !== seller).map(([to, p]) => ({ to, sats: p.sats, label: p.label, seller: false }));
   parts.sort((a, b) => a.sats - b.sats || (a.to < b.to ? -1 : 1));
-  parts.push({ to: seller, sats: price - given - charge, label: shares.find((s) => s.to === seller)?.label ?? "seller", seller: true });
+  const sellerPart = author === seller ? { sats: left, label: authorLabel } : paid.get(seller)!;
+  parts.push({ to: seller, sats: sellerPart.sats, label: sellerPart.label, seller: true });
   if (parts.some((p) => p.sats < SHARE_LIMITS.least)) return no("too-small");
   return { ok: true, parts };
 }

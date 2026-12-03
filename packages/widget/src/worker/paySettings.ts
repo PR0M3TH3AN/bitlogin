@@ -32,6 +32,8 @@ export interface OpenOrder {
   client: string;
   /** The world it sold in, by key, where the place's share was asked with (shares.ts). Also part of what `key` names. */
   place?: string;
+  /** That world's coordinate, `37300:<key>:<d>`, kept with its key. */
+  placeWorld?: string;
   at: number;
 }
 /** The most unfinished purchases kept. Past it, the oldest goes. */
@@ -44,7 +46,7 @@ function cleanOrder(input: unknown): OpenOrder | null {
   if (!listing || typeof o.order !== "string" || !/^order_[A-Za-z0-9_-]{12,80}$/u.test(o.order) || typeof o.key !== "string" || !/^[A-Za-z0-9_-]{16,128}$/u.test(o.key)) return null;
   const service = cleanOrigin(o.service);
   if (!service) return null;
-  return { listing, order: o.order, key: o.key, service, title: typeof o.title === "string" ? o.title.slice(0, 80) : "", via: cleanOrigin(o.via) || "", client: typeof o.client === "string" && /^[0-9a-f]{64}$/u.test(o.client) ? o.client : "", ...(typeof o.place === "string" && /^[0-9a-f]{64}$/u.test(o.place) ? { place: o.place } : {}), at: typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0 };
+  return { listing, order: o.order, key: o.key, service, title: typeof o.title === "string" ? o.title.slice(0, 80) : "", via: cleanOrigin(o.via) || "", client: typeof o.client === "string" && /^[0-9a-f]{64}$/u.test(o.client) ? o.client : "", ...(typeof o.place === "string" && /^[0-9a-f]{64}$/u.test(o.place) && typeof o.placeWorld === "string" && /^37300:[0-9a-f]{64}:[a-z0-9][a-z0-9-]{0,63}$/u.test(o.placeWorld) ? { place: o.place, placeWorld: o.placeWorld } : {}), at: typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0 };
 }
 const cleanOrders = (input: unknown): OpenOrder[] => (Array.isArray(input) ? input.map(cleanOrder).filter((o): o is OpenOrder => !!o).slice(-OPEN_ORDERS_MOST) : []);
 

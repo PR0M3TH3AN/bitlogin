@@ -129,6 +129,11 @@ export interface WorldWord {
   publishers: string[];
   /** The key a client is paid a listing's client share at (`share`). Empty where it names none. */
   share: string;
+  /**
+   * The world at this address, as its own file says: `37300:<publisher>:<d>` for the one entry of `worlds` whose
+   * `entry.url` is at this address and whose publisher lists it. Empty where there is none, or more than one.
+   */
+  world: string;
 }
 
 /**
@@ -136,12 +141,33 @@ export interface WorldWord {
  * address the browser says the question came from, so it is that world's
  * word and no other's. Where it can't be read, the world has said nothing.
  */
+/** The one world a file says is at this address (`readWorld`'s `world`), or "". */
+function worldAt(found: Record<string, unknown> | null, origin: string): string {
+  const doc = found as { publishers?: Record<string, { worlds?: unknown }>; worlds?: Record<string, { entry?: { url?: unknown } }> } | null;
+  if (!doc?.publishers || !doc.worlds || typeof doc.publishers !== "object" || typeof doc.worlds !== "object") return "";
+  const here: string[] = [];
+  for (const [d, world] of Object.entries(doc.worlds)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(d)) continue;
+    let at = "";
+    try {
+      at = new URL(String(world?.entry?.url)).origin;
+    } catch {
+      continue;
+    }
+    if (at !== origin) continue;
+    for (const [publisher, said] of Object.entries(doc.publishers)) {
+      if (/^[0-9a-f]{64}$/u.test(publisher) && Array.isArray(said?.worlds) && said.worlds.includes(d)) here.push(`37300:${publisher}:${d}`);
+    }
+  }
+  return here.length === 1 ? here[0]! : "";
+}
+
 export async function readWorld(origin: string, options: { fetch?: Fetch; local?: boolean } = {}): Promise<WorldWord> {
   const base = webAddress(origin, options.local === true);
-  if (!base || base.origin !== origin) return { tip: "", publishers: [], share: "" };
+  if (!base || base.origin !== origin) return { tip: "", publishers: [], share: "", world: "" };
   const found = await getJson(options.fetch ?? ((url, init) => fetch(url, init)), `${base.origin}/.well-known/nswp.json`);
   const named = found?.publishers && typeof found.publishers === "object" && !Array.isArray(found.publishers) ? Object.keys(found.publishers) : [];
-  return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "" };
+  return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "", world: worldAt(found, base.origin) };
 }
 
 /**

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { cleanShareLabel, PLACE_SHARE_OPEN, readShares, SHARE_LIMITS, SHARE_PLACE, splitPrice } from "./shares.js";
 
-// NSWP's own vectors for the rule, copied unchanged from its `vectors/shares.json` at commit f3ffc86 (2026-11-21).
+// NSWP's own vectors for the rule, copied unchanged from its `vectors/shares.json` at commit a7759d1 (2026-12-03; the
+// 25 of f3ffc86 unchanged, and the author, the place and the buyer added).
 // The kit and BitUnlock are run against the same file.
 const vectors = JSON.parse(readFileSync(new URL("./vectors/shares.json", import.meta.url), "utf8"));
 
@@ -13,13 +14,14 @@ describe("a price divided between several people, by NSWP's own vectors (docs/pa
 
   for (const v of vectors.reading) {
     it(`reads a listing's shares: ${v.name}`, () => {
-      expect(readShares(v.tags, v.seller)).toEqual(v.expect);
+      // The place's share is read here as if switched on: the vectors are the rule, and the switch is BitLogin's.
+      expect(readShares(v.tags, v.seller, { placeOpen: true })).toEqual(v.expect);
     });
   }
 
   for (const v of vectors.splitting) {
     it(`divides a price: ${v.name}`, () => {
-      expect(splitPrice(v.price, v.shares, v.seller, { ...(v.client ? { client: v.client } : {}), ...(v.charge !== undefined ? { charge: v.charge } : {}) })).toEqual(v.expect);
+      expect(splitPrice(v.price, v.shares, v.seller, { ...(v.client ? { client: v.client } : {}), ...(v.place ? { place: v.place } : {}), ...(v.buyer ? { buyer: v.buyer } : {}), ...(v.author ? { author: v.author } : {}), ...(v.charge !== undefined ? { charge: v.charge } : {}) })).toEqual(v.expect);
     });
   }
 
@@ -42,14 +44,14 @@ describe("the place of a sale: a share for the world it sold in (switched off, n
   });
 
   it("switched on, reads the place like the client, with its own word", () => {
-    expect(readShares(tags, seller, { placeOpen: true })).toEqual({ ok: true, shares: [{ to: seller, parts: 8000, label: "seller" }, { to: maker, parts: 1000, label: "maker" }, { to: SHARE_PLACE, parts: 1000, label: "shop" }] });
+    expect(readShares(tags, seller, { placeOpen: true })).toEqual({ ok: true, shares: [{ to: seller, parts: 8000, label: "seller" }, { to: maker, parts: 1000, label: "maker" }, { to: SHARE_PLACE, parts: 1000, label: "place" }] });
   });
 
   it("pays the place's share to the world's key, and to the seller where there is no world or it is the seller", () => {
     const read = readShares(tags, seller, { placeOpen: true });
     if (!read.ok) throw new Error("unread");
     const at = (o: { place?: string; client?: string }) => splitPrice(1000, read.shares, seller, { ...o, charge: 10 });
-    expect(at({ place: world })).toEqual({ ok: true, parts: [{ to: maker, sats: 100, label: "maker", seller: false }, { to: world, sats: 100, label: "shop", seller: false }, { to: seller, sats: 790, label: "seller", seller: true }] });
+    expect(at({ place: world })).toEqual({ ok: true, parts: [{ to: maker, sats: 100, label: "maker", seller: false }, { to: world, sats: 100, label: "place", seller: false }, { to: seller, sats: 790, label: "seller", seller: true }] });
     expect(at({})).toEqual({ ok: true, parts: [{ to: maker, sats: 100, label: "maker", seller: false }, { to: seller, sats: 890, label: "seller", seller: true }] });
     expect(at({ place: seller })).toEqual(at({}));
     // The place and the client are apart: a client share is not a world's, and the other way about.
