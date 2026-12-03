@@ -13,7 +13,7 @@
  */
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
-import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
+import { cleanCoordinate, isThing, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
 import { cleanShareLabel, PLACE_SHARE_OPEN, PLACE_WORLD_PARAM, splitPrice, WORLD_COORDINATE } from "./shares.js";
 
 /**
@@ -81,12 +81,16 @@ const newKey = (): string => crypto.randomUUID().replaceAll("-", "");
  * total, a total no more than the listed price, and for each part an invoice
  * that asks for exactly that part.
  */
-export function readPlan(input: unknown, want: { listing: string; buyer: string; priceSats: number; /** A test service's pretend payments are taken: only ever on a local copy of BitLogin. */ sandbox?: boolean }): Plan {
+export function readPlan(input: unknown, want: { listing: string; buyer: string; priceSats: number; /** For a thing's own note: the id of the very note read, which the plan must name. */ eventId?: string; /** A test service's pretend payments are taken: only ever on a local copy of BitLogin. */ sandbox?: boolean }): Plan {
   const bad = (): never => {
     throw new PurchaseError("plan", "The seller's service answered with a payment plan that doesn't match what was asked. Nothing was spent.");
   };
   const p = input as Record<string, unknown> | null;
-  if (!p || typeof p !== "object" || p.productCoordinate !== want.listing || p.buyerPubkey !== want.buyer || p.currency !== "SAT" || p.completionRule !== "all") return bad();
+  if (!p || typeof p !== "object" || p.buyerPubkey !== want.buyer || p.currency !== "SAT" || p.completionRule !== "all") return bad();
+  // A thing's own note sold under a platform: the plan is held to the note read, by `listingCoordinate` and
+  // `listingEventId`, and never by its `productCoordinate`, which is the service's own handle on this path (BitUnlock's
+  // PLATFORM_SELLING_SHAPES, 8a). So a maker who changed the note since it was read is not paid for the old one.
+  if (isThing(want.listing) ? p.listingCoordinate !== want.listing || !want.eventId || p.listingEventId !== want.eventId : p.productCoordinate !== want.listing) return bad();
   if (typeof p.orderId !== "string" || !ORDER.test(p.orderId) || !Array.isArray(p.legs) || p.legs.length < 1 || p.legs.length > 16) return bad();
   const total = p.totalSats;
   if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 1 || total > want.priceSats) return bad();
@@ -152,9 +156,8 @@ export function holdToListing(plan: Plan, listing: Listing, o: { client?: string
   // The client and the place are each paid only where the service has them registered to be paid, which BitLogin
   // can't know: so each may be in the plan or not, and every one of those plans is right. No other is.
   const shares = listing.shares;
-  // The author is whoever signed the listing; today that is always its seller (a maker's note sold by a platform is
-  // not read as a listing yet).
-  const right = [o.client || "", ""].flatMap((client) => [o.place || "", ""].map((place) => splitPrice(listing.priceSats, shares, listing.seller, { ...(client ? { client } : {}), ...(place ? { place } : {}), ...(o.buyer ? { buyer: o.buyer } : {}), author: listing.seller, charge })));
+  // The author is whoever signed the listing: its seller for BitUnlock's own, the maker for a thing's own note.
+  const right = [o.client || "", ""].flatMap((client) => [o.place || "", ""].map((place) => splitPrice(listing.priceSats, shares, listing.seller, { ...(client ? { client } : {}), ...(place ? { place } : {}), ...(o.buyer ? { buyer: o.buyer } : {}), author: listing.author, charge })));
   const fits = right.some((split) => {
     if (!split.ok) return false;
     const others = split.parts.filter((part) => !part.seller);
@@ -232,7 +235,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       clearTimeout(timer);
     }
   };
-  const want = (listing: Listing) => ({ listing: listing.coordinate, buyer: keys.pubkey, priceSats: listing.priceSats, sandbox: !!session });
+  const want = (listing: Listing) => ({ listing: listing.coordinate, buyer: keys.pubkey, priceSats: listing.priceSats, ...(isThing(listing.coordinate) ? { eventId: listing.eventId } : {}), sandbox: !!session });
   /** Why the service refused, in its own word: it picks what the person is told. */
   const refusedAs = (err: unknown): string => (err instanceof PurchaseError ? err.serviceCode : "");
   const withdrawn = (): never => {
@@ -319,7 +322,10 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
     },
     async unlock(listing, order) {
       const f = (await call(`/v1/orders/${encodeURIComponent(order)}/unlock`, "POST", { idempotencyKey: newKey() })) as Record<string, unknown> | null;
-      if (!f || f.orderId !== order || f.productCoordinate !== listing.coordinate || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
+      // For a thing's own note, `productCoordinate` is the service's own handle (PLATFORM_SELLING_SHAPES, 8a): the answer
+      // is held to the order and the buyer, and the receipt below to the thing, which it names.
+      const thing = isThing(listing.coordinate);
+      if (!f || f.orderId !== order || (!thing && f.productCoordinate !== listing.coordinate) || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
       // The receipt comes with the unlock; where it didn't, it is among the buyer's receipts.
       let receipt = mine(f.fulfillmentEvent);
       if (!receipt || receipt.order !== order) receipt = (await client.receipts()).map((r) => r.receipt).find((r) => r.order === order) ?? null;
@@ -330,7 +336,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (typeof f.buyerEnvelope === "string" && f.buyerEnvelope.length > 0 && f.buyerEnvelope.length <= 200_000) {
         try {
           const envelope = JSON.parse(await keys.open(service.pubkey, f.buyerEnvelope)) as Record<string, unknown>;
-          if (envelope.orderId !== order || envelope.productCoordinate !== listing.coordinate || envelope.buyerPubkey !== keys.pubkey) throw new Error("another order's");
+          if (envelope.orderId !== order || (!thing && envelope.productCoordinate !== listing.coordinate) || envelope.buyerPubkey !== keys.pubkey) throw new Error("another order's");
           delivery = typeof envelope.payload === "string" ? envelope.payload : JSON.stringify(envelope.payload ?? "");
         } catch {
           throw new PurchaseError("delivery", "It was paid and the receipt is yours, but what it delivers couldn't be opened. Ask again from the site: you won't be charged twice.");

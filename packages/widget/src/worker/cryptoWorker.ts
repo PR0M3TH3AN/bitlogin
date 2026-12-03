@@ -75,7 +75,7 @@ import { loadPaySettings, savePaySettings } from "./paySettings.js";
 import { quickRelays } from "./quickRelays.js";
 import { isListSubject, listD, ownerListTemplate, resolveOwnerList, type ListScope } from "../embedded/guests.js";
 import { lightningAddressOfProfile } from "../pay/lightning.js";
-import { cleanCoordinate, sellerOf, UNLOCK_SERVICES } from "../pay/listing.js";
+import { cleanCoordinate, kindOf, sellerOf, UNLOCK_SERVICES } from "../pay/listing.js";
 import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave } from "./driveStore.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll } from "./ecashStore.js";
@@ -2645,8 +2645,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (relayUrls.length === 0) return { event: null, answered: false };
       const pool = quick(relayUrls);
       try {
-        const found = await pool.queryQuorum({ kinds: [30078], authors: [sellerOf(coordinate)], "#d": [coordinate.slice(71)], limit: 4 }, 5000);
-        const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === 30078 && event.pubkey === sellerOf(coordinate) && event.tags.some((tag) => tag[0] === "d" && tag[1] === coordinate.slice(71)) && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+        // BitUnlock's own listing (30078), or a thing's own note sold under a platform (37303, 37300): its kind, its key.
+        const kind = kindOf(coordinate);
+        const found = await pool.queryQuorum({ kinds: [kind], authors: [sellerOf(coordinate)], "#d": [coordinate.slice(71)], limit: 4 }, 5000);
+        const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === kind && event.pubkey === sellerOf(coordinate) && event.tags.some((tag) => tag[0] === "d" && tag[1] === coordinate.slice(71)) && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
         return { event: newest ?? null, answered: found.respondedCount > 0 };
       } finally {
         pool.closeAll();

@@ -44,6 +44,16 @@ export const SHARE_LIMITS = { most: 4, whole: 10_000, least: 10, label: 32 } as 
  * word BitLogin doesn't know is today, and is not sold. The quote never names a place.
  */
 export const SHARE_PLACE = "place";
+
+/** The tag on a maker's own note naming a platform that may sell it, one each (NSWP-10, core `shares.ts` a7759d1). */
+export const PLATFORM_TAG = "nswp:platform";
+/** The platforms a maker's own note names: each a key, in the order given, each once. A malformed tag names none. */
+export function readPlatforms(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  const out: string[] = [];
+  for (const t of tags) if (Array.isArray(t) && t.length === 2 && t[0] === PLATFORM_TAG && typeof t[1] === "string" && HEX64.test(t[1]) && !out.includes(t[1])) out.push(t[1]);
+  return out;
+}
 /** The world it sold in (`37300:<key>:<d>`): a key may publish several worlds, and the service reads that one's stock. */
 export const PLACE_WORLD_PARAM = "placeWorld";
 export const WORLD_COORDINATE = /^37300:[0-9a-f]{64}:[a-z0-9][a-z0-9-]{0,63}$/u;

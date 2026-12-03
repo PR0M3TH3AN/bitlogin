@@ -1,0 +1,108 @@
+{
+  "description": "Examples for platform selling (docs/PLATFORM_SELLING_SHAPES.md, sections 2 and 3), signed with public test keys: secret key 11 is the service, 12 the platform, 13 the maker, 14 a co-maker, and 1 BitGate's test root. termsNote is a platform's terms note (kind 30078, d bitunlock:platform-terms:v1). makerNote is a maker's own hat (an item, kind 37303: the thing's own note is the listing) sold under that platform, with br:status active, today's br: binding tags with br:delivery-mode access, the platform named in nswp:platform, its share exactly br:platform-rate, and the maker's own share. Register it with POST /v1/platform/listings, signed by the maker, body { platformPubkey, productCoordinate, claimEpoch, idempotencyKey }.",
+  "keys": {
+    "service": "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+    "platform": "d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a",
+    "maker": "f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+    "coMaker": "499fdf9e895e719cfd64e67f07d38e3226aa7b63678949e6e49b241a60e823e4",
+    "bitgateRoot": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  },
+  "serviceEndpoint": "https://api.bitunlock.example",
+  "policyCoordinate": "30078:774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb:bitunlock:service-policy:v1",
+  "termsNote": {
+    "kind": 30078,
+    "created_at": 1796300000,
+    "content": "BitPortal sells makers' things at 8%. Makers keep the rest, less any share they give.",
+    "tags": [
+      ["d", "bitunlock:platform-terms:v1"],
+      ["br:platform-rate", "800"],
+      [
+        "br:unlock-service-pubkey",
+        "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb"
+      ],
+      [
+        "br:unlock-policy",
+        "30078:774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb:bitunlock:service-policy:v1"
+      ],
+      ["br:makers", "bitgate:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"],
+      ["br:shops", "bitgate:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"],
+      ["br:place-max", "1500"]
+    ],
+    "pubkey": "d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a",
+    "id": "fb5d13771671d453d751b8cb1eecfa89f1f86ec5daae4f6f4a4a689045463e48",
+    "sig": "e9f3295a2da9b74ff5256f1786ec0f04bb60016f7acd4c620e9a0fc406a2d1bf943b03cff57435926f05e089fd547c8b5cf21d30d42b4722dee889574848b245"
+  },
+  "makerNote": {
+    "kind": 37303,
+    "created_at": 1796300100,
+    "content": "{\"title\":\"A hat\"}",
+    "tags": [
+      ["d", "hat-001"],
+      ["price", "1000", "SAT"],
+      ["br:status", "active"],
+      ["br:delivery", "seller-unlock-service-v1"],
+      ["br:delivery-mode", "access"],
+      ["br:unlock-service", "https://api.bitunlock.example"],
+      [
+        "br:unlock-service-pubkey",
+        "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb"
+      ],
+      [
+        "br:unlock-policy",
+        "30078:774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb:bitunlock:service-policy:v1"
+      ],
+      ["br:claim-epoch", "1"],
+      ["nswp:platform", "d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a"],
+      [
+        "nswp:share",
+        "d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a",
+        "800",
+        "platform"
+      ],
+      [
+        "nswp:share",
+        "f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+        "7200",
+        "maker"
+      ],
+      [
+        "nswp:share",
+        "499fdf9e895e719cfd64e67f07d38e3226aa7b63678949e6e49b241a60e823e4",
+        "2000",
+        "artist"
+      ]
+    ],
+    "pubkey": "f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+    "id": "4127e697bf1466287ec1a211241a7e13012fd0d6f54d93488aaa253013baa07b",
+    "sig": "76d29e5f21f593400278c0c109086ea6005139073997b87bf864e707538320fa8ea377084ba19e0c2467116605dc8938ab8f6a01a746ee48ef5c4703b20773da"
+  },
+  "listingRequest": {
+    "platformPubkey": "d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a",
+    "productCoordinate": "37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:hat-001",
+    "claimEpoch": 1,
+    "idempotencyKey": "platform_listing_example_0001"
+  },
+  "split": {
+    "priceSats": 1000,
+    "feeSats": 10,
+    "author": "f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+    "parts": [
+      {
+        "to": "499fdf9e895e719cfd64e67f07d38e3226aa7b63678949e6e49b241a60e823e4",
+        "sats": 200,
+        "label": "artist"
+      },
+      {
+        "to": "f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+        "sats": 720,
+        "label": "maker"
+      },
+      {
+        "to": "d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a",
+        "sats": 70,
+        "label": "platform",
+        "seller": true
+      }
+    ]
+  }
+}

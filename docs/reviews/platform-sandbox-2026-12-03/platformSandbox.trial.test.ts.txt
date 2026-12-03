@@ -1,0 +1,84 @@
+/**
+ * Stage 2's trial against BitUnlock's own local sandbox (the orchestrator, 2026-12-03): the test hat, a maker's own
+ * note sold under a test platform, bought from start to receipt with BitLogin's own buyer code. Pretend payments
+ * only (the sandbox's mock adapter), a throwaway buyer key, no relay asked: the hat's signed note is read from the
+ * sandbox's own state file on this machine, as the orchestrator named it. Opt-in: BITLOGIN_PLATFORM_SANDBOX=1.
+ * Not kept in the tree.
+ */
+import { readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
+import { it, expect } from "vitest";
+const say = (line: string) => process.env.BITLOGIN_TRIAL_OUT && appendFileSync(process.env.BITLOGIN_TRIAL_OUT, line + "\n");
+import { NostrSigner } from "@bitlogin/core/account";
+import { generatePrivateKey } from "@bitlogin/core/crypto";
+import { localService, readListing, readReceipt, receiptGood } from "../pay/listing.js";
+import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, type BuyerKeys } from "../pay/unlock.js";
+
+const ON = !!process.env.BITLOGIN_PLATFORM_SANDBOX;
+
+it.skipIf(!ON)(
+  "buys the sandbox's test hat under its test platform, and reads the receipt's second form",
+  async () => {
+    const state = JSON.parse(readFileSync(`${process.env.HOME}/.local/state/bitunlock/sandbox-platform.json`, "utf8"));
+    const service = localService(`${state.endpoint}|${state.servicePubkey}`)!;
+    expect(service).not.toBeNull();
+    const coordinate = state.listing.productCoordinate as string;
+    const listing = readListing(state.hatNote, coordinate, [service]);
+    say(JSON.stringify({ step: "listing", seller: listing?.seller, author: listing?.author, eventId: listing?.eventId, price: listing?.priceSats, shares: listing?.shares }));
+    expect(listing).toMatchObject({ seller: state.listing.platformPubkey, author: state.listing.makerPubkey, eventId: state.listing.listingEventId, priceSats: 1000 });
+
+    const buyer = new NostrSigner(generatePrivateKey());
+    const keys: BuyerKeys = {
+      pubkey: buyer.getPublicKey(),
+      async auth({ url, method, payload }) {
+        const event = buyer.signEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["u", url], ["method", method], ["bitunlock:nonce", crypto.randomUUID()], ...(payload ? [["payload", payload]] : [])] });
+        return `Nostr ${Buffer.from(JSON.stringify(event)).toString("base64")}`;
+      },
+      async open(from, sealed) {
+        return buyer.nip44Decrypt(from, sealed);
+      }
+    };
+    // What the service answered, kept to print where BitLogin refuses it: nothing secret is in a plan.
+    const answers: { path: string; status: number; body: string }[] = [];
+    const fetcher = async (url: string, init?: RequestInit) => {
+      const response = await fetch(url, init);
+      const body = await response.clone().text();
+      answers.push({ path: new URL(url).pathname, status: response.status, body: body.slice(0, 3000) });
+      return response;
+    };
+    const session = await openSandboxSession(service, fetcher);
+    const client = createUnlockClient(service, keys, { fetch: fetcher, sandbox: session });
+    const policy = await client.policy();
+    say(JSON.stringify({ step: "policy", sandbox: policy.sandbox, fee: policy.fee }));
+    let plan;
+    try {
+      plan = await client.quote(listing!, newOrderKey(), "");
+    } catch (err) {
+      say(JSON.stringify({ step: "quote refused by BitLogin", why: (err as Error).message, answer: answers.at(-1) }));
+      throw err;
+    }
+    say(JSON.stringify({ step: "plan", legs: plan.legs.map((l) => [l.role, l.to?.slice(0, 8) ?? "", l.sats]) }));
+    holdToListing(plan, listing!, { buyer: keys.pubkey, fee: policy.fee });
+    const bought = await completePurchase({
+      client,
+      listing: listing!,
+      plan,
+      pay: async (leg) => {
+        await client.settle(leg.hash);
+        return { preimage: null };
+      }
+    }).catch((err) => {
+      say(JSON.stringify({ step: "purchase stopped", why: (err as Error).message, cause: String((err as { cause_?: unknown }).cause_ ?? ""), answer: answers.at(-1) }));
+      throw err;
+    });
+    const receipt = readReceipt(bought.receipt.event, [service]);
+    say(JSON.stringify({ step: "receipt", form: JSON.parse(bought.receipt.event.content).schemaVersion, listing: receipt?.listing, holder: receipt?.buyer === keys.pubkey, maker: receipt?.maker, seller: receipt?.seller, delivery: bought.delivery.slice(0, 200) }));
+    expect(receipt).toMatchObject({ listing: coordinate, buyer: keys.pubkey, maker: state.listing.makerPubkey, seller: state.listing.platformPubkey });
+    expect(receiptGood(receipt, { buyer: keys.pubkey, listing: coordinate, now: Date.now() / 1000 })).toBe(true);
+    // The service's own list of this buyer's receipts names the thing too.
+    const listed = await client.receipts();
+    say(JSON.stringify({ step: "receipts listed", count: listed.length, listings: listed.map((r) => r.receipt.listing), statuses: listed.map((r) => r.status) }));
+    expect(listed.some((r) => r.receipt.listing === coordinate && r.status === "active")).toBe(true);
+  },
+  120_000
+);

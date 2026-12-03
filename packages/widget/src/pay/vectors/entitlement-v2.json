@@ -1,0 +1,110 @@
+{
+  "description": "Examples of the receipt's second form (urn:bitunlock:schema:entitlement:v2): the content of a service-signed kind-30078 event with d = bitunlock:entitlement:v2:<fulfillmentId>. On a platform sale the listing is the thing's own note (here items, kind 37303); otherwise a kind-30078 listing. Keys are placeholders: 2... the seller account (a platform here), 4... the maker, 3... the holder, 5... who gave a gift, 6... who granted, 7... the platform terms note's event id. ecashShareMarks pins the ecash mark: sha256 of the UTF-8 'bitunlock:share-mark:v1:' followed by the share's proof Ys (lowercase hex), sorted and joined with ','.",
+  "ecashShareMarks": [
+    {
+      "proofYs": [
+        "02a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "03b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+      ],
+      "mark": "9331afca867c5e60df9b8b8758e0ef15453ae7a01cdb1d6b25bcc0114be2cf31"
+    },
+    {
+      "proofYs": ["02c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"],
+      "mark": "fa0f59d2a12beed94b3526544cd87b3510b5f1ecc80bd5d6795efe0efea8625f"
+    },
+    {
+      "proofYs": [
+        "03d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "02e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+        "02f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+      ],
+      "mark": "2ed17a48d136751c48338942937e7b76c984de21cdd09d8d8d66f129cd5cb20c"
+    }
+  ],
+  "examples": {
+    "platformLightningSale": {
+      "schemaVersion": 2,
+      "protocolVersion": "seller-unlock-service-v1",
+      "accessPolicy": "perpetual-v1",
+      "status": "active",
+      "acquired": "bought",
+      "paidBy": "lightning",
+      "holderPubkey": "3333333333333333333333333333333333333333333333333333333333333333",
+      "tenantId": "tenant_vector_000001",
+      "sellerPubkey": "2222222222222222222222222222222222222222222222222222222222222222",
+      "makerPubkey": "4444444444444444444444444444444444444444444444444444444444444444",
+      "platformTerms": "7777777777777777777777777777777777777777777777777777777777777777",
+      "productCoordinate": "37303:4444444444444444444444444444444444444444444444444444444444444444:hat-001",
+      "orderId": "order_test_000000002",
+      "fulfillmentId": "fulfillment_platform_lightning_0001",
+      "claimEpoch": 202612,
+      "paymentHashes": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "shareMarks": [
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "feeRate": {
+        "feeBps": 100,
+        "minimumSats": 1,
+        "maximumSats": 5000
+      },
+      "issuedAt": 1796300000
+    },
+    "ecashGift": {
+      "schemaVersion": 2,
+      "protocolVersion": "seller-unlock-service-v1",
+      "accessPolicy": {
+        "kind": "term-v1",
+        "expiresAt": 1798892000
+      },
+      "status": "active",
+      "acquired": "bought",
+      "paidBy": "ecash",
+      "holderPubkey": "3333333333333333333333333333333333333333333333333333333333333333",
+      "giftFrom": "5555555555555555555555555555555555555555555555555555555555555555",
+      "tenantId": "tenant_vector_000001",
+      "sellerPubkey": "2222222222222222222222222222222222222222222222222222222222222222",
+      "makerPubkey": "4444444444444444444444444444444444444444444444444444444444444444",
+      "platformTerms": "7777777777777777777777777777777777777777777777777777777777777777",
+      "productCoordinate": "37303:4444444444444444444444444444444444444444444444444444444444444444:skin-001",
+      "orderId": "order_test_000000003",
+      "fulfillmentId": "fulfillment_ecash_gift_000001",
+      "claimEpoch": 202612,
+      "shareMarks": [
+        "9331afca867c5e60df9b8b8758e0ef15453ae7a01cdb1d6b25bcc0114be2cf31",
+        "fa0f59d2a12beed94b3526544cd87b3510b5f1ecc80bd5d6795efe0efea8625f",
+        "2ed17a48d136751c48338942937e7b76c984de21cdd09d8d8d66f129cd5cb20c"
+      ],
+      "feeRate": {
+        "feeBps": 100,
+        "minimumSats": 1,
+        "maximumSats": 5000
+      },
+      "issuedAt": 1796300000
+    },
+    "grant": {
+      "schemaVersion": 2,
+      "protocolVersion": "seller-unlock-service-v1",
+      "accessPolicy": "perpetual-v1",
+      "status": "active",
+      "acquired": "granted",
+      "holderPubkey": "3333333333333333333333333333333333333333333333333333333333333333",
+      "grantedBy": "6666666666666666666666666666666666666666666666666666666666666666",
+      "tenantId": "tenant_vector_000001",
+      "sellerPubkey": "2222222222222222222222222222222222222222222222222222222222222222",
+      "productCoordinate": "30078:2222222222222222222222222222222222222222222222222222222222222222:world-invite-001",
+      "orderId": "grant_test_000000001",
+      "fulfillmentId": "fulfillment_grant_00000001",
+      "claimEpoch": 202612,
+      "shareMarks": [],
+      "issuedAt": 1796300000
+    }
+  }
+}
