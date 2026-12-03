@@ -24,10 +24,14 @@ export const SHARE_LIMITS = { most: 4, whole: 10_000, least: 10, label: 32 } as 
  * The place of a sale (NSWP selling-in-its-final-form, "Shops"; the orchestrator's stage 1, 2026-12-03): a share a
  * seller may offer to whichever world the buyer was standing in. Names settled by the orchestrator on 2026-12-03:
  * - `SHARE_PLACE`: the word in a listing's `nswp:share` for the world it sold in, as `client` is for the client;
- * - the key it is paid at is the world's own `/.well-known/nswp.json` `share`, the same field a client is paid at,
- *   read from the world the browser says the question came from (never the client's word, nor the world's message);
- * - `PLACE_PARAM`: the field in the quote that names it to the selling service, beside `clientPubkey`; and
- *   `PLACE_WORLD_PARAM`, the world's own coordinate, from that world's own file (lightning.ts, `readWorld`).
+ * - `PLACE_WORLD_PARAM`: the field in the quote naming the world, its coordinate `37300:<key>:<d>`, beside
+ *   `clientPubkey`. The coordinate is the one world the world's own `/.well-known/nswp.json` says is at the address
+ *   the browser says the question came from (lightning.ts, `readWorld`): never the client's word, nor the world's
+ *   message.
+ * - The key a place is paid at is the key in that coordinate: the key that signs the world's announcement, which the
+ *   service reads for who the world is and what it stocks (changed by the orchestrator, 2026-12-03, before anything
+ *   was built on it). There is no separate key for it, and a place doesn't use the manifest's `share`: that stays the
+ *   client's, which has no announcement.
  *
  * The service pays a place only where its terms let that world be a shop, the world stocks the item, and the key is
  * none of the buyer's, the seller's or the maker's. Where it doesn't, the sale still goes through: so nothing may
@@ -40,10 +44,11 @@ export const SHARE_LIMITS = { most: 4, whole: 10_000, least: 10, label: 32 } as 
  * word BitLogin doesn't know is today, and is not sold. The quote never names a place.
  */
 export const SHARE_PLACE = "place";
-export const PLACE_PARAM = "placePubkey";
-/** Beside it, the world's coordinate (`37300:<key>:<d>`): a key may publish several worlds, and the service reads that one's stock. */
+/** The world it sold in (`37300:<key>:<d>`): a key may publish several worlds, and the service reads that one's stock. */
 export const PLACE_WORLD_PARAM = "placeWorld";
 export const WORLD_COORDINATE = /^37300:[0-9a-f]{64}:[a-z0-9][a-z0-9-]{0,63}$/u;
+/** The key a place is paid at: the one in its coordinate, the key that signs its announcement. "" for anything else. */
+export const placeKeyOf = (world: unknown): string => (typeof world === "string" && WORLD_COORDINATE.test(world) ? world.split(":")[1]! : "");
 export const PLACE_SHARE_OPEN = false;
 
 export interface Share {

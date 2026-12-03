@@ -272,10 +272,12 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     // one the browser says this question came from. Never the client's word about the world, nor the world's message.
     // The world's `share`, the field a client is paid at too. Never the buyer's own key.
     // With the world's own coordinate, from the same file: a key may publish several worlds. Neither without the other.
-    const place = !listing.shared || !lib.PLACE_SHARE_OPEN ? { share: "", world: "" } : open ? { share: open.place || "", world: open.placeWorld || "" } : request.site ? await lib.readWorld(request.site, { local }) : { share: "", world: "" };
-    const placeKey = place.share && place.world && place.share !== pubkey ? place.share : "";
-    const placeWorld = placeKey ? place.world : "";
-    plan ??= await client.quote(listing, key, clientKey, placeKey, placeWorld);
+    // The world it sold in: the one world its own file says is at the address the browser names, paid at the key that
+    // signs that world's announcement (the key in its coordinate). Never sent where that key is the buyer's own.
+    const world = !listing.shared || !lib.PLACE_SHARE_OPEN ? "" : open ? open.placeWorld || "" : request.site ? (await lib.readWorld(request.site, { local })).world : "";
+    const placeWorld = world && lib.placeKeyOf(world) !== pubkey ? world : "";
+    const placeKey = lib.placeKeyOf(placeWorld);
+    plan ??= await client.quote(listing, key, clientKey, placeWorld);
     // The plan is held to what the seller wrote: an ordinary listing has no shares in it, and a shared one is divided
     // here by the rule and must match. Anything else is refused before a word of it is shown.
     lib.holdToListing(plan, listing, { client: clientKey, place: placeKey, buyer: pubkey, fee: policies[at].fee });
@@ -344,7 +346,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         // The order is kept with the account before a sat moves: its id, and the key it was asked with. If that
         // can't be written down, nothing is paid.
         try {
-          await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey, ...(placeKey ? { place: placeKey, placeWorld } : {}) });
+          await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey, ...(placeWorld ? { placeWorld } : {}) });
         } catch {
           return stop("This purchase couldn't be written down first, so nothing was paid. Ask again.");
         }

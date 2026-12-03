@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { cleanShareLabel, PLACE_SHARE_OPEN, readShares, SHARE_LIMITS, SHARE_PLACE, splitPrice } from "./shares.js";
+import { cleanShareLabel, PLACE_SHARE_OPEN, placeKeyOf, readShares, SHARE_LIMITS, SHARE_PLACE, splitPrice } from "./shares.js";
 
 // NSWP's own vectors for the rule, copied unchanged from its `vectors/shares.json` at commit a7759d1 (2026-12-03; the
 // 25 of f3ffc86 unchanged, and the author, the place and the buyer added).
@@ -56,5 +56,22 @@ describe("the place of a sale: a share for the world it sold in (switched off, n
     expect(at({ place: seller })).toEqual(at({}));
     // The place and the client are apart: a client share is not a world's, and the other way about.
     expect(at({ client })).toEqual(at({}));
+  });
+});
+
+describe("the key a place is paid at", () => {
+  it("is the key in the world's coordinate, the one that signs its announcement, and nothing else", () => {
+    const key = "ab".repeat(32);
+    expect(placeKeyOf(`37300:${key}:grove`)).toBe(key);
+    for (const bad of [`37303:${key}:grove`, `37300:${key.toUpperCase()}:grove`, `37300:${key}:`, `37300:${key}:Has Space`, key, "", 7, null]) expect(placeKeyOf(bad)).toBe("");
+  });
+
+  it("is not paid where the world is the seller's own, as BitPortal's own worlds are: that share is the author's", () => {
+    const platform = "aa".repeat(32);
+    const maker = "bb".repeat(32);
+    const read = readShares([["nswp:share", platform, "800"], ["nswp:share", maker, "8200"], ["nswp:share", SHARE_PLACE, "1000"]], platform, { placeOpen: true });
+    if (!read.ok) throw new Error("unread");
+    const sold = splitPrice(1000, read.shares, platform, { author: maker, place: placeKeyOf(`37300:${platform}:home`), charge: 10 });
+    expect(sold).toEqual({ ok: true, parts: [{ to: maker, sats: 920, label: "share", seller: false }, { to: platform, sats: 70, label: "seller", seller: true }] });
   });
 });

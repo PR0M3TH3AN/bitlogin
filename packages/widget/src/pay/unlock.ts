@@ -14,7 +14,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
-import { cleanShareLabel, PLACE_PARAM, PLACE_SHARE_OPEN, PLACE_WORLD_PARAM, splitPrice, WORLD_COORDINATE } from "./shares.js";
+import { cleanShareLabel, PLACE_SHARE_OPEN, PLACE_WORLD_PARAM, splitPrice, WORLD_COORDINATE } from "./shares.js";
 
 /**
  * A purchase stopped after a part of it was paid. The money that went is with whoever it was paid to, there is no
@@ -136,7 +136,7 @@ export interface FeePolicy {
  * out or added, or one labelled for a key the seller didn't name. The service's own fee is the one part taken from
  * the plan, and it is held to the service's signed policy.
  */
-export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; /** The world it sold in (shares.ts, the place of a sale). */ place?: string; /** The buyer: a place that is the buyer isn't paid. */ buyer?: string; fee?: FeePolicy | null } = {}): void {
+export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; /** The world it sold in, by the key in its coordinate (shares.ts, `placeKeyOf`). */ place?: string; /** The buyer: a place that is the buyer isn't paid. */ buyer?: string; fee?: FeePolicy | null } = {}): void {
   const bad = (): never => {
     throw new PurchaseError("plan", "The seller's service answered with a payment plan that isn't what the seller wrote. Nothing was spent.");
   };
@@ -174,7 +174,7 @@ export interface UnlockClient {
    * `client` is the key of the client that brought the buyer, for a listing that shares its price with one. It is
    * part of what the key names: the same key with another client is a conflict, so it is decided first and kept.
    */
-  quote(listing: Listing, key?: string, client?: string, /** The world it sold in, by the key its own file names: sent only where the place's share is switched on (shares.ts). */ place?: string, /** And that world's coordinate, `37300:<key>:<d>`: sent with the key, never without it. */ placeWorld?: string): Promise<Plan>;
+  quote(listing: Listing, key?: string, client?: string, /** The world it sold in, `37300:<key>:<d>`: sent only where the place's share is switched on (shares.ts). Its key is the one paid. */ placeWorld?: string): Promise<Plan>;
   /**
    * An unfinished order for this listing, where there is one: so a purchase begun before is taken up again, and
    * never a second order made beside it. `order` is one BitLogin kept the id of; without it the service is asked
@@ -260,9 +260,9 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
       return { relays, sandbox: Array.isArray(doc.paymentAdapters) && doc.paymentAdapters.includes("mock"), fee: f && whole(f.feeBps) && whole(f.minimumSats) && whole(f.maximumSats) ? { bps: f.feeBps, min: f.minimumSats, max: f.maximumSats } : null };
     },
-    async quote(listing, key, clientKey, placeKey, placeWorld) {
+    async quote(listing, key, clientKey, placeWorld) {
       try {
-        return readPlan(await call("/v1/quotes", "POST", { productCoordinate: listing.coordinate, buyerPubkey: keys.pubkey, idempotencyKey: key && ORDER_KEY.test(key) ? key : newKey(), ...(clientKey && HEX64.test(clientKey) ? { clientPubkey: clientKey } : {}), ...(PLACE_SHARE_OPEN && placeKey && HEX64.test(placeKey) && WORLD_COORDINATE.test(placeWorld ?? "") ? { [PLACE_PARAM]: placeKey, [PLACE_WORLD_PARAM]: placeWorld } : {}) }), want(listing));
+        return readPlan(await call("/v1/quotes", "POST", { productCoordinate: listing.coordinate, buyerPubkey: keys.pubkey, idempotencyKey: key && ORDER_KEY.test(key) ? key : newKey(), ...(clientKey && HEX64.test(clientKey) ? { clientPubkey: clientKey } : {}), ...(PLACE_SHARE_OPEN && WORLD_COORDINATE.test(placeWorld ?? "") ? { [PLACE_WORLD_PARAM]: placeWorld } : {}) }), want(listing));
       } catch (err) {
         if (/sold|inventory|reserved|revoked|inactive/u.test(refusedAs(err))) throw new PurchaseError("sold", "This isn't for sale just now. Nothing was spent.");
         // Someone the price is shared with can't be paid just now (they withdrew, or their part is too small to send).
