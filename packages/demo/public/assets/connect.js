@@ -947,9 +947,28 @@ $("deny-2").addEventListener("click", () => leave(false));
 $("advanced").addEventListener("click", showAccount);
 /** What the person's own pages say when nobody is signed in, and when this browser is locked. */
 const OWN_PAGES = {
-  files: { open: () => showFiles(), signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
-  wallet: { open: () => showEcash(), signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
-  library: { open: () => showLibrary(), signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
+  files: { open: () => showFiles(), signIn: "Sign in first, below. Then open Files.", locked: "your files open", what: "Files" },
+  wallet: { open: () => showEcash(), signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens", what: "your wallet" },
+  library: { open: () => showLibrary(), signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens", what: "Purchases" }
+};
+/**
+ * The account element below, where someone is signed in through it: its own worker, for these pages, where it holds a
+ * full BitLogin session (2026-12-03: the live panel told someone it showed as signed in to "Sign in first"). And who it
+ * shows, whatever kind of sign-in that is.
+ */
+const fromBelow = () => {
+  const element = document.querySelector("#account-slot bitlogin-auth");
+  let shown = null;
+  let signer = null;
+  try {
+    // The element itself is asked, not window.bitlogin: which of BitLogin's scripts set that up first varies.
+    shown = typeof element?.signedInAs === "function" ? element.signedInAs() : null;
+    signer = shown && typeof element.pageSigner === "function" ? element.pageSigner() : null;
+  } catch {
+    shown = null;
+    signer = null;
+  }
+  return { signer, shown };
 };
 /**
  * Open one of the person's own pages, on this panel's own worker: taken up for the account signed in here, or, where
@@ -986,8 +1005,19 @@ const openOwnPage = async (mode) => {
       { status: "This browser is locked.", why: `This browser is locked. Open it, and ${page.locked} next.` }
     );
   }
+  // Nobody this page's own worker can take up. Where the element below has someone signed in, these pages open on its
+  // worker; where that sign-in isn't BitLogin's own (an extension, a remote signer), it is said what is true. Nobody the
+  // element shows as signed in is told to sign in.
+  const below = fromBelow();
+  if (below.signer && below.shown?.publicKey) {
+    letWorkerGo();
+    worker = below.signer;
+    restoredFor = below.shown.publicKey;
+    who = { pubkey: below.shown.publicKey, npub: below.shown.npub, ...(who?.pubkey === below.shown.publicKey && who.name ? { name: who.name } : {}) };
+    return void page.open();
+  }
   showAccount();
-  status(page.signIn);
+  status(below.shown ? `You're signed in below with a key from outside BitLogin, so ${page.what} can't open here. Sign in below with your BitLogin login name and password to open it.` : page.signIn);
 };
 // Opened from the account page, where something may be typed: the person is asked, with one press, before a reload.
 const openFromButton = async (mode) => ((await outOfDate()) ? updated(mode) : openOwnPage(mode));

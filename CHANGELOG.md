@@ -30,6 +30,20 @@ would plausibly want. Newest first.
   address, with nothing of the person in it. Every other request the frame
   makes is guarded as before.
 
+## 2026-12-03
+
+- **The wallet, Files and Purchases open in the panel for whoever is signed in
+  through the account element below it.** On the live site the panel told
+  someone the element showed as signed in to "Sign in first, below. Then open
+  your wallet.": the panel's own worker couldn't take that session up from what
+  the browser kept. Where it can't, these pages now open on the element's own
+  worker (`pageSigner()`), and nobody the element shows as signed in is told to
+  sign in. Where the sign-in isn't BitLogin's own (an extension, a remote
+  signer), the panel says so plainly.
+- **A sign-in that couldn't be kept on this device is never silent.** The worker
+  says whether it kept the session (`kept` on a log-in and a new account), and
+  the element says so where it didn't.
+
 ## 2026-11-30
 
 - **A room pass carries the person's banner.** Kind 0's `banner` goes on the

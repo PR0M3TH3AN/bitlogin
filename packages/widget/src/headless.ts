@@ -334,6 +334,19 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     ...(options.deviceKeys === true ? { deviceKeys: true } : {}),
     ...(options.vrWay === true ? { vrWay: true } : {})
   });
+  return headlessOver(client, true);
+}
+
+/**
+ * A headless signer over a worker someone else already holds (the account element's): its session is the one in hand.
+ * Ending it lets that worker be, as it isn't this signer's to end. For BitLogin's own pages, where a person signed in
+ * through the element and the page's own worker couldn't take that session up (2026-12-03).
+ */
+export function headlessOverWorker(client: WorkerClient): HeadlessSigner {
+  return headlessOver(client, false);
+}
+
+function headlessOver(client: WorkerClient, owned: boolean): HeadlessSigner {
 
   let pubkey: string | null = null;
 
@@ -715,7 +728,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       pubkey = null;
     },
     destroy() {
-      client.terminate("BitLogin headless signer was destroyed.");
+      if (owned) client.terminate("BitLogin headless signer was destroyed.");
       pubkey = null;
     }
   };

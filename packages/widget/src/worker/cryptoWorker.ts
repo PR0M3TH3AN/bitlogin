@@ -488,7 +488,12 @@ function adoptVaultMaterial(root: Uint8Array | undefined, sudoKey?: Uint8Array):
 // Best-effort and silent on any missing field -- every call site here runs
 // right after setting all five, so this only ever no-ops if IndexedDB itself
 // is unavailable (saveCachedSession's own concern, not this one's).
-async function persistSession(): Promise<void> {
+/**
+ * Keep the session on this device, for this page's other workers and its next load. Says whether it was kept: a
+ * sign-in that couldn't be (a field missing, storage refused) is never silent (the orchestrator, 2026-12-03). The
+ * element says so, and BitLogin's own pages open on the element's worker rather than tell someone to sign in.
+ */
+async function persistSession(): Promise<boolean> {
   if (
     !session.everydayPrivateKey ||
     !session.accountId ||
@@ -496,7 +501,7 @@ async function persistSession(): Promise<void> {
     !session.activeCredentialEvent ||
     !session.activeRecoveryEvent
   ) {
-    return;
+    return false;
   }
   // A sign-in made while the lock was on and locked is the way past a forgotten PIN: it turns the lock off.
   // Nothing is lost by that, and nothing is gained by anyone who could not sign in.
@@ -518,7 +523,11 @@ async function persistSession(): Promise<void> {
     everydayKeyDerived: session.everydayKeyDerived
   };
   const sealWith = lock && lockKey ? lockKey : null;
-  await saveCachedSession(store, data, sealWith);
+  try {
+    await saveCachedSession(store, data, sealWith);
+  } catch {
+    return false;
+  }
   // And in a slot of its own, so that signing in as another account does not sign this one out of the device
   // (docs/account-switching.md). The list of them holds nothing secret.
   const me = getPublicKeyHex(session.everydayPrivateKey);
@@ -527,6 +536,7 @@ async function persistSession(): Promise<void> {
   for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
   await saveKept(store, kept.list);
   await persistPublicSession();
+  return true;
 }
 
 /** Every kept account but the list itself is a slot: remove them all, and the list. */
@@ -2194,8 +2204,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.activeRecoveryEvent = result.recoveryEvent;
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
-      await persistSession();
+      const kept = await persistSession().catch(() => false);
       return {
+        kept,
         recoveryPhrase: result.recoveryPhrase,
         everydayPublicKey: result.everydayPublicKey,
         recoveryPublicKey: result.recoveryPublicKey,
@@ -2236,7 +2247,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.activeRecoveryEvent = result.recoveryCapsuleEvent;
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
-      await persistSession();
+      const kept = await persistSession().catch(() => false);
       // Replica repair after sign-in (spec §24.4): top up any relay that has
       // dropped a capsule, so relays losing the account one at a time never
       // add up to losing it everywhere. Not awaited, and never an error the
@@ -2251,6 +2262,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         }).catch(() => undefined);
       }
       return {
+        kept,
         everydayPublicKey: result.everydayPublicKey,
         accountId: result.accountId,
         generation: result.generation,

@@ -53,6 +53,8 @@ export interface RegisterPayload {
   fromPaired?: boolean;
 }
 export interface RegisterResult {
+  /** Whether the session was kept on this device (persistSession): false is said to the person, never hidden. */
+  kept?: boolean;
   recoveryPhrase: string;
   everydayPublicKey: string;
   recoveryPublicKey: string;
@@ -79,6 +81,8 @@ export interface LoginPayload {
   acknowledgeRollback?: boolean;
 }
 export interface LoginResult {
+  /** Whether the session was kept on this device (persistSession): false is said to the person, never hidden. */
+  kept?: boolean;
   everydayPublicKey: string;
   accountId: string;
   generation: number;

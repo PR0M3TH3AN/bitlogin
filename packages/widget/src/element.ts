@@ -10,6 +10,7 @@ import {
 import { encodeNpub } from "@bitlogin/core/nostr";
 import { randomUniformInt } from "@bitlogin/core/crypto";
 import { WorkerClient } from "./worker/workerClient.js";
+import { headlessOverWorker, type HeadlessSigner } from "./headless.js";
 import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
 import { readConfigFromElement } from "./config.js";
 import { WIDGET_STYLES } from "./styles.js";
@@ -86,6 +87,12 @@ const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 
 const CHEVRON_LEFT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
 
+/**
+ * Said where a sign-in couldn't be kept on this device (the worker's persistSession): never silent (2026-12-03). The
+ * page still works, on this element's own worker; a reload signs out.
+ */
+const NOT_KEPT = "This sign-in isn't kept on this device: reloading the page signs you out here. Your wallet, files and purchases still open from this page now.";
+
 export class BitLoginAuthElement extends HTMLElement {
   private root: ShadowRoot;
   private worker: WorkerClient;
@@ -158,6 +165,8 @@ export class BitLoginAuthElement extends HTMLElement {
   // out, and the signer is asked again next visit.
   private pendingExtensionSigner: Nip07Signer | null = null;
   private altSigner: Signer | null = null;
+  /** The account just made wasn't kept on this device (the worker said so): said once it is signed in. */
+  private madeNotKept = false;
   private extensionPreviewNpub = "";
   private extensionPreviewPubkey = "";
 
@@ -409,6 +418,23 @@ export class BitLoginAuthElement extends HTMLElement {
     this.errorMessage = "";
     this.goto("create-name");
   }
+  /**
+   * For BitLogin's own pages (its panel and sign-in address), a signer over this element's own worker, where it holds a
+   * full BitLogin session: so the wallet, files and purchases open for whoever is signed in here even where the page's
+   * own worker couldn't take that session up (2026-12-03). Null for a sign-in that isn't BitLogin's own (an extension,
+   * a remote signer), or nobody. A host page already owns this element's worker, which runs at its own origin, so
+   * nothing is given to it that it didn't have.
+   */
+  /** Who is signed in here, and how, for BitLogin's own pages: null for nobody. */
+  signedInAs(): { publicKey: string; npub: string; method: string } | null {
+    return this.session ? { publicKey: this.session.publicKey, npub: this.session.npub, method: this.session.method } : null;
+  }
+
+  pageSigner(): HeadlessSigner | null {
+    if (!this.session || this.altSigner || this.session.method !== "bitlogin") return null;
+    return headlessOverWorker(this.worker);
+  }
+
   secureGuest(family: string): void {
     this.pairedGuest = false;
     this.guestFamily = family;
@@ -1494,7 +1520,7 @@ export class BitLoginAuthElement extends HTMLElement {
         accountId: result.accountId,
         method: "bitlogin"
       };
-      this.sessionWarnings = [result.rollbackWarning, result.relayDisagreementWarning].filter((w): w is string => !!w);
+      this.sessionWarnings = [result.rollbackWarning, result.relayDisagreementWarning, result.kept === false ? NOT_KEPT : undefined].filter((w): w is string => !!w);
       this.phraseRebuildsIdentity = result.everydayKeyDerived;
       this.busy = false;
       this.passkeySession = true;
@@ -1555,6 +1581,7 @@ export class BitLoginAuthElement extends HTMLElement {
         password: pending.password,
         importKey: this.importKey || undefined
       });
+      this.madeNotKept = result.kept === false;
       this.importKey = "";
       this.importPreviewNpub = "";
       this.importAck = false;
@@ -1572,7 +1599,7 @@ export class BitLoginAuthElement extends HTMLElement {
         accountId: result.accountId,
         method: "bitlogin"
       };
-      this.sessionWarnings = [];
+      this.sessionWarnings = result.kept === false ? [NOT_KEPT] : [];
       void this.worker.publishProfileAndRelayLists({
         name: this.loginName,
         generalRelays: this.vaultRelayUrls,
@@ -1638,6 +1665,7 @@ export class BitLoginAuthElement extends HTMLElement {
       ...(this.guestFamily && !this.importKey ? { fromGuest: this.guestFamily } : {}),
       ...(this.pairedGuest && !this.guestFamily && !this.importKey ? { fromPaired: true } : {})
     });
+      this.madeNotKept = result.kept === false;
     this.guestFamily = "";
     this.pairedGuest = false;
     // The pasted key is now wrapped in the capsules; drop the main-thread copy (§11.10).
@@ -1703,7 +1731,7 @@ export class BitLoginAuthElement extends HTMLElement {
   /** The one place a brand-new account's session is granted. */
   private finishRegistration(): void {
     this.recoveryPhrase = "";
-    this.sessionWarnings = [];
+    this.sessionWarnings = this.madeNotKept ? [NOT_KEPT] : [];
     this.noteSignerClaim(this.claimSigner());
     this.dispatchLogin();
     this.flashSuccess("dashboard", "Account created");
@@ -2043,7 +2071,7 @@ export class BitLoginAuthElement extends HTMLElement {
       const result = await this.worker.login({ loginName, password, acknowledgeRollback });
       this.loginName = loginName;
       this.session = { publicKey: result.everydayPublicKey, npub: encodeNpub(result.everydayPublicKey), accountId: result.accountId, method: "bitlogin" };
-      this.sessionWarnings = [result.rollbackWarning, result.relayDisagreementWarning].filter((w): w is string => !!w);
+      this.sessionWarnings = [result.rollbackWarning, result.relayDisagreementWarning, result.kept === false ? NOT_KEPT : undefined].filter((w): w is string => !!w);
       this.phraseRebuildsIdentity = result.everydayKeyDerived;
       this.busy = false;
       this.noteSignerClaim(this.claimSigner());
