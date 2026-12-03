@@ -76,7 +76,8 @@ custom outputs, signing locked proofs, a private key on receive, and DLEQ checks
   its mint for proofs only this wallet knows, and kept as any other ecash (NIP-60).
 - **Said plainly:** "1,240 sats waiting to be collected, since 3 December", on the account page and in the wallet,
   until they are in. A token that can't be collected (its mint has gone, or its keys changed) is shown as that, with
-  what it was worth and since when, never retried quietly forever.
+  what it was worth and since when, never retried quietly forever. A token already collected from another copy of
+  the same note (LT6) is not one of these: it is passed over without a word.
 - **Never sends anything.** Collecting moves sats only into the wallet, so it needs no press.
 
 ## LT5. Sending, and crossing mints
@@ -102,8 +103,11 @@ A purchase's parts become tokens, each locked to its recipient's key, at a mint 
 3. **Lock the quote to a key** (NUT-20) where the mint supports it, so a quote id that leaked can't be minted by
    anyone else.
 
-**Bound to one order.** Each part's lock carries the order it pays for, as an extra tag in its secret (NUT-10 allows
-tags), so a token is good for one order only. BitUnlock also records each proof it has accepted and refuses it again.
+**Bound to one share.** BitUnlock issues a random value for each share at the quote, its `lockTag` (32 bytes, hex),
+and the wallet writes it into each proof's lock as the tag `["bitunlock", "<lockTag>"]` (NUT-10 allows tags). So a
+token is good for that one share only. Not the order's own id: with that, a mint holding several shares of one sale
+could tell they were one buyer's. BitUnlock keeps each lockTag and each proof's Y, in one step, and refuses either
+seen again.
 
 ## LT6. The sealed note
 
@@ -118,14 +122,19 @@ does this yet as far as BitLogin knows, so it is written as an addition to NIP-6
 > names. A recipient's wallet SHOULD also look for gift wraps addressed to it, unwrap them, and treat a kind 9321
 > inside exactly as a public one. Nothing outside the wrap says that it carries money, how much, or from whom.
 
-Until other NIP-60 wallets read it, only BitLogin collects one. A maker using another wallet is paid by Lightning
-(the fallback), or collects in BitLogin.
+Until other NIP-60 wallets read it, only BitLogin collects one. A maker using another NIP-60 wallet collects in
+BitLogin until the addition is upstream.
 
 **Where it goes: to the recipient directly, and the same proofs to BitUnlock.** A token locked to the recipient can
 be spent by nobody else, so a copy with BitUnlock is safe, and costs the buyer nothing. BitUnlock checks: DLEQ, the
-lock's key, the order in the lock, never seen before. Then it issues the receipt. It needn't ask whether the token is
-unspent: once minted it is the recipient's, and "spent" only means they collected it. Sending only through
-BitUnlock would make delivery depend on it: a token it never passed on could never be collected.
+lock's key, the share's lockTag in the lock, neither seen before. Then it issues the receipt. It needn't ask whether
+the token is unspent: once minted it is the recipient's, and "spent" only means they collected it. Sending only
+through BitUnlock would make delivery depend on it: a token it never passed on could never be collected.
+
+**BitUnlock's half:** once every share passes its checks, BitUnlock sends each recipient a second copy, sealed. So a
+recipient may get the same token twice. Whichever arrives first is collected, and the other is then simply spent:
+**collecting takes a second copy of a token it already has as nothing,** never as a fault, and never as "can't be
+collected" (LT4).
 
 ## LT7. "Who gets what" while someone is about to buy
 
@@ -136,15 +145,20 @@ The buy screen's list of parts (`docs/paying.md` PY4, PY14) says, for each part,
   4 sats." The amount is the mint's own reading, before the press.
 - **Above the parts,** once: "Paid from your sats at mint.minibits.cash," and, where any part crosses, the total it may
   cost to cross.
-- **Lightning fallback** (a recipient with no 10019): "Maker: 820 sats, over Lightning." As today.
+- **No Lightning fallback in a sale under a platform.** BitUnlock registers a maker's listing only where every key it
+  names can be paid, so a maker has a wallet (made at "Sell this") before anything of theirs is for sale, and a
+  `place` with no ecash profile isn't paid: its share is the author's. Today's Lightning listings, outside a
+  platform, are unchanged (`docs/paying.md`).
 - Never a mint's address the buyer can't check: each is shown as its host.
 
-## LT8. What isn't settled
+## LT8. What was settled, and what isn't
 
-- **Which mints BitUnlock accepts.** DLEQ proves a mint signed a token, not that the mint is solvent. BitUnlock's
-  policy, not BitLogin's.
-- **Whether the starting mint is offered first.** The owner's word is that people choose. A first wallet could list
-  Minibits first among the options, said as BitPortal's choice, without choosing for them. Not decided.
+- **Which mints BitUnlock accepts** (settled, 2026-12-03): for a share, the recipient's own profile decides: a token
+  must be at a mint their 10019 names. BitUnlock names mints only for its own fee, paid to a key kept off its server.
+- **Whether a mint is offered first** (settled within the owner's words: people choose, from the options): where
+  someone makes a wallet or picks a mint while they are about to buy, the options mark the mints that thing is paid
+  at ("BitPortal is paid here: nothing to send across") and list them first. Anywhere else, the ordinary order.
+  Never chosen for them. The owner may change it.
 - **Testing.** Against the mock mint and testnut only, until the owner's word on real sats. The three crossing rules
   each get a test that cuts the connection at that exact step.
 
