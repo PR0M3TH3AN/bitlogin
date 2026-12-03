@@ -11,7 +11,6 @@
  * This runs on BitLogin's sign-in page and panel, which may reach an https
  * address. Nothing here holds a key or a token.
  */
-import { PLACE_FIELD } from "./shares.js";
 
 export class TipError extends Error {
   constructor(
@@ -130,8 +129,6 @@ export interface WorldWord {
   publishers: string[];
   /** The key a client is paid a listing's client share at (`share`). Empty where it names none. */
   share: string;
-  /** The key this world is paid a listing's share for the place of a sale at (shares.ts, PLACE_FIELD; name pending). Empty where it names none. */
-  place: string;
 }
 
 /**
@@ -141,10 +138,10 @@ export interface WorldWord {
  */
 export async function readWorld(origin: string, options: { fetch?: Fetch; local?: boolean } = {}): Promise<WorldWord> {
   const base = webAddress(origin, options.local === true);
-  if (!base || base.origin !== origin) return { tip: "", publishers: [], share: "", place: "" };
+  if (!base || base.origin !== origin) return { tip: "", publishers: [], share: "" };
   const found = await getJson(options.fetch ?? ((url, init) => fetch(url, init)), `${base.origin}/.well-known/nswp.json`);
   const named = found?.publishers && typeof found.publishers === "object" && !Array.isArray(found.publishers) ? Object.keys(found.publishers) : [];
-  return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "", place: typeof found?.[PLACE_FIELD] === "string" && /^[0-9a-f]{64}$/u.test(found[PLACE_FIELD] as string) ? (found[PLACE_FIELD] as string) : "" };
+  return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "" };
 }
 
 /**

@@ -22,22 +22,25 @@ export const SHARE_LIMITS = { most: 4, whole: 10_000, least: 10, label: 32 } as 
 
 /**
  * The place of a sale (NSWP selling-in-its-final-form, "Shops"; the orchestrator's stage 1, 2026-12-03): a share a
- * seller may offer to whichever world the buyer was standing in, paid to the key in that world's own
- * `/.well-known/nswp.json`, read by BitLogin from the world the browser says the panel serves. Never the world's own
- * word about itself in a message, and never the client's word about the world.
+ * seller may offer to whichever world the buyer was standing in. Names settled by the orchestrator on 2026-12-03:
+ * - `SHARE_PLACE`: the word in a listing's `nswp:share` for the world it sold in, as `client` is for the client;
+ * - the key it is paid at is the world's own `/.well-known/nswp.json` `share`, the same field a client is paid at,
+ *   read from the world the browser says the question came from (never the client's word, nor the world's message);
+ * - `PLACE_PARAM`: the field in the quote that names it to the selling service, beside `clientPubkey`.
  *
- * NAMES PENDING. All three are placeholders until the orchestrator settles them with BitUnlock and the kit's
- * builder, and are written here only:
- * - `SHARE_PLACE`: the word in a listing's `nswp:share` for "the world it sold in" (as `client` is for the client);
- * - `PLACE_FIELD`: the field in a world's own `/.well-known/nswp.json` naming the key it is paid at;
- * - `PLACE_PARAM`: the field in the quote that names that key to the selling service.
+ * The service pays a place only where its terms let that world be a shop, the world stocks the item, and the key is
+ * none of the buyer's, the seller's or the maker's. Where it doesn't, the sale still goes through: so nothing may
+ * promise a world its share before the service's plan says so.
  *
- * Off (`PLACE_SHARE_OPEN`): a listing naming the place is read as one whose shares don't read, as any listing naming
- * a word BitLogin doesn't know is today, and is not sold.
+ * PENDING (NSWP-10, being written with vectors): an unpaid `client` or `place` share falls to the listing's author,
+ * not its seller. For every listing that exists they are the same key. Until those vectors land, it falls to the
+ * seller here, as the client's always has; it is not guessed ahead of them.
+ *
+ * Off (`PLACE_SHARE_OPEN`): a listing naming the place reads as one whose shares don't read, as any listing naming a
+ * word BitLogin doesn't know is today, and is not sold. The quote never names a place.
  */
-export const SHARE_PLACE = "x-place";
-export const PLACE_FIELD = "x_place_share";
-export const PLACE_PARAM = "xPlacePubkey";
+export const SHARE_PLACE = "place";
+export const PLACE_PARAM = "placePubkey";
 export const PLACE_SHARE_OPEN = false;
 
 export interface Share {

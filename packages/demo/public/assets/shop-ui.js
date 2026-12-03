@@ -270,7 +270,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const clientKey = !listing.shared ? "" : open ? open.client : shownBy ? (await lib.readWorld(shownBy, { local })).share : "";
     // The world it sold in (the place of a sale, switched off): the key in that world's own file, the world being the
     // one the browser says this question came from. Never the client's word about the world, nor the world's message.
-    const placeKey = !listing.shared || !lib.PLACE_SHARE_OPEN ? "" : open ? open.place || "" : request.site ? (await lib.readWorld(request.site, { local })).place : "";
+    // The world's `share`, the field a client is paid at too. Never the buyer's own key.
+    const placeKey = !listing.shared || !lib.PLACE_SHARE_OPEN ? "" : open ? open.place || "" : request.site ? ((share) => (share === pubkey ? "" : share))((await lib.readWorld(request.site, { local })).share) : "";
     plan ??= await client.quote(listing, key, clientKey, placeKey);
     // The plan is held to what the seller wrote: an ordinary listing has no shares in it, and a shared one is divided
     // here by the rule and must match. Anything else is refused before a word of it is shown.

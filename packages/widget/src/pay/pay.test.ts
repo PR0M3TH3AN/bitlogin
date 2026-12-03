@@ -3,7 +3,6 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
 import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
-import { PLACE_FIELD } from "./shares.js";
 import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
@@ -85,20 +84,11 @@ describe("a tip, and the limit on a payment with no receipt (docs/paying.md)", (
       expect(url).toBe("https://world.example/.well-known/nswp.json");
       return new Response(JSON.stringify({ tip: "World@Pay.example", share: key, publishers: { [key]: { worlds: ["w"] }, nonsense: {} } }));
     };
-    expect(await readWorld("https://world.example", { fetch: fetcher })).toEqual({ tip: "world@pay.example", publishers: [key], share: key, place: "" });
+    expect(await readWorld("https://world.example", { fetch: fetcher })).toEqual({ tip: "world@pay.example", publishers: [key], share: key });
     expect((await readWorld("https://world.example", { fetch: async () => new Response(JSON.stringify({ share: "client" })) })).share).toBe("");
-    expect(await readWorld("https://world.example/path", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", place: "" });
-    expect(await readWorld("http://world.example", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "", place: "" });
-    expect(await readWorld("https://gone.example", { fetch: async () => new Response("no", { status: 404 }) })).toEqual({ tip: "", publishers: [], share: "", place: "" });
-  });
-
-  it("reads the key a world is paid at as the place of a sale, from its own file, under the field still to be named", async () => {
-    const key = "cd".repeat(32);
-    const fileOf = (word: Record<string, unknown>) => async () => new Response(JSON.stringify(word));
-    expect((await readWorld("https://world.example", { fetch: fileOf({ [PLACE_FIELD]: key }) })).place).toBe(key);
-    for (const bad of ["client", key.toUpperCase(), key.slice(2), 7, null]) expect((await readWorld("https://world.example", { fetch: fileOf({ [PLACE_FIELD]: bad }) })).place).toBe("");
-    // The client's field is not the place's: a world's `share` names nothing here.
-    expect((await readWorld("https://world.example", { fetch: fileOf({ share: key }) })).place).toBe("");
+    expect(await readWorld("https://world.example/path", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "" });
+    expect(await readWorld("http://world.example", { fetch: fetcher })).toEqual({ tip: "", publishers: [], share: "" });
+    expect(await readWorld("https://gone.example", { fetch: async () => new Response("no", { status: 404 }) })).toEqual({ tip: "", publishers: [], share: "" });
   });
 
   it("holds a payment with no receipt to a limit that is one of a few steps", () => {
