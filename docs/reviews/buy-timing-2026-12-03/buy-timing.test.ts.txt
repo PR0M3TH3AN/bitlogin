@@ -1,0 +1,211 @@
+/**
+ * Stage 1, "measure first" (the orchestrator, 2026-12-03): one purchase as built, timed step by step, ten times.
+ * testnut.cashu.space only (its fake sats; agreed for runs), BitLogin's own stand-in for BitUnlock's buyer API
+ * (pay/mockUnlock.ts) on this machine, and stand-in relays held in memory. Nothing real is asked or paid. Opt-in:
+ * BITLOGIN_TESTNUT_TIMING=<out.json>. Prints timings only: no key, secret or proof.
+ */
+import { writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { secp256k1 } from "@noble/curves/secp256k1";
+import { bech32 } from "@scure/base";
+import { it } from "vitest";
+import { NostrSigner } from "@bitlogin/core/account";
+import { generatePrivateKey } from "@bitlogin/core/crypto";
+import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
+import { RelayPool, type NostrEvent } from "@bitlogin/core/nostr";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { keepEcashTrial, loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
+import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
+import { localService, readListing } from "../pay/listing.js";
+import { completePurchase, createUnlockClient, holdToListing, newOrderKey, type BuyerKeys } from "../pay/unlock.js";
+import { startMockUnlock } from "../pay/mockUnlock.js";
+
+const OUT = process.env.BITLOGIN_TESTNUT_TIMING ?? "";
+
+/**
+ * A valid BOLT11 invoice for `sats`, signed by a throwaway node key, that no node will ever be asked about: the test
+ * mint's fake Lightning "pays" any invoice it is given. It stands for the seller's own invoice. The test mint's own
+ * invoices can't: it pays each of them itself within a moment, so a melt to one finds it already paid.
+ */
+const node = randomBytes(32);
+function fakeInvoice(sats: number): string {
+  const words: number[] = [];
+  const num = (value: number, count: number) => {
+    for (let i = count - 1; i >= 0; i--) words.push(Math.floor(value / 32 ** i) % 32);
+  };
+  const tag = (type: number, data: number[]) => {
+    words.push(type);
+    num(data.length, 2);
+    words.push(...data);
+  };
+  num(Math.floor(Date.now() / 1000), 7);
+  tag(1, bech32.toWords(randomBytes(32)));
+  tag(16, bech32.toWords(randomBytes(32)));
+  tag(13, bech32.toWords(new TextEncoder().encode("bitlogin timing")));
+  tag(5, [16, 8, 0]);
+  const hrp = `lnbc${sats * 10}n`;
+  const bits: number[] = [];
+  for (const w of words) for (let i = 4; i >= 0; i--) bits.push((w >> i) & 1);
+  while (bits.length % 8) bits.push(0);
+  const bytes = new Uint8Array(bits.length / 8);
+  for (let i = 0; i < bytes.length; i++) for (let j = 0; j < 8; j++) bytes[i] = (bytes[i]! << 1) | bits[i * 8 + j]!;
+  const digest = createHash("sha256").update(Buffer.concat([Buffer.from(hrp, "utf8"), Buffer.from(bytes)])).digest();
+  const sig = secp256k1.sign(digest, node);
+  const signature = new Uint8Array(65);
+  signature.set(sig.toCompactRawBytes(), 0);
+  signature[64] = sig.recovery!;
+  return bech32.encode(hrp, [...words, ...bech32.toWords(signature)], 5000);
+}
+const MINT = "https://testnut.cashu.space";
+const RUNS = 10;
+const PRICE = 600;
+
+it.skipIf(!OUT)(
+  "times a purchase as built, ten times (testnut, a stand-in service, stand-in relays)",
+  async () => {
+    // The seller's side: an invoice of its own for each part, seen paid once the buyer's mint says it paid it.
+    const settled = new Set<string>();
+    const service = await startMockUnlock({
+      invoice: (sats) => fakeInvoice(sats),
+      paid: (invoice) => settled.has(invoice)
+    });
+    const services = [localService(service.named)!];
+
+    const relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+    const urls = relays.map((r) => r.url);
+    const buyer = new NostrSigner(generatePrivateKey());
+    const keys: BuyerKeys = {
+      pubkey: buyer.getPublicKey(),
+      async auth({ url, method, payload }) {
+        const event = buyer.signEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["u", url], ["method", method], ["bitunlock:nonce", crypto.randomUUID()], ...(payload ? [["payload", payload]] : [])] });
+        return `Nostr ${Buffer.from(JSON.stringify(event)).toString("base64")}`;
+      },
+      async open(from, sealed) {
+        return buyer.nip44Decrypt(from, sealed);
+      }
+    };
+    const ecashPool = new RelayPool(urls);
+    const deps = { signer: buyer, store: new InMemoryKeyValueStore(), relays: ecashPool as unknown as EcashRelays, newKey: () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("") };
+    const store: EcashStore = { load: () => loadEcash(deps), setMints: (m) => setEcashMints(deps, m), roll: (roll) => rollEcash(deps, roll), keepTrial: (t: { mint: string; keysetId: string; outcome: "passed" | "failed" }) => keepEcashTrial(deps, t) };
+    const wallet = createEcashWallet(store, { locks: true });
+    await wallet.open();
+    await wallet.addMint(MINT);
+    for (let chunk = 0; chunk < 4; chunk++) {
+      const funding = await wallet.fund(MINT, 2000);
+      let ok = false;
+      for (let i = 0; i < 30 && !ok; i++) {
+        ok = await wallet.claim(funding);
+        if (!ok) await new Promise((done) => setTimeout(done, 1000));
+      }
+      if (!ok) throw new Error("the test mint didn't pay its own invoice");
+    }
+
+    const runs: Record<string, number>[] = [];
+    for (let run = 0; run < RUNS; run++) {
+      const made = service.listing({ d: `timing-${run}`, priceSats: PRICE, delivers: "the thing" });
+      const writer = new RelayPool(urls);
+      await writer.publishAll(made.event, 5000);
+      writer.closeAll();
+
+      const t: Record<string, number> = {};
+      const time = async <T>(name: string, step: () => Promise<T>): Promise<T> => {
+        const at = performance.now();
+        try {
+          return await step();
+        } finally {
+          t[name] = (t[name] ?? 0) + (performance.now() - at);
+        }
+      };
+      const start = performance.now();
+      const reader = new RelayPool(urls);
+      await time("1 receipts kept, from relays", () => reader.queryQuorum({ kinds: [30078], authors: [buyer.getPublicKey()] }, 2500));
+      const client = createUnlockClient(services[0]!, keys);
+      await time("2 the service's policy", () => client.policy());
+      const found = await time("3 the listing, from relays", () => reader.queryQuorum({ kinds: [made.event.kind], authors: [made.event.pubkey] }, 2500));
+      reader.closeAll();
+      const event = found.outcomes.flatMap((o) => o.events).find((e: NostrEvent) => e.id === made.event.id);
+      const listing = readListing(event, made.coordinate, services)!;
+      await time("4 the service's receipts for this buyer", () => client.receipts());
+      await time("5 the wallet opened", () => wallet.open());
+      await time("6 an unfinished order looked for", () => client.resume(listing));
+      const plan = await time("7 the quote", () => client.quote(listing, newOrderKey(), ""));
+      holdToListing(plan, listing, {});
+      const quoted = new Map<string, Awaited<ReturnType<typeof wallet.quote>>>();
+      await time("8 the mint's quote for each part", async () => {
+        for (const leg of plan.legs) quoted.set(leg.hash, await wallet.quote(leg.invoice));
+      });
+      const refresh = client.refresh.bind(client);
+      client.refresh = (l, order, proofs) => time("10 waiting for each part to be seen settled", () => refresh(l, order, proofs));
+      const unlock = client.unlock.bind(client);
+      client.unlock = (l, order) => time("11 the unlock and delivery", () => unlock(l, order));
+      const bought = await completePurchase({ client, listing, plan, pay: (leg) => time("9 each part paid (melt)", async () => {
+        const paid = await wallet.pay(quoted.get(leg.hash)!);
+        settled.add(leg.invoice);
+        return paid;
+      }) }).catch((err) => {
+        const cause = (err as { cause_?: { code?: string; message?: string } }).cause_ ?? (err as { cause?: { code?: string; message?: string } }).cause;
+        console.log(JSON.stringify({ run, stopped: (err as Error).message, cause: cause?.message ?? String(cause), code: cause?.code ?? "" }));
+        throw err;
+      });
+      const writer2 = new RelayPool(urls);
+      await time("12 the receipt kept, to relays", () => writer2.publishAll(bought.receipt.event, 5000));
+      writer2.closeAll();
+      t["total"] = performance.now() - start;
+      t["parts"] = plan.legs.length;
+      runs.push(t);
+      console.log(JSON.stringify({ run, ...Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Math.round(v)])) }));
+    }
+
+    const names = Object.keys(runs[0]!);
+    const summary = Object.fromEntries(
+      names.map((name) => {
+        const v = runs.map((r) => r[name] ?? 0).sort((a, b) => a - b);
+        return [name, { middle: Math.round((v[4]! + v[5]!) / 2), worst: Math.round(v[v.length - 1]!), best: Math.round(v[0]!) }];
+      })
+    );
+    writeFileSync(OUT, JSON.stringify({ measuredAt: new Date().toISOString(), mint: MINT, price: PRICE, runs: runs.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v)]))), summary }, null, 2));
+    console.log(JSON.stringify(summary, null, 2));
+    ecashPool.closeAll();
+    await service.close();
+    await Promise.all(relays.map((r) => r.close()));
+  },
+  900_000
+);
+
+it.skipIf(!OUT)(
+  "times the mint's own steps, apart from the wallet (testnut)",
+  async () => {
+    const { Wallet, MintQuoteState } = await import("@cashu/cashu-ts");
+    const w = new Wallet(MINT, { unit: "sat" });
+    await w.loadMint();
+    const q = await w.createMintQuoteBolt11(400);
+    for (let i = 0; i < 30; i++) {
+      const s = await w.checkMintQuoteBolt11(q.quote);
+      if (s.state === MintQuoteState.PAID) break;
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    let proofs = await w.mintProofsBolt11(400, q.quote);
+    const rows: Record<string, number>[] = [];
+    for (let i = 0; i < 6; i++) {
+      const sats = i % 2 ? 6 : 30;
+      const r: Record<string, number> = {};
+      let at = performance.now();
+      const melt = await w.createMeltQuoteBolt11(fakeInvoice(sats));
+      r["melt quote"] = performance.now() - at;
+      at = performance.now();
+      const split = await w.send(melt.amount.toNumber() + melt.fee_reserve.toNumber(), proofs, { includeFees: true });
+      r["swap to the amount"] = performance.now() - at;
+      at = performance.now();
+      const done = await w.meltProofsBolt11(melt, split.send);
+      r["melt"] = performance.now() - at;
+      proofs = [...split.keep, ...done.change];
+      at = performance.now();
+      await w.checkProofsStates(proofs.slice(0, 5));
+      r["a state check"] = performance.now() - at;
+      rows.push(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v)])));
+    }
+    console.log(JSON.stringify({ raw: rows }));
+    writeFileSync(OUT.replace(/\.json$/u, ".raw.json"), JSON.stringify(rows, null, 2));
+  },
+  300_000
+);
