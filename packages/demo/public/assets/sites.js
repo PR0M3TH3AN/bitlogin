@@ -3,6 +3,7 @@
 import { describeAllowed, describePermissions, inFamily, loadAllowed, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
+import { forgetShown, shownAt } from "./shown.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -125,6 +126,26 @@ const draw = () => {
         item.append(el("p", "It may post notes and reactions as you, and tell the others there who you are."));
       }
       item.append(el("p", `Allowed ${day(entry.at)}. ${words.ended ? "" : `Ends ${day(entry.until)} at the latest. `}${words.lasts}`, "connect-small"));
+      // The things they said yes to showing here, one at a time (`show`): each taken back on its own. It stops the next
+      // time BitLogin's page is shown for this site, which hands the site's signer what it may tell, or at a sign-out.
+      const shown = words.family ? [] : shownAt(entry.pubkey, entry.site);
+      if (shown.length) {
+        item.append(el("p", "It can see that you have:"));
+        const things = el("ul");
+        for (const thing of shown) {
+          const line = el("li", thing.title || thing.listing.split(":").slice(2).join(":"));
+          const stop = el("button", "Stop showing", "connect-link");
+          stop.type = "button";
+          stop.addEventListener("click", () => {
+            forgetShown(entry.pubkey, entry.site, thing.listing);
+            say(`It won't be shown again at ${entry.site}. It stops the next time BitLogin's page is shown there, or when you sign out there.`);
+            draw();
+          });
+          line.append(" ", stop);
+          things.append(line);
+        }
+        item.append(things);
+      }
       const row = el("div", "", "cta-row");
       if (entry.vr && !words.ended) {
         // VR way, chosen at the pairing: turned off here, for every device, at the headset's next check.
@@ -179,6 +200,7 @@ const draw = () => {
           entry.device ? other.device === entry.device :
           other.pubkey === entry.pubkey && (other.site === entry.site || (!words.ended && (inFamily(other.site, entry.site) || inFamily(entry.site, other.site))));
         saveAllowed(loadAllowed(Date.now() / 1000).filter((other) => !ended(other)));
+        if (!entry.device) forgetShown(entry.pubkey, entry.site);
         draw();
       });
       row.append(remove);

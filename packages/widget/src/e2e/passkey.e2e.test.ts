@@ -38,6 +38,7 @@ import { PAIRING_PAUSED, PAUSED_WORDS } from "../embedded/pair.js";
 import { checkDeviceGrant, DEVICES_OUT_KIND, FROM_PHONE, readDevicesOut } from "../embedded/deviceGrant.js";
 import { VR_CHOICES, VR_WITH_SET } from "../embedded/vrWay.js";
 import { VR_REFUSED } from "../embedded/vrSigner.js";
+import { SHOW_IN_VR } from "../embedded/policy.js";
 import { startMockMint } from "../ecash/mockMint.js";
 import { startMockUnlock } from "../pay/mockUnlock.js";
 import { NostrSigner } from "@bitlogin/core/account";
@@ -1378,6 +1379,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             // A listing that is not this world's is not answered for, whatever the person holds.
             expect((await ask({ t: "have", listing: `30078:${"ab".repeat(32)}:other` })).t).toBe("none");
             expect((await ask({ t: "have", listing: "nonsense" })).t).toBe("no answer");
+            // `show` (the owner's decision 7): a world's own is answered at once; something they don't have is put to
+            // BitLogin's page, which shows nothing and says so, and the world hears none.
+            expect(await ask({ t: "show", listing: made.coordinate })).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id } });
+            await propose({ t: "show", listing: `30078:${"ab".repeat(32)}:other` }, "s1");
+            await asking("s1");
+            await showFor();
+            await panel.locator("#shop-done").filter({ hasText: "Nothing was shown" }).waitFor({ timeout: 60_000 });
+            await panel.locator("#shop-close").click();
+            expect(await waitFor("s1")).toMatchObject({ t: "none" });
             // Asked to buy it again: the receipt, and nothing charged.
             await propose({ t: "buy", listing: made.coordinate }, "b2");
             await asking("b2");
@@ -5114,6 +5124,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(new URL(fromNotice.url()).hash).toBe("");
         await fromNotice.waitForTimeout(1500);
         expect(relays.flatMap((r) => r.storedEventKinds()).filter((k) => k === 30078).length).toBe(takeBacksBefore);
+        // `show` is never answered in VR way: the world draws what the person sees there.
+        expect(await world.evaluate(() => (window as any).ask({ t: "show", listing: `30078:${"ab".repeat(32)}:thing` }))).toMatchObject({ t: "refused", words: SHOW_IN_VR });
         // Off, pressed in VR: at once, and asked again it is refused in words.
         expect(await world.evaluate(() => (window as any).ask({ t: "vrOff" }))).not.toHaveProperty("vr");
         expect(await world.evaluate(() => (window as any).ask({ t: "walletState" }))).toMatchObject({ t: "refused", words: VR_REFUSED });

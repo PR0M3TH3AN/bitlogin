@@ -54,6 +54,7 @@ import {
   prepareForSite,
   readHandoffMessage,
   readSignerRequest,
+  SHOW_IN_VR,
   SIGN_LIMITS,
   signerMessage,
   type HandoffMessage,
@@ -132,7 +133,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    */
   let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), show: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -476,6 +477,20 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return vrHandler.handle(ask);
     }
 
+    if (ask.t === "show") {
+      // Show this world that they have one thing (the owner's decision 7): never in VR way, where the world draws what
+      // the person sees and could press for them. Already said yes to here, or a world's own by the four rules: the
+      // receipt BitLogin's page handed over is answered at once. Otherwise it is put to the person on BitLogin's page.
+      if (vr && !app) return say({ t: "refused", id: ask.id, words: SHOW_IN_VR });
+      const receipt = heldFor(ask.listing);
+      if (receipt) return say({ t: "receipt", id: ask.id, receipt: receipt.event });
+      if (!pubkey || !askGates.show.take(Date.now())) return refuse();
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "show", listing: ask.listing }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
+
     if (ask.t === "have") {
       // Answered from what BitLogin's page handed over: the person's receipts for this site's own listings, and
       // no others. No question is put, and nothing is fetched. One that has run out is not one.
@@ -713,6 +728,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (was.ask.what === "pay" && msg.paid?.invoice === was.ask.invoice) reply = { t: "paid", id: was.id, ...(msg.paid.preimage ? { preimage: msg.paid.preimage } : {}) };
       // A tip: only for the amount this site asked. Whom it went to was BitLogin's page's to find, and is not said.
       if (was.ask.what === "tip" && msg.tipped?.sats === was.ask.sats) reply = { t: "paid", id: was.id, ...(msg.tipped.preimage ? { preimage: msg.tipped.preimage } : {}) };
+      // Shown: only a receipt a known service signed, for this very thing and this account, that has not run out. They
+      // said no, or don't have it: none. The world learns nothing more from that than from never asking.
+      if (was.ask.what === "show") {
+        const receipt = msg.bought ? readReceipt(msg.bought.receipt, services) : null;
+        if (receipt && receiptGood(receipt, { buyer: pubkey, listing: was.ask.listing, now: Date.now() / 1000 })) {
+          reply = { t: "receipt", id: was.id, receipt: receipt.event };
+          held = heldReceipts([receipt.event, ...held.filter((event) => event.id !== receipt.event.id)], pubkey, services);
+          keepHeld();
+        } else reply = { t: "none", id: was.id };
+      }
       // Bought: only with a receipt a known service signed, for this listing and this account, that has not run out.
       if (was.ask.what === "buy" && msg.bought) {
         const receipt = readReceipt(msg.bought.receipt, services);

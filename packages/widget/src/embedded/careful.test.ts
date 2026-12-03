@@ -24,6 +24,10 @@ describe("what a site may put to the person (sign-in-window.md §SW20)", () => {
     const ask = (m: Record<string, unknown>) => readSignerRequest({ nswp: "nswp-signer", v: 1, id: "q1", ...m });
     expect(ask({ t: "propose", event: { kind: 0 } })).toEqual({ t: "propose", id: "q1", event: { kind: 0 } });
     expect(ask({ t: "propose" })).toBeNull();
+    // `show`: one thing, by its coordinate, and nothing else read (the owner's decision 7).
+    expect(ask({ t: "show", listing: `37303:${"ab".repeat(32)}:hat`, all: true })).toEqual({ t: "show", id: "q1", listing: `37303:${"ab".repeat(32)}:hat` });
+    expect(ask({ t: "show", listing: "everything" })).toBeNull();
+    expect(ask({ t: "show" })).toBeNull();
     expect(ask({ t: "wallet" })).toEqual({ t: "wallet", id: "q1" });
 
     const uri = `nostr+walletconnect://${HEX}?relay=wss%3A%2F%2Frelay.example&secret=${HEX}`;

@@ -466,6 +466,23 @@ const askBuy = async () => {
   });
 };
 /**
+ * A world asked to be shown that they have one thing (`show`): one question, for that thing at that site.
+ */
+const askShow = async () => {
+  if (!sameAccount()) return;
+  status("A world is asking whether you have something.");
+  const { openShow } = await import("./shop-ui.js");
+  const session = await prepare().catch(() => null);
+  if (!session) return void answered(null);
+  await openShow({
+    worker: session,
+    pubkey: who.pubkey,
+    resize: (size) => toClient({ t: "size", size }),
+    request: { site: found.site, listing: found.ask.listing },
+    done: (shown) => void answered(shown ? { bought: { receipt: shown.receipt } } : null, shown ? "Done. That world can see you have it." : "Nothing was shown.")
+  });
+};
+/**
  * A world's owner asked to change one person on its guest list or block list (embedded/guests.ts). It is put to them
  * in words, every time. BitLogin checks the world is the site asking and that this account keeps its lists, by the
  * world's own /.well-known/nswp.json, and that the list it was handed is the newest one relays hold, so an old one
@@ -619,8 +636,8 @@ const ask = () => {
   if (!found || !who || finished) return;
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
-  if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : void askSign();
+  if (found.ask && found.ask.what !== "buy" && found.ask.what !== "show") handOverReceipts();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "show" ? void askShow() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

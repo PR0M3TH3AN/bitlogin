@@ -40,6 +40,8 @@ const span = (seconds) => {
 const until = (seconds) => (seconds - Date.now() / 1000 < 172_800 ? new Date(seconds * 1000).toLocaleString(undefined, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }) : day(seconds));
 const lasts = (receipt) => (receipt.expiresAt ? `Yours until ${until(receipt.expiresAt)}.` : "Yours to keep.");
 
+import { keepShown, shownAt } from "./shown.js";
+
 let lib = null;
 const load = async () => (lib ??= await import("../vendor/bitlogin/bitlogin-ecash.js"));
 const servicesKnown = () => {
@@ -139,7 +141,9 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
   await load();
   const [mine, world] = await Promise.all([kept(worker, pubkey), worldSays(worker, site)]);
   const now = Date.now() / 1000;
-  return mine.receipts.filter(({ receipt, via }) => lib.isOwn(receipt.listing, world, via) && lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now })).map(({ receipt }) => receipt.event);
+  // And what they said yes to showing here, one thing at a time (`show`).
+  const shown = new Set(shownAt(pubkey, site).map((e) => e.listing));
+  return mine.receipts.filter(({ receipt, via }) => (lib.isOwn(receipt.listing, world, via) || shown.has(receipt.listing)) && lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now })).map(({ receipt }) => receipt.event);
 }
 
 /**
@@ -152,6 +156,63 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   openWallet  called after a "no" where the person asked for their wallet, to add sats
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
+/**
+ * A world asked to be shown that they have one thing (`show`, the owner's decision 7). Put once, for that thing at
+ * that site; a yes is kept, listed on Sites you allowed, and taken back there. Where they don't have it, nothing is
+ * asked and the world hears `none`, as it would from a no.
+ *   request     { site, listing }
+ *   done        ({ receipt } | null), once
+ */
+export async function openShow({ worker, pubkey, resize, request, done }) {
+  const views = [...document.querySelectorAll("#shop [data-shop]")];
+  let finished = false;
+  const show = (name) => {
+    for (const view of views) view.hidden = view.dataset.shop !== name;
+    $("shop-error").hidden = true;
+    $("shop-nav").hidden = name !== "done";
+  };
+  const finish = (result) => {
+    if (finished) return;
+    finished = true;
+    $("shop").hidden = true;
+    done(result);
+  };
+  $("shop-close").onclick = () => finish(null);
+  $("shop-for").hidden = false;
+  $("shop-site").textContent = request.site;
+  $("shop").hidden = false;
+  show("loading");
+  resize("menu");
+  try {
+    await load();
+    const mine = await kept(worker, pubkey);
+    const held = lib.bestReceipt(mine.receipts.filter((item) => item.receipt.listing === request.listing).map((item) => item.receipt), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    if (!held) {
+      show("done");
+      $("shop-done").textContent = "This world asked whether you have something you don't have, as far as this account knows. Nothing was shown.";
+      return;
+    }
+    const item = mine.receipts.find((entry) => entry.receipt.event.id === held.event.id);
+    const title = item?.title || held.listing.slice(71);
+    $("shop-held-head").textContent = "Show that you have this here?";
+    $("shop-held-title").textContent = title;
+    $("shop-held-lasts").textContent = lasts(held);
+    $("shop-held-words").textContent = "This world will see that you bought this. It is asked once, for this one thing here, and you can take it back on Sites you allowed.";
+    $("shop-show").textContent = "Show it here";
+    show("held");
+    const askedAt = performance.now();
+    $("shop-hide").onclick = () => finish(null);
+    $("shop-show").onclick = () => {
+      if (performance.now() - askedAt < TOO_SOON_MS) return;
+      keepShown(pubkey, request.site, request.listing, title);
+      finish({ receipt: held.event });
+    };
+  } catch {
+    show("done");
+    $("shop-done").textContent = "Your receipts couldn't be read just now. Nothing was shown.";
+  }
+}
+
 export async function openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy = "" }, lookedAtService = false) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
@@ -211,6 +272,9 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         $("shop-nav").hidden = true;
         return void setTimeout(() => finish({ receipt: held.event }), 1300);
       }
+      $("shop-held-head").textContent = "You already have this";
+      $("shop-held-words").textContent = "Nothing will be charged. Show this site your receipt for it?";
+      $("shop-show").textContent = "Show the receipt";
       $("shop-held-title").textContent = item?.title || held.listing.slice(71);
       $("shop-held-lasts").textContent = lasts(held);
       show("held");

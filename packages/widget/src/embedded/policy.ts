@@ -27,6 +27,8 @@ import { cleanBoard, cleanBoardTitle, cleanScore, worldCoordinate } from "./scor
 import { cleanAchievementId, cleanTitle } from "./achievements.js";
 
 export const SIGNER_PROTOCOL = "nswp-signer";
+/** Words a world can show where `show` is asked in VR way (the owner's decision 7): the world draws what is seen there. */
+export const SHOW_IN_VR = "Show this on BitLogin's page, or from your phone.";
 export const HANDOFF_PROTOCOL = "nswp-handoff";
 export const PROTOCOL_VERSION = 1;
 
@@ -237,6 +239,8 @@ export type SignerRequest =
   | { t: "guests"; id: string; world: string; list: unknown | null; change: GuestChange; key: string; none: boolean }
   /** Does the person hold a receipt for this listing? Answered at once, with no question, and only for a listing that is this site's own. */
   | { t: "have"; id: string; listing: string }
+  /** Show this world that they have this one thing, on their press on BitLogin's page: answered `receipt` or `none`. */
+  | { t: "show"; id: string; listing: string }
   // Files (docs/files.md). The person's own file browser is shown: the site sees none of it.
   /** Offer a file to be saved in the person's files: in this site's own folder, unless they choose another. */
   | { t: "file-save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
@@ -413,6 +417,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "guests" && typeof d.world === "string" && d.world.startsWith("37300:") && isListSubject(d.world) && GUEST_CHANGES.includes(d.change as GuestChange) && typeof d.key === "string" && HEX64.test(d.key) && (d.list === null || (!!d.list && typeof d.list === "object"))) {
     return { t: "guests", id: d.id, world: d.world, list: d.list, change: d.change as GuestChange, key: d.key, none: d.none === true };
   }
+  if (d.t === "show" && cleanCoordinate(d.listing)) return { t: "show", id: d.id, listing: cleanCoordinate(d.listing) };
   if ((d.t === "buy" || d.t === "have") && cleanCoordinate(d.listing)) return { t: d.t, id: d.id, listing: cleanCoordinate(d.listing) };
   if (d.t === "file-pick") return { t: "file-pick", id: d.id };
   if (d.t === "file-save") {
@@ -483,6 +488,8 @@ export type Asked =
   | { what: "pay"; invoice: string }
   | { what: "tip"; to?: string; sats: number }
   | { what: "buy"; listing: string }
+  /** `show`: whether to show this world that they have this one thing (the owner's decision 7). */
+  | { what: "show"; listing: string }
   | { what: "guests"; world: string; list: NostrEvent | null; change: GuestChange; key: string; none: boolean }
   | ({ what: "save"; private: boolean } & OfferedFile)
   | { what: "pick" };
@@ -542,6 +549,7 @@ function readAsked(input: unknown, world: string): Asked | null {
     return { what: "guests", world: g.world, list: (g.list as NostrEvent | null) ?? null, change: g.change as GuestChange, key: g.key, none: g.none === true };
   }
   if (a.what === "buy") return cleanCoordinate((a as { listing?: unknown }).listing) ? { what: "buy", listing: cleanCoordinate((a as { listing?: unknown }).listing) } : null;
+  if (a.what === "show") return cleanCoordinate((a as { listing?: unknown }).listing) ? { what: "show", listing: cleanCoordinate((a as { listing?: unknown }).listing) } : null;
   if (a.what === "pay") return cleanInvoice((a as { invoice?: unknown }).invoice) ? { what: "pay", invoice: cleanInvoice((a as { invoice?: unknown }).invoice) } : null;
   if (a.what !== "sign") return null;
   const event = prepareAsked(a.event, world, (a.event as { created_at?: number } | null)?.created_at ?? 0);

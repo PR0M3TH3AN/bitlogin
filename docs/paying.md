@@ -186,6 +186,16 @@ page hands it receipts, by message, the way it hands over the session:
   worker (`signerHold`, `signerHeld`), each only for the site its
   hand-off was sealed for. Added with the owner's say on 2026-11-21.
 
+**`show`** (the owner's decision 7, names settled 2026-12-03): `{ t: "show", id, listing }`, answered `receipt` or
+`none`. A world's own by the rules above is answered at once. Anything else is put to the person on BitLogin's page,
+once, for that one thing at that exact site: "Show that you have this here? This world will see that you bought
+this." A yes is kept at the sign-in address, per thing per site, listed on Sites you allowed ("It can see that you
+have: …") with "Stop showing" for each, and dropped when the site is taken back. There is no "for everything here".
+Where they don't have it, nothing is asked: the page says so and the world hears `none`, as it would from a no. In VR
+way it is refused with words, "Show this on BitLogin's page, or from your phone.", until BitLogin's own page can draw
+it in a headset. A yes taken back stops the next time BitLogin's page is shown for that site, which hands its signer
+what it may tell, or at a sign-out there.
+
 `have` is answered from those, with no question and no network. One that
 has run out is not one. **Whether a receipt was taken back is the selling
 service's to say**: a site that cares asks it (the plan has the kit do
