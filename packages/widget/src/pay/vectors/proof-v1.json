@@ -1,0 +1,97 @@
+{
+  "description": "A receipt's proof (docs/PLATFORM_SELLING_SHAPES.md section 6b): BIP-340 Schnorr, by the service key, over sha256 of the UTF-8 message `bitunlock:proof:v1` LF thing's coordinate LF holder's key LF end (decimal Unix seconds, or `never`) LF the receipt's cancelled-list mark, with no trailing newline. The word a room carries is `<end>.<mark>.<signature>`; the reader rebuilds the message from the thing and the holder it already knows. Signed by the public test service key (secret key 11), `servicePubkey`. `refused` are cases a reader must turn away, with why.",
+  "servicePubkey": "774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+  "proofs": [
+    {
+      "name": "a_hat_for_good",
+      "description": "A hat bought through a platform, held for good.",
+      "thing": "37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:sandbox-crown",
+      "holder": "3333333333333333333333333333333333333333333333333333333333333333",
+      "ends": "never",
+      "fulfillmentId": "fulfillment_platform_lightning_0001",
+      "mark": "3760f8d8412363ba07ced9b7c6e35d26",
+      "message": "bitunlock:proof:v1\n37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:sandbox-crown\n3333333333333333333333333333333333333333333333333333333333333333\nnever\n3760f8d8412363ba07ced9b7c6e35d26",
+      "messageSha256": "3c6c2fbb6afc7a11c3df5b65ca2bdf2bff5ddb99f6ee831c91983eff85a6fa65",
+      "signature": "998f48d058df04df27f0d6772275f1e1c054de0da5750ac93dd1b434ab3bef1517d5cc2d66cb03f176e1dd743fdb0d4c43b19ae2f66cd8bb5fdb6fdb89b84479",
+      "word": "never.3760f8d8412363ba07ced9b7c6e35d26.998f48d058df04df27f0d6772275f1e1c054de0da5750ac93dd1b434ab3bef1517d5cc2d66cb03f176e1dd743fdb0d4c43b19ae2f66cd8bb5fdb6fdb89b84479",
+      "wordLength": 167
+    },
+    {
+      "name": "time_in_a_world",
+      "description": "Time in a world, held until it runs out.",
+      "thing": "37300:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:the-world",
+      "holder": "3333333333333333333333333333333333333333333333333333333333333333",
+      "ends": "1798892000",
+      "fulfillmentId": "fulfillment_0123456789abcdef0123456789abcdef",
+      "mark": "0bbe37e302896ea99744bed2dd61ed6c",
+      "message": "bitunlock:proof:v1\n37300:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:the-world\n3333333333333333333333333333333333333333333333333333333333333333\n1798892000\n0bbe37e302896ea99744bed2dd61ed6c",
+      "messageSha256": "f633f7d64f5f0d77e395528f51f357030610e4e4de28ef3597ca09f5ccbd2af6",
+      "signature": "013df82b2edf620daf410e8e59dbba3beab3011d5a5b8221b4c96892c56837a3279ffaf47709ab75015f73c1fb02e8105aa22c6ced775976390ca7190e98068d",
+      "word": "1798892000.0bbe37e302896ea99744bed2dd61ed6c.013df82b2edf620daf410e8e59dbba3beab3011d5a5b8221b4c96892c56837a3279ffaf47709ab75015f73c1fb02e8105aa22c6ced775976390ca7190e98068d",
+      "wordLength": 172
+    },
+    {
+      "name": "a_gift",
+      "description": "A skin given: the proof names only who has it, never who paid.",
+      "thing": "37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:skin-001",
+      "holder": "5555555555555555555555555555555555555555555555555555555555555555",
+      "ends": "never",
+      "fulfillmentId": "fulfillment_ecash_gift_000001",
+      "mark": "573ac5e916f4ba0d57789372e5decd0a",
+      "message": "bitunlock:proof:v1\n37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:skin-001\n5555555555555555555555555555555555555555555555555555555555555555\nnever\n573ac5e916f4ba0d57789372e5decd0a",
+      "messageSha256": "40294e49d2627ad9d1834ae2de721213b06d784bb7504ee5f1754e17ab26cd98",
+      "signature": "54b30778570e879951a9b72fc736c9ddaebe8e8cceafd35c4e79a16905d3fe5cca2dca6391dfa52080eee27177ea664897469dd6356c48a87b7e2563cc6132c4",
+      "word": "never.573ac5e916f4ba0d57789372e5decd0a.54b30778570e879951a9b72fc736c9ddaebe8e8cceafd35c4e79a16905d3fe5cca2dca6391dfa52080eee27177ea664897469dd6356c48a87b7e2563cc6132c4",
+      "wordLength": 167
+    }
+  ],
+  "refused": [
+    {
+      "name": "another_holder",
+      "description": "The same proof shown by someone else: the reader rebuilds the message with the holder it checked.",
+      "proof": "a_hat_for_good",
+      "thing": "37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:sandbox-crown",
+      "holder": "4444444444444444444444444444444444444444444444444444444444444444",
+      "now": 1796300000,
+      "expect": "not-signed"
+    },
+    {
+      "name": "another_thing",
+      "description": "The same proof shown beside another thing.",
+      "proof": "a_hat_for_good",
+      "thing": "37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:another-hat",
+      "holder": "3333333333333333333333333333333333333333333333333333333333333333",
+      "now": 1796300000,
+      "expect": "not-signed"
+    },
+    {
+      "name": "run_out",
+      "description": "A proof shown after its end.",
+      "proof": "time_in_a_world",
+      "thing": "37300:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:the-world",
+      "holder": "3333333333333333333333333333333333333333333333333333333333333333",
+      "now": 1798892000,
+      "expect": "run-out"
+    },
+    {
+      "name": "end_changed",
+      "description": "A proof whose end was moved later: the signature no longer holds.",
+      "proof": "time_in_a_world",
+      "thing": "37300:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:the-world",
+      "holder": "3333333333333333333333333333333333333333333333333333333333333333",
+      "now": 1796300000,
+      "word": "1898892000.0bbe37e302896ea99744bed2dd61ed6c.013df82b2edf620daf410e8e59dbba3beab3011d5a5b8221b4c96892c56837a3279ffaf47709ab75015f73c1fb02e8105aa22c6ced775976390ca7190e98068d",
+      "expect": "not-signed"
+    },
+    {
+      "name": "cancelled",
+      "description": "A proof whose mark is on the current cancelled list: refused, though signed and not run out.",
+      "proof": "a_hat_for_good",
+      "thing": "37303:f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8:sandbox-crown",
+      "holder": "3333333333333333333333333333333333333333333333333333333333333333",
+      "now": 1796300000,
+      "cancelledMarks": ["3760f8d8412363ba07ced9b7c6e35d26"],
+      "expect": "cancelled"
+    }
+  ]
+}
