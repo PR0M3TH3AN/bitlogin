@@ -268,10 +268,13 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     // Who the client is, for a listing that shares its price with one: the page showing this panel, by the key its
     // own /.well-known/nswp.json names. Never a world's word. Decided before the first quote, and kept with the order.
     const clientKey = !listing.shared ? "" : open ? open.client : shownBy ? (await lib.readWorld(shownBy, { local })).share : "";
-    plan ??= await client.quote(listing, key, clientKey);
+    // The world it sold in (the place of a sale, switched off): the key in that world's own file, the world being the
+    // one the browser says this question came from. Never the client's word about the world, nor the world's message.
+    const placeKey = !listing.shared || !lib.PLACE_SHARE_OPEN ? "" : open ? open.place || "" : request.site ? (await lib.readWorld(request.site, { local })).place : "";
+    plan ??= await client.quote(listing, key, clientKey, placeKey);
     // The plan is held to what the seller wrote: an ordinary listing has no shares in it, and a shared one is divided
     // here by the rule and must match. Anything else is refused before a word of it is shown.
-    lib.holdToListing(plan, listing, { client: clientKey, fee: policies[at].fee });
+    lib.holdToListing(plan, listing, { client: clientKey, place: placeKey, fee: policies[at].fee });
     const shareNames = new Map();
     for (const leg of plan.legs) if (leg.role === "share") shareNames.set(leg.to, (await worker.pay.profile(leg.to).catch(() => ({ name: "" }))).name);
     const seller = await sellerSoon;
@@ -337,7 +340,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         // The order is kept with the account before a sat moves: its id, and the key it was asked with. If that
         // can't be written down, nothing is paid.
         try {
-          await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey });
+          await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey, ...(placeKey ? { place: placeKey } : {}) });
         } catch {
           return stop("This purchase couldn't be written down first, so nothing was paid. Ask again.");
         }

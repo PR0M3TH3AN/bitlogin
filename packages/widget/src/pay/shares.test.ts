@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { cleanShareLabel, readShares, SHARE_LIMITS, splitPrice } from "./shares.js";
+import { cleanShareLabel, PLACE_SHARE_OPEN, readShares, SHARE_LIMITS, SHARE_PLACE, splitPrice } from "./shares.js";
 
 // NSWP's own vectors for the rule, copied unchanged from its `vectors/shares.json` at commit f3ffc86 (2026-11-21).
 // The kit and BitUnlock are run against the same file.
@@ -26,5 +26,33 @@ describe("a price divided between several people, by NSWP's own vectors (docs/pa
   it("takes a share's word trimmed, and not one that hides or rearranges", () => {
     expect(cleanShareLabel("  maker ")).toBe("maker");
     for (const bad of ["", "   ", "x".repeat(33), `mak${String.fromCodePoint(0x202e)}er`, `mak${String.fromCodePoint(0x200b)}er`, "two\nlines", 5]) expect(cleanShareLabel(bad)).toBe("");
+  });
+});
+
+describe("the place of a sale: a share for the world it sold in (switched off, names pending)", () => {
+  const seller = "aa".repeat(32);
+  const maker = "bb".repeat(32);
+  const world = "cc".repeat(32);
+  const client = "dd".repeat(32);
+  const tags = [["nswp:share", seller, "8000"], ["nswp:share", maker, "1000", "maker"], ["nswp:share", SHARE_PLACE, "1000"]];
+
+  it("is off: a listing naming the place reads as one whose shares don't, and is not sold", () => {
+    expect(PLACE_SHARE_OPEN).toBe(false);
+    expect(readShares(tags, seller)).toEqual({ ok: false, why: "not-a-share" });
+  });
+
+  it("switched on, reads the place like the client, with its own word", () => {
+    expect(readShares(tags, seller, { placeOpen: true })).toEqual({ ok: true, shares: [{ to: seller, parts: 8000, label: "seller" }, { to: maker, parts: 1000, label: "maker" }, { to: SHARE_PLACE, parts: 1000, label: "shop" }] });
+  });
+
+  it("pays the place's share to the world's key, and to the seller where there is no world or it is the seller", () => {
+    const read = readShares(tags, seller, { placeOpen: true });
+    if (!read.ok) throw new Error("unread");
+    const at = (o: { place?: string; client?: string }) => splitPrice(1000, read.shares, seller, { ...o, charge: 10 });
+    expect(at({ place: world })).toEqual({ ok: true, parts: [{ to: maker, sats: 100, label: "maker", seller: false }, { to: world, sats: 100, label: "shop", seller: false }, { to: seller, sats: 790, label: "seller", seller: true }] });
+    expect(at({})).toEqual({ ok: true, parts: [{ to: maker, sats: 100, label: "maker", seller: false }, { to: seller, sats: 890, label: "seller", seller: true }] });
+    expect(at({ place: seller })).toEqual(at({}));
+    // The place and the client are apart: a client share is not a world's, and the other way about.
+    expect(at({ client })).toEqual(at({}));
   });
 });

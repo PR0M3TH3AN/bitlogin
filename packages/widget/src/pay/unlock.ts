@@ -14,7 +14,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
-import { cleanShareLabel, splitPrice } from "./shares.js";
+import { cleanShareLabel, PLACE_PARAM, PLACE_SHARE_OPEN, splitPrice } from "./shares.js";
 
 /**
  * A purchase stopped after a part of it was paid. The money that went is with whoever it was paid to, there is no
@@ -136,7 +136,7 @@ export interface FeePolicy {
  * out or added, or one labelled for a key the seller didn't name. The service's own fee is the one part taken from
  * the plan, and it is held to the service's signed policy.
  */
-export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; fee?: FeePolicy | null } = {}): void {
+export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; /** The world it sold in (shares.ts, the place of a sale). */ place?: string; fee?: FeePolicy | null } = {}): void {
   const bad = (): never => {
     throw new PurchaseError("plan", "The seller's service answered with a payment plan that isn't what the seller wrote. Nothing was spent.");
   };
@@ -149,7 +149,10 @@ export function holdToListing(plan: Plan, listing: Listing, o: { client?: string
   const charge = services[0]?.sats ?? 0;
   if (o.fee && charge !== Math.min(Math.max(Math.floor((listing.priceSats * o.fee.bps) / 10_000), o.fee.min), o.fee.max)) return bad();
   if (plan.totalSats !== listing.priceSats) return bad();
-  const right = [splitPrice(listing.priceSats, listing.shares, listing.seller, { ...(o.client ? { client: o.client } : {}), charge }), splitPrice(listing.priceSats, listing.shares, listing.seller, { charge })];
+  // The client and the place are each paid only where the service has them registered to be paid, which BitLogin
+  // can't know: so each may be in the plan or not, and every one of those plans is right. No other is.
+  const shares = listing.shares;
+  const right = [o.client || "", ""].flatMap((client) => [o.place || "", ""].map((place) => splitPrice(listing.priceSats, shares, listing.seller, { ...(client ? { client } : {}), ...(place ? { place } : {}), charge })));
   const fits = right.some((split) => {
     if (!split.ok) return false;
     const others = split.parts.filter((part) => !part.seller);
@@ -169,7 +172,7 @@ export interface UnlockClient {
    * `client` is the key of the client that brought the buyer, for a listing that shares its price with one. It is
    * part of what the key names: the same key with another client is a conflict, so it is decided first and kept.
    */
-  quote(listing: Listing, key?: string, client?: string): Promise<Plan>;
+  quote(listing: Listing, key?: string, client?: string, /** The world it sold in, by the key its own file names: sent only where the place's share is switched on (shares.ts). */ place?: string): Promise<Plan>;
   /**
    * An unfinished order for this listing, where there is one: so a purchase begun before is taken up again, and
    * never a second order made beside it. `order` is one BitLogin kept the id of; without it the service is asked
@@ -255,9 +258,9 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
       return { relays, sandbox: Array.isArray(doc.paymentAdapters) && doc.paymentAdapters.includes("mock"), fee: f && whole(f.feeBps) && whole(f.minimumSats) && whole(f.maximumSats) ? { bps: f.feeBps, min: f.minimumSats, max: f.maximumSats } : null };
     },
-    async quote(listing, key, clientKey) {
+    async quote(listing, key, clientKey, placeKey) {
       try {
-        return readPlan(await call("/v1/quotes", "POST", { productCoordinate: listing.coordinate, buyerPubkey: keys.pubkey, idempotencyKey: key && ORDER_KEY.test(key) ? key : newKey(), ...(clientKey && HEX64.test(clientKey) ? { clientPubkey: clientKey } : {}) }), want(listing));
+        return readPlan(await call("/v1/quotes", "POST", { productCoordinate: listing.coordinate, buyerPubkey: keys.pubkey, idempotencyKey: key && ORDER_KEY.test(key) ? key : newKey(), ...(clientKey && HEX64.test(clientKey) ? { clientPubkey: clientKey } : {}), ...(PLACE_SHARE_OPEN && placeKey && HEX64.test(placeKey) ? { [PLACE_PARAM]: placeKey } : {}) }), want(listing));
       } catch (err) {
         if (/sold|inventory|reserved|revoked|inactive/u.test(refusedAs(err))) throw new PurchaseError("sold", "This isn't for sale just now. Nothing was spent.");
         // Someone the price is shared with can't be paid just now (they withdrew, or their part is too small to send).

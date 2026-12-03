@@ -20,6 +20,26 @@ export const SHARE_TAG = "nswp:share";
 export const SHARE_CLIENT = "client";
 export const SHARE_LIMITS = { most: 4, whole: 10_000, least: 10, label: 32 } as const;
 
+/**
+ * The place of a sale (NSWP selling-in-its-final-form, "Shops"; the orchestrator's stage 1, 2026-12-03): a share a
+ * seller may offer to whichever world the buyer was standing in, paid to the key in that world's own
+ * `/.well-known/nswp.json`, read by BitLogin from the world the browser says the panel serves. Never the world's own
+ * word about itself in a message, and never the client's word about the world.
+ *
+ * NAMES PENDING. All three are placeholders until the orchestrator settles them with BitUnlock and the kit's
+ * builder, and are written here only:
+ * - `SHARE_PLACE`: the word in a listing's `nswp:share` for "the world it sold in" (as `client` is for the client);
+ * - `PLACE_FIELD`: the field in a world's own `/.well-known/nswp.json` naming the key it is paid at;
+ * - `PLACE_PARAM`: the field in the quote that names that key to the selling service.
+ *
+ * Off (`PLACE_SHARE_OPEN`): a listing naming the place is read as one whose shares don't read, as any listing naming
+ * a word BitLogin doesn't know is today, and is not sold.
+ */
+export const SHARE_PLACE = "x-place";
+export const PLACE_FIELD = "x_place_share";
+export const PLACE_PARAM = "xPlacePubkey";
+export const PLACE_SHARE_OPEN = false;
+
 export interface Share {
   /** A key, or the word "client": the client that brought the buyer. */
   to: string;
@@ -49,7 +69,8 @@ export function cleanShareLabel(input: unknown): string {
  * them, four at most, adding up to exactly ten thousand. Nothing is made to
  * fit: a listing whose shares don't read is not one that can be sold.
  */
-export function readShares(tags: unknown, seller: unknown): SharesRead {
+export function readShares(tags: unknown, seller: unknown, o: { /** For tests: the place's share, as if switched on. */ placeOpen?: boolean } = {}): SharesRead {
+  const placeOpen = o.placeOpen ?? PLACE_SHARE_OPEN;
   const no = (why: Exclude<SharesRead, { ok: true }>["why"]): SharesRead => ({ ok: false, why });
   if (!Array.isArray(tags)) return no("not-a-share");
   const mine = tags.filter((t): t is unknown[] => Array.isArray(t) && t[0] === SHARE_TAG);
@@ -60,9 +81,9 @@ export function readShares(tags: unknown, seller: unknown): SharesRead {
   for (const t of mine) {
     const [, to, parts, label] = t;
     if (t.length < 3 || t.length > 4) return no("not-a-share");
-    if (typeof to !== "string" || (to !== SHARE_CLIENT && !HEX64.test(to))) return no("not-a-share");
+    if (typeof to !== "string" || (to !== SHARE_CLIENT && !(placeOpen && to === SHARE_PLACE) && !HEX64.test(to))) return no("not-a-share");
     if (typeof parts !== "string" || !/^[1-9][0-9]{0,4}$/u.test(parts) || Number(parts) > SHARE_LIMITS.whole) return no("not-a-share");
-    const word = label === undefined ? (to === SHARE_CLIENT ? "client" : to === seller ? "seller" : "share") : cleanShareLabel(label);
+    const word = label === undefined ? (to === SHARE_CLIENT ? "client" : to === SHARE_PLACE ? "shop" : to === seller ? "seller" : "share") : cleanShareLabel(label);
     if (!word) return no("not-a-share");
     if (shares.some((s) => s.to === to)) return no("twice");
     shares.push({ to, parts: Number(parts), label: word });
@@ -88,7 +109,7 @@ export type SplitRead = { ok: true; parts: SharePart[] } | { ok: false; why: "no
  * seller, it is the seller's. No part may be under ten sats. Given smallest
  * first, two of a size by key, and the seller last: the order they are paid in.
  */
-export function splitPrice(price: unknown, shares: readonly Share[], seller: unknown, o: { client?: string; charge?: number } = {}): SplitRead {
+export function splitPrice(price: unknown, shares: readonly Share[], seller: unknown, o: { client?: string; /** The world it sold in, by the key its own file names. */ place?: string; charge?: number } = {}): SplitRead {
   const no = (why: Exclude<SplitRead, { ok: true }>["why"]): SplitRead => ({ ok: false, why });
   const charge = o.charge ?? 0;
   if (typeof price !== "number" || !Number.isSafeInteger(price) || price < 1 || !Number.isSafeInteger(price * SHARE_LIMITS.whole)) return no("not-a-price");
@@ -96,10 +117,12 @@ export function splitPrice(price: unknown, shares: readonly Share[], seller: unk
   if (typeof seller !== "string" || !HEX64.test(seller)) return no("no-seller");
   if (shares.length > 0 && !shares.some((s) => s.to === seller)) return no("no-seller");
   const client = typeof o.client === "string" && HEX64.test(o.client) && o.client !== seller ? o.client : null;
+  // The place's share, like the client's: with no place, or where the place is the seller, it is the seller's.
+  const place = typeof o.place === "string" && HEX64.test(o.place) && o.place !== seller ? o.place : null;
   const others = new Map<string, { sats: number; label: string }>();
   for (const s of shares) {
     if (s.to === seller) continue;
-    const to = s.to === SHARE_CLIENT ? client : s.to;
+    const to = s.to === SHARE_CLIENT ? client : s.to === SHARE_PLACE ? place : s.to;
     if (!to) continue;
     const sats = Math.floor((price * s.parts) / SHARE_LIMITS.whole);
     const had = others.get(to);
