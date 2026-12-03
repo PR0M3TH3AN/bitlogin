@@ -1,6 +1,8 @@
 # A look signed once, known in every world
 
-**Status:** a design, 2026-12-03. Nothing here is built. Asked for by the
+**Status:** a design, 2026-12-03, approved by the orchestrator the same day
+with the names below. Nothing here is built: building follows the kit's
+phase-3 look editor, and is briefed with NSWP-05's text then. Asked for by the
 orchestrator from NSWP's `docs/backlog/a-look-signed-once.md` (option (b) of
 the Docent's phase 3 plan), which the owner wants as the long-term way: "That
 works for now but yes i like the long term version as well" (2026-12-03).
@@ -36,7 +38,7 @@ signer → site     { …, t: "asking", id }                   at once: show Bit
                   { …, t: "refused", id, why? }            no, nobody answered, or not allowed
 ```
 
-Proposed names (the orchestrator gives the final ones):
+Names, given by the orchestrator (2026-12-03):
 
 | Name | What |
 |---|---|
@@ -132,7 +134,9 @@ as:
   from the parts, never a picture the world sent.
 - **The look in words, a line a part,** as what changes against the newest
   look of theirs on their relays: "Head: round → tall", "Light: #3a9f5c →
-  #47f561" with a swatch of each, and how many parts stay as they are. Where
+  #47f561" with a swatch of each, and how many parts stay as they are. **Every
+  colour is shown exactly, as its six hex digits,** never only as a swatch
+  or a name like "green", so nothing can hide in a colour. Where
   the current look can't be read in five seconds, the whole new look is
   shown, and a line says so (as for a profile).
 - **A model, said plainly:** "Wear a 3D model (VRM) in worlds that draw
@@ -163,7 +167,7 @@ if the world drops it.
 | A part off its list | `refused`, `why: "parts"` |
 | A model that breaks a rule above | `refused`, `why: "model"` |
 | Over the rate | `refused`, `why: "slow"` |
-| A frame in VR way | `refused`, with the words "Change your look on BitLogin's page." A first round doesn't draw this question in VR, since a world draws everything a person sees there. |
+| A frame in VR way | `refused`, with the words "Change your look on BitLogin's page." A first round doesn't draw this question in VR, since a world draws everything a person sees there. A stage only: see "In VR, later". |
 | Through `sign` or `propose` | Refused, as today: `look` is the one way in for a world |
 
 ## Limits
@@ -190,19 +194,29 @@ the person's own earlier choice, shown at its Allow.
 
 ## What a hostile world can still do
 
-- **Pick colours as a tracker.** Three `#rrggbb` values are 72 bits, enough
-  to tag one person. The window shows the colours and swatches but can't
-  show that a colour was chosen to be unique. What limits it: the person
-  presses for each change; the look is theirs and public, not hidden; and a
-  world can't change it again without asking. If that's not enough, the
-  colours could be snapped to a palette before signing (say 64 steps a
-  channel); that is NSWP-05's call, since it would change what a look may
-  say.
+- **Pick colours as a tracker.** Three `#rrggbb` values are 72 bits,
+  enough to tag one person. Decided (the orchestrator, 2026-12-03): accepted,
+  and **colours are not snapped to a palette.** The look is signed by the
+  person's own key and published as theirs, so anyone who sees it already
+  knows whose it is: three colours tell a world nothing the key doesn't. The
+  owner's aim is one identity known in every world. The case where colours
+  would matter, a guest with no key worth knowing, is refused. What is
+  required instead: the window shows every colour exactly (above), and the
+  person presses for each change.
 - **Name a model kept on its own server,** to see who fetches it. NSWP-05
   already says a model is fetched by its hash, only from hosts on each
   viewer's own list, so its host is not asked unless the viewer turned on
   loading from anywhere. The window names the host.
 - **Ask again and again.** The rate above, and "Not now" costs nothing.
+
+## In VR, later
+
+Refusing in VR is the first round's stage, not the end. The owner's rule is
+that every flat function works in VR (`vr-is-the-point`). So the look
+window comes with BitLogin's headset work (NSWP backlog
+`bitlogin-from-a-headset`): BitLogin's own page drawing this question in a
+headset, where a world can't draw over it. Until then, a person in VR changes
+their look on BitLogin's page in the headset's 2D browser, or on their phone.
 
 ## Changing it back
 
@@ -226,8 +240,7 @@ Taking a published look away everywhere is a deletion of the note, which
   not look it up.
 - The parts lists pinned in the vectors, with a note that BitLogin refuses
   values off them, so adding a value is a change in both places.
-- Whether colours are snapped to a palette (above), decided before this is
-  built.
+- Colours are not snapped (decided above); the text may say why.
 
 **NSWP-10** (signer messages): `look`, its answer `signed`, and `why`, beside
 `propose`.
