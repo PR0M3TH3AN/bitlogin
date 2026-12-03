@@ -107,7 +107,7 @@ const keptFrom = async (worker, pubkey, read) => {
   const receipts = [];
   for (const item of state.receipts) {
     const receipt = lib.readReceipt(item.event, services);
-    if (receipt && receipt.buyer === pubkey) receipts.push({ receipt, title: item.title, via: item.via });
+    if (receipt && receipt.buyer === pubkey) receipts.push({ receipt, title: item.title, via: item.via, proof: item.proof || "" });
   }
   try {
     if (receipts.length) storage()?.setItem(HAS_KEY + pubkey, "1");
@@ -137,7 +137,7 @@ const worldSays = async (worker, site) => {
 export async function receiptsFor(worker, pubkey, site, { always = false } = {}) {
   // At sign-in, an account not known to hold any receipt has nothing looked up. Where BitLogin's page is shown for
   // a site that is signed in already, they are always looked up: something bought on another device is found then.
-  if (!tellsWorlds(pubkey) || (!always && !hasAny(pubkey))) return [];
+  if (!tellsWorlds(pubkey) || (!always && !hasAny(pubkey))) return { receipts: [], proofs: {} };
   await load();
   const [mine, world, settings] = await Promise.all([kept(worker, pubkey), worldSays(worker, site), worker.pay.settings().catch(() => null)]);
   // What they said yes to showing here, as the account keeps it: asked once for a thing in a world, on any device.
@@ -145,8 +145,35 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
   const now = Date.now() / 1000;
   // And what they said yes to showing here, one thing at a time (`show`).
   const shown = new Set(shownAt(pubkey, site).map((e) => e.listing));
-  return mine.receipts.filter(({ receipt, via }) => (lib.isOwn(receipt.listing, world, via) || shown.has(receipt.listing)) && lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now })).map(({ receipt }) => receipt.event);
+  const handed = mine.receipts.filter(({ receipt, via }) => (lib.isOwn(receipt.listing, world, via) || shown.has(receipt.listing)) && lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now }));
+  // Beside each, its short proof (pay/proof.ts): one kept without it is asked for once, as its holder, of the service
+  // that signed it, and kept. Waited for a moment and no longer: the hand-over is not held up by a slow service. Not at
+  // a sign-in, which hands over what is kept and is not held up at all: the next time BitLogin's page is shown there.
+  if (always) await Promise.race([fetchProofs(worker, pubkey, handed), new Promise((done) => setTimeout(done, PROOF_WAIT_MS))]);
+  const proofs = {};
+  for (const item of handed) if (item.proof) proofs[item.receipt.event.id] = item.proof;
+  return { receipts: handed.map(({ receipt }) => receipt.event), proofs };
 }
+
+const PROOF_WAIT_MS = 4000;
+/** Receipts whose proof was asked for on this page already: not asked again until it is loaded again. */
+const proofAsked = new Set();
+/** Ask the services for the proofs of those kept without one, as their holder, and keep each found. Fills `proof` in place. */
+const fetchProofs = async (worker, pubkey, items) => {
+  const services = servicesKnown();
+  const keys = { pubkey, auth: (req) => worker.pay.auth(req), open: (from, sealed) => worker.nip44Decrypt(from, sealed) };
+  const wanting = items.filter((item) => !item.proof && !proofAsked.has(item.receipt.event.id)).slice(0, 10);
+  await Promise.all(
+    wanting.map(async (item) => {
+      proofAsked.add(item.receipt.event.id);
+      const service = services.find((s) => s.pubkey === item.receipt.service);
+      const proof = service ? await lib.createUnlockClient(service, keys).proof(item.receipt).catch(() => null) : null;
+      if (!proof) return;
+      item.proof = proof;
+      await worker.pay.keep([{ event: item.receipt.event, title: item.title, via: item.via, proof }]).catch(() => null);
+    })
+  );
+};
 
 /**
  * A site asked to buy something.
@@ -209,7 +236,8 @@ export async function openShow({ worker, pubkey, resize, request, done }) {
       // Kept with the account first: shown once, it is not asked again for this thing here, on any device. Where it
       // can't be kept, it is still shown this once, and asked again next time.
       await keepShown(worker, pubkey, request.site, request.listing, title).catch(() => {});
-      finish({ receipt: held.event });
+      await Promise.race([fetchProofs(worker, pubkey, item ? [item] : []), new Promise((done) => setTimeout(done, PROOF_WAIT_MS))]);
+      finish({ receipt: held.event, ...(item?.proof ? { proof: item.proof } : {}) });
     };
   } catch {
     show("done");
@@ -274,7 +302,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         // Said for a moment, so a press isn't met with nothing.
         stop(`You already have this. ${lasts(held)} Nothing was charged.`);
         $("shop-nav").hidden = true;
-        return void setTimeout(() => finish({ receipt: held.event }), 1300);
+        return void setTimeout(() => finish({ receipt: held.event, ...(item?.proof ? { proof: item.proof } : {}) }), 1300);
       }
       $("shop-held-head").textContent = "You already have this";
       $("shop-held-words").textContent = "Nothing will be charged. Show this site your receipt for it?";
@@ -285,7 +313,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       resize("menu");
       const askedAt = performance.now();
       $("shop-hide").onclick = () => finish(null);
-      $("shop-show").onclick = () => performance.now() - askedAt >= TOO_SOON_MS && finish({ receipt: held.event });
+      $("shop-show").onclick = () => performance.now() - askedAt >= TOO_SOON_MS && finish({ receipt: held.event, ...(item?.proof ? { proof: item.proof } : {}) });
       return;
     }
 
@@ -315,7 +343,9 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const theirs = await client.receipts().catch(() => []);
     const already = lookedAtService ? null : theirs.find((row) => row.status === "active" && lib.receiptGood(row.receipt, { buyer: pubkey, listing: listing.coordinate, now: Date.now() / 1000 }));
     if (already) {
-      await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
+      // With its proof, asked for as its holder: what the site is handed beside it.
+      const proof = await client.proof(already.receipt).catch(() => null);
+      await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "", ...(proof ? { proof } : {}) }]).catch(() => null);
       $("shop").hidden = true;
       return void openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy }, true);
     }
@@ -453,11 +483,11 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
           }
         });
         // Kept before the site hears of it: in this browser first, then on the account's relays.
-        const saved = await worker.pay.keep([{ event: bought.receipt.event, title: listing.title, via: request.site || "" }]).catch(() => null);
+        const saved = await worker.pay.keep([{ event: bought.receipt.event, title: listing.title, via: request.site || "", ...(bought.proof ? { proof: bought.proof } : {}) }]).catch(() => null);
         await worker.pay.dropOrder(plan.order).catch(() => null);
         stop(`Bought. ${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`);
         $("shop-nav").hidden = true;
-        setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) }), 1400);
+        setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}), ...(bought.proof ? { proof: bought.proof } : {}) }), 1400);
       } catch (err) {
         // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
         if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);

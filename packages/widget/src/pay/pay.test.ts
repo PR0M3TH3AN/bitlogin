@@ -450,3 +450,47 @@ describe("a test service with pretend sats, as BitUnlock's sandbox is (docs/payi
     for (const far of ["https://sandbox.bitunlock.network", "https://8.8.8.8:4312", "https://192.169.1.1", "https://172.32.0.1", "ftp://127.0.0.1"]) expect(localService(`${far}|${key}`)).toBeNull();
   });
 });
+
+describe("a receipt's short proof (pay/proof.ts, BitUnlock's RECEIPT_PROOFS)", () => {
+  it("is kept from the unlock only if it is that receipt's own, and asked for again by its holder alone", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "proof-pass", priceSats: 120, termSeconds: 3600 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer));
+    service.proofs = true;
+    try {
+      // The unlock gives one that is another receipt's: the receipt is had, and that proof is not.
+      service.wrongProof = true;
+      const plan = await client.quote(listing);
+      const done = await completePurchase({ client, listing, plan, wait: async () => {}, pay: async (leg) => (paid.add(leg.invoice), {}) });
+      expect(done.receipt.order).toBe(plan.order);
+      expect(done.proof).toBeUndefined();
+      // Asked for as its holder: the right one, ending when the receipt does.
+      const proof = await client.proof(done.receipt);
+      expect(proof).toMatch(new RegExp(`^${done.receipt.expiresAt}\\.[0-9a-f]{32}\\.[0-9a-f]{128}$`, "u"));
+      // Anyone else is told nothing, and a receipt of another service's isn't asked about there.
+      const other = createUnlockClient(services[0]!, buyerKeys(new NostrSigner(generatePrivateKey())));
+      expect(await other.proof(done.receipt)).toBeNull();
+      expect(await client.proof({ ...done.receipt, service: "ab".repeat(32) })).toBeNull();
+      // Taken back: no proof is given for it again.
+      service.revoked.add(plan.order);
+      expect(await client.proof(done.receipt)).toBeNull();
+
+      // A second purchase, the service giving its own: kept with the receipt.
+      const second = service.listing({ d: "proof-forever", priceSats: 80 });
+      const secondListing = readListing(second.event, second.coordinate, services)!;
+      const secondPlan = await client.quote(secondListing);
+      const bought = await completePurchase({ client, listing: secondListing, plan: secondPlan, wait: async () => {}, pay: async (leg) => (paid.add(leg.invoice), {}) });
+      expect(bought.proof).toMatch(/^never\.[0-9a-f]{32}\.[0-9a-f]{128}$/u);
+    } finally {
+      service.proofs = false;
+    }
+    // Proofs off, as BitUnlock ships them now: none, and nothing breaks.
+    const third = service.listing({ d: "proof-off", priceSats: 60 });
+    const thirdListing = readListing(third.event, third.coordinate, services)!;
+    const thirdDone = await completePurchase({ client, listing: thirdListing, plan: await client.quote(thirdListing), wait: async () => {}, pay: async (leg) => (paid.add(leg.invoice), {}) });
+    expect(thirdDone.proof).toBeUndefined();
+    expect(await client.proof(thirdDone.receipt)).toBeNull();
+  });
+});

@@ -19,6 +19,9 @@ export const PROOF_V1 = "bitunlock:proof:v1";
 const WORD = /^(never|[1-9][0-9]{0,15})\.([0-9a-f]{32})\.([0-9a-f]{128})$/u;
 const HEX64 = /^[0-9a-f]{64}$/u;
 
+/** A proof's word as it may be carried or kept, or "": its shape only. Whether it is a receipt's own is `proofFits`. */
+export const proofWord = (word: unknown): string => (typeof word === "string" && WORD.test(word) ? word : "");
+
 const sha256 = async (text: string): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 const hex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 

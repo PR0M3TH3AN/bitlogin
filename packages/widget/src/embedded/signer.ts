@@ -30,6 +30,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { isListAsked } from "./guests.js";
 import { bestReceipt, localService, readReceipt, receiptGood, UNLOCK_SERVICES, type Receipt, type UnlockService } from "../pay/listing.js";
+import { proofFits } from "../pay/proof.js";
 import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
@@ -156,18 +157,48 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const local = isLocalAddress(me) ? localService(document.documentElement.dataset.unlockService) : null;
   const services: readonly UnlockService[] = local ? [...UNLOCK_SERVICES, local] : UNLOCK_SERVICES;
   let held: NostrEvent[] = [];
+  /**
+   * Each held receipt's short proof (pay/proof.ts), by the receipt's id, where BitLogin's page gave one that is that
+   * receipt's own: handed to the world beside the receipt, for it to show others in its place.
+   */
+  let proofs: Record<string, string> = {};
+  /** Of the proofs given, those that are a held receipt's own, checked against it. */
+  const fitted = async (given: Record<string, string> | undefined): Promise<Record<string, string>> => {
+    const out: Record<string, string> = {};
+    for (const event of held) {
+      const word = given?.[event.id];
+      const receipt = word ? readReceipt(event, services) : null;
+      if (receipt && (await proofFits(word, receipt, services, Date.now() / 1000))) out[event.id] = word!;
+    }
+    return out;
+  };
+  /** Take one receipt in among those held, first, with its proof where that is its own. */
+  const holdOne = async (receipt: Receipt, proof?: string): Promise<string> => {
+    held = heldReceipts([receipt.event, ...held.filter((kept) => kept.id !== receipt.event.id)], pubkey!, services);
+    const fits = proof !== undefined && (await proofFits(proof, receipt, services, Date.now() / 1000));
+    const ids = new Set(held.map((event) => event.id));
+    proofs = Object.fromEntries([...Object.entries(proofs).filter(([id]) => ids.has(id) && id !== receipt.event.id), ...(fits ? [[receipt.event.id, proof!]] : [])]);
+    keepHeld();
+    return fits ? proof! : "";
+  };
+  /** The proof to hand beside a held receipt, where there is one. */
+  const proofOf = (receipt: Receipt): { proof?: string } => (proofs[receipt.event.id] ? { proof: proofs[receipt.event.id] } : {});
   /** Kept by the worker, beside the site's grant, and only where the site itself is kept: never for one visit. */
   const keepHeld = () => {
-    if (remembered && pubkey && site) void headless?.holdReceipts(site, held).catch(() => {});
+    if (remembered && pubkey && site) void headless?.holdReceipts(site, held, proofs).catch(() => {});
   };
   const takeUpHeld = async () => {
     held = [];
+    proofs = {};
     if (!pubkey || !site || !headless) return;
-    held = heldReceipts(await headless.heldReceipts(site).catch(() => []), pubkey, services);
+    const kept = await headless.heldReceipts(site).catch(() => ({ receipts: [], proofs: {} }));
+    held = heldReceipts(kept.receipts, pubkey, services);
+    proofs = await fitted(kept.proofs);
   };
   /** Let go here. What the worker kept goes when the site is forgotten, with its grant. */
   const forgetHeld = () => {
     held = [];
+    proofs = {};
   };
   const heldFor = (listing: string): Receipt | null =>
     pubkey ? bestReceipt(held.map((event) => readReceipt(event, services)).filter((r): r is Receipt => !!r), { buyer: pubkey, listing, now: Date.now() / 1000 }) : null;
@@ -187,6 +218,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     remembered = false;
     app = null;
     held = [];
+    proofs = {};
     deviceGrant = null;
     devicePub = null;
     vr = false;
@@ -351,12 +383,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     services: () => services,
     // As a receipt from BitLogin's page is taken: only one a known service signed, for this account, not run out,
     // and for the listing asked about where one was. Then it is among what `have` answers from.
-    tookReceipt: (event, listing) => {
+    tookReceipt: async (event, listing, proof) => {
       const receipt = readReceipt(event, services);
-      if (!pubkey || !receipt || !receiptGood(receipt, { buyer: pubkey, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
-      held = heldReceipts([receipt.event, ...held.filter((kept) => kept.id !== receipt.event.id)], pubkey, services);
-      keepHeld();
-      return true;
+      if (!pubkey || !receipt || !receiptGood(receipt, { buyer: pubkey, listing: listing || receipt.listing, now: Date.now() / 1000 })) return null;
+      return { proof: await holdOne(receipt, proof) };
     }
   });
 
@@ -483,7 +513,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // receipt BitLogin's page handed over is answered at once. Otherwise it is put to the person on BitLogin's page.
       if (vr && !app) return say({ t: "refused", id: ask.id, words: SHOW_IN_VR });
       const receipt = heldFor(ask.listing);
-      if (receipt) return say({ t: "receipt", id: ask.id, receipt: receipt.event });
+      if (receipt) return say({ t: "receipt", id: ask.id, receipt: receipt.event, ...proofOf(receipt) });
       if (!pubkey || !askGates.show.take(Date.now())) return refuse();
       dropPending();
       const id = ask.id;
@@ -495,7 +525,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Answered from what BitLogin's page handed over: the person's receipts for this site's own listings, and
       // no others. No question is put, and nothing is fetched. One that has run out is not one.
       const receipt = heldFor(ask.listing);
-      return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
+      return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event, ...proofOf(receipt) } : { t: "none", id: ask.id });
     }
 
     // The careful asks that are the wallet's and the files', where the person chose BitLogin inside VR: drawn by the
@@ -733,18 +763,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (was.ask.what === "show") {
         const receipt = msg.bought ? readReceipt(msg.bought.receipt, services) : null;
         if (receipt && receiptGood(receipt, { buyer: pubkey, listing: was.ask.listing, now: Date.now() / 1000 })) {
-          reply = { t: "receipt", id: was.id, receipt: receipt.event };
-          held = heldReceipts([receipt.event, ...held.filter((event) => event.id !== receipt.event.id)], pubkey, services);
-          keepHeld();
+          const proof = await holdOne(receipt, msg.bought!.proof);
+          reply = { t: "receipt", id: was.id, receipt: receipt.event, ...(proof ? { proof } : {}) };
         } else reply = { t: "none", id: was.id };
       }
       // Bought: only with a receipt a known service signed, for this listing and this account, that has not run out.
       if (was.ask.what === "buy" && msg.bought) {
         const receipt = readReceipt(msg.bought.receipt, services);
         if (receiptGood(receipt, { buyer: pubkey, listing: was.ask.listing, now: Date.now() / 1000 })) {
-          reply = { t: "bought", id: was.id, receipt: receipt!.event, ...(msg.bought.delivery ? { delivery: msg.bought.delivery } : {}) };
-          held = heldReceipts([receipt!.event, ...held.filter((event) => event.id !== receipt!.event.id)], pubkey, services);
-          keepHeld();
+          const proof = await holdOne(receipt!, msg.bought.proof);
+          reply = { t: "bought", id: was.id, receipt: receipt!.event, ...(msg.bought.delivery ? { delivery: msg.bought.delivery } : {}), ...(proof ? { proof } : {}) };
         }
       }
       // A world's list: passed on only if it is exactly the list the world handed over, with the one change, signed by
@@ -768,6 +796,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // From the window or panel that last said hello, for the site this is really in, and only once signed in.
       if (!lastWindow || lastWindow.nonce !== msg.nonce || lastWindow.from !== e.source || msg.world !== site || !pubkey) return;
       held = heldReceipts(msg.receipts, pubkey, services);
+      proofs = await fitted(msg.proofs);
       keepHeld();
       return;
     }

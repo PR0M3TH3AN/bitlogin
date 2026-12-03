@@ -79,7 +79,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     }
     const services = o.services ?? [{ endpoint: unlock.url, pubkey: unlock.pubkey }];
     const listed = new Map<string, NostrEvent>();
-    const kept: { event: NostrEvent; title: string; via: string }[] = [];
+    const kept: { event: NostrEvent; title: string; via: string; proof?: string }[] = [];
     const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string }[] = [];
     const notices: number[] = [];
     const shownNotices: string[] = [];
@@ -126,11 +126,11 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       services: () => services,
       ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
       ...(o.showsElsewhere !== undefined ? { showsElsewhere: () => o.showsElsewhere! } : {}),
-      tookReceipt: (event, listing) => {
+      tookReceipt: async (event, listing, proof) => {
         const receipt = readReceipt(event, services);
-        if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
+        if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return null;
         taken.push(event);
-        return true;
+        return { proof: proof ?? "" };
       }
     });
     let n = 0;
@@ -163,8 +163,12 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(await f.ask({ t: "confirmed", confirm: "ab".repeat(12), yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
     expect(mint.paid.length).toBe(before);
     await pressGuard();
-    const bought = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+    // The service signs receipts' proofs (BitUnlock's RECEIPT_PROOFS): the world is handed the proof beside its receipt.
+    unlock.proofs = true;
+    const bought = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true }).finally(() => (unlock.proofs = false));
     expect(bought.t).toBe("bought");
+    expect(bought.proof).toMatch(/^never\.[0-9a-f]{32}\.[0-9a-f]{128}$/u);
+    expect(f.kept[0]!.proof).toBe(bought.proof);
     expect(verifyNostrEvent(bought.receipt)).toBe(true);
     expect(bought.receipt.pubkey).toBe(unlock.pubkey);
     expect(mint.paid.length).toBe(before + put.lines.length);
@@ -179,7 +183,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).toMatchObject({ t: "refused", words: "Nothing was done." });
     // Asked again: it is held, bought through this world, so it is handed over, and nothing is charged.
     const again = await f.ask({ t: "buy", listing });
-    expect(again).toMatchObject({ t: "bought" });
+    expect(again).toMatchObject({ t: "bought", proof: bought.proof });
     expect(again.receipt.id).toBe(bought.receipt.id);
     expect(mint.paid.length).toBe(before + put.lines.length);
   }, 60_000);

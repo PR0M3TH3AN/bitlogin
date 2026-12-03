@@ -73,12 +73,12 @@ export interface FoundSigner {
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
-  answer(result: { event: NostrEvent } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | null): Promise<boolean>;
+  answer(result: { event: NostrEvent } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string; proof?: string } } | { listed: NostrEvent } | null): Promise<boolean>;
   /**
    * Hand the site's signer the person's receipts for that site's own listings (docs/paying.md), so it can answer
    * `have` with no question. Only once it is signed in. They replace what it held.
    */
-  hold(receipts: NostrEvent[]): void;
+  hold(receipts: NostrEvent[], /** Each one's proof, by the receipt's id, where there is one. */ proofs?: Record<string, string>): void;
   /**
    * The signer's one-time key for this hand-off: what a phone seals to, where BitLogin's own /headset/ page signs the
    * headset in from a phone (Way 1, docs/pair-a-headset.md). Nothing secret.
@@ -265,9 +265,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           window.removeEventListener("message", onMessage);
           return ok;
         },
-        hold(receipts) {
+        hold(receipts, proofs) {
           // To the signer and to nothing else: addressed to this origin.
-          frame!.postMessage(handoffMessage({ t: "held", nonce, world, receipts }), me);
+          frame!.postMessage(handoffMessage({ t: "held", nonce, world, receipts, ...(proofs && Object.keys(proofs).length ? { proofs } : {}) }), me);
         },
         async grant(session, name, remember, forFamily, withMore) {
           // What is sealed is exactly what this page was given to show: the set, for the site the browser named,

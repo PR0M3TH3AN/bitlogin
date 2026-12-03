@@ -6,6 +6,18 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-03 (feat/maker-listing, not on main)
+
+- **A receipt's short proof travels beside it** (`docs/paying.md` PY6). The
+  `receipt` and `bought` answers carry `proof` where the selling service
+  gave one that is that receipt's own: BitUnlock's `bitunlock:proof:v1`
+  word, which a world can show others in place of the receipt. Kept with
+  the receipt, and asked for as the holder where it was kept without one.
+  No `proof` where the service signs none.
+
+- **A receipt of BitUnlock's second form is kept**: the receipt store read
+  only `buyerPubkey`, so one naming its `holderPubkey` was refused.
+
 ## 2026-12-02
 
 - **A guest's bag is signed whole only at BitPortal's own address**

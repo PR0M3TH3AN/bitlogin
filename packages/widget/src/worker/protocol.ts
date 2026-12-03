@@ -662,8 +662,8 @@ export type WorkerActionMap = {
   signerTouch: [SignerTouchPayload, Record<string, never>];
   signerForget: [SignerSitePayload, Record<string, never>];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */
-  signerHold: [{ site: string; receipts: NostrEvent[] }, Record<string, never>];
-  signerHeld: [{ site: string }, { receipts: NostrEvent[] }];
+  signerHold: [{ site: string; receipts: NostrEvent[]; proofs?: Record<string, string> }, Record<string, never>];
+  signerHeld: [{ site: string }, { receipts: NostrEvent[]; proofs?: Record<string, string> }];
   appEncrypt: [AppCryptPayload, { text: string }];
   appDecrypt: [AppCryptPayload, { text: string }];
   appDecryptEvent: [AppDecryptEventPayload, { text: string }];

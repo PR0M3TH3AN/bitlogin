@@ -211,6 +211,13 @@ describe("tips, purchases and receipts, as a site and the signer say them (docs/
     expect(window_({ t: "held", world, receipts: [receipt] })).toEqual({ t: "held", nonce: "n1", world, receipts: [receipt] });
     expect(window_({ t: "held", world, receipts: Array.from({ length: 61 }, () => receipt) })).toBeNull();
     expect(window_({ t: "held", world, receipts: ["x"] })).toBeNull();
+    // Each receipt's proof travels beside it, in its own shape only: anything else is left behind, never the receipt.
+    const word = `never.${"ab".repeat(16)}.${"cd".repeat(64)}`;
+    const id = "ef".repeat(32);
+    expect(window_({ t: "answer", world, bought: { receipt, proof: word } })).toMatchObject({ bought: { receipt, proof: word } });
+    expect(window_({ t: "answer", world, bought: { receipt, proof: "never.ab.cd" } })).toEqual({ t: "answer", nonce: "n1", world, bought: { receipt } });
+    expect(window_({ t: "held", world, receipts: [receipt], proofs: { [id]: word, short: word, ["01".repeat(32)]: "NEVER.x" } })).toEqual({ t: "held", nonce: "n1", world, receipts: [receipt], proofs: { [id]: word } });
+    expect(window_({ t: "held", world, receipts: [receipt], proofs: [word] })).toEqual({ t: "held", nonce: "n1", world, receipts: [receipt] });
     // A question put to the person travels to BitLogin's page as it was asked.
     const frame = (ask_: unknown) => window_({ t: "frame", world, recipient: key, pubkey: key, ask: ask_ }) as { ask?: unknown } | null;
     expect(frame({ what: "tip", sats: 21, to: key })?.ask).toEqual({ what: "tip", sats: 21, to: key });

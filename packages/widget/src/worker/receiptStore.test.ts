@@ -72,4 +72,37 @@ describe("where a person's receipts are kept (docs/paying.md)", () => {
     // Where it was bought is an address or nothing.
     expect((await keepReceipts(deps, [{ event: receipt(me, 5), title: "T", via: "javascript:alert(1)" }])).receipts[0]!.via).toBe("");
   });
+  it("keeps a receipt's proof beside it: added to one kept without, sent again, and read on another device", async () => {
+    const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() };
+    const me = deps.signer.getPublicKey();
+    const one = receipt(me, 7);
+    const proof = `never.${"ab".repeat(16)}.${"cd".repeat(64)}`;
+    await keepReceipts(deps, [{ event: one, title: "Lamp", via: "" }]);
+    // Its proof, fetched later: added, and the record on relays carries it.
+    deps.relays.up = false;
+    expect(await keepReceipts(deps, [{ event: one, title: "", via: "", proof }])).toMatchObject({ unsaved: true, receipts: [{ event: one, title: "Lamp", proof }] });
+    deps.relays.up = true;
+    // The relays still hold the copy without it: that is sent again.
+    expect(await loadReceipts(deps)).toMatchObject({ unsaved: false, receipts: [{ proof }] });
+    expect((await loadReceipts({ ...deps, store: new InMemoryKeyValueStore() })).receipts).toEqual([{ event: one, title: "Lamp", via: "", proof }]);
+    // A device holding it without the proof takes the proof up from the relays.
+    const bare = { ...deps, store: new InMemoryKeyValueStore() };
+    const before = deps.relays.events.get(RECEIPT_RECORD_D + one.id)!;
+    deps.relays.events.set(RECEIPT_RECORD_D + one.id, deps.signer.signEvent({ kind: before.kind, created_at: before.created_at, tags: before.tags, content: deps.signer.nip44Encrypt(me, JSON.stringify({ v: 1, event: one, title: "Lamp", via: "" })) }));
+    await loadReceipts(bare);
+    deps.relays.events.set(RECEIPT_RECORD_D + one.id, before);
+    expect((await loadReceipts(bare)).receipts[0]!.proof).toBe(proof);
+    // Something not in a proof's shape is not kept as one.
+    const two = receipt(me, 8);
+    expect((await keepReceipts(deps, [{ event: two, title: "", via: "", proof: "never.x.y" }])).receipts.find((r) => r.event.id === two.id)).not.toHaveProperty("proof");
+  });
+
+  it("keeps a receipt of the second form, which names its holder", async () => {
+    const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() };
+    const me = deps.signer.getPublicKey();
+    const second = service.signEvent({ kind: 30078, created_at: 1_800_000_009, tags: [["d", "bitunlock:entitlement:v2:ful_9"]], content: JSON.stringify({ schemaVersion: 2, holderPubkey: me, productCoordinate: `37303:${"cd".repeat(32)}:thing-9`, orderId: "order_9" }) });
+    expect((await keepReceipts(deps, [{ event: second, title: "", via: "" }])).receipts).toHaveLength(1);
+    const theirs = service.signEvent({ kind: 30078, created_at: 1_800_000_010, tags: [["d", "bitunlock:entitlement:v2:ful_10"]], content: JSON.stringify({ schemaVersion: 2, holderPubkey: "ab".repeat(32), buyerPubkey: me, productCoordinate: `37303:${"cd".repeat(32)}:thing-10`, orderId: "order_10" }) });
+    await expect(keepReceipts(deps, [{ event: theirs, title: "", via: "" }])).rejects.toThrow();
+  });
 });

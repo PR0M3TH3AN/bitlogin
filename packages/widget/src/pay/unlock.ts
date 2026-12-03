@@ -13,6 +13,7 @@
  */
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
+import { proofFits } from "./proof.js";
 import { cleanCoordinate, isThing, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
 import { cleanShareLabel, PLACE_SHARE_OPEN, PLACE_WORLD_PARAM, splitPrice, WORLD_COORDINATE } from "./shares.js";
 
@@ -189,7 +190,9 @@ export interface UnlockClient {
   /** Ask the service to look again at what was paid. Proofs of payment are offered where the wallet gave them. */
   refresh(listing: Listing, order: string, preimages?: string[]): Promise<Plan>;
   /** Once every part is settled: the receipt, and what the purchase delivers, where it delivers something. */
-  unlock(listing: Listing, order: string): Promise<{ receipt: Receipt; delivery: string }>;
+  unlock(listing: Listing, order: string): Promise<{ receipt: Receipt; delivery: string; /** The receipt's short proof, where the service gave one that is that receipt's own (proof.ts). */ proof?: string }>;
+  /** The receipt's short proof, asked for as its holder, where it was kept without one. Null where the service gives none. */
+  proof(receipt: Receipt): Promise<string | null>;
   /** Every receipt the service holds for this buyer, with what it says of each now. */
   receipts(): Promise<{ receipt: Receipt; status: "active" | "expired" | "revoked" }[]>;
 }
@@ -344,7 +347,15 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
           throw new PurchaseError("delivery", "It was paid and the receipt is yours, but what it delivers couldn't be opened. Ask again from the site: you won't be charged twice.");
         }
       }
-      return { receipt, delivery: delivery.length <= 20_000 ? delivery : "" };
+      // Its proof, where the service gave one: kept and handed on only if it is this very receipt's own.
+      const proof = (await proofFits(f.proof, receipt, [service], Date.now() / 1000)) ? (f.proof as string) : "";
+      return { receipt, delivery: delivery.length <= 20_000 ? delivery : "", ...(proof ? { proof } : {}) };
+    },
+    async proof(receipt) {
+      // Asked as its holder (NIP-98), of the service that signed it, and of no other. Any refusal is "none".
+      if (receipt.service !== service.pubkey || receipt.buyer !== keys.pubkey) return null;
+      const found = (await call(`/v1/entitlements/${encodeURIComponent(receipt.fulfillment)}/proof`, "GET").catch(() => null)) as { proof?: unknown } | null;
+      return (await proofFits(found?.proof, receipt, [service], Date.now() / 1000)) ? (found!.proof as string) : null;
     },
     async receipts() {
       const found = (await call("/v1/access-entitlements", "GET")) as { entitlements?: unknown } | null;
@@ -375,7 +386,7 @@ export async function completePurchase(input: {
   wait?(ms: number): Promise<void>;
   /** How many times the service is asked whether a payment arrived, a second apart. */
   tries?: number;
-}): Promise<{ receipt: Receipt; delivery: string }> {
+}): Promise<{ receipt: Receipt; delivery: string; proof?: string }> {
   const { client, listing } = input;
   const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const coordinate = cleanCoordinate(listing.coordinate);
@@ -391,7 +402,7 @@ export async function completePurchase(input: {
     throw err;
   }
 
-  async function run(): Promise<{ receipt: Receipt; delivery: string }> {
+  async function run(): Promise<{ receipt: Receipt; delivery: string; proof?: string }> {
   // The service's own part first, then the shares smallest first (two of a size by key), and the seller's last: a
   // payment that stops half way then strands the least.
   const rank = (leg: PlanLeg) => (leg.role === "service" ? 0 : leg.role === "seller" ? 2 : 1);

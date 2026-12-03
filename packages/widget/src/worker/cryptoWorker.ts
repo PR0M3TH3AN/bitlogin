@@ -61,7 +61,7 @@ import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
 import { isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, MESSAGE_KINDS, prepareForApp, readPeersFor } from "../embedded/permissions.js";
-import { createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
+import { cleanProofs, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
@@ -1178,12 +1178,17 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (action === "signerHold") {
         const offered = (payload as { receipts?: unknown }).receipts;
         const receipts = (Array.isArray(offered) ? offered.slice(0, HELD_MOST) : []).filter((event): event is NostrEvent => !!event && typeof event === "object" && (event as NostrEvent).kind === 30078 && typeof (event as NostrEvent).content === "string" && (event as NostrEvent).content.length <= 8000 && verifyNostrEvent(event as NostrEvent));
-        await store.set(HELD_RECEIPTS + site, JSON.stringify({ pubkey: me, receipts }));
+        // Each one's proof, for a receipt held here only: checked again where it is used, as the receipt is.
+        const ids = new Set(receipts.map((event) => event.id));
+        const proofs = Object.fromEntries(Object.entries(cleanProofs((payload as { proofs?: unknown }).proofs)).filter(([id]) => ids.has(id)));
+        await store.set(HELD_RECEIPTS + site, JSON.stringify({ pubkey: me, receipts, ...(Object.keys(proofs).length ? { proofs } : {}) }));
         return {};
       }
       try {
-        const kept = JSON.parse((await store.get(HELD_RECEIPTS + site)) ?? "null") as { pubkey?: unknown; receipts?: unknown } | null;
-        return { receipts: kept?.pubkey === me && Array.isArray(kept.receipts) ? (kept.receipts as NostrEvent[]).slice(0, HELD_MOST) : [] };
+        const kept = JSON.parse((await store.get(HELD_RECEIPTS + site)) ?? "null") as { pubkey?: unknown; receipts?: unknown; proofs?: unknown } | null;
+        if (kept?.pubkey !== me || !Array.isArray(kept.receipts)) return { receipts: [] };
+        const proofs = cleanProofs(kept.proofs);
+        return { receipts: (kept.receipts as NostrEvent[]).slice(0, HELD_MOST), ...(Object.keys(proofs).length ? { proofs } : {}) };
       } catch {
         return { receipts: [] };
       }

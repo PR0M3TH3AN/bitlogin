@@ -479,7 +479,7 @@ const askShow = async () => {
     pubkey: who.pubkey,
     resize: (size) => toClient({ t: "size", size }),
     request: { site: found.site, listing: found.ask.listing },
-    done: (shown) => void answered(shown ? { bought: { receipt: shown.receipt } } : null, shown ? "Done. That world can see you have it." : "Nothing was shown.")
+    done: (shown) => void answered(shown ? { bought: { receipt: shown.receipt, ...(shown.proof ? { proof: shown.proof } : {}) } } : null, shown ? "Done. That world can see you have it." : "Nothing was shown.")
   });
 };
 /**
@@ -630,7 +630,7 @@ const handOverReceipts = () => {
     .then(async (session) => (await import("./shop-ui.js")).receiptsFor(session, who.pubkey, forSite.site, { always: true }))
     // Always the whole list, empty included: what a site may no longer be told (a receipt it was shown and is shown no
     // more, one taken back) goes from its signer. Where the receipts couldn't be read, nothing is sent: that is below.
-    .then((held) => forSite.hold(held))
+    .then((held) => forSite.hold(held.receipts, held.proofs))
     .catch(() => {});
 };
 
@@ -919,14 +919,14 @@ const allow = async (button, forFamily = false, withMore = false) => {
     // signer can say "they have this" with no question. Only this site's own listings, and only if they let it.
     const receipts = import("./shop-ui.js")
       .then(({ receiptsFor }) => receiptsFor(session, who.pubkey, found.site))
-      .catch(() => []);
+      .catch(() => ({ receipts: [], proofs: {} }));
     const ok = await found.grant(session, who.name, remember, asFamily, withMore);
     $("ask").hidden = true;
     $("ask-app").hidden = true;
     if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
     // Waited for a moment and no longer: signing in is not held up by a slow relay.
-    const held = await Promise.race([receipts, new Promise((done) => setTimeout(() => done([]), 2500))]);
-    if (held.length) found.hold(held);
+    const held = await Promise.race([receipts, new Promise((done) => setTimeout(() => done({ receipts: [], proofs: {} }), 2500))]);
+    if (held.receipts.length) found.hold(held.receipts, held.proofs);
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
     if (asFamily) {

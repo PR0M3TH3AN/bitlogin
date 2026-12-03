@@ -314,8 +314,8 @@ export interface HeadlessSigner {
   /** Way 2, on the phone: sign a headset's own key out, on the account's list of devices signed out. */
   signOutDevice(deviceKey: string): Promise<{ ok: boolean; accepted: number; of: number }>;
   /** In the embedded signer: keep, and read back, the receipts BitLogin's own page handed it for this site (docs/paying.md). */
-  holdReceipts(site: string, receipts: NostrEvent[]): Promise<void>;
-  heldReceipts(site: string): Promise<NostrEvent[]>;
+  holdReceipts(site: string, receipts: NostrEvent[], proofs?: Record<string, string>): Promise<void>;
+  heldReceipts(site: string): Promise<{ receipts: NostrEvent[]; proofs: Record<string, string> }>;
   /** Clear the cached session for this origin. */
   logout(): Promise<void>;
   /** Tear down the crypto worker. The signer is unusable afterward; create a
@@ -640,11 +640,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async touchSignerGrant(site, signed, signedSensitive, signedPass) {
       await client.signerTouch({ site, signed, ...(signedSensitive ? { signedSensitive } : {}), ...(signedPass ? { signedPass } : {}) });
     },
-    async holdReceipts(site, receipts) {
-      await client.signerHold({ site, receipts });
+    async holdReceipts(site, receipts, proofs) {
+      await client.signerHold({ site, receipts, ...(proofs && Object.keys(proofs).length ? { proofs } : {}) });
     },
     async heldReceipts(site) {
-      return (await client.signerHeld(site)).receipts;
+      const held = await client.signerHeld(site);
+      return { receipts: held.receipts, proofs: held.proofs ?? {} };
     },
     async forgetSignerGrant(site, family) {
       await client.signerForget({ site, ...(family ? { family } : {}) });

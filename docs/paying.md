@@ -196,6 +196,17 @@ way it is refused with words, "Show this on BitLogin's page, or from your phone.
 it in a headset. A yes taken back stops the next time BitLogin's page is shown for that site, which hands its signer
 what it may tell, or at a sign-out there.
 
+**The proof beside a receipt** (BitUnlock's `bitunlock:proof:v1`, its PLATFORM_SELLING_SHAPES 6b, built
+2026-12-03 on feat/maker-listing): `receipt` and `bought` carry `proof`, one short word, `<end>.<mark>.<signature>`,
+where the service gave one. A world shows others the proof and never the receipt: it says only "this key has this
+thing until then". BitLogin keeps the proof from the unlock with the receipt (in the browser and in its sealed record
+on relays), and only if it is that very receipt's own: the five lines rebuilt from the receipt, signed by the service
+that signed the receipt (`proofFits`). A receipt kept without one has it asked for once, as its holder
+(`GET /v1/entitlements/<fulfillmentId>/proof`, NIP-98), when BitLogin's page is next shown for the site, or when the
+person says yes to `show`; never at a sign-in, which is not held up. The site's signer checks each proof again before
+it holds or hands one on. A service that gives none (BitUnlock's RECEIPT_PROOFS is off in production) changes nothing:
+the receipt goes as before, with no `proof`.
+
 `have` is answered from those, with no question and no network. One that
 has run out is not one. **Whether a receipt was taken back is the selling
 service's to say**: a site that cares asks it (the plan has the kit do

@@ -881,6 +881,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       // told of it as they load.
       let payMint: Awaited<ReturnType<typeof startMockMint>> | null = null;
       const unlock = await startMockUnlock({ invoice: (sats) => payMint!.invoice(sats), paid: (invoice) => payMint!.paid.includes(invoice) });
+      // It signs receipts' short proofs, as BitUnlock's RECEIPT_PROOFS does.
+      unlock.proofs = true;
       // Opt-in: the buy screen against BitUnlock's own sandbox, where one is running on this machine. Then that is
       // the service BitLogin's pages are told of, and the listing named is one registered there.
       //   BITLOGIN_SANDBOX="https://<address>|<key>" BITLOGIN_SANDBOX_RELAY=wss://… BITLOGIN_SANDBOX_LISTING=30078:…
@@ -1380,9 +1382,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             expect(await panel.locator("#shop .exp-note").isVisible()).toBe(true);
             if (process.env.BITLOGIN_SHOTS) await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/buy.png` });
             await page.waitForTimeout(1000);
+            // The unlock gives a proof that is another receipt's, as a broken service might: the receipt is had, and
+            // that proof is handed to no one. The right one is fetched later, as the receipt's holder.
+            unlock.wrongProof = true;
             await panel.locator("#shop-yes").click();
             bought = await waitFor("b1");
             expect(bought).toMatchObject({ t: "bought", delivery: "the key to the back room" });
+            expect(bought).not.toHaveProperty("proof");
             // The receipt is the service's own signed note, whole: for this listing, and for the account signed in.
             const signedInAs = (await ask({ t: "state" })).pubkey as string;
             expect(bought.receipt.pubkey).toBe(unlock.pubkey);
@@ -1443,9 +1449,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             expect(await panel2.locator("#shop-site").textContent()).toBe(world2);
             await page2.waitForTimeout(1000);
             await panel2.locator("#shop-show").click();
-            expect(await waitFor2("s2")).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id } });
-            // Asked again: answered at once, with no question.
-            expect(await ask2({ t: "show", listing: made.coordinate })).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id } });
+            // Shown with its proof: kept without one, it was asked for as its holder, checked, and kept.
+            const shownHere = await waitFor2("s2");
+            expect(shownHere).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id } });
+            expect(shownHere.proof).toMatch(/^never\.[0-9a-f]{32}\.[0-9a-f]{128}$/u);
+            expect(unlock.requests.some((r) => /^GET \/v1\/entitlements\/ful_[0-9a-f]+\/proof$/u.test(r))).toBe(true);
+            // Asked again: answered at once, with no question, and the same proof.
+            expect(await ask2({ t: "show", listing: made.coordinate })).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id }, proof: shownHere.proof });
             // Listed on Sites you allowed, with plain words, and stopped there.
             const sites = await context.newPage();
             await sites.goto(`${origin}/sites/index.html`);

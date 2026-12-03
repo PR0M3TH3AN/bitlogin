@@ -17,6 +17,7 @@ import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { GUEST_CHANGES, isListSubject, type GuestChange } from "./guests.js";
 import { cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
+import { proofWord } from "../pay/proof.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
@@ -478,9 +479,9 @@ export type HandoffMessage =
    *  what that site said it wants, if it is an application (§SW9). */
   | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
-  | { t: "answer"; nonce: string; world: string; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent }
+  | { t: "answer"; nonce: string; world: string; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, what it delivers, and its proof where there is one. */ bought?: { receipt: NostrEvent; delivery?: string; proof?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
-  | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
+  | { t: "held"; nonce: string; world: string; receipts: NostrEvent[]; /** Each one's proof, by the receipt's id, where there is one. */ proofs?: Record<string, string> }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
   | { t: "grant"; nonce: string; world: string; sealed: { senderPublicKey: string; payload: string }; name?: string }
   /**
@@ -509,6 +510,14 @@ export type Asked =
 export const DELIVERY_MOST = 20_000;
 /** The most receipts BitLogin's page hands a site's signer at once: the ones for that site's own listings. */
 export const HELD_MOST = 60;
+
+/** Proofs by receipt id, as they may be carried: at most one for each receipt held, each in its own shape. Whose each is, is checked where it is used. */
+export function cleanProofs(input: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!input || typeof input !== "object" || Array.isArray(input)) return out;
+  for (const [id, word] of Object.entries(input as Record<string, unknown>).slice(0, HELD_MOST)) if (/^[0-9a-f]{64}$/u.test(id) && proofWord(word)) out[id] = proofWord(word);
+  return out;
+}
 
 /** A file as it passes between pages: its name, what it is, and its bytes. */
 export interface OfferedFile {
@@ -599,7 +608,7 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     const tipped = tp && cleanSats(tp.sats) ? { sats: cleanSats(tp.sats), ...(typeof tp.preimage === "string" && HEX64.test(tp.preimage) ? { preimage: tp.preimage } : {}) } : null;
     if (d.tipped !== undefined && !tipped) return null;
     const bt = d.bought && typeof d.bought === "object" ? (d.bought as Record<string, unknown>) : null;
-    const bought = bt && bt.receipt && typeof bt.receipt === "object" ? { receipt: bt.receipt as NostrEvent, ...(typeof bt.delivery === "string" && bt.delivery.length > 0 && bt.delivery.length <= DELIVERY_MOST ? { delivery: bt.delivery } : {}) } : null;
+    const bought = bt && bt.receipt && typeof bt.receipt === "object" ? { receipt: bt.receipt as NostrEvent, ...(typeof bt.delivery === "string" && bt.delivery.length > 0 && bt.delivery.length <= DELIVERY_MOST ? { delivery: bt.delivery } : {}), ...(proofWord(bt.proof) ? { proof: proofWord(bt.proof) } : {}) } : null;
     if (d.bought !== undefined && !bought) return null;
     const listed = d.listed && typeof d.listed === "object" ? (d.listed as NostrEvent) : undefined;
     if (d.listed !== undefined && !listed) return null;
@@ -607,7 +616,8 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
   }
   if (d.t === "held" && cleanOrigin(d.world) && Array.isArray(d.receipts) && d.receipts.length <= HELD_MOST && d.receipts.every((r) => r && typeof r === "object")) {
-    return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[] };
+    const proofs = cleanProofs(d.proofs);
+    return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[], ...(Object.keys(proofs).length ? { proofs } : {}) };
   }
   if (d.t === "grant" && cleanOrigin(d.world) && d.sealed && typeof d.sealed === "object") {
     const s = d.sealed as Record<string, unknown>;

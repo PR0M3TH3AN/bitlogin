@@ -9,7 +9,7 @@
 import { createServer, type Server } from "node:http";
 import { createHash } from "node:crypto";
 import { NostrSigner } from "@bitlogin/core/account";
-import { generatePrivateKey } from "@bitlogin/core/crypto";
+import { bytesToHex, generatePrivateKey, sign } from "@bitlogin/core/crypto";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readShares, splitPrice } from "./shares.js";
 
@@ -57,6 +57,10 @@ export interface MockUnlock {
   failUnlocks: number;
   /** Next unlock: give no receipt with it (it is then among the buyer's receipts). */
   omitReceipt: boolean;
+  /** Sign receipts' short proofs (BitUnlock's RECEIPT_PROOFS): on the unlock, and for the holder alone. Off: none, as before. */
+  proofs: boolean;
+  /** Next unlock: give a proof that is not this receipt's own (another fulfillment's mark), as a broken service might. */
+  wrongProof: boolean;
   /** Let an order's unpaid invoices run out, as ten minutes would. Asked about again, each gets a new one. */
   expire(order: string): void;
   /** Withdraw a listing, as its seller might: an order for it can then not be finished. */
@@ -89,7 +93,8 @@ export async function startMockUnlock(
   const settled = new Set<string>();
   const withdrawn = new Set<string>();
   const request = (sats: number, hash: string) => (sandbox ? `bitunlock-mock:1:${hash}` : wallet.invoice(sats));
-  const service = new NostrSigner(generatePrivateKey());
+  const serviceKey = generatePrivateKey();
+  const service = new NostrSigner(serviceKey);
   const listings = new Map<string, { priceSats: number; delivers: string; termSeconds: number; tags: string[][]; seller: string }>();
   const nonces = new Set<string>();
   const keys = new Map<string, string>();
@@ -106,6 +111,8 @@ export async function startMockUnlock(
     commentAllowed: 0,
     comments: [],
     omitReceipt: false,
+    proofs: false,
+    wrongProof: false,
     failUnlocks: 0,
     payees: new Set(),
     cheat: "",
@@ -180,6 +187,14 @@ export async function startMockUnlock(
       issuedAt
     };
     return service.signEvent({ kind: 30078, created_at: issuedAt, tags: [["d", `bitunlock:entitlement:v1:${fulfillmentId}`]], content: JSON.stringify(document) });
+  };
+  /** A receipt's proof, as BitUnlock signs it (its src/crypto/proof.ts): over the five lines, by the service's key. */
+  const proofOf = (receipt: NostrEvent, other = false): string => {
+    const doc = JSON.parse(receipt.content) as { productCoordinate: string; buyerPubkey: string; fulfillmentId: string; accessPolicy: unknown };
+    const end = typeof doc.accessPolicy === "object" && doc.accessPolicy ? String((doc.accessPolicy as { expiresAt: number }).expiresAt) : "never";
+    const mark = createHash("sha256").update(`bitunlock:cancelled:v1:${doc.fulfillmentId}${other ? "x" : ""}`).digest("hex").slice(0, 32);
+    const digest = createHash("sha256").update(["bitunlock:proof:v1", doc.productCoordinate, doc.buyerPubkey, end, mark].join("\n")).digest();
+    return `${end}.${mark}.${bytesToHex(sign(new Uint8Array(digest), serviceKey))}`;
   };
   const look = (order: Order, reissue = false) => {
     for (const leg of order.legs) {
@@ -276,6 +291,13 @@ export async function startMockUnlock(
       const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.receipt);
       return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) ? "revoked" : "active", event: o.receipt })) };
     }
+    // A receipt's proof, to its holder alone; anyone else, a cancelled receipt, or proofs off: not found.
+    const p = /^\/v1\/entitlements\/([A-Za-z0-9_-]{12,96})\/proof$/u.exec(path);
+    if (method === "GET" && p) {
+      const held = [...self.orders.values()].find((o) => o.receipt && `ful_${o.orderId.slice(6)}` === p[1]);
+      if (!self.proofs || !held || held.buyerPubkey !== buyer || self.revoked.has(held.orderId)) return fail(404, "not_found");
+      return { proof: proofOf(held.receipt!) };
+    }
     const m = /^\/v1\/orders\/(order_[0-9a-f]+)\/(refresh|unlock)$/u.exec(path);
     const order = m ? self.orders.get(m[1]!) : undefined;
     if (method !== "POST" || !m || !order || order.buyerPubkey !== buyer) return fail(404, "order_not_found");
@@ -290,7 +312,9 @@ export async function startMockUnlock(
     const envelope = { schemaVersion: 1, orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: buyer, claimEpoch: 1, payloadType: "license-key", payload: delivers };
     const omit = self.omitReceipt;
     self.omitReceipt = false;
-    return { schemaVersion: 1, orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: buyer, claimEpoch: 1, buyerEnvelope: delivers ? service.nip44Encrypt(buyer, JSON.stringify(envelope)) : "", ...(omit ? {} : { fulfillmentEvent: order.receipt }), fulfilledAt: now() };
+    const wrong = self.wrongProof;
+    self.wrongProof = false;
+    return { schemaVersion: 1, orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: buyer, claimEpoch: 1, buyerEnvelope: delivers ? service.nip44Encrypt(buyer, JSON.stringify(envelope)) : "", ...(omit ? {} : { fulfillmentEvent: order.receipt }), ...(self.proofs ? { proof: proofOf(order.receipt, wrong) } : {}), fulfilledAt: now() };
   };
 
   const server: Server = createServer((req, res) => {
