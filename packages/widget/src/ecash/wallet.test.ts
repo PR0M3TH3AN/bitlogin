@@ -112,6 +112,76 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     expect(again.balance()).toBe(21);
   });
 
+  it("never shows as held what was spent on another device, whether that device wrote it to relays or not", async () => {
+    const { wallet, store } = await funded(64);
+    // Another device of the account pays from the same wallet, as BitLogin does: its records reach the relays.
+    const other = createEcashWallet(store);
+    await other.open();
+    await other.pay(await other.quote(mint.invoice(20)));
+    const here = createEcashWallet(store);
+    await here.open();
+    expect(here.balance()).toBe(other.balance());
+    expect(here.balance()).toBeLessThan(64);
+    // And another app spends the rest straight at the mint, writing nothing anywhere: the opening asks the mint about
+    // every proof shown, and drops the spent ones on its word.
+    const { Wallet } = await import("@cashu/cashu-ts");
+    const raw = new Wallet(mint.url, { unit: "sat" });
+    await raw.loadMint();
+    await raw.receive(getEncodedToken({ mint: mint.url, proofs: normalizeProofAmounts(here.state().tokens.flatMap((token) => token.proofs)) as never, unit: "sat" }));
+    const later = createEcashWallet(store);
+    await later.open();
+    expect(later.balance()).toBe(0);
+    void wallet;
+  });
+
+  it("says a mint's balance is unconfirmed where the mint didn't answer, and only until it does", async () => {
+    // A mint that drops the first question about its proofs' states.
+    const quiet = await startMockMint({ dropsCheckstate: 1 });
+    try {
+      const signer = new NostrSigner(generatePrivateKey());
+      const { store } = storeFor(signer);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      await wallet.addMint(quiet.url);
+      const funding = await wallet.fund(quiet.url, 40);
+      quiet.payFunding(funding.quote);
+      expect(await wallet.claim(funding)).toBe(true);
+      // Spent elsewhere with nothing written anywhere: as a record that came back where a relay lost its deletion.
+      const { Wallet } = await import("@cashu/cashu-ts");
+      const raw = new Wallet(quiet.url, { unit: "sat" });
+      await raw.loadMint();
+      await raw.receive(getEncodedToken({ mint: quiet.url, proofs: normalizeProofAmounts(wallet.state().tokens.flatMap((token) => token.proofs)) as never, unit: "sat" }));
+      // The mint doesn't answer: nothing is dropped on a guess, and the balance is said to be unconfirmed.
+      const unsure = createEcashWallet(store);
+      await unsure.open();
+      expect(unsure.balance()).toBe(40);
+      expect(unsure.unconfirmed()).toEqual([quiet.url]);
+      // It answers the next time: the spent sats go, and nothing is unconfirmed.
+      await unsure.check();
+      expect(unsure.balance()).toBe(0);
+      expect(unsure.unconfirmed()).toEqual([]);
+    } finally {
+      await quiet.close();
+    }
+  });
+
+  it("asks the mint once at an opening, however many records hold its proofs", async () => {
+    const { store } = await funded(16);
+    for (let i = 0; i < 4; i++) {
+      const more = createEcashWallet(store);
+      await more.open();
+      const funding = await more.fund(mint.url, 8);
+      mint.payFunding(funding.quote);
+      expect(await more.claim(funding)).toBe(true);
+    }
+    const opened = createEcashWallet(store);
+    const before = mint.requests.filter((r) => r.endsWith("/v1/checkstate")).length;
+    await opened.open();
+    expect(opened.state().tokens.length).toBeGreaterThan(1);
+    expect(mint.requests.filter((r) => r.endsWith("/v1/checkstate")).length - before).toBe(1);
+    expect(opened.balance()).toBe(48);
+  });
+
   it("takes in a token from a mint it trusts, makes it its own, and refuses one from a mint it does not know", async () => {
     const giver = await funded(50);
     const taker = await funded(1);

@@ -135,6 +135,13 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
         const where = document.createElement("div");
         where.className = "where";
         where.append(name, ...seedLine(mint));
+        // The mint didn't answer when it was last asked (2026-12-03): its number may still hold sats spent elsewhere.
+        if (wallet.unconfirmed?.().includes(mint)) {
+          const unsure = document.createElement("span");
+          unsure.className = "seed";
+          unsure.textContent = "Not checked with the mint just now: some of this may already be spent. It is checked again next time.";
+          where.append(unsure);
+        }
         const amount = document.createElement("span");
         amount.className = "sats";
         amount.textContent = held.toLocaleString();
