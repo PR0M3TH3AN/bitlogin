@@ -9,6 +9,33 @@ On mints, the owner (2026-12-03): "Let's users name their own mints with options
 already does. We will use minibits." A person's mint stays their own choice, from the options the wallet shows
 today (`docs/ecash.md` EC5, recommendations on Nostr, people you follow first). Minibits is BitPortal's own.
 
+## LT0. First, a piece of its own: the wallet's opening
+
+Found by the timing review (`docs/reviews/buy-timing-2026-12-03/`): opening the wallet took 364 ms at the first of
+ten purchases and 1,061 ms at the tenth. It is a fault whatever the money rail is, and the first thing to fix. It
+goes to main only on the owner's word.
+
+**Why it grows** (read, `ecash/wallet.ts` `open` → `reconcile`): every opening asks the mint whether the wallet's
+proofs are spent, and it asks **once for each token record, one after another**, each a round trip (about 140 ms to
+the test mint). Every payment rolls records, so the number asked about grows with use, and so does the wait. Which
+records stay behind after a roll (a deletion a relay didn't take, change kept apart) was not split out by the run.
+
+**What would change:**
+
+1. **One question per mint, not per record.** All the proofs held at a mint go in one state check, in chunks of
+   what the mint takes, and different mints are asked side by side.
+2. **Not every proof, every time.** The browser keeps, beside each record, when its proofs were last found unspent.
+   An opening asks only about records never checked, or not checked for a day, and always about any record touched
+   by a payment that didn't finish. The full check stays, behind "Check with the mints" and once a day.
+3. **The balance first.** The opening shows what the browser and relays hold at once (`peek`), and the check runs
+   after, as `docs/panel-speed-2026-11-23.md` already does for other panels.
+4. **Fewer records.** Where a mint's proofs are spread over more than a few records, the next roll at that mint
+   keeps them as one, so the reading from relays doesn't grow with history either.
+
+What can't change: a proof a mint says is spent is still dropped only on the mint's word, never on a guess. Tests:
+a wallet with fifty records opens with one question per mint; a record from an unfinished payment is always asked
+about; a mint that doesn't answer drops nothing. Then the timing run again, to say what it saved.
+
 ## LT1. What exists, and what doesn't
 
 The wallet (`ecash/wallet.ts`) funds over Lightning, takes a plain token at a mint the person added, and pays one
@@ -123,7 +150,7 @@ The buy screen's list of parts (`docs/paying.md` PY4, PY14) says, for each part,
 
 ## LT9. Order of building
 
-1. The wallet's opening made cheap (the timing review's finding: it grew from 364 ms to 1,061 ms over ten purchases).
+1. The wallet's opening (LT0), as a change of its own, on the owner's word.
 2. Collecting (LT2 to LT4, LT6's reading side): publish 10019 when the wallet is made, collect whenever a page is
    open, "how much is waiting".
 3. Sending at one mint (LT5 same mint, LT6's sending side), with BitUnlock checking locked tokens.
