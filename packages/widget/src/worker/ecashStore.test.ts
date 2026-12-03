@@ -39,6 +39,57 @@ const setup = () => {
 };
 
 describe("where an ecash wallet is kept (docs/ecash.md)", () => {
+  it("reads only the records that stand, where relays keep every record and deletion ever written", async () => {
+    const deps = setup();
+    // Relays that never honour a deletion: every record a payment replaced is still returned.
+    const kept = deps.relays.publishAll.bind(deps.relays);
+    deps.relays.publishAll = async (event: NostrEvent) => {
+      if (event.kind === 5) {
+        deps.relays.events.set(event.id, event);
+        return deps.relays.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: true, message: "" } })) as RelayPublishOutcome[];
+      }
+      return kept(event);
+    };
+    await setEcashMints(deps, [MINT]);
+    let first = await loadEcash(deps);
+    first = await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("s0", 8)] }] });
+    for (let i = 1; i <= 8; i++) {
+      const now = await loadEcash(deps);
+      await rollEcash(deps, { destroy: now.tokens.map((t) => t.event), keep: [{ mint: MINT, proofs: [proof(`s${i}`, 8)] }] });
+    }
+    void first;
+    const opened: string[] = [];
+    const decrypt = deps.signer.nip44Decrypt.bind(deps.signer);
+    deps.signer.nip44Decrypt = (peer: string, payload: string) => {
+      opened.push(payload);
+      return decrypt(peer, payload);
+    };
+    const state = await loadEcash(deps);
+    expect([...deps.relays.events.values()].filter((e) => e.kind === TOKEN_KIND).length).toBeGreaterThan(8);
+    expect(balances(state.tokens)).toEqual({ [MINT]: 8 });
+    // What is opened doesn't grow with what was replaced: eight more payments, and the same number again.
+    const once = opened.length;
+    for (let i = 9; i <= 16; i++) {
+      const now = await loadEcash(deps);
+      await rollEcash(deps, { destroy: now.tokens.map((t) => t.event), keep: [{ mint: MINT, proofs: [proof(`s${i}`, 8)] }] });
+    }
+    opened.length = 0;
+    expect(balances((await loadEcash(deps)).tokens)).toEqual({ [MINT]: 8 });
+    expect([...deps.relays.events.values()].filter((e) => e.kind === TOKEN_KIND).length).toBeGreaterThan(16);
+    expect(opened.length).toBe(once);
+    expect(once).toBeLessThan(8);
+  });
+
+  it("is not told a record is gone by a deletion someone else signed", async () => {
+    const deps = setup();
+    await setEcashMints(deps, [MINT]);
+    const state = await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("mine", 8)] }] });
+    const stranger = new NostrSigner(generatePrivateKey());
+    const forged = stranger.signEvent({ kind: 5, tags: [["e", state.tokens[0]!.event], ["k", String(TOKEN_KIND)]], content: "" });
+    deps.relays.events.set(forged.id, { ...forged, pubkey: deps.signer.getPublicKey() });
+    expect(balances((await loadEcash(deps)).tokens)).toEqual({ [MINT]: 8 });
+  });
+
   it("makes a wallet, keeps tokens on relays sealed to the account, and reads them back on another device", async () => {
     const deps = setup();
     expect(await loadEcash(deps)).toEqual({ mints: [], tokens: [], offline: false, unsaved: false });

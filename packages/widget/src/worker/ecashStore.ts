@@ -264,9 +264,18 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
   // Keysets' keys pinned on another device are taken up here, where none is pinned yet: never replacing one.
   if (onRelay?.pins?.length) await adoptPins(deps, onRelay.pins).catch(() => {});
   const wallet = base ? joined(base, [onRelay, local.wallet], await laneCounters(deps), await pinsHere(deps)) : null;
-  const deleted = new Set(mine(deletions.outcomes.flatMap((o) => o.events), 5).flatMap((event) => event.tags.filter((tag) => tag[0] === "e" && typeof tag[1] === "string").map((tag) => tag[1]!)));
+  // What is read costs a signature check and a decryption for each record, and a relay that doesn't honour deletions
+  // keeps every record the wallet ever wrote, and every deletion: the opening then grew with every payment (the
+  // timing review of 2026-12-03, docs/reviews/buy-timing-2026-12-03). So only what can matter is checked: a deletion
+  // only where it names a record a relay returned, and a record only where no checked deletion of this account names
+  // it. A deleted record's own list of what it replaced is then not read; a proof that comes back that way is one the
+  // mint is asked about at this same opening, and dropped on its word (wallet.ts, `reconcile`).
+  const returned = tokens.outcomes.flatMap((o) => o.events);
+  const returnedIds = new Set(returned.map((event) => (event as { id?: unknown })?.id).filter((id): id is string => typeof id === "string"));
+  const naming = deletions.outcomes.flatMap((o) => o.events).filter((event) => Array.isArray(event?.tags) && event.tags.some((tag) => tag[0] === "e" && typeof tag[1] === "string" && returnedIds.has(tag[1])));
+  const deleted = new Set(mine(naming, 5).flatMap((event) => event.tags.filter((tag) => tag[0] === "e" && typeof tag[1] === "string").map((tag) => tag[1]!)));
   const byId = new Map<string, NostrEvent>();
-  for (const event of mine(tokens.outcomes.flatMap((o) => o.events), TOKEN_KIND)) byId.set(event.id, event);
+  for (const event of mine(returned.filter((event) => !deleted.has(event.id)), TOKEN_KIND)) byId.set(event.id, event);
   const records = [...byId.values()].flatMap((event) => {
     const token = readToken(open(event) ?? "");
     return token ? [{ event: event.id, created_at: event.created_at, ...token }] : [];
