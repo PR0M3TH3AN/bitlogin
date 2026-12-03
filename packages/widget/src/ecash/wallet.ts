@@ -77,6 +77,9 @@ export class EcashError extends Error {
 const plain = (proofs: readonly { id: string; amount: { toNumber(): number } | number; secret: string; C: string }[]): EcashProof[] =>
   proofs.map((p) => ({ id: p.id, amount: typeof p.amount === "number" ? p.amount : p.amount.toNumber(), secret: p.secret, C: p.C }));
 
+/** How many proofs one state check asks about (NUT-07): well under what mints take. */
+const RECONCILE_CHUNK = 100;
+
 export function createEcashWallet(store: EcashStore, options: { locks?: boolean } = {}) {
   let state: EcashState = { mints: [], tokens: [], offline: false, unsaved: false };
   const wallets = new Map<string, Promise<CashuWallet>>();
@@ -131,23 +134,40 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
    * answer never came, a record a relay kept after it was replaced, and ecash spent from another device.
    */
   async function reconcile(): Promise<void> {
-    for (const mint of [...new Set(state.tokens.map((token) => token.mint))]) {
-      const tokens = tokensAt(mint);
-      try {
-        const { CheckStateEnum } = await lib();
-        const wallet = await at(mint);
-        const dirty: EcashToken[] = [];
-        const unspent: EcashProof[] = [];
-        for (const token of tokens) {
-          const states = await wallet.checkProofsStates(token.proofs);
-          const left = token.proofs.filter((_, i) => states[i]?.state !== CheckStateEnum.SPENT);
-          if (left.length === token.proofs.length) continue;
-          dirty.push(token);
-          unspent.push(...left);
+    // Every proof the wallet shows is asked about at every opening, as before. What changed (2026-12-03): one question
+    // for all of a mint's proofs, in chunks of what a mint takes, not one for each record, one after another; and
+    // the mints side by side. The answers are worked out after, one mint at a time, as the store writes in turn.
+    const { CheckStateEnum } = await lib();
+    const mints = [...new Set(state.tokens.map((token) => token.mint))];
+    const asked = await Promise.all(
+      mints.map(async (mint) => {
+        const tokens = tokensAt(mint);
+        try {
+          const wallet = await at(mint);
+          const proofs = tokens.flatMap((token) => token.proofs);
+          const spent = new Set<string>();
+          for (let i = 0; i < proofs.length; i += RECONCILE_CHUNK) {
+            const chunk = proofs.slice(i, i + RECONCILE_CHUNK);
+            const states = await wallet.checkProofsStates(chunk);
+            // An answer of the wrong length is no answer: nothing is dropped on it.
+            if (states.length !== chunk.length) throw new Error("the mint answered for other proofs");
+            chunk.forEach((proof, j) => states[j]?.state === CheckStateEnum.SPENT && spent.add(proof.secret));
+          }
+          return { mint, tokens, spent };
+        } catch {
+          /* a mint that can't be reached now is asked the next time: nothing is dropped on a guess */
+          return null;
         }
-        if (dirty.length) state = await store.roll({ destroy: dirty.map((token) => token.event), keep: [{ mint, proofs: unspent }] });
+      })
+    );
+    for (const found of asked) {
+      if (!found || found.spent.size === 0) continue;
+      const dirty = found.tokens.filter((token) => token.proofs.some((proof) => found.spent.has(proof.secret)));
+      const unspent = dirty.flatMap((token) => token.proofs.filter((proof) => !found.spent.has(proof.secret)));
+      try {
+        state = await store.roll({ destroy: dirty.map((token) => token.event), keep: [{ mint: found.mint, proofs: unspent }] });
       } catch {
-        /* a mint that can't be reached now is asked the next time: nothing is dropped on a guess */
+        /* not written now: asked again, and put right, at the next opening */
       }
     }
   }
