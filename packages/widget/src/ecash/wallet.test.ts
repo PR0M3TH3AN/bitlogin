@@ -134,6 +134,37 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     void wallet;
   });
 
+  it("says a mint's balance is unconfirmed where the mint didn't answer, and only until it does", async () => {
+    // A mint that drops the first question about its proofs' states.
+    const quiet = await startMockMint({ dropsCheckstate: 1 });
+    try {
+      const signer = new NostrSigner(generatePrivateKey());
+      const { store } = storeFor(signer);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      await wallet.addMint(quiet.url);
+      const funding = await wallet.fund(quiet.url, 40);
+      quiet.payFunding(funding.quote);
+      expect(await wallet.claim(funding)).toBe(true);
+      // Spent elsewhere with nothing written anywhere: as a record that came back where a relay lost its deletion.
+      const { Wallet } = await import("@cashu/cashu-ts");
+      const raw = new Wallet(quiet.url, { unit: "sat" });
+      await raw.loadMint();
+      await raw.receive(getEncodedToken({ mint: quiet.url, proofs: normalizeProofAmounts(wallet.state().tokens.flatMap((token) => token.proofs)) as never, unit: "sat" }));
+      // The mint doesn't answer: nothing is dropped on a guess, and the balance is said to be unconfirmed.
+      const unsure = createEcashWallet(store);
+      await unsure.open();
+      expect(unsure.balance()).toBe(40);
+      expect(unsure.unconfirmed()).toEqual([quiet.url]);
+      // It answers the next time: the spent sats go, and nothing is unconfirmed.
+      await unsure.check();
+      expect(unsure.balance()).toBe(0);
+      expect(unsure.unconfirmed()).toEqual([]);
+    } finally {
+      await quiet.close();
+    }
+  });
+
   it("asks the mint once at an opening, however many records hold its proofs", async () => {
     const { store } = await funded(16);
     for (let i = 0; i < 4; i++) {

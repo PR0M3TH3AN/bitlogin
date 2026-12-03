@@ -97,6 +97,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
     }
     return wallet;
   };
+  /** Mints whose balance the last check couldn't confirm: they didn't answer, or what they said couldn't be written. */
+  const unconfirmed = new Set<string>();
   const tokensAt = (mint: string): EcashToken[] => state.tokens.filter((token) => token.mint === mint);
   const proofsAt = (mint: string): EcashProof[] => tokensAt(mint).flatMap((token) => token.proofs);
   const balanceAt = (mint: string): number => sumProofs(proofsAt(mint));
@@ -139,6 +141,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
     // the mints side by side. The answers are worked out after, one mint at a time, as the store writes in turn.
     const { CheckStateEnum } = await lib();
     const mints = [...new Set(state.tokens.map((token) => token.mint))];
+    // Asked now: a mint drops out of `unconfirmed` only once it has answered and what it said is written.
+    for (const mint of [...unconfirmed]) if (!mints.includes(mint)) unconfirmed.delete(mint);
     const asked = await Promise.all(
       mints.map(async (mint) => {
         const tokens = tokensAt(mint);
@@ -155,19 +159,27 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
           }
           return { mint, tokens, spent };
         } catch {
-          /* a mint that can't be reached now is asked the next time: nothing is dropped on a guess */
+          /* a mint that can't be reached now is asked the next time: nothing is dropped on a guess, and its balance is
+             said to be unconfirmed until it answers (a record a relay kept may hold proofs spent elsewhere) */
+          unconfirmed.add(mint);
           return null;
         }
       })
     );
     for (const found of asked) {
-      if (!found || found.spent.size === 0) continue;
+      if (!found) continue;
+      if (found.spent.size === 0) {
+        unconfirmed.delete(found.mint);
+        continue;
+      }
       const dirty = found.tokens.filter((token) => token.proofs.some((proof) => found.spent.has(proof.secret)));
       const unspent = dirty.flatMap((token) => token.proofs.filter((proof) => !found.spent.has(proof.secret)));
       try {
         state = await store.roll({ destroy: dirty.map((token) => token.event), keep: [{ mint: found.mint, proofs: unspent }] });
+        unconfirmed.delete(found.mint);
       } catch {
-        /* not written now: asked again, and put right, at the next opening */
+        /* not written now: asked again, and put right, at the next opening. Until then, unconfirmed. */
+        unconfirmed.add(found.mint);
       }
     }
   }
@@ -194,6 +206,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
       return state;
     },
     state: (): EcashState => state,
+    /** The mints whose balance the last check with them couldn't confirm. Their sats may include some spent elsewhere. */
+    unconfirmed: (): string[] => [...unconfirmed],
     balance: (mint?: string): number => (mint ? balanceAt(mint) : sumProofs(state.tokens.flatMap((token) => token.proofs))),
     balances: (): { mint: string; sats: number }[] => [...new Set([...state.mints, ...state.tokens.map((token) => token.mint)])].map((mint) => ({ mint, sats: balanceAt(mint) })),
 
