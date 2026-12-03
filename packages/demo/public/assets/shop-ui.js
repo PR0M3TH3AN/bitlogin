@@ -40,7 +40,7 @@ const span = (seconds) => {
 const until = (seconds) => (seconds - Date.now() / 1000 < 172_800 ? new Date(seconds * 1000).toLocaleString(undefined, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }) : day(seconds));
 const lasts = (receipt) => (receipt.expiresAt ? `Yours until ${until(receipt.expiresAt)}.` : "Yours to keep.");
 
-import { keepShown, shownAt } from "./shown.js";
+import { keepShown, shownAt, syncShown } from "./shown.js";
 
 let lib = null;
 const load = async () => (lib ??= await import("../vendor/bitlogin/bitlogin-ecash.js"));
@@ -139,7 +139,9 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
   // a site that is signed in already, they are always looked up: something bought on another device is found then.
   if (!tellsWorlds(pubkey) || (!always && !hasAny(pubkey))) return [];
   await load();
-  const [mine, world] = await Promise.all([kept(worker, pubkey), worldSays(worker, site)]);
+  const [mine, world, settings] = await Promise.all([kept(worker, pubkey), worldSays(worker, site), worker.pay.settings().catch(() => null)]);
+  // What they said yes to showing here, as the account keeps it: asked once for a thing in a world, on any device.
+  syncShown(pubkey, settings);
   const now = Date.now() / 1000;
   // And what they said yes to showing here, one thing at a time (`show`).
   const shown = new Set(shownAt(pubkey, site).map((e) => e.listing));
@@ -202,9 +204,11 @@ export async function openShow({ worker, pubkey, resize, request, done }) {
     show("held");
     const askedAt = performance.now();
     $("shop-hide").onclick = () => finish(null);
-    $("shop-show").onclick = () => {
+    $("shop-show").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
-      keepShown(pubkey, request.site, request.listing, title);
+      // Kept with the account first: shown once, it is not asked again for this thing here, on any device. Where it
+      // can't be kept, it is still shown this once, and asked again next time.
+      await keepShown(worker, pubkey, request.site, request.listing, title).catch(() => {});
       finish({ receipt: held.event });
     };
   } catch {

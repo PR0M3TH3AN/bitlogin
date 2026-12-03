@@ -710,7 +710,7 @@ export type WorkerActionMap = {
   unlockAuth: [{ url: string; method: "GET" | "POST"; payload?: string }, { token: string }];
   /** The person's own limit on a payment with no receipt, kept with the account. */
   paySettingsLoad: [Record<string, never>, PaySettings];
-  paySettingsSave: [{ limitSats: number } | { addOrder: Omit<OpenOrder, "at"> } | { removeOrder: string }, PaySettings];
+  paySettingsSave: [{ limitSats: number } | { addOrder: Omit<OpenOrder, "at"> } | { removeOrder: string } | { addShown: { site: string; listing: string; title?: string } } | { removeShown: { site: string; listing?: string } }, PaySettings];
   /** The newest of this account's own lists for a world on relays, and whether any relay answered. */
   guestListFind: [{ subject: string; scope: "user-allow" | "user-deny" }, { event: NostrEvent | null; answered: boolean }];
   /** Sign this account's list for a world, built in the worker from the world, the list's scope and the people. */

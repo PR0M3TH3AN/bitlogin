@@ -32,8 +32,10 @@ export const SIGNER_PROTOCOL = "nswp-signer";
  * order, the payment hashes, who paid for a gift). With each receipt BitUnlock signs a short proof
  * (`bitunlock:proof:v1`): only "this key has this thing until then", bound to the thing and the holder, with the
  * receipt's mark on the cancelled list. Wherever the holder's own kit is handed a receipt (`have`, `show`, `bought`),
- * the proof goes beside it as `proof`. Its form is BitUnlock's, still being settled: nothing fills this field yet, and
- * nothing reads it, until it is. Kept with the receipt; fetched as the holder where one is held without it.
+ * the proof goes beside it as `proof`. Its form is BitUnlock's (PLATFORM_SELLING_SHAPES 6b, sandbox e36db67): one
+ * word, `<end>.<mark>.<signature>`, 167 to 172 characters, on every unlock answer, and again for a receipt already held
+ * at `GET /v1/entitlements/<fulfillmentId>/proof` (the holder's own NIP-98). Nothing fills this field yet: it waits
+ * for the orchestrator's word on the form. Kept with the receipt; fetched as the holder where one is held without it.
  */
 export const RECEIPT_PROOF = "bitunlock:proof:v1";
 /** Words a world can show where `show` is asked in VR way (the owner's decision 7): the world draws what is seen there. */
@@ -362,9 +364,9 @@ export type SignerReply =
   /** Answers `pay`, once it was paid: the proof of payment, where the mint gave one. Nothing about the wallet. */
   | { t: "paid"; id: string; preimage?: string }
   /** Answers `buy`, once bought (or already held): the receipt, whole, and what the purchase delivers, where it delivers something. */
-  | { t: "bought"; id: string; receipt: NostrEvent; delivery?: string; /** BitUnlock's short proof beside it (RECEIPT_PROOF). */ proof?: NostrEvent }
+  | { t: "bought"; id: string; receipt: NostrEvent; delivery?: string; /** BitUnlock's short proof beside it (RECEIPT_PROOF). */ proof?: string }
   /** Answers `have`: the receipt held for that listing. */
-  | { t: "receipt"; id: string; receipt: NostrEvent; /** BitUnlock's short proof beside it (RECEIPT_PROOF). */ proof?: NostrEvent }
+  | { t: "receipt"; id: string; receipt: NostrEvent; /** BitUnlock's short proof beside it (RECEIPT_PROOF). */ proof?: string }
   /** Answers `have`: none is held that this site may be told of. */
   | { t: "none"; id: string }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */

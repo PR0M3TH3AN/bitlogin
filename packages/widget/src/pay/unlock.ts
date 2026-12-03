@@ -325,7 +325,9 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       // For a thing's own note, `productCoordinate` is the service's own handle (PLATFORM_SELLING_SHAPES, 8a): the answer
       // is held to the order and the buyer, and the receipt below to the thing, which it names.
       const thing = isThing(listing.coordinate);
-      if (!f || f.orderId !== order || (!thing && f.productCoordinate !== listing.coordinate) || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
+      // Where it names the note too (BitUnlock 1621471 does, as on the plan), it must be the very note read.
+      const otherNote = thing && ((f?.listingCoordinate !== undefined && f.listingCoordinate !== listing.coordinate) || (f?.listingEventId !== undefined && f.listingEventId !== listing.eventId));
+      if (!f || f.orderId !== order || (!thing && f.productCoordinate !== listing.coordinate) || otherNote || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
       // The receipt comes with the unlock; where it didn't, it is among the buyer's receipts.
       let receipt = mine(f.fulfillmentEvent);
       if (!receipt || receipt.order !== order) receipt = (await client.receipts()).map((r) => r.receipt).find((r) => r.order === order) ?? null;

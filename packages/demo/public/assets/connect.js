@@ -628,7 +628,9 @@ const handOverReceipts = () => {
   const forSite = found;
   void prepare()
     .then(async (session) => (await import("./shop-ui.js")).receiptsFor(session, who.pubkey, forSite.site, { always: true }))
-    .then((held) => held.length && forSite.hold(held))
+    // Always the whole list, empty included: what a site may no longer be told (a receipt it was shown and is shown no
+    // more, one taken back) goes from its signer. Where the receipts couldn't be read, nothing is sent: that is below.
+    .then((held) => forSite.hold(held))
     .catch(() => {});
 };
 

@@ -3,7 +3,7 @@
 import { describeAllowed, describePermissions, inFamily, loadAllowed, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
-import { forgetShown, shownAt } from "./shown.js";
+import { forgetShown, shownAt, syncShown } from "./shown.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -53,6 +53,32 @@ const relayList = (value) => (value || "").split(",").map((url) => url.trim()).f
  * Publish the record that takes a site back, or every site (docs/take-back.md). It is signed in BitLogin's
  * worker, by the account signed in here. Resolves true only when enough relays accepted it to be found.
  */
+/**
+ * With the account signed in here, as `pubkey`, for a change kept with it (what a world may be shown). False, said in
+ * words, where it isn't: nothing is changed then.
+ */
+const withAccount = async (pubkey, change) => {
+  let session = null;
+  try {
+    session = await createHeadlessSigner({
+      vaultRelays: relayList(document.documentElement.dataset.vaultRelays),
+      discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays)
+    });
+    const restored = await session.restore();
+    if (!restored || restored.pubkey !== pubkey) {
+      say("Sign in on your account page as that account first, and unlock BitLogin if you have a lock on. Nothing was changed.");
+      return false;
+    }
+    await change(session);
+    return true;
+  } catch {
+    say("That didn't work, and nothing was changed. Try again.");
+    return false;
+  } finally {
+    session?.destroy();
+  }
+};
+
 const publish = async (what, pubkey) => {
   let session = null;
   try {
@@ -126,19 +152,26 @@ const draw = () => {
         item.append(el("p", "It may post notes and reactions as you, and tell the others there who you are."));
       }
       item.append(el("p", `Allowed ${day(entry.at)}. ${words.ended ? "" : `Ends ${day(entry.until)} at the latest. `}${words.lasts}`, "connect-small"));
-      // The things they said yes to showing here, one at a time (`show`): each taken back on its own. It stops the next
-      // time BitLogin's page is shown for this site, which hands the site's signer what it may tell, or at a sign-out.
+      // The things they said yes to showing here, one at a time (`show`): each taken back on its own, from the account.
+      // What was shown has been seen, and nothing takes that back: said plainly. The site's signer stops telling it the
+      // next time BitLogin's page is shown there, or at a sign-out there: this page can't reach it, as a site's signer
+      // keeps its own storage under the site, apart from this page's.
       const shown = words.family ? [] : shownAt(entry.pubkey, entry.site);
       if (shown.length) {
         item.append(el("p", "It can see that you have:"));
+        item.append(el("p", "Stop showing: this world won't be shown it again. It has already seen that you have it.", "connect-small"));
         const things = el("ul");
         for (const thing of shown) {
           const line = el("li", thing.title || thing.listing.split(":").slice(2).join(":"));
           const stop = el("button", "Stop showing", "connect-link");
           stop.type = "button";
-          stop.addEventListener("click", () => {
-            forgetShown(entry.pubkey, entry.site, thing.listing);
-            say(`It won't be shown again at ${entry.site}. It stops the next time BitLogin's page is shown there, or when you sign out there.`);
+          stop.addEventListener("click", async () => {
+            stop.disabled = true;
+            if (!(await withAccount(entry.pubkey, (session) => forgetShown(session, entry.pubkey, entry.site, thing.listing)))) {
+              stop.disabled = false;
+              return;
+            }
+            say(`${entry.site} won't be shown it again. It has already seen that you have it. Its page stops telling it the next time BitLogin is opened there, or when you sign out there.`);
             draw();
           });
           line.append(" ", stop);
@@ -200,7 +233,8 @@ const draw = () => {
           entry.device ? other.device === entry.device :
           other.pubkey === entry.pubkey && (other.site === entry.site || (!words.ended && (inFamily(other.site, entry.site) || inFamily(entry.site, other.site))));
         saveAllowed(loadAllowed(Date.now() / 1000).filter((other) => !ended(other)));
-        if (!entry.device) forgetShown(entry.pubkey, entry.site);
+        // What it was shown goes with it, from the account, where this account is signed in here.
+        if (!entry.device && shownAt(entry.pubkey, entry.site).length) await withAccount(entry.pubkey, (session) => forgetShown(session, entry.pubkey, entry.site));
         draw();
       });
       row.append(remove);
@@ -210,6 +244,28 @@ const draw = () => {
   );
 };
 draw();
+
+// What each site may be shown is kept with the account (`show`): read from it where the account is signed in here, as
+// a panel inside a client keeps its own copy apart from this page's. Nothing is said where it can't be read.
+if (me?.pubkey) {
+  void (async () => {
+    let session = null;
+    try {
+      session = await createHeadlessSigner({
+        vaultRelays: relayList(document.documentElement.dataset.vaultRelays),
+        discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays)
+      });
+      const restored = await session.restore();
+      if (!restored || restored.pubkey !== me.pubkey) return;
+      syncShown(me.pubkey, await session.pay.settings());
+      draw();
+    } catch {
+      /* this browser's copy stands */
+    } finally {
+      session?.destroy();
+    }
+  })();
+}
 
 // From a notice on the phone (…/sites/#vr-off): brought to the presses that turn VR way off, and nothing is pressed.
 // A link alone never acts here, so someone who sends it gets nothing.

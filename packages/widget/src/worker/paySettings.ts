@@ -37,6 +37,31 @@ export interface OpenOrder {
 /** The most unfinished purchases kept. Past it, the oldest goes. */
 export const OPEN_ORDERS_MOST = 20;
 
+/**
+ * One thing the person said yes to showing at one exact site (`show`, the owner's decision 7): kept with the account,
+ * so it is asked once for a thing in a world, on whatever device. There is no "for everything here".
+ */
+export interface ShownThing {
+  site: string;
+  listing: string;
+  title: string;
+  at: number;
+}
+/** The most kept. Past it, the oldest goes. */
+export const SHOWN_MOST = 200;
+function cleanShown(input: unknown): ShownThing[] {
+  if (!Array.isArray(input)) return [];
+  const out: ShownThing[] = [];
+  for (const e of input) {
+    const o = e as Partial<Record<keyof ShownThing, unknown>> | null;
+    const site = cleanOrigin(o?.site);
+    const listing = cleanCoordinate(o?.listing);
+    if (!site || !listing || out.some((x) => x.site === site && x.listing === listing)) continue;
+    out.push({ site, listing, title: typeof o?.title === "string" ? o.title.slice(0, 80) : "", at: typeof o?.at === "number" && Number.isSafeInteger(o.at) ? o.at : 0 });
+  }
+  return out.slice(-SHOWN_MOST);
+}
+
 function cleanOrder(input: unknown): OpenOrder | null {
   const o = input as Partial<Record<keyof OpenOrder, unknown>> | null;
   if (!o || typeof o !== "object") return null;
@@ -62,6 +87,8 @@ export interface PaySettings {
   limitSats: number;
   /** Purchases begun and not finished. */
   orders: OpenOrder[];
+  /** What they said yes to showing, per thing per site. */
+  shown: ShownThing[];
   /** Not on any relay yet: it is sent again the next time it is read. */
   unsaved: boolean;
 }
@@ -69,6 +96,7 @@ export interface PaySettings {
 interface Kept {
   limitSats: number;
   orders: OpenOrder[];
+  shown: ShownThing[];
   at: number;
   saved: boolean;
 }
@@ -80,8 +108,8 @@ async function readLocal({ signer, store }: Deps): Promise<Kept | null> {
   const me = signer.getPublicKey();
   try {
     const sealed = await store.get(LOCAL + me);
-    const kept = sealed ? (JSON.parse(signer.nip44Decrypt(me, sealed)) as { limitSats?: unknown; orders?: unknown; at?: unknown; saved?: unknown }) : null;
-    return kept && typeof kept.at === "number" ? { limitSats: cleanPayLimit(kept.limitSats), orders: cleanOrders(kept.orders), at: kept.at, saved: kept.saved === true } : null;
+    const kept = sealed ? (JSON.parse(signer.nip44Decrypt(me, sealed)) as { limitSats?: unknown; orders?: unknown; shown?: unknown; at?: unknown; saved?: unknown }) : null;
+    return kept && typeof kept.at === "number" ? { limitSats: cleanPayLimit(kept.limitSats), orders: cleanOrders(kept.orders), shown: cleanShown(kept.shown), at: kept.at, saved: kept.saved === true } : null;
   } catch {
     return null;
   }
@@ -91,7 +119,7 @@ const writeLocal = ({ signer, store }: Deps, kept: Kept): Promise<void> => store
 async function send(deps: Deps, kept: Kept): Promise<boolean> {
   const { signer, relays } = deps;
   const me = signer.getPublicKey();
-  const record = signer.signEvent({ kind: PAY_SETTINGS_KIND, created_at: Math.floor(kept.at), tags: [["d", PAY_SETTINGS_D]], content: signer.nip44Encrypt(me, JSON.stringify({ v: 1, limitSats: kept.limitSats, orders: kept.orders, at: kept.at })) });
+  const record = signer.signEvent({ kind: PAY_SETTINGS_KIND, created_at: Math.floor(kept.at), tags: [["d", PAY_SETTINGS_D]], content: signer.nip44Encrypt(me, JSON.stringify({ v: 1, limitSats: kept.limitSats, shown: kept.shown, orders: kept.orders, at: kept.at })) });
   return countAcknowledgements(await relays.publishAll(record, 5000).catch(() => [])) >= Math.min(2, relays.relayUrls.length);
 }
 
@@ -108,8 +136,8 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
       .sort((a, b) => b.created_at - a.created_at)[0];
     let theirs: Kept | null = null;
     try {
-      const body = newest ? (JSON.parse(signer.nip44Decrypt(me, newest.content)) as { limitSats?: unknown; orders?: unknown; at?: unknown }) : null;
-      if (body) theirs = { limitSats: cleanPayLimit(body.limitSats), orders: cleanOrders(body.orders), at: typeof body.at === "number" ? body.at : newest!.created_at, saved: true };
+      const body = newest ? (JSON.parse(signer.nip44Decrypt(me, newest.content)) as { limitSats?: unknown; orders?: unknown; shown?: unknown; at?: unknown }) : null;
+      if (body) theirs = { limitSats: cleanPayLimit(body.limitSats), orders: cleanOrders(body.orders), shown: cleanShown(body.shown), at: typeof body.at === "number" ? body.at : newest!.created_at, saved: true };
     } catch {
       theirs = null;
     }
@@ -122,7 +150,7 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
       await writeLocal(deps, local);
     }
   }
-  return { limitSats: local?.limitSats ?? PAY_LIMIT.default, orders: local?.orders ?? [], unsaved: !!local && !local.saved };
+  return { limitSats: local?.limitSats ?? PAY_LIMIT.default, orders: local?.orders ?? [], shown: local?.shown ?? [], unsaved: !!local && !local.saved };
 }
 
 /**
@@ -130,9 +158,9 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
  * relays. The browser's copy is written before this returns: a purchase is not paid for until its order is kept.
  */
 export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySettings> {
-  const change = (input ?? {}) as { limitSats?: unknown; addOrder?: unknown; removeOrder?: unknown };
+  const change = (input ?? {}) as { limitSats?: unknown; addOrder?: unknown; removeOrder?: unknown; addShown?: unknown; removeShown?: unknown };
   const was = await readLocal(deps);
-  const kept: Kept = { limitSats: was?.limitSats ?? PAY_LIMIT.default, orders: was?.orders ?? [], at: deps.now ?? Date.now() / 1000, saved: false };
+  const kept: Kept = { limitSats: was?.limitSats ?? PAY_LIMIT.default, orders: was?.orders ?? [], shown: was?.shown ?? [], at: deps.now ?? Date.now() / 1000, saved: false };
   if (change.limitSats !== undefined) {
     if (cleanPayLimit(change.limitSats) !== change.limitSats) throw new Error("That is not a limit this wallet keeps.");
     kept.limitSats = change.limitSats as number;
@@ -143,9 +171,21 @@ export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySe
     kept.orders = [...kept.orders.filter((o) => !(o.listing === order.listing && o.service === order.service)), order].slice(-OPEN_ORDERS_MOST);
   } else if (typeof change.removeOrder === "string") {
     kept.orders = kept.orders.filter((o) => o.order !== change.removeOrder);
+  } else if (change.addShown !== undefined) {
+    const [thing] = cleanShown([{ ...(change.addShown as object), at: Math.floor(kept.at) }]);
+    if (!thing) throw new Error("That is not a thing shown at a site.");
+    kept.shown = [...kept.shown.filter((x) => !(x.site === thing.site && x.listing === thing.listing)), thing].slice(-SHOWN_MOST);
+  } else if (change.removeShown !== undefined) {
+    // One thing at a site, or, with no listing, everything shown there (the site taken back).
+    const r = change.removeShown as { site?: unknown; listing?: unknown };
+    const site = cleanOrigin(r?.site);
+    if (!site) throw new Error("That is not a site.");
+    const listing = r.listing === undefined ? "" : cleanCoordinate(r.listing);
+    if (r.listing !== undefined && !listing) throw new Error("That is not a listing.");
+    kept.shown = kept.shown.filter((x) => !(x.site === site && (!listing || x.listing === listing)));
   } else throw new Error("That is not a change this wallet keeps.");
   await writeLocal(deps, kept);
   kept.saved = await send(deps, kept).catch(() => false);
   if (kept.saved) await writeLocal(deps, kept);
-  return { limitSats: kept.limitSats, orders: kept.orders, unsaved: !kept.saved };
+  return { limitSats: kept.limitSats, orders: kept.orders, shown: kept.shown, unsaved: !kept.saved };
 }

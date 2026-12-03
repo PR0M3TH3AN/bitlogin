@@ -157,6 +157,10 @@ export interface HeadlessSigner {
     /** Remember a purchase begun, before its first payment; and let one go, once it is finished or can't be. */
     keepOrder(order: Omit<OpenOrder, "at">): Promise<PaySettings>;
     dropOrder(order: string): Promise<PaySettings>;
+    /** A yes to showing one thing at one site (`show`), kept with the account. */
+    keepShown(thing: { site: string; listing: string; title?: string }): Promise<PaySettings>;
+    /** Stop showing it there; with no listing, everything shown at that site. */
+    dropShown(at: { site: string; listing?: string }): Promise<PaySettings>;
   };
   /**
    * The account's ecash wallet (docs/ecash.md), for BitLogin's own pages: what it holds, its mints, and the
@@ -454,6 +458,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       async keepOrder(order) {
         await requirePubkey();
         return client.paySettingsSave({ addOrder: order });
+      },
+      async keepShown(thing) {
+        return client.paySettingsSave({ addShown: thing });
+      },
+      async dropShown(at) {
+        return client.paySettingsSave({ removeShown: at });
       },
       async dropOrder(order) {
         await requirePubkey();

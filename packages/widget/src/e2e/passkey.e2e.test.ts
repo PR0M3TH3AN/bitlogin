@@ -921,12 +921,31 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   });
 </script>`
       );
+      // A second world, framed beside the first, where nothing was bought: for `show` (the owner's decision 7).
+      const world2Server = await start(
+        () => `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 2500) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`
+      );
       const world = worldServer.at;
+      const world2 = world2Server.at;
       // The client: the world in one frame, and BitLogin's panel drawn over it in another, where the menu is. It says
       // hello until the panel is ready, and keeps everything the panel says.
       const clientServer = await start(
-        () => `<!doctype html><meta charset="utf-8"><title>a client that keeps the screen</title>
-<iframe id="world" src="${world}/" style="width:900px;height:600px;border:0"></iframe>
+        (url) => `<!doctype html><meta charset="utf-8"><title>a client that keeps the screen</title>
+<iframe id="world" src="${url.searchParams.get("w") === "2" ? world2 : world}/" style="width:900px;height:600px;border:0"></iframe>
 <div id="slot"></div>
 <script type="module">
   const SIGNIN = "${origin}";
@@ -962,7 +981,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const errors: string[] = [];
         page.on("pageerror", (err) => errors.push(String(err)));
         await page.goto(`${clientServer.at}/`);
-        const worldFrame = page.frames().find((f) => f.url().startsWith(world))!;
+        const worldFrame = page.frames().find((f) => f.url() && new URL(f.url()).origin === world)!;
         await worldFrame.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
         const ask = (message: Record<string, unknown>) => worldFrame.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>>;
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: false });
@@ -1388,6 +1407,77 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await panel.locator("#shop-done").filter({ hasText: "Nothing was shown" }).waitFor({ timeout: 60_000 });
             await panel.locator("#shop-close").click();
             expect(await waitFor("s1")).toMatchObject({ t: "none" });
+
+            // The yes path, at a second world that neither sells nor stocks it, and where it wasn't bought: allowed
+            // there, it isn't told of it; asked to be shown, the person is asked once; a yes is kept with the account,
+            // listed on Sites you allowed, and stopped there; asked again after a hand-over, they are asked again.
+            // Its own trip: the same client, showing the second world (two signer frames on one page are one session).
+            const page2 = await context.newPage();
+            page2.on("pageerror", (err) => errors.push(String(err)));
+            await page2.goto(`${clientServer.at}/?w=2`);
+            const frame2 = page2.frames().find((f) => f.url() && new URL(f.url()).origin === world2)!;
+            await frame2.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+            const panel2 = page2.frameLocator("#panel");
+            const ask2 = (message: Record<string, unknown>) => frame2.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>>;
+            const propose2 = (message: Record<string, unknown>, id: string) => frame2.evaluate(({ m, i, to }) => (document.getElementById("signer") as HTMLIFrameElement).contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: i, ...m }, to), { m: message, i: id, to: origin });
+            const asking2 = (id: string) => frame2.waitForFunction((i) => (window as any).heard.some((m: any) => m.data?.id === i && m.data.t === "asking"), id, { timeout: 30_000 });
+            const waitFor2 = (id: string) => frame2.waitForFunction((i) => (window as any).heard.map((m: any) => m.data).find((d: any) => d?.id === i && d.t !== "asking"), id, { timeout: 30_000 }).then((h) => h.jsonValue());
+            const showFor2 = async () => {
+              await page2.evaluate((w) => (window as any).showPanel({ world: w }), world2);
+              await shownLongEnough(page2);
+            };
+            await showFor2();
+            await panel2.locator("#allow").waitFor({ state: "visible", timeout: 60_000 });
+            expect(await panel2.locator("#site").textContent()).toBe(world2);
+            await page2.waitForTimeout(1000);
+            await panel2.locator("#allow").click();
+            // Until the Allow has reached its signer: asked in a loop here, as a page's own async check isn't waited on.
+            for (let i = 0; i < 60 && (await ask2({ t: "state" })).unlocked !== true; i++) await page2.waitForTimeout(250);
+            expect((await ask2({ t: "have", listing: made.coordinate })).t).toBe("none");
+            await propose2({ t: "show", listing: made.coordinate }, "s2");
+            await asking2("s2");
+            await showFor2();
+            await panel2.locator('[data-shop="held"]').waitFor({ state: "visible", timeout: 60_000 });
+            expect(await panel2.locator("#shop-held-head").textContent()).toBe("Show that you have this here?");
+            expect(await panel2.locator("#shop-held-words").textContent()).toContain("This world will see that you bought this.");
+            expect(await panel2.locator("#shop-site").textContent()).toBe(world2);
+            await page2.waitForTimeout(1000);
+            await panel2.locator("#shop-show").click();
+            expect(await waitFor2("s2")).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id } });
+            // Asked again: answered at once, with no question.
+            expect(await ask2({ t: "show", listing: made.coordinate })).toMatchObject({ t: "receipt", receipt: { id: bought.receipt.id } });
+            // Listed on Sites you allowed, with plain words, and stopped there.
+            const sites = await context.newPage();
+            await sites.goto(`${origin}/sites/index.html`);
+            const row = sites.locator(`#sites li[data-site="${world2}"]`);
+            await row.filter({ hasText: "It can see that you have:" }).waitFor({ timeout: 30_000 });
+            expect(await row.textContent()).toContain("Season pass");
+            expect(await row.textContent()).toContain("Stop showing: this world won't be shown it again. It has already seen that you have it.");
+            await row.locator("button", { hasText: "Stop showing" }).click();
+            await sites.locator("#said").filter({ hasText: "won't be shown it again" }).waitFor({ timeout: 60_000 });
+            expect(await sites.locator(`#sites li[data-site="${world2}"]`).textContent()).not.toContain("It can see that you have:");
+            await sites.close();
+            // The next time BitLogin's page is shown there (here for a profile, turned down), the world's signer is
+            // handed only what it may be told: asked to be shown again, the person is asked again.
+            await propose2({ t: "propose", event: { kind: 0, content: JSON.stringify({ name: "Ada" }), tags: [] } }, "p9");
+            await asking2("p9");
+            await showFor2();
+            await panel2.locator("#confirm").waitFor({ state: "visible", timeout: 30_000 });
+            await page2.waitForTimeout(1000);
+            await panel2.locator("#confirm-no").click();
+            await waitFor2("p9");
+            // The page hands the world's signer what it may be told once the question is answered: until then it still
+            // holds what was shown before.
+            for (let i = 0; i < 60 && (await ask2({ t: "have", listing: made.coordinate })).t !== "none"; i++) await page2.waitForTimeout(250);
+            expect((await ask2({ t: "have", listing: made.coordinate })).t).toBe("none");
+            await propose2({ t: "show", listing: made.coordinate }, "s3");
+            await asking2("s3");
+            await showFor2();
+            await panel2.locator('[data-shop="held"]').waitFor({ state: "visible", timeout: 60_000 });
+            await page2.waitForTimeout(1000);
+            await panel2.locator("#shop-hide").click();
+            expect(await waitFor2("s3")).toMatchObject({ t: "none" });
+            await page2.close();
             // Asked to buy it again: the receipt, and nothing charged.
             await propose({ t: "buy", listing: made.coordinate }, "b2");
             await asking("b2");
@@ -1616,6 +1706,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       } finally {
         await browser.close();
         worldServer.server.close();
+        world2Server.server.close();
         clientServer.server.close();
         unlockNamed = "";
         await unlock.close();
