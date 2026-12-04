@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KeyValueStore } from "@bitlogin/core/storage";
-import { deleteSignerGrant, GRANT_LIMITS, grantSite, loadSignerGrant, saveSignerGrant } from "./signerGrant.js";
+import { deleteSignerGrant, GRANT_LIMITS, GRANTS_OPEN_SINCE_KEY, grantsOpenSince, grantSite, loadSignerGrant, saveSignerGrant } from "./signerGrant.js";
 
 class TestStore implements KeyValueStore {
   values = new Map<string, string>();
@@ -55,7 +55,7 @@ describe("what the embedded signer remembers for a site", () => {
     await saveSignerGrant(store, grant({ more: ["messages"] }), NOW);
     expect(await loadSignerGrant(store, SITE, NOW + 3599)).not.toBeNull();
     expect(await loadSignerGrant(store, SITE, NOW + 3600)).toBeNull();
-    expect(store.values.size).toBe(0);
+    expect([...store.values.keys()].filter((k) => k.startsWith("bitlogin:signer-grant:v1:"))).toEqual([]);
   });
 
   it("has no end once remembered, known site or not, until it is taken back (2026-12-04, the owner)", async () => {
@@ -80,17 +80,33 @@ describe("what the embedded signer remembers for a site", () => {
     expect(GRANT_LIMITS.messagesSec).toBe(7 * 24 * 3600);
   });
 
-  it("takes a grant kept before 2026-12-04 as having no end, if still in date when next read; never one already past", async () => {
+  it("judges a grant kept before 2026-12-04 once, by when this version first ran here: alive then, no end; past, ended", async () => {
     const store = new TestStore();
-    // Kept then for seven days, read on its sixth: no end from now on, and written so.
+    const T = NOW + 6 * 24 * 3600;
+    // Kept by the earlier version with an end, before this one ran here.
     await saveSignerGrant(store, grant({ until: NOW + 7 * 24 * 3600 }), NOW);
-    expect((await loadSignerGrant(store, SITE, NOW + 6 * 24 * 3600))!.until).toBe(GRANT_LIMITS.openUntil);
+    await saveSignerGrant(store, grant({ site: "https://at-the-second.example", until: T }), NOW);
+    await saveSignerGrant(store, grant({ site: "https://already-past.example", until: T - 1 }), NOW);
+    // saveSignerGrant writes no marker; the first read by this version does, as now.
+    expect(store.values.has(GRANTS_OPEN_SINCE_KEY)).toBe(false);
+    expect(await grantsOpenSince(store, T)).toBe(T);
+    expect(store.values.get(GRANTS_OPEN_SINCE_KEY)).toBe(String(T));
+    // Alive at T: no end from then on, however late it is next read, and written so.
     expect((await loadSignerGrant(store, SITE, NOW + 60 * 24 * 3600))!.until).toBe(GRANT_LIMITS.openUntil);
-    // Kept then, and not read until after its date: removed, as it always was.
-    const other = "https://other.example";
-    await saveSignerGrant(store, grant({ site: other, until: NOW + 7 * 24 * 3600 }), NOW);
-    expect(await loadSignerGrant(store, other, NOW + 8 * 24 * 3600)).toBeNull();
-    expect(await loadSignerGrant(store, other, NOW)).toBeNull();
+    // Ending exactly at T, or before: ended, and removed when read. Never brought back.
+    expect(await loadSignerGrant(store, "https://at-the-second.example", T + 3600)).toBeNull();
+    expect(await loadSignerGrant(store, "https://already-past.example", T + 3600)).toBeNull();
+    expect([...store.values.keys()].filter((k) => k.includes("at-the-second") || k.includes("already-past"))).toEqual([]);
+    // The line is not moved by later reads.
+    expect(await grantsOpenSince(store, T + 90 * 24 * 3600)).toBe(T);
+  });
+
+  it("writes the line again as now where it can't be read, so a lost marker brings nothing back", async () => {
+    const store = new TestStore();
+    store.values.set(GRANTS_OPEN_SINCE_KEY, "not a time");
+    expect(await grantsOpenSince(store, NOW)).toBe(NOW);
+    store.values.set(GRANTS_OPEN_SINCE_KEY, String(NOW + 10 * 24 * 3600));
+    expect(await grantsOpenSince(store, NOW)).toBe(NOW);
   });
 
   it("keeps the count of room passes apart, across a page load", async () => {
@@ -111,7 +127,7 @@ describe("what the embedded signer remembers for a site", () => {
     expect(await saveSignerGrant(store, grant({ until: NOW - 1 }), NOW)).toBe(false);
     const plain: KeyValueStore = { get: async () => undefined, set: async () => {}, delete: async () => {} };
     expect(await saveSignerGrant(plain, grant(), NOW)).toBe(false);
-    expect(store.values.size).toBe(0);
+    expect([...store.values.keys()].filter((k) => k.startsWith("bitlogin:signer-grant:v1:"))).toEqual([]);
   });
 
   it("reads anything unreadable as nothing kept", async () => {
@@ -168,7 +184,7 @@ describe("what the embedded signer remembers for a site", () => {
     expect(await saveSignerGrant(store, grant({ permissions }), NOW)).toBe(true);
     expect(await loadSignerGrant(store, SITE, NOW)).toBeNull();
     // And it is gone, so the user is asked again and sees what is asked.
-    expect(store.values.size).toBe(0);
+    expect([...store.values.keys()].filter((k) => k.startsWith("bitlogin:signer-grant:v1:"))).toEqual([]);
   });
 
   it("ends a grant kept with a name no site may now hold, at once: any name, or one of BitLogin's", async () => {
@@ -177,7 +193,7 @@ describe("what the embedded signer remembers for a site", () => {
       const permissions = { sign: [30078], appData, proofs: [], read: [30078], peers: [] };
       expect(await saveSignerGrant(store, grant({ permissions }), NOW)).toBe(true);
       expect(await loadSignerGrant(store, SITE, NOW), appData[0]).toBeNull();
-      expect(store.values.size).toBe(0);
+      expect([...store.values.keys()].filter((k) => k.startsWith("bitlogin:signer-grant:v1:"))).toEqual([]);
     }
     // The playground's own name is kept as it was.
     const store = new TestStore();

@@ -566,10 +566,13 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
   grant that lets a site read private messages (seven days, owner
   2026-11-20), and a headset's own key (Way 2, its grant's own end).
   Decided where the grant is kept, never by what a site asks.
-  - **Grants kept before 2026-12-04** with an end of seven or thirty days:
-    one still in date when it is next read has no end from then on, and is
-    written again so. One already past its date was removed when read, as
-    it always was, and is not brought back.
+  - **Grants kept before 2026-12-04** with an end of seven or thirty days
+    are judged once per browser, by the moment this version first ran
+    there (a marker, `bitlogin:signer-grants-open-since:v1`, written then).
+    One whose end was later than that has no end from then on, and is
+    written again so. One whose end was at that moment or before stays
+    ended, and is removed when read; one press brings it back for good.
+    Nothing that was off is turned on (the orchestrator, 2026-12-04).
   - Until 2026-12-04: thirty days for a site BitLogin knew, seven for any
     other, from Allow.
 - **Never while the lock is on** (§SW12): then every site is for one visit.

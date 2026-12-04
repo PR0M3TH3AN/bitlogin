@@ -57,12 +57,18 @@ One replaceable event, signed by the user's everyday key:
   }
   ```
 
-  - `sites`: each site taken back, and the moment it was. At most 200, the
-    oldest going first once the list is full. Never dropped by age: a grant
-    has no end of its own since 2026-12-04, so one an old entry ends may
-    still be kept in a browser not opened since. (Until then they went
-    after thirty days, the longest a grant could live.) A headset's entry
-    (`devices`) still goes after thirty days, its own grant's longest.
+  - `sites`: each site taken back, and the moment it was, one entry per
+    site (the latest). Never dropped by age: a grant has no end of its own
+    since 2026-12-04, so one an old entry ends may still be kept in a
+    browser not opened since. (Until then they went after thirty days, the
+    longest a grant could live.) A headset's entry (`devices`) still goes
+    after thirty days, its own grant's longest.
+  - **At most 200 of each, and full fails closed** (the orchestrator,
+    2026-12-04). The oldest go, and `all_before` rises to the newest entry
+    pushed out. Every grant made before then counts as taken back and needs
+    its one press again. That costs a visitor at most one press at a
+    long-unused site, and never brings back anything a dropped entry
+    ended. An older BitLogin knows `all_before`, so it is held to it too.
   - `all_before`: "sign out of every site". Every grant made before this
     moment is ended, on every device, including ones no list knows about.
 

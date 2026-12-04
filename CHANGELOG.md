@@ -18,12 +18,15 @@ would plausibly want. Newest first.
   - **Unchanged:** unticking "remember" (this visit, at most 12 hours);
     the lock (every site for one visit); a grant that lets a site read
     private messages (seven days); a headset's own key (its grant's end).
-  - **Grants already kept with an end:** one still in date when next read
-    has no end from then on, and is written again so. One already past its
-    date is removed when read, as before, and never brought back.
+  - **Grants already kept with an end** are judged once per browser, by
+    when this version first ran there (a marker). An end later than that
+    becomes no end, and the grant is written again so. An end at or before
+    it stays ended, and the grant is removed. Nothing that was off is turned on.
   - **Take-back entries** for sites are no longer dropped after 31 days,
-    since the grant one ends may be any age. They stay until "sign out of
-    every site" covers them or the list of 200 is full.
+    since the grant one ends may be any age. There is one per site, at most
+    200. When full, the oldest go and `all_before` rises to the newest one
+    pushed out, so every grant made before then needs its one press again.
+    It fails closed, and an older BitLogin is held to it too.
   - The Allow window and Sites you allowed no longer show a day count or
     an end date for a remembered site.
 

@@ -110,29 +110,28 @@ export const writeTakenBack = (record: TakenBack): string => JSON.stringify({ v:
  * older copy cannot undo a newer one.
  */
 export function mergeTakenBack(a: TakenBack, b: TakenBack, nowSeconds: number): TakenBack {
-  const allBefore = Math.max(a.allBefore, b.allBefore);
-  const newest = new Map<string, number>();
-  for (const { site, before } of [...a.sites, ...b.sites]) newest.set(site, Math.max(newest.get(site) ?? 0, before));
-  const sites = [...newest]
-    .map(([site, before]) => ({ site, before }))
-    // Covered by "everything before": not worth the room. Never by age: a grant it ends may be any age.
-    .filter((entry) => entry.before > allBefore)
-    .sort((x, y) => y.before - x.before)
-    .slice(0, TAKE_BACK_LIMITS.sites);
-  const byDevice = new Map<string, number>();
-  for (const { device, before } of [...(a.devices ?? []), ...(b.devices ?? [])]) byDevice.set(device, Math.max(byDevice.get(device) ?? 0, before));
-  const devices = [...byDevice]
-    .map(([device, before]) => ({ device, before }))
-    .filter((entry) => entry.before > allBefore && entry.before + TAKE_BACK_LIMITS.entrySec > nowSeconds)
-    .sort((x, y) => y.before - x.before)
-    .slice(0, TAKE_BACK_LIMITS.sites);
-  const byVr = new Map<string, number>();
-  for (const { site, before } of [...(a.vr ?? []), ...(b.vr ?? [])]) byVr.set(site, Math.max(byVr.get(site) ?? 0, before));
-  const vr = [...byVr]
-    .map(([site, before]) => ({ site, before }))
-    .filter((entry) => entry.before > allBefore)
-    .sort((x, y) => y.before - x.before)
-    .slice(0, TAKE_BACK_LIMITS.sites);
+  const joined = Math.max(a.allBefore, b.allBefore);
+  // One entry per site (or device), the latest: a later take-back of the same site replaces an earlier one.
+  const newestOf = <K extends "site" | "device">(key: K, entries: readonly ({ before: number } & Record<K, string>)[]) => {
+    const newest = new Map<string, number>();
+    for (const entry of entries) newest.set(entry[key], Math.max(newest.get(entry[key]) ?? 0, entry.before));
+    return [...newest].map(([name, before]) => ({ [key]: name, before }) as { before: number } & Record<K, string>).sort((x, y) => y.before - x.before);
+  };
+  // Covered by "everything before": not worth the room. A site's never by age: a grant it ends may be any age. A
+  // headset's after thirty days, its own grant's longest.
+  const sitesAll = newestOf("site", [...a.sites, ...b.sites]).filter((entry) => entry.before > joined);
+  const devicesAll = newestOf("device", [...(a.devices ?? []), ...(b.devices ?? [])]).filter((entry) => entry.before > joined && entry.before + TAKE_BACK_LIMITS.entrySec > nowSeconds);
+  const vrAll = newestOf("site", [...(a.vr ?? []), ...(b.vr ?? [])]).filter((entry) => entry.before > joined);
+  // Full: the oldest go, and fail closed (2026-12-04, the orchestrator). "Everything before" rises to the newest
+  // entry pushed out, so every grant made before it counts as taken back and needs its one press again. Nothing a
+  // dropped entry ended can come back in a browser that hasn't loaded since; and an older BitLogin, which knows
+  // "everything before", is held to it too.
+  const cap = TAKE_BACK_LIMITS.sites;
+  const pushedOut = [...sitesAll.slice(cap), ...devicesAll.slice(cap), ...vrAll.slice(cap)].map((entry) => entry.before);
+  const allBefore = Math.max(joined, ...pushedOut);
+  const sites = sitesAll.slice(0, cap).filter((entry) => entry.before > allBefore);
+  const devices = devicesAll.slice(0, cap).filter((entry) => entry.before > allBefore);
+  const vr = vrAll.slice(0, cap).filter((entry) => entry.before > allBefore);
   return { allBefore, sites, ...(devices.length ? { devices } : {}), ...(vr.length ? { vr } : {}) };
 }
 

@@ -189,11 +189,28 @@ export async function saveSignerGrant(store: GrantStore, grant: SignerGrant, now
   }
 }
 
+/**
+ * When grants stopped having an end in this browser: the first time this version read one here, written then and
+ * kept. A grant kept before it with an end is alive only if that end was later than this. A marker that can't be
+ * read is written again as now, so nothing is brought back by a lost marker.
+ */
+export const GRANTS_OPEN_SINCE_KEY = "bitlogin:signer-grants-open-since:v1";
+export async function grantsOpenSince(store: KeyValueStore, nowSeconds: number): Promise<number> {
+  const raw = await store.get(GRANTS_OPEN_SINCE_KEY);
+  const at = Number(raw);
+  if (raw !== undefined && Number.isSafeInteger(at) && at > 0 && at <= nowSeconds + 600) return at;
+  const since = Math.floor(nowSeconds);
+  await store.set(GRANTS_OPEN_SINCE_KEY, String(since));
+  return since;
+}
+
 /** A site's grant, or a family's, or null: none kept, kept for another site, unreadable, or past its date (then it is removed). */
 export async function loadSignerGrant(store: GrantStore, siteInput: string, nowSeconds: number): Promise<SignerGrant | null> {
   const site = grantKey(siteInput);
   if (!site || typeof store.getOrCreateDeviceKey !== "function") return null;
   try {
+    // Read (or written) on every load, so the line is the first time this version ran here, whatever was read first.
+    const openSince = await grantsOpenSince(store, nowSeconds);
     const raw = await store.get(GRANT_PREFIX + site);
     if (!raw) return null;
     const sealed = JSON.parse(raw) as Partial<Sealed>;
@@ -213,16 +230,19 @@ export async function loadSignerGrant(store: GrantStore, siteInput: string, nowS
     const times = (v: unknown, keep: number): number[] => (Array.isArray(v) ? v.filter((t): t is number => typeof t === "number" && Number.isFinite(t)).slice(-keep) : []);
     // A record is for the site named inside it, whatever name it was filed under.
     if (p.site !== site || typeof p.key !== "string" || !HEX64.test(p.key) || typeof p.until !== "number") return null;
-    if (!(p.until > nowSeconds) || p.until > GRANT_LIMITS.openUntil) {
+    // A grant that lets a site read private messages, and a headset's own key, keep the end they were given.
+    const messages = !permissions && !readFamily(site) && cleanMore(p.more).includes("messages");
+    const keepsEnd = messages || p.deviceGrant !== undefined;
+    // A grant kept before 2026-12-04 with an end of 7 or 30 days is judged once, by the moment this version first ran
+    // in this browser (grantsOpenSince), never by its own date afterwards: alive then, it has no end, and is written
+    // again so (below); already past its date then, it stays ended and is removed now, and one press brings it back
+    // for good. Nothing that was off is turned on (2026-12-04, the orchestrator).
+    const alive = keepsEnd ? p.until > nowSeconds : p.until >= GRANT_LIMITS.openUntil || p.until > openSince;
+    if (!alive || p.until > GRANT_LIMITS.openUntil) {
       await store.delete(GRANT_PREFIX + site);
       return null;
     }
-    // A grant kept before 2026-12-04 with an end of 7 or 30 days, still in date when it is next read, has no end from
-    // then on, as one made today, and is written again so (below). One whose date had already passed was removed
-    // just above, as it always was: it is never brought back. Not one that lets a site read private messages, nor a
-    // headset's own key: those keep the end they were given.
-    const messages = !permissions && !readFamily(site) && cleanMore(p.more).includes("messages");
-    const until = messages || p.deviceGrant !== undefined ? p.until : GRANT_LIMITS.openUntil;
+    const until = keepsEnd ? p.until : GRANT_LIMITS.openUntil;
     const keyBytes = Uint8Array.from(p.key.match(/.{2}/gu) ?? [], (pair) => Number.parseInt(pair, 16));
     // Way 2: kept with a grant only while the grant is still one, for this key and this name.
     let deviceGrant: NostrEvent | undefined;

@@ -78,6 +78,40 @@ describe("the take-back record (docs/take-back.md)", () => {
     expect(kept.sites[0]).toEqual({ site: "https://s0.example", before: NOW });
   });
 
+  it("fails closed when full: the oldest go, and 'everything before' rises to the newest of them (2026-12-04)", () => {
+    const many = { allBefore: 0, sites: Array.from({ length: 300 }, (_, i) => ({ site: `https://s${i}.example`, before: NOW - i })) };
+    const kept = mergeTakenBack(many, NOTHING_TAKEN_BACK, NOW);
+    // s200 to s299 were pushed out; the newest of them was taken back at NOW - 200.
+    expect(kept.allBefore).toBe(NOW - 200);
+    expect(kept.sites.at(-1)).toEqual({ site: "https://s199.example", before: NOW - 199 });
+    // A grant for a site whose entry was pushed out, made before then, still counts as taken back: never revived.
+    expect(isTakenBack(kept, "https://s250.example", NOW - 300)).toBe(true);
+    // So does any other grant made before the line, which needs its one press again.
+    expect(isTakenBack(kept, "https://untouched.example", NOW - 201)).toBe(true);
+    expect(isTakenBack(kept, "https://untouched.example", NOW - 200)).toBe(true);
+    // One made after it is kept.
+    expect(isTakenBack(kept, "https://untouched.example", NOW - 199)).toBe(false);
+    // Under the cap, nothing moves.
+    expect(mergeTakenBack({ allBefore: 0, sites: [{ site: A, before: NOW - 5 }] }, NOTHING_TAKEN_BACK, NOW).allBefore).toBe(0);
+  });
+
+  it("keeps one entry per site, the latest take-back of it", () => {
+    const merged = mergeTakenBack({ allBefore: 0, sites: [{ site: A, before: NOW - 50 }, { site: A, before: NOW - 10 }] }, { allBefore: 0, sites: [{ site: A, before: NOW - 30 }] }, NOW);
+    expect(merged.sites).toEqual([{ site: A, before: NOW - 10 }]);
+  });
+
+  it("holds a browser that writes from a stale copy to the line another one raised", () => {
+    const many = { allBefore: 0, sites: Array.from({ length: 300 }, (_, i) => ({ site: `https://s${i}.example`, before: NOW - i })) };
+    const fresh = mergeTakenBack(many, NOTHING_TAKEN_BACK, NOW);
+    // The other browser saw only an old record with one entry, and takes a site back from it: the join keeps the line.
+    const staleCopy = takeBack({ allBefore: 0, sites: [{ site: "https://s250.example", before: NOW - 250 }] }, { site: B }, NOW + 1);
+    const joined = mergeTakenBack(fresh, staleCopy, NOW + 1);
+    // Never lower than the line the fresh browser raised: here one higher, as B's new entry pushed s199 out too.
+    expect(joined.allBefore).toBe(NOW - 199);
+    expect(isTakenBack(joined, "https://s250.example", NOW - 300)).toBe(true);
+    expect(isTakenBack(joined, B, NOW)).toBe(true);
+  });
+
   it("reads back only what is a record, entry by entry", () => {
     const record = takeBack(takeBack(NOTHING_TAKEN_BACK, { site: A }, NOW - 5), { site: B }, NOW);
     expect(readTakenBack(JSON.parse(writeTakenBack(record)))).toEqual(record);
