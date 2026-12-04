@@ -271,7 +271,7 @@ export interface HeadlessSigner {
   /**
    * For the embedded signer (docs/sign-in-window.md §SW11): keep this
    * hand-off for one asking site, encrypted at rest, until `until`
-   * (seconds; never past thirty days), so the user is not asked again on
+   * (seconds; no end of its own since 2026-12-04, except seven days for a site let read messages), so the user is not asked again on
    * that site's next page load. Only a signer-only session can be kept.
    * Resolves false where it could not be kept.
    */

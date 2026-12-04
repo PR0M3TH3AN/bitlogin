@@ -84,7 +84,7 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
+import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -1150,7 +1150,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
               everydayPrivateKey,
               // The application's own grant for as long as the signer worked out for it; the family's by its own name.
               // Way 2: never past the account's grant for the headset's own key.
-              until: Math.min(session.app && family && g.site === family ? Math.floor(now) + keepSecFor(family) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
+              until: Math.min(session.app && family && g.site === family ? keptUntil(now) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
               ...(p.name ? { name: p.name } : {}),
               ...(session.profile ? { profile: session.profile } : {}),
               at: session.grantAt ?? Math.floor(now),
@@ -2325,7 +2325,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
         // and every world of the family takes the account up, the same key, no longer a guest.
         const now = Date.now() / 1000;
-        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: Math.floor(now) + keepSecFor(fromGuest), at: Math.floor(now), signed: [] }, now);
+        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
         await forgetGuest(store, fromGuest);
       }
       clearSession();

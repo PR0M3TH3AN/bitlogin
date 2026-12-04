@@ -69,6 +69,15 @@ describe("the sign-in address's record of sites allowed (§SW18)", () => {
     expect(describeAllowed(entry("https://a.example", 100), 9999)).toMatchObject({ known: null, ended: true, lasts: "Ended." });
   });
 
+  it("says a remembered site has no end, and gives no date it ends by (2026-12-04)", () => {
+    const open: AllowedSite = { site: "https://a.example", pubkey: "a".repeat(64), at: 100, until: SIGN_LIMITS.openUntil, remembered: true };
+    expect(describeAllowed(open, 10 ** 9)).toMatchObject({ ended: false, ends: null });
+    expect(describeAllowed(open, 10 ** 9).lasts).toContain("until you take it back here");
+    // One that keeps an end (private messages, a headset's own key, one visit) still says it.
+    const dated: AllowedSite = { ...open, until: 100 + 7 * 24 * 3600 };
+    expect(describeAllowed(dated, 200).ends).toBe(100 + 7 * 24 * 3600);
+  });
+
   it("is kept in the storage it is given, and never fails for want of one", () => {
     const kept = new Map<string, string>();
     const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
@@ -107,7 +116,7 @@ describe("remembering a site (§SW11): decided in the worker that seals the hand
   });
 
   it("holds a world to three notes a minute and twenty an hour, two passes and ten, and a visit to twelve hours", () => {
-    const { burst, hourly, passBurst, passHourly, visitSec, grantSec, unknownGrantSec } = SIGN_LIMITS;
-    expect({ burst, hourly, passBurst, passHourly, visitSec, grantSec, unknownGrantSec }).toEqual({ burst: 3, hourly: 20, passBurst: 2, passHourly: 10, visitSec: 12 * 3600, grantSec: 30 * 24 * 3600, unknownGrantSec: 7 * 24 * 3600 });
+    const { burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec } = SIGN_LIMITS;
+    expect({ burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec }).toEqual({ burst: 3, hourly: 20, passBurst: 2, passHourly: 10, visitSec: 12 * 3600, openUntil: 253402300799, messagesSec: 7 * 24 * 3600, grantSec: 30 * 24 * 3600, unknownGrantSec: 7 * 24 * 3600 });
   });
 });

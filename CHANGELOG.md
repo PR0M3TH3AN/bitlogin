@@ -20,6 +20,27 @@ would plausibly want. Newest first.
   signer's `state` now carries `picture` and `about` from the person's own
   signed profile, cleaned as for a world, where until now an application
   got only a name. What it may sign is still only the set the user read.
+- **A remembered site stays allowed until it is taken back** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). The
+  one press of Allow for a new site stays; the asking again after 7 or 30
+  days goes. A remembered grant now has no end of its own, held as
+  `until: 253402300799` (9999-12-31), so a site's `state` says that. It ends
+  when the user takes it back on Sites you allowed, signs out at the site,
+  or clears the browser's data.
+  - **Unchanged:** unticking "remember" (this visit, at most 12 hours);
+    the lock (every site for one visit); a grant that lets a site read
+    private messages (seven days); a headset's own key (its grant's end).
+  - **Grants already kept with an end** are judged once per browser, by
+    when this version first ran there (a marker). An end later than that
+    becomes no end, and the grant is written again so. An end at or before
+    it stays ended, and the grant is removed. Nothing that was off is turned on.
+  - **Take-back entries** for sites are no longer dropped after 31 days,
+    since the grant one ends may be any age. There is one per site, at most
+    200. When full, the oldest go and `all_before` rises to the newest one
+    pushed out, so every grant made before then needs its one press again.
+    It fails closed, and an older BitLogin is held to it too.
+  - The Allow window and Sites you allowed no longer show a day count or
+    an end date for a remembered site.
 
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a

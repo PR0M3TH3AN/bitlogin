@@ -20,9 +20,11 @@ should really stop the site. Today it cannot (§SW18).
 - No page of the sign-in address can read or remove that storage. So the
   list at `/sites/` can show what was allowed and cannot take any of it
   back.
-- A grant ends only when the user signs out at that site, when it reaches
-  its date (thirty days, or seven for a site BitLogin does not know), or
-  when the browser's data is cleared.
+- A grant ends only when the user signs out at that site, when it is
+  taken back, or when the browser's data is cleared. Until 2026-12-04 it
+  also ended at its date (thirty days, or seven for a site BitLogin did
+  not know); since then a remembered site has no date of its own, except
+  one let read private messages (seven days).
 - Nothing local crosses that wall. Shared storage, workers, the cache and
   cookies are all kept apart the same way. The only place both sides can
   reach is outside the browser.
@@ -55,9 +57,18 @@ One replaceable event, signed by the user's everyday key:
   }
   ```
 
-  - `sites`: each site taken back, and the moment it was. At most 200; the
-    oldest go first, and only once they are older than the longest a grant
-    can live (thirty days), since by then no grant they could end is left.
+  - `sites`: each site taken back, and the moment it was, one entry per
+    site (the latest). Never dropped by age: a grant has no end of its own
+    since 2026-12-04, so one an old entry ends may still be kept in a
+    browser not opened since. (Until then they went after thirty days, the
+    longest a grant could live.) A headset's entry (`devices`) still goes
+    after thirty days, its own grant's longest.
+  - **At most 200 of each, and full fails closed** (the orchestrator,
+    2026-12-04). The oldest go, and `all_before` rises to the newest entry
+    pushed out. Every grant made before then counts as taken back and needs
+    its one press again. That costs a visitor at most one press at a
+    long-unused site, and never brings back anything a dropped entry
+    ended. An older BitLogin knows `all_before`, so it is held to it too.
   - `all_before`: "sign out of every site". Every grant made before this
     moment is ended, on every device, including ones no list knows about.
 
@@ -250,8 +261,10 @@ newest record seen. Neither is secret.
    succeeded.
 4. **"Sign out of every site"?** Yes.
 5. **Should the widget inside an application honour it too?** Not built.
-6. **Longer memory again?** No. Seven days for a site BitLogin does not
-   know stays, as the backstop.
+6. **Longer memory again?** Yes, since 2026-12-04 (the owner, from NSWP's
+   list of what BitLogin narrowed for privacy): a remembered site has no
+   end of its own, and stays until taken back here or signed out of there.
+   Until then: seven days for a site BitLogin did not know, as the backstop.
 
 # TB10. What is built, and where it stops short
 

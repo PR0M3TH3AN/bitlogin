@@ -36,9 +36,17 @@ export const SIGN_LIMITS = {
   tags: 60,
   tagItems: 8,
   tagChars: 400,
-  /** How long a remembered site BitLogin knows stays allowed, in seconds: thirty days from Allow, unless the user signs out of it sooner. */
+  /**
+   * A remembered site has no end (2026-12-04, the owner, from NSWP's list of what BitLogin narrowed for privacy): it
+   * stays allowed until the user takes it back on Sites you allowed, or signs out of it there. Held as a date far
+   * ahead (9999-12-31, in seconds), so everything that reads an end still can.
+   */
+  openUntil: 253402300799,
+  /** A site let read private messages is asked again after seven days, however well BitLogin knows it (the owner, 2026-11-20). */
+  messagesSec: 7 * 24 * 3600,
+  /** A headset signed in with its own key (Way 2) is held to its grant's own end: thirty days for a site BitLogin knows. */
   grantSec: 30 * 24 * 3600,
-  /** The same for a site BitLogin does not know: seven days (§SW11). */
+  /** The same for a site BitLogin does not know: seven days. */
   unknownGrantSec: 7 * 24 * 3600,
   /** How long a site that is not remembered stays allowed while its page stays open, in seconds (§SW11). */
   visitSec: 12 * 3600,
