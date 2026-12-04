@@ -194,6 +194,11 @@ export class MockRelay {
     return [...this.events.values(), ...this.plainEvents].map((event) => event.kind);
   }
 
+  /** Whether this relay holds the event with this id now: lets a test wait for a write to land before reading it back. */
+  has(id: string): boolean {
+    return [...this.events.values(), ...this.plainEvents].some((event) => event.id === id);
+  }
+
   /** Simulates total data loss for this relay (§19.4, §29.3 test scenarios). */
   wipeAllData(): void {
     this.events.clear();

@@ -1,0 +1,239 @@
+{
+  "measuredAt": "2026-12-03T18:40:36.185Z",
+  "mint": "https://testnut.cashu.space",
+  "price": 600,
+  "runs": [
+    {
+      "1 receipts kept, from relays": 6,
+      "2 the service's policy": 8,
+      "3 the listing, from relays": 7,
+      "4 the service's receipts for this buyer": 7,
+      "5 the wallet opened": 829,
+      "6 an unfinished order looked for": 7,
+      "7 the quote": 13,
+      "8 the mint's quote for each part": 419,
+      "9 each part paid (melt)": 6623,
+      "10 waiting for each part to be seen settled": 13,
+      "11 the unlock and delivery": 18,
+      "12 the receipt kept, to relays": 8,
+      "total": 7964,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 3,
+      "2 the service's policy": 6,
+      "3 the listing, from relays": 7,
+      "4 the service's receipts for this buyer": 8,
+      "5 the wallet opened": 364,
+      "6 an unfinished order looked for": 10,
+      "7 the quote": 10,
+      "8 the mint's quote for each part": 309,
+      "9 each part paid (melt)": 6440,
+      "10 waiting for each part to be seen settled": 18,
+      "11 the unlock and delivery": 18,
+      "12 the receipt kept, to relays": 9,
+      "total": 7203,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 3,
+      "2 the service's policy": 7,
+      "3 the listing, from relays": 6,
+      "4 the service's receipts for this buyer": 10,
+      "5 the wallet opened": 502,
+      "6 an unfinished order looked for": 11,
+      "7 the quote": 14,
+      "8 the mint's quote for each part": 308,
+      "9 each part paid (melt)": 6404,
+      "10 waiting for each part to be seen settled": 11,
+      "11 the unlock and delivery": 15,
+      "12 the receipt kept, to relays": 7,
+      "total": 7301,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 3,
+      "2 the service's policy": 6,
+      "3 the listing, from relays": 6,
+      "4 the service's receipts for this buyer": 12,
+      "5 the wallet opened": 510,
+      "6 an unfinished order looked for": 6,
+      "7 the quote": 7,
+      "8 the mint's quote for each part": 303,
+      "9 each part paid (melt)": 5991,
+      "10 waiting for each part to be seen settled": 11,
+      "11 the unlock and delivery": 16,
+      "12 the receipt kept, to relays": 7,
+      "total": 6878,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 2,
+      "2 the service's policy": 6,
+      "3 the listing, from relays": 5,
+      "4 the service's receipts for this buyer": 12,
+      "5 the wallet opened": 628,
+      "6 an unfinished order looked for": 6,
+      "7 the quote": 8,
+      "8 the mint's quote for each part": 305,
+      "9 each part paid (melt)": 6229,
+      "10 waiting for each part to be seen settled": 10,
+      "11 the unlock and delivery": 14,
+      "12 the receipt kept, to relays": 7,
+      "total": 7233,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 3,
+      "2 the service's policy": 5,
+      "3 the listing, from relays": 5,
+      "4 the service's receipts for this buyer": 16,
+      "5 the wallet opened": 698,
+      "6 an unfinished order looked for": 6,
+      "7 the quote": 7,
+      "8 the mint's quote for each part": 287,
+      "9 each part paid (melt)": 6390,
+      "10 waiting for each part to be seen settled": 11,
+      "11 the unlock and delivery": 15,
+      "12 the receipt kept, to relays": 7,
+      "total": 7451,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 2,
+      "2 the service's policy": 5,
+      "3 the listing, from relays": 6,
+      "4 the service's receipts for this buyer": 15,
+      "5 the wallet opened": 795,
+      "6 an unfinished order looked for": 6,
+      "7 the quote": 6,
+      "8 the mint's quote for each part": 315,
+      "9 each part paid (melt)": 6268,
+      "10 waiting for each part to be seen settled": 10,
+      "11 the unlock and delivery": 15,
+      "12 the receipt kept, to relays": 8,
+      "total": 7454,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 2,
+      "2 the service's policy": 5,
+      "3 the listing, from relays": 5,
+      "4 the service's receipts for this buyer": 16,
+      "5 the wallet opened": 869,
+      "6 an unfinished order looked for": 7,
+      "7 the quote": 7,
+      "8 the mint's quote for each part": 303,
+      "9 each part paid (melt)": 6349,
+      "10 waiting for each part to be seen settled": 11,
+      "11 the unlock and delivery": 16,
+      "12 the receipt kept, to relays": 8,
+      "total": 7599,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 3,
+      "2 the service's policy": 8,
+      "3 the listing, from relays": 11,
+      "4 the service's receipts for this buyer": 19,
+      "5 the wallet opened": 979,
+      "6 an unfinished order looked for": 6,
+      "7 the quote": 7,
+      "8 the mint's quote for each part": 301,
+      "9 each part paid (melt)": 6401,
+      "10 waiting for each part to be seen settled": 11,
+      "11 the unlock and delivery": 15,
+      "12 the receipt kept, to relays": 7,
+      "total": 7771,
+      "parts": 2
+    },
+    {
+      "1 receipts kept, from relays": 2,
+      "2 the service's policy": 5,
+      "3 the listing, from relays": 6,
+      "4 the service's receipts for this buyer": 19,
+      "5 the wallet opened": 1061,
+      "6 an unfinished order looked for": 6,
+      "7 the quote": 7,
+      "8 the mint's quote for each part": 432,
+      "9 each part paid (melt)": 6274,
+      "10 waiting for each part to be seen settled": 11,
+      "11 the unlock and delivery": 15,
+      "12 the receipt kept, to relays": 6,
+      "total": 7846,
+      "parts": 2
+    }
+  ],
+  "summary": {
+    "1 receipts kept, from relays": {
+      "middle": 3,
+      "worst": 6,
+      "best": 2
+    },
+    "2 the service's policy": {
+      "middle": 6,
+      "worst": 8,
+      "best": 5
+    },
+    "3 the listing, from relays": {
+      "middle": 6,
+      "worst": 11,
+      "best": 5
+    },
+    "4 the service's receipts for this buyer": {
+      "middle": 14,
+      "worst": 19,
+      "best": 7
+    },
+    "5 the wallet opened": {
+      "middle": 747,
+      "worst": 1061,
+      "best": 364
+    },
+    "6 an unfinished order looked for": {
+      "middle": 6,
+      "worst": 11,
+      "best": 6
+    },
+    "7 the quote": {
+      "middle": 7,
+      "worst": 14,
+      "best": 6
+    },
+    "8 the mint's quote for each part": {
+      "middle": 307,
+      "worst": 432,
+      "best": 287
+    },
+    "9 each part paid (melt)": {
+      "middle": 6369,
+      "worst": 6623,
+      "best": 5991
+    },
+    "10 waiting for each part to be seen settled": {
+      "middle": 11,
+      "worst": 18,
+      "best": 10
+    },
+    "11 the unlock and delivery": {
+      "middle": 15,
+      "worst": 18,
+      "best": 14
+    },
+    "12 the receipt kept, to relays": {
+      "middle": 7,
+      "worst": 9,
+      "best": 6
+    },
+    "total": {
+      "middle": 7453,
+      "worst": 7964,
+      "best": 6878
+    },
+    "parts": {
+      "middle": 2,
+      "worst": 2,
+      "best": 2
+    }
+  }
+}
