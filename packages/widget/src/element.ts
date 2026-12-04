@@ -281,6 +281,13 @@ export class BitLoginAuthElement extends HTMLElement {
     sheet.replaceSync(WIDGET_STYLES);
     this.root.adoptedStyleSheets = [sheet];
     this.worker = new WorkerClient();
+    // This browser's BitLogin data was cleared under the page (2026-12-03): signed out here, said in a plain line.
+    this.worker.onSignedOut = () => {
+      if (!this.session || this.altSigner) return;
+      // An action under way (a rotation, say) finishes first, and its own screen is not drawn over this.
+      if (this.busy) return void (this.clearedPending = true);
+      this.applyCleared();
+    };
     this.worker.onNotification = (notification) => {
       if (notification.notify === "nip46-auth-url") {
         // Arrives mid-connect, while nip46Connect is still pending (§LM5.1).
@@ -460,7 +467,7 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   /** The account in hand is no longer the one signed in here: the host is told, and nothing of it is left. */
-  private endSession(): void {
+  private endSession(how?: { cleared: true }): void {
     const had = Boolean(this.session);
     this.session = null;
     this.passkeySession = false;
@@ -470,7 +477,8 @@ export class BitLoginAuthElement extends HTMLElement {
     this.lastSignedEventJson = "";
     clearActiveSession(this);
     this.releaseSigner();
-    if (had) this.dispatchEvent(new CustomEvent("bitlogin-logout"));
+    // Signed out by clearing: the host is told so, as `cleared`, since sats in hand may still be kept for a moment.
+    if (had) this.dispatchEvent(new CustomEvent("bitlogin-logout", how ? { detail: how } : undefined));
   }
 
   /**
@@ -907,7 +915,21 @@ export class BitLoginAuthElement extends HTMLElement {
     return false;
   }
 
+  /** Signed out because this browser's BitLogin data was cleared, while an action was under way: said once it ends. */
+  private clearedPending = false;
+  private applyCleared(): void {
+    this.clearedPending = false;
+    this.busy = false;
+    this.endSession({ cleared: true });
+    this.goto("welcome");
+    // After the screen is chosen: choosing one clears the line.
+    this.errorMessage = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
+    this.render();
+    void this.refreshAccounts();
+  }
+
   private goto(screen: Screen): void {
+    if (this.clearedPending && screen !== "welcome") return this.applyCleared();
     // A pending wallet request hijacks the two navigation moments that decide
     // its fate: landing on the dashboard after the sign-in it was waiting for
     // (resume), and backing all the way out to welcome (decline).
@@ -934,10 +956,12 @@ export class BitLoginAuthElement extends HTMLElement {
 
   private setBusy(busy: boolean): void {
     this.busy = busy;
+    if (!busy && this.clearedPending) return this.applyCleared();
     this.render();
   }
 
   private fail(err: unknown): void {
+    if (this.clearedPending) return this.applyCleared();
     this.errorMessage = err instanceof Error ? err.message : String(err);
     this.busy = false;
     this.render();

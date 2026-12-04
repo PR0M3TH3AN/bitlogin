@@ -34,13 +34,22 @@ function openDb(): Promise<IDBDatabase> {
  */
 export class IndexedDbKeyValueStore implements KeyValueStore {
   private dbPromise: Promise<IDBDatabase> | null = null;
+  /**
+   * Told when the browser closed the connection under this store (its close event, or a transaction that found it
+   * closing): not when it was asked to close for a newer version, nor when an open failed. Whoever holds a session
+   * then reads whether its record is still here (worker/stillHere.ts).
+   */
+  onClosedUnder: (() => void) | null = null;
 
   private db(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
       const opening = openDb().then(
         (db) => {
           // Closed by the browser, or asked to close for a newer version elsewhere: the next action opens anew.
-          db.onclose = () => this.forget(opening);
+          db.onclose = () => {
+            this.forget(opening);
+            this.onClosedUnder?.();
+          };
           db.onversionchange = () => {
             db.close();
             this.forget(opening);
@@ -80,7 +89,9 @@ export class IndexedDbKeyValueStore implements KeyValueStore {
         return db.transaction(storeName, mode);
       } catch (error) {
         this.forget(opening);
-        if (attempt > 0 || !(error instanceof DOMException && error.name === "InvalidStateError")) throw error;
+        const closing = error instanceof DOMException && error.name === "InvalidStateError";
+        if (closing && attempt === 0) this.onClosedUnder?.();
+        if (attempt > 0 || !closing) throw error;
       }
     }
   }

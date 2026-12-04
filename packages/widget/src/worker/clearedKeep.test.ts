@@ -1,0 +1,31 @@
+/** What still passes after a sign-out by clearing: the keep of a roll, alone (2026-12-03, the owner: "Yes, save them first"). */
+import { describe, expect, it } from "vitest";
+import { CLEARED_KEEP_REFUSED, keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
+
+const proof = (amount: number) => ({ id: "00ad268c4d1f5826", amount, secret: `s${amount}`, C: `02${"c".repeat(64)}` });
+const keep = [{ mint: "https://mint.example", proofs: [proof(16), proof(4)] }];
+
+describe("keptPart", () => {
+  it("passes the keep alone: nothing on relays is deleted, no history is written", () => {
+    const only = keptPart({ keep, destroy: ["a-record-on-relays"], history: { direction: "out", amount: 7 } });
+    expect(only).toEqual({ keep, destroy: [] });
+    expect("history" in only).toBe(false);
+  });
+
+  it("refuses a roll with nothing to keep: a deletion, a line of history, or nothing", () => {
+    expect(() => keptPart({ keep: [], destroy: ["a-record-on-relays"] })).toThrow(CLEARED_KEEP_REFUSED);
+    expect(() => keptPart({ keep: [], destroy: [], history: { direction: "in", amount: 5 } })).toThrow(CLEARED_KEEP_REFUSED);
+    expect(() => keptPart({ keep: [{ mint: "https://mint.example", proofs: [] }], destroy: [] })).toThrow(CLEARED_KEEP_REFUSED);
+    expect(() => keptPart(null)).toThrow(CLEARED_KEEP_REFUSED);
+    expect(() => keptPart({ destroy: [] })).toThrow(CLEARED_KEEP_REFUSED);
+  });
+
+  it("says the amount where no relay took it, and never that it was saved", () => {
+    expect(keptSats(keep)).toBe(20);
+    const words = notKeptWords(20);
+    expect(words).toContain("20 sats");
+    expect(words).toContain("Restore from the mints");
+    expect(words).not.toMatch(/saved/iu);
+    expect(notKeptWords(1)).toContain("1 sat ");
+  });
+});

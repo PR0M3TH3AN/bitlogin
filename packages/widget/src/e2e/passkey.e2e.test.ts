@@ -1605,6 +1605,65 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await panel.locator('#account-slot bitlogin-auth [data-action="logout"]').click();
         await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "gone"), null, { timeout: 30_000 });
         expect((await page.evaluate(() => (window as any).said)).filter((m: any) => m.t === "gone")).toEqual([{ bitlogin: "bitlogin-panel", v: 1, t: "gone", why: "signed-out" }]);
+
+        // Signed in again in a panel made anew, with the passkey, for what follows.
+        await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
+        await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+        {
+          const box = panel.locator("#account-slot bitlogin-auth");
+          await box.locator('[data-action="toggle-more"], [data-action="goto-passkey"]').first().waitFor({ timeout: 30_000 });
+          if ((await box.locator('[data-action="goto-passkey"]').count()) === 0) await box.locator('[data-action="toggle-more"]').click();
+          await box.locator('[data-action="goto-passkey"]').click();
+          await box.locator('[data-action="passkey-auth"]').click();
+          await box.locator(".who .pubkey").waitFor({ timeout: 60_000 });
+          expect(await box.locator(".who .pubkey").textContent()).toBe(me);
+        }
+
+        // ---- This browser's BitLogin data cleared under it (2026-12-03, the owner: "Yes, sign it out for bitlogin clear
+        // data"), with a world's question showing in the panel and the world signed in. Nothing is handed over from
+        // memory: the question is answered no, the panel and the account box below say why in a line, and the world is
+        // told it is signed out. The client is not told "gone": the frame is kept, for sats a wallet may hold.
+        await propose({ t: "propose", event: { kind: 0, content: JSON.stringify({ name: "Ada" }), tags: [] } }, "c1");
+        await asking("c1");
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+        await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+        await panel.locator("#confirm").waitFor({ state: "visible", timeout: 30_000 });
+        {
+          const cdp = await context.newCDPSession(page);
+          type Tree = { frame: { id: string; url: string }; childFrames?: Tree[] };
+          const all = (tree: Tree): Tree["frame"][] => [tree.frame, ...(tree.childFrames ?? []).flatMap(all)];
+          const frames = all(((await cdp.send("Page.getFrameTree")) as { frameTree: Tree }).frameTree).filter((f) => f.url.startsWith(`${origin}/connect/panel/`) || f.url.startsWith(`${origin}/signer/`));
+          expect(frames.length).toBe(2);
+          for (const f of frames) {
+            const { storageKey } = (await cdp.send("Storage.getStorageKeyForFrame", { frameId: f.id })) as { storageKey: string };
+            await cdp.send("Storage.clearDataForStorageKey", { storageKey, storageTypes: "indexeddb" });
+          }
+          await cdp.detach();
+        }
+        const cleared = /BitLogin data was cleared, so you're signed out here/u;
+        await panel
+          .locator("#status")
+          .filter({ hasText: cleared })
+          .waitFor({ timeout: 30_000 })
+          .catch(async (err) => {
+            const panelSaid = await panel.locator("body").evaluate((b) => (b as HTMLElement).innerText.replace(/\s+/gu, " ").slice(0, 500));
+            const worldHeard = JSON.stringify(await worldFrame.evaluate(() => (window as any).heard.slice(-4).map((m: any) => m.data)));
+            throw new Error(`the panel said no line: ${panelSaid} | the world heard: ${worldHeard} (${err})`);
+          });
+        expect(await panel.locator("#confirm").isVisible()).toBe(false);
+        expect((await waitFor("c1")).t).not.toBe("signed");
+        await worldFrame.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked === false), null, { timeout: 30_000 });
+        expect(await ask({ t: "state" })).toMatchObject({ unlocked: false });
+        expect((await ask({ t: "sign", event: { kind: 1, content: "after the clear", tags: [] } })).t).not.toBe("signed");
+        await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
+        await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+        const boxBelow = panel.locator("#account-slot bitlogin-auth");
+        // The panel's own line says why; the box below, made new here, offers the sign-in (the line in a box that was
+        // signed in is storageCleared.e2e's).
+        await boxBelow.locator('[data-action="goto-login"]').waitFor({ timeout: 30_000 });
+        expect(await boxBelow.locator(".who .pubkey").count()).toBe(0);
+        // Not "gone" (this frame's own messages, since it was made): the frame is kept, for sats a wallet may hold.
+        expect((await page.evaluate(() => (window as any).said)).filter((m: any) => m.t === "gone")).toEqual([]);
         expect(errors).toEqual([]);
       } finally {
         await browser.close();

@@ -34,6 +34,8 @@ export interface ConfigurePayload {
   deviceKeys?: boolean;
   /** VR way's switch, for tests: taken only where BitLogin itself runs at a local address. */
   vrWay?: boolean;
+  /** For tests: how long sats in hand are still kept after a sign-out by clearing. Taken only at a local address. */
+  keepOnlyMs?: number;
 }
 
 export interface RegisterPayload {
@@ -587,7 +589,12 @@ export type WorkerNotification =
    * The ecash of the call `id` is sealed in this browser, before any relay is asked: from here it can't be lost
    * (docs/panel-speed-2026-11-23.md). Says nothing else.
    */
-  | { notify: "ecash-sealed"; id: string };
+  | { notify: "ecash-sealed"; id: string }
+  /**
+   * This browser's BitLogin data was cleared under the page, and the session this worker held was kept nowhere any
+   * more: it is let go, and the page signs out here (2026-12-03). Says nothing else.
+   */
+  | { notify: "signed-out"; why: "storage-cleared" };
 
 // ---- An ecash wallet kept with the account (docs/ecash.md; worker/ecashStore.ts) ----
 export type { EcashState, EcashRoll } from "./ecashStore.js";
@@ -722,6 +729,8 @@ export type WorkerActionMap = {
   ecashLoad: [Record<string, never>, EcashState];
   /** The browser's own copies, asking no relay and writing nothing: to show at once while the careful read runs. */
   ecashPeek: [Record<string, never>, EcashState];
+  /** Whether what a mint is about to issue can be kept here now (a sign-out by clearing, past its grace: no). */
+  ecashCanKeep: [Record<string, never>, { keep: boolean }];
   drivePeek: [Record<string, never>, DriveState];
   receiptsPeek: [Record<string, never>, ReceiptsState];
   ecashSetMints: [{ mints: string[] }, EcashState];

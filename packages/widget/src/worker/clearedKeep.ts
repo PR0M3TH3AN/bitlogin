@@ -1,0 +1,28 @@
+/**
+ * The one thing a worker still does for a session it let go because this browser's BitLogin data was cleared
+ * (2026-12-03, the owner: "Yes, save them first"): keep proofs the page already holds from a mint, sealed to the
+ * account, on its relays. Only the keep: nothing on relays is deleted, no line of history is written, and a roll with
+ * nothing to keep is refused, as is anything else asked while signed out this way.
+ */
+import type { EcashRoll } from "./ecashStore.js";
+
+export const CLEARED_KEEP_REFUSED = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
+
+/** The keep of a roll, alone. Throws where there is nothing to keep (a deletion, a line of history, or nothing). */
+export function keptPart(roll: unknown): Pick<EcashRoll, "keep" | "destroy"> {
+  const keep = (roll as Partial<EcashRoll> | null)?.keep;
+  if (!Array.isArray(keep) || keep.length === 0 || !keep.some((token) => Array.isArray(token?.proofs) && token.proofs.length > 0)) throw new Error(CLEARED_KEEP_REFUSED);
+  return { keep, destroy: [] };
+}
+
+/** How many sats a keep holds, for the words where no relay took it. */
+export function keptSats(keep: EcashRoll["keep"]): number {
+  let sum = 0;
+  for (const token of keep) for (const proof of Array.isArray(token?.proofs) ? token.proofs : []) if (Number.isSafeInteger(proof?.amount) && proof.amount > 0) sum += proof.amount;
+  return sum;
+}
+
+/** The words where no relay took a keep after clearing: the amount, and where to look. Never that it was saved. */
+export function notKeptWords(sats: number): string {
+  return `No relay took the ${sats} ${sats === 1 ? "sat" : "sats"} just received, and this browser's BitLogin data was cleared, so they aren't kept here either. Sign in again, then use "Restore from the mints" in your wallet.`;
+}
