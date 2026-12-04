@@ -8,6 +8,16 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **In VR, what you bought elsewhere is shown to a world** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy: what you
+  bought goes with you, shown in VR as on a screen).
+  `VR_SHOWS_BOUGHT_ELSEWHERE` is on. A world asking about something held but
+  bought through another site, or on another device, is put
+  `confirm {what:"have"}`. A yes shows the receipt, and the phone is told
+  which world saw what. At most 5 a day for one world. The pairing's words
+  gain "It can also find out what you bought elsewhere." Off stays a setting
+  and is still tested.
+
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a
   worker's storage connection under it, the worker reads whether its own
