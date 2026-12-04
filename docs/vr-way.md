@@ -114,8 +114,10 @@ reach: "Do this on BitLogin's own page."), a test service, no wallet, and not en
 A purchase that stops part way says what was paid, as the page does, and is finished from Purchases on BitLogin's page
 or by asking again.
 
-**Something held already but bought elsewhere** (through another site, or on another device) is not shown to a world
-in VR (`VR_SHOWS_BOUGHT_ELSEWHERE`, off). Outside VR that question ("show this world?") is on BitLogin's own page. In
+**Something held already but bought elsewhere** (through another site, or on another device) is shown to a world in
+VR since 2026-12-04 (`VR_SHOWS_BOUGHT_ELSEWHERE`, on: the owner, from NSWP's list of what BitLogin narrowed for
+privacy, "what you bought goes with you", shown in VR as on a screen). How that works is at the end of this
+paragraph. Until then it was not shown (off), and the rest of this paragraph is what off does; off stays a setting. Outside VR that question ("show this world?") is on BitLogin's own page. In
 VR the world presses its own confirm, so it could name any listing, learn that the person holds it, and take the
 receipt. Off, such a `buy` is answered exactly as one for something not held: the same checks, the same `confirm`
 {what:"buy"}, field for field. The press then buys nothing and shows nothing: "Do this on BitLogin's own page." So
@@ -129,7 +131,7 @@ not held. Its limits, said plainly:
   was spent." A world that checks with a key of its own that the listing is on sale can tell the difference. Only
   the service could close that (a quote for a holder that can't be paid). Things sold for a term, or run each time,
   are quoted again and are closed as above.
- Turned on (the owner's to say), it is put as
+ On (since 2026-12-04), it is put as
 `confirm` {what:"have", title} → `confirmed` → `bought`, told on the phone ("{site} was shown your receipt for
 {title}, which you bought elsewhere."), held to 5 a day for one world, and the pairing's words gain "It can also find
 out what you bought elsewhere."
