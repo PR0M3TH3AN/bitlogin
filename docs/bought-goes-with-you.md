@@ -1,6 +1,6 @@
 # What you bought goes with you
 
-**Status:** design only, 2026-12-04. Nothing here is built. It was asked for by the orchestrator, from the owner's
+**Status:** design, 2026-12-04, with the orchestrator's answers and BitUnlock's. Ready to build; nothing here is built yet. It was asked for by the orchestrator, from the owner's
 answer on NSWP's list of what BitLogin narrowed for privacy (`docs/plans/narrowed-for-privacy.md`, "Take your
 picks"): "the world a visitor is in told what they own from elsewhere". His words on how to choose bind it: "Try to
 think about the user experience. Not just close it down to the most narrow possible option."
@@ -22,9 +22,10 @@ on). This note is the second half: outside VR. Read against `docs/paying.md` (PY
 
 ## Proposed
 
-1. **`have {listing}` is answered for any listing the visitor holds a good receipt for, whoever sold it and wherever
-   it was bought.** It is the same answer as today: `{t:"receipt", receipt}` or `{t:"none"}`, with no question and
-   no network. A world names the listing it asks about, exactly as now.
+1. **`have` is answered for any listing the visitor holds a good receipt for, whoever sold it and wherever it was
+   bought.** For one listing it is the same answer as today: `{t:"receipt", receipt}` or `{t:"none"}`, with no
+   question and no network. A world names what it asks about. It may name several in one ask (see the answers
+   below), and gets back the receipts it holds among those, and nothing about any other.
 2. **What BitLogin's page hands a site's signer** becomes every good receipt of this account, not only the site's
    own. It is handed at the same moments: sign-in, after a purchase, and when BitLogin's page is shown for a signed-in
    site. It is kept beside the grant as now, and held in memory for a one-visit site.
@@ -63,19 +64,23 @@ BitUnlock also says it "must not expose a general public query of the form 'does
 design keeps to that. The service is never asked by a world. The visitor's own BitLogin answers the world it is in,
 for a listing that world names.
 
-## Questions for the orchestrator (new decisions)
+## The orchestrator's answers (2026-12-04, rule 11)
 
-1. **Per listing, or the whole list?** A world asks about one listing it names (proposed above). The alternative is
-   `owned`, which tells a world everything the visitor holds in one answer. That would let a world show "your things"
-   without knowing them beforehand. **My pick: per listing.** A world can only draw, wear or open items it already
-   knows how to. The whole list would mostly tell it about other worlds' items it can't use, at a large cost: every
-   world learns the visitor's full purchase history. Say if the owner wants `owned`.
-2. **A cap outside VR?** VR keeps 5 receipts from elsewhere per world per day, and tells the phone, because there the
-   world presses its own confirm. Outside VR, with the switch on, `have` answers silently. **My pick: no cap and no
-   notice outside VR**, matching how a world's own receipts are told today. The switch is the visitor's control.
-   Should the VR cap of 5 a day stay? It also limits how many receipts one world can collect. I'd keep it, as it
-   guards against a world harvesting receipts through presses the visitor can't see.
-3. **The switch's default:** stays on (proposed), as today's switch is.
+1. **Any listing a world names, one or several in one ask.** `have` takes a list of listings, so a shop marking
+   what is already owned, or a world checking the three things it honours, gets one answer, not a flicker of many.
+   Never the whole list: a world can only show or honour what it knows, and things a visitor carries as items are
+   already in their bag for any world to draw.
+2. **No cap and no notice outside VR.** Once this is built, showing what you own is the same in a headset as on a
+   screen: the silent `have` answers in VR too. So VR's `confirm {what:"have"}`, the phone notice and the 5 a day
+   for showing a receipt from elsewhere come out with it. The owner's rule is that nothing a flat screen does is
+   capped in VR. The limits on **buying** in VR are money, and stay exactly as they are. Until then,
+   `VR_SHOWS_BOUGHT_ELSEWHERE` on, with its confirm, notice and 5 a day, is the interim.
+3. **The switch stays on by default,** renamed "Tell worlds what I own, without asking me each time".
+
+**Conditions before building,** both met or to be met in the build:
+- BitUnlock's answers (below). A receipt is never bearer proof, and no field is a secret at the service, so worlds
+  are handed the receipt as it is, with nothing left out.
+- A test that a world can't learn of a listing it didn't name, in one ask or several.
 
 ## BitUnlock's answers (2026-12-04)
 
