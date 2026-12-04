@@ -8,6 +8,24 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **What you bought goes with you** (the owner, 2026-12-04;
+  docs/bought-goes-with-you.md). A world is told about any listing it names
+  that the person holds, whoever sold it and wherever it was bought, where
+  they let worlds be told:
+  - BitLogin's page hands a site's signer every good receipt of the
+    account's, newest first, at most 200 (until now only the site's own).
+  - `have` takes one `listing` or several `listings` (at most 100), answered
+    `{t:"receipts"}`, and the application client gains `haveAll`. A world is
+    never told about a listing it didn't name.
+  - `buy` of something held anywhere hands the receipt over with no window.
+  - The switch is now "Tell worlds what I own, without asking me each time",
+    on by default. Off, `have` says `none` and `buy` asks first.
+  - In VR, a held receipt from elsewhere is handed over as on a screen. The
+    question, the phone notice and the 5 a day from earlier today are gone.
+    Buying in VR keeps its limits.
+  - A relying party must check who presents a receipt (the key `state`
+    gives after Allow), never the key the receipt names on its own.
+
 - **A take-back is checked on every load, not once a day** (the owner,
   2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). A
   remembered site's signer asks the user's relays whether it was taken back

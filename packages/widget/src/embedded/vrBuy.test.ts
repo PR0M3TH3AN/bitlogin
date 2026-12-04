@@ -61,7 +61,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
   });
 
   /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
-  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean } = {}) => {
+  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean } = {}) => {
     const SITE = o.site ?? "https://w1.bitblocks.network";
     const signer = new NostrSigner(generatePrivateKey());
     const me = signer.getPublicKey();
@@ -126,6 +126,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       services: () => services,
       ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
       ...(o.showsElsewhere !== undefined ? { showsElsewhere: () => o.showsElsewhere! } : {}),
+      ...(o.holds !== undefined ? { holds: () => o.holds! } : {}),
       tookReceipt: (event, listing) => {
         const receipt = readReceipt(event, services);
         if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -216,25 +217,37 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(f.shownNotices).toEqual([]);
   }, 60_000);
 
-  it("where the owner turns it on, shows a receipt bought elsewhere only at a press, tells the phone, and only five a day", async () => {
-    const f = await frame(3000, { showsElsewhere: true });
+  it("on, shows a receipt bought elsewhere as a screen does: handed over with no question, no notice and no count (2026-12-04)", async () => {
+    const f = await frame(3000, { showsElsewhere: true, holds: true });
     const listing = f.sell(`lamp-${Date.now()}`, 700, "A lamp");
     const first = await f.ask({ t: "buy", listing });
     await pressGuard();
     expect((await f.ask({ t: "confirmed", confirm: first.confirm, yes: true })).t).toBe("bought");
     f.kept[0]!.via = "https://elsewhere.example";
     const paid = mint.paid.length;
-    const held = await f.ask({ t: "buy", listing });
-    expect(held).toMatchObject({ t: "confirm", what: "have", title: "A lamp" });
-    expect(held.receipt).toBeUndefined();
-    await pressGuard();
-    expect((await f.ask({ t: "confirmed", confirm: held.confirm, yes: true })).t).toBe("bought");
+    // Asked as often as the world likes: each time the receipt, at once, and nothing bought again.
+    for (let i = 0; i < 7; i++) {
+      const held = await f.ask({ t: "buy", listing });
+      expect(held.t).toBe("bought");
+      expect(held.receipt?.id).toBe(f.kept[0]!.event.id);
+    }
     expect(mint.paid.length).toBe(paid);
     await new Promise((done) => setTimeout(done, 20));
-    expect(f.shownNotices).toEqual(["A lamp"]);
-    // Five such questions in a day for one world, and then no more.
-    for (let i = 0; i < 4; i++) expect((await f.ask({ t: "buy", listing })).what).toBe("have");
-    expect((await f.ask({ t: "buy", listing })).t).toBe("refused");
+    expect(f.shownNotices).toEqual([]);
+  }, 60_000);
+
+  it("on, but the person told BitLogin's page not to tell worlds (so this frame was handed nothing): asked as if not held", async () => {
+    const f = await frame(3000, { showsElsewhere: true, holds: false });
+    const listing = f.sell(`map-${Date.now()}`, 700, "A map");
+    const first = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: first.confirm, yes: true })).t).toBe("bought");
+    f.kept[0]!.via = "https://elsewhere.example";
+    const held = await f.ask({ t: "buy", listing });
+    expect(held).toMatchObject({ t: "confirm", what: "buy", title: "A map" });
+    expect(JSON.stringify(held)).not.toContain(f.kept[0]!.event.id);
+    await pressGuard();
+    expect(await f.ask({ t: "confirmed", confirm: held.confirm, yes: true })).toMatchObject({ t: "refused", words: "Do this on BitLogin's own page." });
   }, 60_000);
 
   it("refuses in words what it can't check or can't pay for, with nothing spent", async () => {
