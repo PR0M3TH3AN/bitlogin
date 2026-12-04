@@ -131,7 +131,8 @@ Unlocking is not agreeing to everything. `embedded/policy.ts` is the list.
   a malformed request all answer `refused`, with the request's id and
   nothing else.
 - **It lasts** until the site is told to lock (the user's own doing, from
-  the site: signing out of it), or thirty days from Allow. Loading the
+  the site: signing out of it), or it is taken back (`docs/take-back.md`);
+  it has no date of its own since 2026-12-04 (§SW11). Loading the
   site's page again does not end it: §SW11.
 - **It loads itself again, once, if one of its files fails to arrive.** A
   deploy replaces the signer's files together, and a page caught between
@@ -557,9 +558,20 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
   tick travels inside the sealed hand-off; the worker that opens it keeps
   nothing unless the seal says so. The signer's `state` reply says
   `remembered: true` or `false`.
-- **Thirty days for a site BitLogin knows, seven for any other,** from
-  Allow. Decided where the grant is kept, from the site's address, and
-  never longer whatever is asked. Removed when it is past its date.
+- **No end of its own** (since 2026-12-04, the owner, from NSWP's list of
+  what BitLogin narrowed for privacy: "Take your picks"). A remembered site
+  stays allowed until the user takes it back on Sites you allowed
+  (`docs/take-back.md`) or signs out of it there. Held as a date far ahead
+  (9999-12-31), so everything that reads an end still can. Two keep one: a
+  grant that lets a site read private messages (seven days, owner
+  2026-11-20), and a headset's own key (Way 2, its grant's own end).
+  Decided where the grant is kept, never by what a site asks.
+  - **Grants kept before 2026-12-04** with an end of seven or thirty days:
+    one still in date when it is next read has no end from then on, and is
+    written again so. One already past its date was removed when read, as
+    it always was, and is not brought back.
+  - Until 2026-12-04: thirty days for a site BitLogin knew, seven for any
+    other, from Allow.
 - **Never while the lock is on** (§SW12): then every site is for one visit.
 - **The count goes with it.** Three signatures a minute and twenty an hour
   (NSWP's own numbers, from its kit 0.28.0; they were six and sixty) are
@@ -576,7 +588,7 @@ cannot read it, and what is kept for one site is not there for another.
 - The key is at rest in the browser for each site the user allowed, where
   before it was only in the sign-in address's own storage.
 - A site the user allowed can have notes and reactions signed whenever they
-  have that site open, for thirty days, within the count. It cannot use the
+  have that site open, until they take it back, within the count. It cannot use the
   signer when they are not there: the key is in their browser, never with
   the site.
 - **The sign-in address cannot list or take back these grants.** A browser
@@ -983,8 +995,8 @@ is said on the page and kept either way.
 - **For one site, by its own address.** Never with a family, never for an
   application: the same rules as `follows`, and the same refusal whole.
 - **Asked again after seven days,** however well BitLogin knows the site: a
-  grant that carries `messages` is kept seven days, not thirty (owner,
-  2026-11-20).
+  grant that carries `messages` is kept seven days (owner, 2026-11-20),
+  where every other remembered grant has no end (since 2026-12-04).
 - **Ended by `lock`,** with everything else.
 
 **Three requests,** each refused unless `more` has `messages`:

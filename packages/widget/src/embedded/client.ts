@@ -16,7 +16,7 @@
  * It embeds the sign-in address's signer, unseen, tells it what the
  * application wants, and opens the sign-in address's window when asked to.
  * After the user has allowed the application there, signing happens in the
- * background with no prompt, until they sign out of it or thirty days pass.
+ * background with no prompt, until they sign out of it or take it back.
  *
  * Everything the signer hands back is checked here: that it came from the
  * frame this made, at the address it was made for, and that a signed event

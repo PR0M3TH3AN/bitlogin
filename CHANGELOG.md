@@ -8,6 +8,25 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **A remembered site stays allowed until it is taken back** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). The
+  one press of Allow for a new site stays; the asking again after 7 or 30
+  days goes. A remembered grant now has no end of its own, held as
+  `until: 253402300799` (9999-12-31), so a site's `state` says that. It ends
+  when the user takes it back on Sites you allowed, signs out at the site,
+  or clears the browser's data.
+  - **Unchanged:** unticking "remember" (this visit, at most 12 hours);
+    the lock (every site for one visit); a grant that lets a site read
+    private messages (seven days); a headset's own key (its grant's end).
+  - **Grants already kept with an end:** one still in date when next read
+    has no end from then on, and is written again so. One already past its
+    date is removed when read, as before, and never brought back.
+  - **Take-back entries** for sites are no longer dropped after 31 days,
+    since the grant one ends may be any age. They stay until "sign out of
+    every site" covers them or the list of 200 is full.
+  - The Allow window and Sites you allowed no longer show a day count or
+    an end date for a remembered site.
+
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a
   worker's storage connection under it, the worker reads whether its own

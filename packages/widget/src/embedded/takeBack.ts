@@ -32,7 +32,11 @@ export const RELAY_LIST_KIND = 10002;
 export const TAKE_BACK_LIMITS = {
   /** No more sites than this are listed. */
   sites: 200,
-  /** An entry older than the longest a grant can live ends nothing that is left, and may be dropped. In seconds. */
+  /**
+   * A headset's entry older than the longest its own grant can live (Way 2: thirty days) ends nothing left, and may be
+   * dropped. In seconds. A site's entry is never dropped by age: a remembered site has no end (2026-12-04), so its
+   * entry stays until "everything before" covers it or the list is full.
+   */
   entrySec: 31 * 24 * 3600,
   /** A grant is checked when its last check is older than this. In seconds. */
   checkEverySec: 24 * 3600,
@@ -111,8 +115,8 @@ export function mergeTakenBack(a: TakenBack, b: TakenBack, nowSeconds: number): 
   for (const { site, before } of [...a.sites, ...b.sites]) newest.set(site, Math.max(newest.get(site) ?? 0, before));
   const sites = [...newest]
     .map(([site, before]) => ({ site, before }))
-    // Covered by "everything before", or too old to end any grant that is left: not worth the room.
-    .filter((entry) => entry.before > allBefore && entry.before + TAKE_BACK_LIMITS.entrySec > nowSeconds)
+    // Covered by "everything before": not worth the room. Never by age: a grant it ends may be any age.
+    .filter((entry) => entry.before > allBefore)
     .sort((x, y) => y.before - x.before)
     .slice(0, TAKE_BACK_LIMITS.sites);
   const byDevice = new Map<string, number>();
@@ -126,7 +130,7 @@ export function mergeTakenBack(a: TakenBack, b: TakenBack, nowSeconds: number): 
   for (const { site, before } of [...(a.vr ?? []), ...(b.vr ?? [])]) byVr.set(site, Math.max(byVr.get(site) ?? 0, before));
   const vr = [...byVr]
     .map(([site, before]) => ({ site, before }))
-    .filter((entry) => entry.before > allBefore && entry.before + TAKE_BACK_LIMITS.entrySec > nowSeconds)
+    .filter((entry) => entry.before > allBefore)
     .sort((x, y) => y.before - x.before)
     .slice(0, TAKE_BACK_LIMITS.sites);
   return { allBefore, sites, ...(devices.length ? { devices } : {}), ...(vr.length ? { vr } : {}) };

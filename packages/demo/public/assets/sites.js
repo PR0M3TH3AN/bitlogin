@@ -124,7 +124,7 @@ const draw = () => {
       } else {
         item.append(el("p", "It may post notes and reactions as you, and tell the others there who you are."));
       }
-      item.append(el("p", `Allowed ${day(entry.at)}. ${words.ended ? "" : `Ends ${day(entry.until)} at the latest. `}${words.lasts}`, "connect-small"));
+      item.append(el("p", `Allowed ${day(entry.at)}. ${words.ends === null ? "" : `Ends ${day(words.ends)} at the latest. `}${words.lasts}`, "connect-small"));
       const row = el("div", "", "cta-row");
       if (entry.vr && !words.ended) {
         // VR way, chosen at the pairing: turned off here, for every device, at the headset's next check.

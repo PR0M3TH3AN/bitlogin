@@ -64,10 +64,13 @@ describe("the take-back record (docs/take-back.md)", () => {
     expect(isTakenBack(stale, B, NOW - 350)).toBe(true);
   });
 
-  it("drops only what can end nothing: covered by 'everything', or older than any grant that is left", () => {
+  it("drops only what can end nothing: covered by 'everything'; a site's entry never by age, as a grant has no end", () => {
     const old = NOW - TAKE_BACK_LIMITS.entrySec - 1;
     const merged = mergeTakenBack({ allBefore: NOW - 100, sites: [{ site: A, before: NOW - 200 }, { site: B, before: old }, { site: "https://c.example", before: NOW - 50 }] }, NOTHING_TAKEN_BACK, NOW);
     expect(merged.sites).toEqual([{ site: "https://c.example", before: NOW - 50 }]);
+    // An old entry, above "everything before", is kept however old: the grant it ends may still be kept somewhere.
+    const ancient = mergeTakenBack({ allBefore: 0, sites: [{ site: B, before: NOW - 400 * 24 * 3600 }] }, NOTHING_TAKEN_BACK, NOW);
+    expect(ancient.sites).toEqual([{ site: B, before: NOW - 400 * 24 * 3600 }]);
     const many = { allBefore: 0, sites: Array.from({ length: 300 }, (_, i) => ({ site: `https://s${i}.example`, before: NOW - i })) };
     const kept = mergeTakenBack(many, NOTHING_TAKEN_BACK, NOW);
     expect(kept.sites).toHaveLength(TAKE_BACK_LIMITS.sites);

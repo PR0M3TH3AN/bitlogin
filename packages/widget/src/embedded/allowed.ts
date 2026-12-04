@@ -17,7 +17,7 @@
  */
 import { familyDomain, inFamily, knownFamily, readFamily } from "./family.js";
 import { knownAppName, mayHold, readPermissions, type AppPermissions } from "./permissions.js";
-import { cleanName, cleanOrigin } from "./policy.js";
+import { cleanName, cleanOrigin, SIGN_LIMITS } from "./policy.js";
 
 export const ALLOWED_KEY = "bitlogin:allowed-sites:v1";
 export const ALLOWED_LIMITS = {
@@ -42,7 +42,7 @@ export interface AllowedSite {
   at: number;
   /** When it ends at the latest, in seconds. */
   until: number;
-  /** Kept across page loads (thirty days), or for one visit. */
+  /** Kept across page loads (until taken back), or for one visit. */
   remembered: boolean;
   /** For an application: what it was approved for. Absent for a site that declared nothing. */
   wants?: AppPermissions;
@@ -140,18 +140,22 @@ export function removeAllowed(list: readonly AllowedSite[], site: string, pubkey
 }
 
 /** What an entry is, in words, for the list. `family` is the domain, for a family's entry. */
-export function describeAllowed(entry: AllowedSite, nowSeconds: number): { known: string | null; family: string | null; ended: boolean; lasts: string } {
+export function describeAllowed(entry: AllowedSite, nowSeconds: number): { known: string | null; family: string | null; ended: boolean; lasts: string; /** When it ends at the latest, or null for none (a remembered site, since 2026-12-04). */ ends: number | null } {
   const ended = entry.refused === true || entry.until <= nowSeconds;
   const family = familyDomain(entry.site) || null;
+  const open = entry.remembered && entry.until >= SIGN_LIMITS.openUntil;
   return {
     known: family ? (knownFamily(entry.site) ? `every site at ${family}` : null) : knownAppName(entry.site),
     family,
     ended,
+    ends: ended || open ? null : entry.until,
     lasts: entry.refused
       ? "Ended by BitLogin: it had been allowed to write or read data under names no site may now have, such as BitLogin's own records or every application's. If you use it, it will ask you again."
       : ended
         ? "Ended."
-        : entry.remembered ? "Remembered on this device until then, unless you sign out there sooner." : "For one visit: it ended when that site's page was closed or loaded again, and by then at the latest."
+        : open
+          ? "Remembered on this device until you take it back here, or sign out there."
+          : entry.remembered ? "Remembered on this device until then, unless you sign out there sooner." : "For one visit: it ended when that site's page was closed or loaded again, and by then at the latest."
   };
 }
 

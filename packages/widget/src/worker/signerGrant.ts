@@ -23,15 +23,24 @@ import { knownFamily, readFamily } from "../embedded/family.js";
 import { readProfile, type Profile } from "../embedded/profile.js";
 import { cleanRelays } from "../embedded/takeBack.js";
 import { cleanMore, type WorldMore } from "../embedded/follows.js";
+import { SIGN_LIMITS } from "../embedded/policy.js";
 
 const GRANT_PREFIX = "bitlogin:signer-grant:v1:";
 const GRANT_DEVICE_KEY = "bitlogin:signer-grant-device-key:v1";
 
 export const GRANT_LIMITS = {
-  /** The longest a site BitLogin knows is remembered, in seconds: thirty days from Allow. */
-  keepSec: 30 * 24 * 3600,
-  /** The longest for a site it does not know: seven days. */
-  unknownKeepSec: 7 * 24 * 3600,
+  /**
+   * A remembered grant's end: none, held as a date far ahead (2026-12-04, the owner: a site stays allowed until the
+   * user takes it back). A grant that lets a site read private messages, or a headset's own key (Way 2), keeps the
+   * end it was given.
+   */
+  openUntil: SIGN_LIMITS.openUntil,
+  /** A grant that lets a site read private messages: seven days from Allow (the owner, 2026-11-20). */
+  messagesSec: SIGN_LIMITS.messagesSec,
+  /** What a site BitLogin knew was kept for before 2026-12-04, read only to date a grant kept then with no `at`. */
+  oldKeepSec: 30 * 24 * 3600,
+  /** The same for a site it did not know. */
+  oldUnknownKeepSec: 7 * 24 * 3600,
   /** How many recent room passes are remembered, to count them across page loads. */
   passKept: 10,
   /** How many recent signatures are remembered, to count them across page loads. */
@@ -87,11 +96,16 @@ export interface SignerGrant {
   seenAt?: number;
 }
 
-/** When a grant was made: what it says, or, for one kept before that was recorded, the start of its life. */
-export const grantedAt = (grant: SignerGrant): number => grant.at ?? grant.until - keepSecFor(grant.site);
+/** When a grant was made: what it says, or, for one kept before that was recorded, the start of its life as it was then. */
+export const grantedAt = (grant: SignerGrant): number =>
+  grant.at ?? grant.until - ((readFamily(grant.site) ? knownFamily(grant.site) : knownAppName(grant.site) !== null) ? GRANT_LIMITS.oldKeepSec : GRANT_LIMITS.oldUnknownKeepSec);
 
-/** How long a site, or a family, may be kept from now, in seconds: by its address, never by anything it says of itself. */
-export const keepSecFor = (site: string): number => ((readFamily(site) ? knownFamily(site) : knownAppName(site) !== null) ? GRANT_LIMITS.keepSec : GRANT_LIMITS.unknownKeepSec);
+/**
+ * The latest a grant may end, from now, in seconds: no end at all, except one that lets a site read private
+ * messages (seven days). By what it may do, never by anything a site says of itself.
+ */
+export const keptUntil = (nowSeconds: number, more?: readonly unknown[]): number =>
+  more?.includes("messages") ? Math.floor(nowSeconds) + GRANT_LIMITS.messagesSec : GRANT_LIMITS.openUntil;
 
 interface DeviceKeyStore {
   getOrCreateDeviceKey(key: string): Promise<CryptoKey>;
@@ -136,7 +150,7 @@ export async function saveSignerGrant(store: GrantStore, grant: SignerGrant, now
   // A family is allowed a note, a reaction and a room pass: an application's set is approved at its own address.
   if (readFamily(site) && grant.permissions) return false;
   // Never longer than the limit, whatever was asked.
-  const until = Math.min(Math.floor(grant.until), Math.floor(nowSeconds) + keepSecFor(site));
+  const until = Math.min(Math.floor(grant.until), keptUntil(nowSeconds, !grant.permissions && !readFamily(site) ? cleanMore(grant.more) : []));
   if (!(until > nowSeconds)) return false;
   // Outside the try on purpose: with no source of randomness this throws, and nothing is kept. There is no
   // "carry on with something weaker" (crypto/random.ts, and the rule that guards it).
@@ -199,10 +213,16 @@ export async function loadSignerGrant(store: GrantStore, siteInput: string, nowS
     const times = (v: unknown, keep: number): number[] => (Array.isArray(v) ? v.filter((t): t is number => typeof t === "number" && Number.isFinite(t)).slice(-keep) : []);
     // A record is for the site named inside it, whatever name it was filed under.
     if (p.site !== site || typeof p.key !== "string" || !HEX64.test(p.key) || typeof p.until !== "number") return null;
-    if (!(p.until > nowSeconds) || p.until > nowSeconds + GRANT_LIMITS.keepSec) {
+    if (!(p.until > nowSeconds) || p.until > GRANT_LIMITS.openUntil) {
       await store.delete(GRANT_PREFIX + site);
       return null;
     }
+    // A grant kept before 2026-12-04 with an end of 7 or 30 days, still in date when it is next read, has no end from
+    // then on, as one made today, and is written again so (below). One whose date had already passed was removed
+    // just above, as it always was: it is never brought back. Not one that lets a site read private messages, nor a
+    // headset's own key: those keep the end they were given.
+    const messages = !permissions && !readFamily(site) && cleanMore(p.more).includes("messages");
+    const until = messages || p.deviceGrant !== undefined ? p.until : GRANT_LIMITS.openUntil;
     const keyBytes = Uint8Array.from(p.key.match(/.{2}/gu) ?? [], (pair) => Number.parseInt(pair, 16));
     // Way 2: kept with a grant only while the grant is still one, for this key and this name.
     let deviceGrant: NostrEvent | undefined;
@@ -214,12 +234,12 @@ export async function loadSignerGrant(store: GrantStore, siteInput: string, nowS
       }
       deviceGrant = p.deviceGrant as NostrEvent;
     }
-    return {
+    const found: SignerGrant = {
       site,
       ...(deviceGrant ? { deviceGrant } : {}),
       ...(p.vr === true && !deviceGrant && p.permissions === undefined ? { vr: true as const } : {}),
       everydayPrivateKey: Uint8Array.from(p.key.match(/.{2}/gu) ?? [], (pair) => Number.parseInt(pair, 16)),
-      until: p.until,
+      until,
       ...(typeof p.name === "string" && p.name ? { name: p.name.slice(0, 48) } : {}),
       ...(profile ? { profile } : {}),
       signed: times(p.signed, permissions ? APP_LIMITS.public.hourly : GRANT_LIMITS.signedKept),
@@ -233,6 +253,8 @@ export async function loadSignerGrant(store: GrantStore, siteInput: string, nowS
       ...(when(p.seenAt) ? { seenAt: when(p.seenAt)! } : {}),
       ...(permissions ? { permissions, signedSensitive: times(p.signedSensitive, APP_LIMITS.sensitive.hourly) } : {})
     };
+    if (until !== p.until) await saveSignerGrant(store, found, nowSeconds);
+    return found;
   } catch {
     // Unreadable is "nothing kept", never an error: the user is simply asked again.
     return null;

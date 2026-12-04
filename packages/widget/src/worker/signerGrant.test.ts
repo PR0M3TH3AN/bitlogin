@@ -34,7 +34,8 @@ describe("what the embedded signer remembers for a site", () => {
     expect([...store.values.keys()]).toEqual([`bitlogin:signer-grant:v1:${SITE}`]);
     expect([...store.keys.keys()]).toEqual(["bitlogin:signer-grant-device-key:v1"]);
     const back = await loadSignerGrant(store, SITE, NOW + 60);
-    expect(back).toMatchObject({ site: SITE, until: NOW + 3600, name: "Alice", signed: [1, 2, 3] });
+    // Kept with a date, read in date: no end from then on (2026-12-04).
+    expect(back).toMatchObject({ site: SITE, until: GRANT_LIMITS.openUntil, name: "Alice", signed: [1, 2, 3] });
     expect([...back!.everydayPrivateKey]).toEqual([...key]);
   });
 
@@ -49,25 +50,47 @@ describe("what the embedded signer remembers for a site", () => {
     expect(await loadSignerGrant(store, "https://other.example", NOW)).toBeNull();
   });
 
-  it("stops at its date, and is removed then", async () => {
+  it("stops at its date, and is removed then, where it keeps one (a site let read private messages)", async () => {
     const store = new TestStore();
-    await saveSignerGrant(store, grant(), NOW);
+    await saveSignerGrant(store, grant({ more: ["messages"] }), NOW);
     expect(await loadSignerGrant(store, SITE, NOW + 3599)).not.toBeNull();
     expect(await loadSignerGrant(store, SITE, NOW + 3600)).toBeNull();
     expect(store.values.size).toBe(0);
   });
 
-  it("is never kept longer than the limit, whatever is asked", async () => {
+  it("has no end once remembered, known site or not, until it is taken back (2026-12-04, the owner)", async () => {
     const store = new TestStore();
-    await saveSignerGrant(store, grant({ until: NOW + 10 * 365 * 24 * 3600 }), NOW);
-    // Seven days for a site BitLogin does not know, thirty for one it does: by the address, and nothing else.
-    expect((await loadSignerGrant(store, SITE, NOW))!.until).toBe(NOW + GRANT_LIMITS.unknownKeepSec);
-    expect(await loadSignerGrant(store, SITE, NOW + GRANT_LIMITS.unknownKeepSec + 1)).toBeNull();
+    await saveSignerGrant(store, grant({ until: GRANT_LIMITS.openUntil }), NOW);
+    expect((await loadSignerGrant(store, SITE, NOW))!.until).toBe(GRANT_LIMITS.openUntil);
+    // Years on, still there: only a take-back or a sign-out ends it.
+    expect(await loadSignerGrant(store, SITE, NOW + 10 * 365 * 24 * 3600)).not.toBeNull();
     const known = "https://bitvid.network";
-    await saveSignerGrant(store, grant({ site: known, until: NOW + 10 * 365 * 24 * 3600 }), NOW);
-    expect((await loadSignerGrant(store, known, NOW))!.until).toBe(NOW + GRANT_LIMITS.keepSec);
-    expect(await loadSignerGrant(store, known, NOW + GRANT_LIMITS.keepSec + 1)).toBeNull();
-    expect({ known: GRANT_LIMITS.keepSec, unknown: GRANT_LIMITS.unknownKeepSec }).toEqual({ known: 30 * 24 * 3600, unknown: 7 * 24 * 3600 });
+    await saveSignerGrant(store, grant({ site: known, until: GRANT_LIMITS.openUntil }), NOW);
+    expect((await loadSignerGrant(store, known, NOW + 400 * 24 * 3600))!.until).toBe(GRANT_LIMITS.openUntil);
+    // Never past the far date, whatever is asked; a date beyond it in storage is not believed.
+    await saveSignerGrant(store, grant({ until: GRANT_LIMITS.openUntil + 1 }), NOW);
+    expect((await loadSignerGrant(store, SITE, NOW))!.until).toBe(GRANT_LIMITS.openUntil);
+  });
+
+  it("asks again after seven days where the site may read private messages (the owner, 2026-11-20)", async () => {
+    const store = new TestStore();
+    await saveSignerGrant(store, grant({ until: GRANT_LIMITS.openUntil, more: ["messages"] }), NOW);
+    expect((await loadSignerGrant(store, SITE, NOW))!.until).toBe(NOW + GRANT_LIMITS.messagesSec);
+    expect(await loadSignerGrant(store, SITE, NOW + GRANT_LIMITS.messagesSec)).toBeNull();
+    expect(GRANT_LIMITS.messagesSec).toBe(7 * 24 * 3600);
+  });
+
+  it("takes a grant kept before 2026-12-04 as having no end, if still in date when next read; never one already past", async () => {
+    const store = new TestStore();
+    // Kept then for seven days, read on its sixth: no end from now on, and written so.
+    await saveSignerGrant(store, grant({ until: NOW + 7 * 24 * 3600 }), NOW);
+    expect((await loadSignerGrant(store, SITE, NOW + 6 * 24 * 3600))!.until).toBe(GRANT_LIMITS.openUntil);
+    expect((await loadSignerGrant(store, SITE, NOW + 60 * 24 * 3600))!.until).toBe(GRANT_LIMITS.openUntil);
+    // Kept then, and not read until after its date: removed, as it always was.
+    const other = "https://other.example";
+    await saveSignerGrant(store, grant({ site: other, until: NOW + 7 * 24 * 3600 }), NOW);
+    expect(await loadSignerGrant(store, other, NOW + 8 * 24 * 3600)).toBeNull();
+    expect(await loadSignerGrant(store, other, NOW)).toBeNull();
   });
 
   it("keeps the count of room passes apart, across a page load", async () => {
