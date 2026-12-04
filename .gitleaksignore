@@ -34,3 +34,7 @@ c61026cdda4043584b119b549e756ac83973e095:packages/widget/src/pay/vectors/shares.
 # public identifier, not a secret, and the outputs hold no key, secret or proof.
 f7ffa79689ed26fc3aaedaaf6a54def382ef4377:docs/reviews/seed-testnut-2026-11-25/output-2-seed.txt:generic-api-key:5
 f7ffa79689ed26fc3aaedaaf6a54def382ef4377:docs/reviews/seed-testnut-2026-11-25/output-2-seed.txt:generic-api-key:11
+#
+# NSWP's vectors/looks.json at 04788a1, copied whole on 2026-12-04 for the look signed once (docs/look-signed-once.md).
+# What the scan took for a key is a public key (an avatar event's `pubkey`), which every look note names.
+9a3d03eaf51965ec17e13acafa4c4db8c68bd701:packages/widget/src/embedded/looks.vectors.json:generic-api-key:452
