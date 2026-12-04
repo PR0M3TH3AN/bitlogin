@@ -17,6 +17,8 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { startMockMint } from "../ecash/mockMint.js";
+import { decodeNpub } from "@bitlogin/core/nostr";
 
 const DIST = process.env.BITLOGIN_CLEARED_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const OBSERVE = process.env.BITLOGIN_CLEARED_OBSERVE === "1";
@@ -104,11 +106,34 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         await context.addInitScript(() => {
           if (!location.pathname.startsWith("/connect/")) return;
           const Real = window.Worker;
+          // Every worker of the page, to ask each one directly what it does while signed out by clearing.
+          const workers: { worker: Worker; send: (message: unknown) => void }[] = [];
+          (window as any).askWorkers = (action: string, payload: unknown) =>
+            Promise.all(
+              workers.map(
+                ({ worker, send }) =>
+                  new Promise((done) => {
+                    const id = `probe-${crypto.randomUUID()}`;
+                    const on = (e: MessageEvent) => {
+                      if (e.data?.id !== id) return;
+                      worker.removeEventListener("message", on);
+                      done({ ok: e.data.ok === true, error: e.data.ok ? undefined : String(e.data.error).slice(0, 160) });
+                    };
+                    worker.addEventListener("message", on);
+                    setTimeout(() => (worker.removeEventListener("message", on), done({ ok: false, error: "no answer" })), 4000);
+                    send({ id, action, payload });
+                  })
+              )
+            );
           (window as any).Worker = class extends Real {
             constructor(url: string | URL, options?: WorkerOptions) {
               super(url, options);
               const send = this.postMessage.bind(this);
+              workers.push({ worker: this, send });
               this.postMessage = (message: any, ...rest: any[]) => {
+                // Sats in hand are kept for 8 s after a sign-out by clearing, not an hour: a test's switch, taken only
+                // where BitLogin runs at a local address.
+                if (message?.action === "configure") message = { ...message, payload: { ...message.payload, keepOnlyMs: 8000 } };
                 if (message?.action === "ecashLoad" && (window as any).ecashAsDead) {
                   setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: { id: message.id, ok: false, error: "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.", errorName: "InvalidStateError" } })), 50);
                   return;
@@ -270,6 +295,7 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
           await press("account");
           await pressable();
         };
+        const CLEARED = /BitLogin data was cleared, so you're signed out here/u;
         /** Hidden, as the shell hides it between openings. */
         const hidePanel = async () => {
           await page.evaluate((signin) => {
@@ -293,11 +319,150 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         await pressable();
         await signInBelow(first);
         const sameAccount = await door("he: signed in below, Ecash wallet pressed again");
+
+        // ---- Signed out by clearing (2026-12-03, the owner: "Yes, sign it out for bitlogin clear data"; on sats in hand:
+        // "Yes, save them first"), under an open wallet with an invoice to add sats waiting.
+        const mint = await startMockMint();
+        let walletKept: Record<string, unknown> = {};
+        let probes: Record<string, unknown> = {};
+        let afterGrace: Record<string, unknown> = {};
+        let notKept: Record<string, unknown> = {};
+        const panelText = async () => (await panelFrame().evaluate(() => document.body.innerText.replace(/\s+/gu, " "))) as string;
+        const panelSays = async (re: RegExp, ms: number) => {
+          for (const until = Date.now() + ms; Date.now() < until; await sleep(200)) if (re.test(await panelText())) return true;
+          return false;
+        };
+        const kinds = () => relays.flatMap((r) => r.storedEventKinds());
+        const count = (list: number[], kind: number) => list.filter((k) => k === kind).length;
+        const invoiceThenClear = async () => {
+          await pressUntil(frame().locator("#ecash-go-fund") as never, frame().locator("#ecash-fund-amount") as never);
+          await frame().locator("#ecash-fund-amount").fill("20");
+          await frame().locator('#ecash-fund-form button[type="submit"]').click();
+          await frame().locator("#ecash-qr svg").waitFor({ timeout: 30_000 });
+          const at = Date.now();
+          await clearPanelStorage();
+          await frame().locator("#status").filter({ hasText: CLEARED }).waitFor({ timeout: 30_000 });
+          return { at, saidInMs: Date.now() - at };
+        };
+        const signInAgain = async () => {
+          await press("account");
+          await pressable();
+          const boxSaid = await widget().locator(".notice.error").filter({ hasText: CLEARED }).count();
+          await signInBelow(first);
+          return boxSaid;
+        };
+        const total = async () => {
+          await frame().locator("#ecash-total").waitFor({ state: "visible", timeout: 60_000 }).catch(() => undefined);
+          return ((await frame().locator("#ecash-total").textContent().catch(() => "")) ?? "").trim();
+        };
+        try {
+          await frame().locator("#ecash-mint").fill(mint.url);
+          await pressable();
+          await frame().locator('#ecash-mint-form button[type="submit"]').click();
+          await frame().locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
+          const me = decodeNpub(((await widget().locator(".who .pubkey").textContent()) ?? "").trim());
+
+          // 1. Paid within the grace: kept, to relays only, as a keep alone (no deletion, no history), and said so.
+          const one = await invoiceThenClear();
+          const before = kinds();
+          mint.payAllFunding();
+          const added = await panelSays(/Added 20 sats\. Sats received just now were saved to your account\./u, 60_000);
+          const after = kinds();
+          // Nothing but a keep passes while signed out this way: asked of every worker of the page, directly.
+          const ask = (action: string, payload: unknown) => panelFrame().evaluate(([a, p]) => (window as any).askWorkers(a, p), [action, payload] as const) as Promise<{ ok: boolean; error?: string }[]>;
+          const fakeKeep = [{ mint: mint.url, proofs: [{ id: "00ad268c4d1f5826", amount: 1, secret: "probe", C: `02${"c".repeat(64)}` }] }];
+          probes = {
+            spend: await ask("ecashLoad", {}),
+            destroyOnly: await ask("ecashRoll", { destroy: ["a-record-on-relays"], keep: [] }),
+            historyOnly: await ask("ecashRoll", { destroy: [], keep: [], history: { direction: "in", amount: 5 } }),
+            sign: await ask("signEvent", { kind: 1, content: "after the clear", tags: [] }),
+            trial: await ask("ecashKeepTrial", { trial: { mint: mint.url, keysetId: "00ad268c4d1f5826", outcome: "passed" } })
+          };
+          // 2. Past the grace: not even a keep.
+          await sleep(Math.max(0, one.at + 11_000 - Date.now()));
+          const keepAfterGrace = await ask("ecashRoll", { destroy: [], keep: fakeKeep });
+          const boxSaid = await signInAgain();
+          const opened = (await door("signed in again after the clear: the wallet")).opened;
+          walletKept = {
+            step: "cleared under an open wallet, an invoice paid within the grace",
+            saidInMs: one.saidInMs,
+            added,
+            tokensWritten: count(after, 7375) - count(before, 7375),
+            historyWritten: count(after, 7376) - count(before, 7376),
+            deletionsWritten: count(after, 5) - count(before, 5),
+            boxSaid,
+            opened,
+            total: await total(),
+            keepAfterGrace
+          };
+          results.push(walletKept, { step: "asked of every worker while signed out by clearing", ...probes });
+
+          // 3. Paid after the grace: the mint isn't asked, the invoice waits on screen, and signing in again claims it.
+          const two = await invoiceThenClear();
+          await sleep(Math.max(0, two.at + 11_000 - Date.now()));
+          const signedBefore = mint.signedCount();
+          mint.payAllFunding();
+          const waiting = await panelSays(/Your invoice is paid and its sats are waiting at the mint/u, 30_000);
+          const signedWhileOut = mint.signedCount() - signedBefore;
+          await signInAgain();
+          let claimedAfter = false;
+          for (const until = Date.now() + 30_000; Date.now() < until && !claimedAfter; await sleep(500)) claimedAfter = mint.signedCount() > signedBefore;
+          await door("signed in again after the grace: the wallet");
+          afterGrace = { step: "an invoice paid after the grace", waiting, signedWhileOut, claimedAfter, total: await total() };
+          results.push(afterGrace);
+
+          // 4. No relay takes the keep: said with the amount, and never that it was saved.
+          for (const relay of relays) relay.refusePublishFrom.add(me);
+          await invoiceThenClear();
+          mint.payAllFunding();
+          const told = await panelSays(/No relay took the 20 sats just received/u, 60_000);
+          const text = await panelText();
+          for (const relay of relays) relay.refusePublishFrom.delete(me);
+          notKept = { step: "no relay takes the keep", told, restore: /Restore from the mints/u.test(text), saidSaved: /were saved to your account/u.test(text) };
+          results.push(notKept);
+          await signInAgain();
+          await door("signed in again after no relay took the keep");
+          if (OUT) await writeFile(OUT, JSON.stringify(results, null, 2));
+        } finally {
+          await mint.close();
+        }
         // ---- The console line on the other path: the same account, already taken up by the panel's worker, so the
         // door goes in, and the wallet's own read fails as a dead connection's does. Its error is named.
         await panelFrame().evaluate(() => ((window as any).ecashAsDead = true));
         const walletDead = await door("the wallet's read made to fail as a dead connection's, same account");
+        // A wallet with a balance shows it from this browser at once, then says it couldn't be opened: the line follows.
+        for (let i = 0; i < 100 && walletErrors.length === 0; i++) await sleep(100);
         await panelFrame().evaluate(() => ((window as any).ecashAsDead = false));
+
+        // ---- Cleared under the account box mid-rotation: the rotation finishes on relays, and nothing of the session is
+        // written back here. The box says so; the new password signs in again.
+        await press("account");
+        await pressable();
+        await pressUntil(widget().locator('[data-action="goto-change-password"]'), widget().locator("#oldPassword"));
+        await widget().locator("#oldPassword").fill(first.password);
+        const newPassword = await widget().locator("#generatedPassword").inputValue();
+        await widget().locator('form[data-form="change-password"] button[type="submit"]').click();
+        await clearPanelStorage();
+        await widget().locator(".notice.error").filter({ hasText: CLEARED }).waitFor({ timeout: 180_000 });
+        const keysAfterRotation = (await panelFrame().evaluate(async () => {
+          if (!(await indexedDB.databases()).some((d) => d.name === "bitlogin")) return [];
+          const db = await new Promise<IDBDatabase>((ok, no) => {
+            const r = indexedDB.open("bitlogin");
+            r.onsuccess = () => ok(r.result);
+            r.onerror = () => no(r.error);
+          });
+          if (!db.objectStoreNames.contains("kv")) return (db.close(), []);
+          const keys = await new Promise<string[]>((ok) => {
+            const r = db.transaction("kv").objectStore("kv").getAllKeys();
+            r.onsuccess = () => ok(r.result.map(String));
+          });
+          db.close();
+          return keys;
+        })) as string[];
+        const rotation = { step: "cleared under the account box mid-rotation", sessionWrittenBack: keysAfterRotation.some((k) => k === "bitlogin:session:v1" || k.startsWith("bitlogin:kept-session:v1:") || k === "bitlogin:session-public:v1"), signedInBelow: await widget().locator(".who .pubkey").count() };
+        results.push(rotation);
+        first.password = newPassword;
+        await signInBelow(first);
 
         // ---- Cleared again, and another account made below, in a new account box. Then the wallet.
         await clearPanelStorage();
@@ -318,7 +483,19 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         if (!OBSERVE) {
           expect(foundOut.status).toMatch(/^Sign in first/u);
           expect(sameAccount.opened, JSON.stringify(sameAccount)).toBe(true);
-          expect(walletDead.opened).toBe(false);
+          expect(walletKept).toMatchObject({ added: true, historyWritten: 0, deletionsWritten: 0, boxSaid: 1, opened: true });
+          expect(walletKept.tokensWritten).toBeGreaterThan(0);
+          expect((walletKept.keepAfterGrace as { ok: boolean }[]).some((a) => a.ok)).toBe(false);
+          for (const [what, answers] of Object.entries(probes)) {
+            const list = answers as { ok: boolean; error?: string }[];
+            expect(list.some((a) => a.ok), what).toBe(false);
+            expect(list.some((a) => a.error !== "no answer"), what).toBe(true);
+          }
+          expect(afterGrace).toMatchObject({ waiting: true, signedWhileOut: 0, claimedAfter: true });
+          expect(String(afterGrace.total)).toMatch(/\b40\b/u);
+          expect(notKept).toMatchObject({ told: true, restore: true, saidSaved: false });
+          expect(rotation).toMatchObject({ sessionWrittenBack: false, signedInBelow: 0 });
+          expect(String(walletKept.total)).toMatch(/\b20\b/u);
           expect(walletDead.status).toBe("");
           expect(walletErrors).toHaveLength(1);
           expect(walletErrors[0]).toContain("the wallet couldn't be opened (InvalidStateError)");

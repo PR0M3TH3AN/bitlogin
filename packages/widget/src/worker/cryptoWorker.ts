@@ -50,6 +50,9 @@ import {
   type NwcCredential
 } from "@bitlogin/core/vault";
 import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
+import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
+import { hereKey, stillHere } from "./stillHere.js";
+import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
 import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
@@ -78,7 +81,7 @@ import { lightningAddressOfProfile } from "../pay/lightning.js";
 import { cleanCoordinate, sellerOf, UNLOCK_SERVICES } from "../pay/listing.js";
 import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave } from "./driveStore.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
-import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll } from "./ecashStore.js";
+import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
@@ -106,7 +109,7 @@ import {
   writeTakenBack,
   type TakenBack
 } from "../embedded/takeBack.js";
-import { savePublicSession, clearPublicSession } from "../publicSession.js";
+import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSION_KEY } from "../publicSession.js";
 import { LaneQueue } from "./serialQueue.js";
 import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
@@ -272,6 +275,7 @@ let vaultRelayUrls: string[] = [...BUILTIN_VAULT_RELAYS];
 let discoveryRelayUrls: string[] = [...BUILTIN_DISCOVERY_RELAYS];
 
 const store = new IndexedDbKeyValueStore();
+store.onClosedUnder = () => closedUnder();
 
 let hostVaultRelays = false;
 let hostDiscoveryRelays = false;
@@ -341,6 +345,114 @@ function lockNow(): void {
   lockKey = null;
 }
 
+/**
+ * The site's data cleared under an open tab (2026-12-03, the owner: "Yes, sign it out for bitlogin clear data"). When
+ * the browser closes this worker's storage connection under it, whether its session is still kept here is read before
+ * anything else uses it (worker/stillHere.ts). Gone: the session is let go, every page this worker serves is told, and
+ * nothing of it is written again. Still there, or not readable: it carries on.
+ */
+let closedPending = false;
+/** The session let go by clearing, until its teardown has run behind whatever was already under way. */
+let leavingFrom: NostrSigner | null = null;
+/** A signer's session taken up: its witness, by its site (worker/stillHere.ts). Written whatever else is kept. */
+async function markSignerHere(): Promise<void> {
+  if (session.signerOnly && session.site) await store.set(hereKey(session.site), "1").catch(() => undefined);
+}
+/** The account last signed out here by clearing: the only one a claim may take up again (ecashCanKeep). */
+let clearedFrom = "";
+/** Whether the session in hand is the one let go by clearing: then nothing may use it, and nothing of it is written. */
+function leaving(): boolean {
+  return leavingFrom !== null && session.signer === leavingFrom;
+}
+const CLEARED_SIGNED_OUT = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
+function closedUnder(): void {
+  if (closedPending) return;
+  closedPending = true;
+  void afterClosedUnder().finally(() => (closedPending = false));
+}
+async function afterClosedUnder(): Promise<void> {
+  if (!session.signer || !session.everydayPrivateKey || leaving()) return;
+  const held = session.signer;
+  const pubkey = held.getPublicKey();
+  // Read at once, beside whatever is under way: a read changes nothing. Just after a store was taken away, opening it
+  // again can fail for a moment: asked a few times before "not known" is the answer.
+  let here: boolean | null = null;
+  for (let tries = 0; tries < 4 && here === null; tries++) {
+    if (tries) await new Promise((done) => setTimeout(done, 400 * tries));
+    here = await stillHere(store, { pubkey, signerOnly: session.signerOnly, site: session.site, keptSlot: keptSlot(pubkey) });
+  }
+  if (here !== false || session.signer !== held || !session.everydayPrivateKey) return;
+  // From now on nothing uses this session, and the pages are told at once. Sats the page already holds from a mint,
+  // in the moment between the mint's answer and their keeping, are still kept: sealed to the account, on its relays,
+  // never in this browser again. For a few minutes, and nothing else.
+  leavingFrom = held;
+  clearedFrom = pubkey;
+  keepOnlyFor(session.everydayPrivateKey.slice(), [...session.relays]);
+  (self as unknown as Worker).postMessage({ notify: "signed-out", why: "storage-cleared" } satisfies WorkerNotification);
+  // The key itself goes once what was already under way has finished: alone, as signing out does.
+  void requestQueue
+    .run(null, async () => {
+      if (session.signer === held) lockNow();
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (leavingFrom === held) leavingFrom = null;
+    });
+}
+/**
+ * Keep proofs the page already holds, after a sign-out by clearing (worker/clearedKeep.ts): the keep alone, sealed to
+ * the account as any token record, and published to its relays, so the next sign-in anywhere finds them. Nothing goes
+ * in this browser's store, nothing on relays is deleted, and no history is written. The answer says the tab is signed
+ * out. Where no relay takes it, that is said, with the amount, and never that it was saved.
+ */
+async function keepAfterClearing(roll: unknown): Promise<EcashState> {
+  const held = keepOnly!;
+  const only = keptPart(roll);
+  const relayUrls = [...new Set([...held.relays, ...vaultRelayUrls])].slice(0, 16);
+  const pool = storePool(relayUrls);
+  try {
+    const kept = await rollEcash({ signer: held.signer, store: new InMemoryKeyValueStore(), relays: pool }, only);
+    if (kept.unsaved) throw new Error(notKeptWords(keptSats(only.keep)));
+    // Nothing of the wallet is held here any more but what was just kept: its mints are those, so the wallet's screen
+    // shows what was added, not an empty wallet.
+    return { ...kept, mints: [...new Set(kept.tokens.map((token) => token.mint))], signedOut: true };
+  } finally {
+    pool.closeAll();
+  }
+}
+/**
+ * The seed's actions after a sign-out by clearing, within the grace: "no-seed-here", which tells the wallet to add as
+ * before, unseeded, so a funding invoice already paid is still claimed, and kept by keepAfterClearing. Where the mint
+ * had already signed seeded outputs, they are the seed's, and "Restore from the mints" brings them back after signing
+ * in again. Past the grace, the ordinary refusal: a claim stops then before the mint is asked (ecashCanKeep).
+ */
+function clearedNoSeed(): Error {
+  return Object.assign(new Error("This browser's BitLogin data was cleared, so you're signed out here."), { code: "no-seed-here" });
+}
+/**
+ * How long sats already in hand may still be kept after a sign-out by clearing: an hour. A mint answers a payment or a
+ * swap in seconds; the one wait that is longer is an invoice to add sats, shown before the clear and paid from another
+ * wallet after it, and an hour is as long as a mint commonly leaves such an invoice payable. Only a keep passes in that
+ * time. Past it, nothing does, and a claim stops before it asks the mint (ecashCanKeep): the invoice stays paid at the
+ * mint, and the wallet's screen goes on asking, so signing in again in that tab claims it.
+ */
+const KEEP_ONLY_MS = 60 * 60_000;
+/** Shorter only in a test, where BitLogin runs at a local address. */
+let keepOnlyMsHere = KEEP_ONLY_MS;
+let keepOnly: { signer: NostrSigner; relays: string[]; timer: ReturnType<typeof setTimeout> } | null = null;
+function keepOnlyFor(key: Uint8Array, relays: string[]): void {
+  endKeepOnly();
+  // The signer holds this copy itself, and wipes it when it is destroyed.
+  const signer = new NostrSigner(key);
+  keepOnly = { signer, relays, timer: setTimeout(endKeepOnly, keepOnlyMsHere) };
+}
+function endKeepOnly(): void {
+  if (!keepOnly) return;
+  clearTimeout(keepOnly.timer);
+  keepOnly.signer.destroy();
+  keepOnly = null;
+}
+
 async function lockStatus(): Promise<LockStatusResult> {
   const record = await readLock(store);
   if (!record) return { on: false, locked: false, device: false, triesLeft: 0 };
@@ -355,6 +467,7 @@ async function lockStatus(): Promise<LockStatusResult> {
 }
 
 function requireUnlocked(): { signer: NostrSigner; everydayPrivateKey: Uint8Array } {
+  if (leaving()) throw new Error(CLEARED_SIGNED_OUT);
   if (!session.signer || !session.everydayPrivateKey) {
     throw new Error("No identity is unlocked in this session.");
   }
@@ -489,6 +602,9 @@ function adoptVaultMaterial(root: Uint8Array | undefined, sudoKey?: Uint8Array):
 // right after setting all five, so this only ever no-ops if IndexedDB itself
 // is unavailable (saveCachedSession's own concern, not this one's).
 async function persistSession(): Promise<void> {
+  // The store was closed under this worker and isn't read yet, or the session was let go by clearing
+  // (afterClosedUnder): what was cleared is not written back.
+  if (closedPending || leaving()) return;
   if (
     !session.everydayPrivateKey ||
     !session.accountId ||
@@ -592,7 +708,7 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
 // loading this worker. Public data only -- never key material. Kept in lockstep
 // with persistSession()/logout so it can't outlive the real session.
 async function persistPublicSession(): Promise<void> {
-  if (!session.signer) return;
+  if (!session.signer || closedPending || leaving()) return;
   const pubkey = session.signer.getPublicKey();
   await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey) });
 }
@@ -1081,6 +1197,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.signerOnly = true;
         session.app = null;
         session.site = p.site;
+        await markSignerHere();
         session.guest = guestFamily;
         session.remember = false;
         session.profile = null;
@@ -1095,6 +1212,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.app = grant.permissions ? { site: grant.site, permissions: grant.permissions } : null;
       // The site it serves is the one asking, whichever grant it was kept under.
       session.site = family ? p.site : grant.site;
+      await markSignerHere();
       session.family = family;
       session.memberOf = !family && grant.memberOf ? grant.memberOf : null;
       session.device = grant.device ?? null;
@@ -1214,6 +1332,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.signerOnly = true;
       session.app = null;
       session.site = opened.site;
+      await markSignerHere();
       session.profile = opened.profile;
       session.remember = opened.remember;
       session.grantAt = opened.at;
@@ -1532,6 +1651,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.signerOnly = true;
       session.app = opened.app;
       session.site = opened.site;
+      await markSignerHere();
       session.profile = opened.profile;
       session.remember = opened.remember;
       session.grantAt = opened.at;
@@ -2156,6 +2276,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Way 2's switch, off: a test turns it on only where BitLogin runs at a local address (never a live one).
       if (p.deviceKeys === true && isLocalAddress(selfOrigin())) deviceKeysHere = true;
       if (p.vrWay === true && isLocalAddress(selfOrigin())) vrWayHere = true;
+      if (typeof p.keepOnlyMs === "number" && p.keepOnlyMs > 0 && p.keepOnlyMs < KEEP_ONLY_MS && isLocalAddress(selfOrigin())) keepOnlyMsHere = p.keepOnlyMs;
       // The list this device already accepted applies at once; looking for a
       // newer one happens in the background and must never delay sign-in.
       applyRelaySets(relaySetsFor(await loadCachedBootstrapList(store)));
@@ -2456,6 +2577,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     }
 
     case "getSessionStatus": {
+      if (leaving()) return { unlocked: false, signerOnly: false };
       return { unlocked: !!session.signer, everydayPublicKey: session.signer?.getPublicKey(), signerOnly: session.signerOnly };
     }
 
@@ -2806,6 +2928,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ecashForward":
     case "ecashTrialOutput":
     case "ecashRepin": {
+      // Signed out here by clearing: no seed. The wallet adds as before, unseeded, and keeps what it adds (above).
+      if ((!session.signer || leaving()) && keepOnly) throw clearedNoSeed();
       const { signer, everydayPrivateKey } = requireUnlocked();
       const deps = { signer, store, seed: () => ecashSeed(everydayPrivateKey), lock: workerLock() };
       const p = payload as { keysetId?: unknown; lane?: unknown; amounts?: unknown; next?: unknown; keyset?: unknown };
@@ -2821,11 +2945,26 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // worker has the lock every tab shares (the review's second finding 1).
     case "ecashBlinded":
     case "ecashUnblind": {
+      if ((!session.signer || leaving()) && keepOnly) throw clearedNoSeed();
       const { signer, everydayPrivateKey } = requireUnlocked();
       const deps = { signer, store, seed: () => ecashSeed(everydayPrivateKey), lock: workerLock() };
       const p = payload as { keysetId?: unknown; from?: unknown; count?: unknown; keyset?: unknown; found?: unknown };
       if (action === "ecashBlinded") return { blinded: await seedBlinded(deps, p.keysetId, p.from, p.count) };
       return { proofs: (await seedUnblind(deps, p.keysetId, p.keyset, p.found)).map((proof) => ({ id: proof.id, amount: Number(proof.amount), secret: proof.secret, C: proof.C })) };
+    }
+
+    // Whether what a mint is about to issue can be kept: asked by a claim before it asks the mint, so that after a
+    // sign-out by clearing, past the grace, a paid invoice is left at the mint rather than made into proofs that
+    // nothing would keep.
+    case "ecashCanKeep": {
+      if ((session.signer && !leaving()) || keepOnly) return { keep: true };
+      // Signed in again in this browser since, as the same account (the account box below, say): taken up here, so an
+      // invoice paid meanwhile is claimed for the account it was made for, and for no other.
+      if (!session.signer && clearedFrom && parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey === clearedFrom) {
+        const taken = await restoreFromCache();
+        if (taken.restored && taken.everydayPublicKey === clearedFrom) return { keep: true };
+      }
+      return { keep: false };
     }
 
     case "ecashPeek":
@@ -2841,6 +2980,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ecashSetMints":
     case "ecashKeepTrial":
     case "ecashRoll": {
+      // Signed out here by clearing, with sats already in hand from a mint: those are kept, and only those.
+      if ((!session.signer || leaving()) && keepOnly && action === "ecashRoll") return keepAfterClearing(payload);
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
       // Their own write relays, and BitLogin's: the same place a take-back is kept. The list is read again each time
@@ -3049,7 +3190,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
-  "ecashPeek", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
+  "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",
   "vaultSetBinding", "vaultDelete", "vaultOfferCheck",

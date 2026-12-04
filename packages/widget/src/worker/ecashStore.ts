@@ -74,6 +74,8 @@ export interface EcashState {
   trials?: EcashTrial[];
   /** How far each lane of each keyset has gone, as the wallet record says: what restore follows (rule 3). */
   counters?: EcashCounter[];
+  /** Kept after this browser's BitLogin data was cleared: sealed to the account, on its relays; the tab is signed out. */
+  signedOut?: true;
 }
 
 const LOCAL_KEY = "bitlogin:ecash:v1:";
