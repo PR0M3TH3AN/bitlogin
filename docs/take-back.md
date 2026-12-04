@@ -104,6 +104,16 @@ The embedded signer's worker. Not its page, and never the site.
   (unless one checked in the last minute, as frames that load together
   would); and hourly while a page stays open. Once a day until 2026-12-04,
   when the owner chose every load (NSWP docs/plans/narrowed-for-privacy.md).
+- **One round a minute for the account, not one per frame.** The answer
+  is kept for a minute in the storage the frames share (the worlds under
+  one shell, each with its signer frame, keep their grants in one place),
+  and every frame there uses it. One frame asks, and the rest wait a few
+  seconds for its answer rather than ask beside it. So ten worlds loading
+  together cost the relays one round, not ten: each round is two
+  questions (the record and the relay list) to each of at most 12
+  relays. A world opened as its own tab keeps its grants apart (the
+  browser partitions an embedded frame's storage by the page it is in),
+  and asks for itself.
 - **How:** one question to the vault relays, for that one record by that
   one author. It keeps the newest validly signed one, decrypts it with the
   key it already holds, and applies the rule in TB3.

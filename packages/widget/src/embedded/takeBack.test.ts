@@ -3,6 +3,8 @@ import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
 import { signNostrEvent } from "@bitlogin/core/nostr";
 import {
   checkDue,
+  readTakeBackRound,
+  takeBackRoundKey,
   checkLearned,
   cleanRelays,
   isPublicRelayHost,
@@ -247,6 +249,22 @@ describe("when a kept grant is checked", () => {
     expect(checkDue(NOW, NOW - 20 * DAY, NOW - DAY)).toBe("due");
     expect(checkDue(NOW, NOW - 20 * DAY, NOW - 3 * DAY)).toBe("overdue");
     expect({ every: TAKE_BACK_LIMITS.checkEverySec, stale: TAKE_BACK_LIMITS.staleSec }).toEqual({ every: 60, stale: 3 * DAY });
+  });
+
+  it("shares one relay round a minute for the account, between every frame keeping grants in one storage", () => {
+    const me = "a".repeat(64);
+    expect(takeBackRoundKey(me)).toBe(`bitlogin:take-back-round:v1:${me}`);
+    const round = JSON.stringify({ at: NOW - 30, asked: 6, answered: 4, records: [{ kind: 1 }], lists: [] });
+    expect(readTakeBackRound(round, NOW)).toMatchObject({ at: NOW - 30, asked: 6, answered: 4, records: [{ kind: 1 }] });
+    // A minute old: asked again. Dated ahead, unreadable or not a round: as if none.
+    expect(readTakeBackRound(JSON.stringify({ at: NOW - 60, asked: 6, answered: 4, records: [], lists: [] }), NOW)).toBeNull();
+    expect(readTakeBackRound(JSON.stringify({ at: NOW + 60, asked: 6, answered: 4, records: [], lists: [] }), NOW)).toBeNull();
+    expect(readTakeBackRound("{", NOW)).toBeNull();
+    expect(readTakeBackRound(JSON.stringify({ at: NOW - 1 }), NOW)).toBeNull();
+    expect(readTakeBackRound(undefined, NOW)).toBeNull();
+    // Being asked by another frame: waited for, while fresh; a frame that died asking is forgotten after the minute.
+    expect(readTakeBackRound(JSON.stringify({ at: NOW - 2, pending: true }), NOW)).toMatchObject({ pending: true });
+    expect(readTakeBackRound(JSON.stringify({ at: NOW - 61, pending: true }), NOW)).toBeNull();
   });
 
   it("travels with the key: when it was allowed, and where they write, inside the seal", () => {
