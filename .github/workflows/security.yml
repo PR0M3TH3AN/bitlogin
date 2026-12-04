@@ -55,8 +55,21 @@ jobs:
           fetch-depth: 0
       - name: Install pinned Semgrep
         run: pipx install semgrep==1.171.0
-      - name: Scan repository rules without per-rule timeouts
-        run: semgrep scan --config auto --error --timeout 0 packages
+      # The community rules, pinned by hash (2026-12-04): the registry's p/default, what --config auto fetches, checked
+      # against .semgrep/community.sha256, so this blocking scan changes only by a commit that is read. A copy of the
+      # pinned set is kept in the Actions cache under its hash: on a day the registry has moved on, the scan still runs
+      # against the pinned set while that copy survives. The live set runs beside it, report only (semgrep-live.yml).
+      - name: Restore the pinned community rules
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .semgrep-rules-cache
+          key: semgrep-rules-${{ hashFiles('.semgrep/community.sha256') }}
+      - name: Scan with the pinned community rules, without per-rule timeouts
+        env:
+          SEMGREP_RULES_CACHE: .semgrep-rules-cache
+        run: |
+          rules=$(scripts/semgrep-rules.sh)
+          semgrep scan --config "$rules" --error --timeout 0 packages
       - name: Enforce local randomness rules (entropy audit §13)
         run: semgrep scan --config .semgrep.yml --error --timeout 0 packages
       - name: Scan repository history for secrets

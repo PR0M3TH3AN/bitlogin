@@ -1,0 +1,49 @@
+name: Semgrep live rules (report only)
+
+# The registry's current community rules (--config auto), run beside the blocking scan, which reads the set pinned
+# by hash in .semgrep/community.sha256. This one never blocks: a rule that lands upstream is seen the day it lands, and can't
+# turn a release red. Read by the BitLogin session on every PR it opens, before each release head is gated, and
+# from the daily run on beta at its first turn each day. A finding there becomes a fix PR before the weekly refresh
+# (scripts/refresh-semgrep-rules.sh) brings the rule into the blocking set.
+
+on:
+  pull_request:
+  push:
+    branches: [main, beta]
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep-live:
+    name: semgrep-live (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Semgrep
+        run: pipx install semgrep==1.171.0
+      - name: Scan with the live community rules, reporting only
+        run: |
+          set +e
+          semgrep scan --config auto --timeout 0 packages > live.txt 2>&1
+          code=$?
+          {
+            echo "## Semgrep live rules (report only)"
+            echo
+            echo "Exit $code. The blocking scan uses the set pinned in .semgrep/community.sha256; this one only reports."
+            echo
+            echo '```'
+            grep -E "Findings|Ran [0-9]+ rules|❱|┆" live.txt | head -80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" -ne 0 ] || grep -qE "Findings: [1-9]" live.txt; then
+            echo "::warning title=Semgrep live rules::The live community set reports findings the saved set does not. See this run's summary."
+          fi
+          exit 0
