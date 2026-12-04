@@ -44,6 +44,21 @@ then "verifies one or more buyer-presented entitlement receipts". So a receipt a
 a world that keeps a copy can't use it as the visitor, nor hand it to another key. What it does learn is that this
 key holds that item, from that seller, since that date. That is the privacy the owner chose to give up here.
 
+**What the world must do before it believes one** (BitUnlock, 2026-12-04, from its routes at main `7887310` and
+later). BitUnlock's SDK (`verifyEntitlement`, `verifyAnyEntitlement`, `readProof`) checks the service's signature,
+the kind, the `d` tag, the product, the term and revocation. It compares the receipt's holder with an
+`expectedBuyerPubkey` **that the caller passes in**. Nothing in it proves that whoever presents the receipt controls
+that key. So a world must first know who its visitor is: from BitLogin's signer, which tells it the visitor's key
+only after their Allow, or from a challenge signed by that key (NIP-98, NIP-42). It then passes that key as
+`expectedBuyerPubkey`. A world that takes the key from the receipt itself, or from anything its visitor merely
+claims, has made the receipt a bearer token on its own side. BitLogin hands a receipt only to a world's signer frame
+for the account signed in there, so the key the world already holds from `state` is the one to check against.
+
+What a world can check without asking anyone: the service's signature, the holder, the product (or, in the second
+form, the thing, its maker and the platform's terms), a term's end, and `claimEpoch`. What needs a live call:
+revocation, through BitUnlock's public `GET /entitlements/:fulfillmentId/status` (it answers only
+`{fulfillmentId, revokedAt}`, or 404), or the signed list of cancelled receipts once that is on.
+
 BitUnlock also says it "must not expose a general public query of the form 'does pubkey P own product X?'". This
 design keeps to that. The service is never asked by a world. The visitor's own BitLogin answers the world it is in,
 for a listing that world names.
@@ -62,18 +77,22 @@ for a listing that world names.
    guards against a world harvesting receipts through presses the visitor can't see.
 3. **The switch's default:** stays on (proposed), as today's switch is.
 
-## Questions for BitUnlock
+## BitUnlock's answers (2026-12-04)
 
-1. Is a receipt (kind 30078, `d` `bitunlock:entitlement:v1:…`, signed by the service) ever accepted as bearer proof anywhere, without the
-   buyer's authenticated pubkey? If yes, handing receipts to worlds needs that closed first.
-2. Is any receipt content (an order id, a fulfillment id) a secret that lets its holder do anything at the service,
-   such as fetch a fulfillment, claim, or take a refund? If so, worlds should be handed a copy with those left out,
-   or a separate presentation form.
-3. `already_owned` on a quote: unchanged by this, since worlds never ask the service.
+1. **A receipt is never bearer proof at BitUnlock.** No route grants anything for a receipt in a body or a query. The
+   one that hands a receipt's proof back (`GET /v1/entitlements/:fulfillmentId/proof`) checks NIP-98 and answers
+   404 unless the signer holds the receipt. The relying party's side is the line above: it must check who presents
+   the receipt.
+2. **Nothing in a receipt is a secret at the service.** Every `/v1` route that takes an order or fulfillment id checks
+   NIP-98 first, and limits the lookup to the signer as buyer or seller, or to the super admin. An id alone gets no
+   fulfillment, unlock, claim or refund (BitUnlock has no refunds). The one public route that takes an id is the
+   revocation status above, and all it says is whether the receipt exists and whether it was revoked. BitUnlock never
+   publishes receipts. So a visitor showing a receipt to a world loses nothing at the service, and no field needs
+   leaving out.
 
 ## Built when
 
-After the orchestrator's answers and BitUnlock's. The tests would be:
+After the orchestrator's answers. BitUnlock's are in. The tests would be:
 - a world's `have` for a listing bought at another site, switch on: the receipt;
 - the same with the switch off: `none`, and `buy` asks;
 - a receipt for another account, an expired one, or one from an unknown service: `none`;
