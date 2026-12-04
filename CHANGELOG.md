@@ -15,6 +15,11 @@ would plausibly want. Newest first.
   the page stays open. A "Take it back" on another device now stops the site
   at its next load. Relays see the account asked about that much more often.
   The three days before an unchecked grant locks are unchanged.
+- **An application is handed the profile, as a world is** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). Its
+  signer's `state` now carries `picture` and `about` from the person's own
+  signed profile, cleaned as for a world, where until now an application
+  got only a name. What it may sign is still only the set the user read.
 
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a

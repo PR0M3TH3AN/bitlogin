@@ -196,8 +196,8 @@ const prepare = () =>
     const session = await theWorker();
     const restored = await session.restore();
     if (!restored || restored.pubkey !== who.pubkey) throw new Error("no session");
-    // Their profile is read for every site, to show them which account this is. Only a world is told it: the
-    // worker leaves it out of an application's hand-off. Their relay list is read too: it is where the signer
+    // Their profile is read for every site, to show them which account this is, and handed to the site with the
+    // key: a world and an application alike (2026-12-04). Their relay list is read too: it is where the signer
     // later looks for a take-back (docs/take-back.md).
     const forWho = who.pubkey;
     profileLoaded = session

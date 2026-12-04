@@ -786,8 +786,10 @@ place: their own signed profile (kind 0).
   relay about its visitors.
 - If no relay answers within a few seconds, the site is handed the key
   alone and told the name the sign-in address knew, as before.
-- Only a site that declared no permissions is told. An application is held
-  to the set the user read (§SW9).
+- A world and an application are both told (an application since
+  2026-12-04, the owner, from NSWP's list of what BitLogin narrowed for
+  privacy). An application is still held to the set the user read (§SW9)
+  for what it may sign.
 
 The signer's `state` reply now carries `name`, `picture` and `about` where
 there are any.

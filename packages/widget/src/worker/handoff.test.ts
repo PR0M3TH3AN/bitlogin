@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
@@ -107,6 +108,20 @@ describe("a session that arrived by a hand-off", () => {
     expect(opened.app).toEqual({ site: "https://app.example", permissions: { name: "Example", sign: [1, 7], appData: [], proofs: [], read: [], peers: [] } });
     // A plain hand-off carries none: the session it makes can sign a note and a reaction and nothing else.
     expect(openAppHandoff(sealHandoff(everyday, getPublicKeyHex(recipient), generatePrivateKey()), recipient).app).toBeNull();
+  });
+
+  it("hands an application the profile, as a world: picture and about (2026-12-04, the owner)", () => {
+    const everyday = generatePrivateKey();
+    const recipient = generatePrivateKey();
+    const app = { site: "https://app.example", permissions: { name: "Example", sign: [1] } };
+    const profile = { name: "Ada", picture: "https://pictures.example/ada.png", about: "Builds worlds." };
+    const opened = openAppHandoff(sealHandoff(everyday, getPublicKeyHex(recipient), generatePrivateKey(), app, { site: app.site, profile }), recipient);
+    expect(opened.app?.site).toBe("https://app.example");
+    expect(opened.profile).toMatchObject(profile);
+    // And the worker no longer leaves it out of an application's hand-off, nor out of its kept grant.
+    const worker = readFileSync(new URL("./cryptoWorker.ts", import.meta.url), "utf8");
+    expect(worker).not.toContain("session.profile && !p.app");
+    expect(worker).not.toContain("session.profile && !session.app");
   });
 
   it("refuses to seal, or to open, a set an application may not be given", () => {

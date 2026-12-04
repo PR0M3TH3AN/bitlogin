@@ -67,6 +67,10 @@ export interface BitLoginClientState {
   pubkey?: string;
   /** The name the sign-in address knew them by, if any. */
   name?: string;
+  /** The picture from their own signed profile, an https address, where they have one (2026-12-04). */
+  picture?: string;
+  /** The few words from their own signed profile, where they have them (2026-12-04). */
+  about?: string;
   /** When what they allowed stops, in seconds. */
   until?: number;
   /** True when they allowed this site before, but for less than it now wants: they have to be asked again. */
@@ -285,6 +289,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       signedIn: enough,
       ...(enough ? { pubkey: d.pubkey as string } : {}),
       ...(enough && typeof d.name === "string" ? { name: d.name } : {}),
+      ...(enough && typeof d.picture === "string" ? { picture: d.picture } : {}),
+      ...(enough && typeof d.about === "string" ? { about: d.about } : {}),
       ...(enough && typeof d.until === "number" ? { until: d.until } : {}),
       ...(unlocked && !enough ? { needsMore: true } : {}),
       ...(canAsk !== undefined ? { canAsk } : {}),
