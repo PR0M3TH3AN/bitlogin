@@ -844,8 +844,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await lockedPopup.locator("#remember-row").isVisible()).toBe(false);
         expect(await lockedPopup.locator("#lasts").textContent()).toContain("Your lock is on");
         await lockedPopup.waitForTimeout(1000);
+        // Only what the signer says after this Allow: the page loaded again above may already have heard it say
+        // unlocked, from before the lock (a busy machine let a test catch that stale answer, 2026-12-03).
+        const heardBefore = await page.evaluate(() => (window as any).heard.length);
         await lockedPopup.locator("#allow").click();
-        await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
+        await page.waitForFunction((from) => (window as any).heard.slice(from).some((m: any) => m.data?.t === "state" && m.data.unlocked), heardBefore, { timeout: 30_000 });
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
         await page.reload();
         await page.waitForFunction(() => typeof (window as any).ask === "function");

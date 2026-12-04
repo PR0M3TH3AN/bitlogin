@@ -962,11 +962,20 @@ const openOwnPage = async (mode) => {
   who = await readCachedSession();
   // A panel shown again, for the account its worker already took up, needn't take it up again: that would wait
   // behind whatever the worker is still reading (§SW19.8).
-  const restored = !who ? null : worker && restoredFor === who.pubkey ? true : await (await theWorker()).restore().catch(() => null);
+  let why = "";
+  const restored = !who
+    ? null
+    : worker && restoredFor === who.pubkey
+      ? true
+      : await (await theWorker()).restore().catch((error) => {
+          why = failedAs(error);
+          return null;
+        });
   if (restored && who) {
     restoredFor = who.pubkey;
     return void page.open();
   }
+  if (who && !why) why = worker?.whyNotRestored?.() ?? "";
   const lock = who ? await (await theWorker()).lockStatus().catch(() => null) : null;
   if (lock?.locked) {
     for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
@@ -986,9 +995,19 @@ const openOwnPage = async (mode) => {
       { status: "This browser is locked.", why: `This browser is locked. Open it, and ${page.locked} next.` }
     );
   }
+  if (who) noteNotTakenUp(why);
   showAccount();
   status(page.signIn);
 };
+/** A thrown error's kind, for the console: its name, or "timeout" for a call that timed out. Never its message. */
+const failedAs = (error) => (/timed out/iu.test(String(error?.message ?? "")) ? "timeout" : /^[A-Za-z]{1,40}$/u.test(String(error?.name ?? "")) ? error.name : "Error");
+/**
+ * "Sign in first" said while this browser's public record names someone (2026-12-03): the panel's own worker couldn't
+ * take the session up. One line, so it can be read in DevTools before a reload hides it: why, by an error's name. No
+ * key, no value, no account.
+ */
+const noteNotTakenUp = (why) =>
+  console.warn(`BitLogin panel: "Sign in first" shown, though this browser says someone is signed in. The panel's worker couldn't take the session up (${why || "nothing cached for it to read"}).`);
 // Opened from the account page, where something may be typed: the person is asked, with one press, before a reload.
 const openFromButton = async (mode) => ((await outOfDate()) ? updated(mode) : openOwnPage(mode));
 $("open-files").addEventListener("click", () => void openFromButton("files"));

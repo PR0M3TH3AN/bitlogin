@@ -173,11 +173,17 @@ export async function saveCachedSession(store: SessionStore, data: CachedSession
   }
 }
 
-export async function loadCachedSession(store: SessionStore, lockKey?: Uint8Array | null, slot: string = SESSION_KEY): Promise<CachedSessionData | null> {
+/**
+ * The cached session, or null where there is none or it can't be read. `failed`, where given, is told the name of the
+ * error that kept a cached session from being read (2026-12-03: a worker whose storage connection had died read every
+ * session as none, and nothing said so). An error's name only: never a key, a value or a message.
+ */
+export async function loadCachedSession(store: SessionStore, lockKey?: Uint8Array | null, slot: string = SESSION_KEY, failed?: (name: string) => void): Promise<CachedSessionData | null> {
   let raw: string | undefined;
   try {
     raw = await store.get(slot);
-  } catch {
+  } catch (error) {
+    failed?.(errorName(error));
     return null;
   }
   if (!raw) return null;
@@ -232,10 +238,15 @@ export async function loadCachedSession(store: SessionStore, lockKey?: Uint8Arra
       ...(typeof parsed.vaultEnabled === "boolean" ? { vaultEnabled: parsed.vaultEnabled } : {}),
       ...(typeof parsed.everydayKeyDerived === "boolean" ? { everydayKeyDerived: parsed.everydayKeyDerived } : {})
     };
-  } catch {
+  } catch (error) {
     // Corrupt or unrecognized cache entry -- treat as "no session," not an error.
+    failed?.(errorName(error));
     return null;
   }
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error && /^[A-Za-z]{1,40}$/u.test(error.name) ? error.name : "Error";
 }
 
 /**
