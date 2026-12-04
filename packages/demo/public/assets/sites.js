@@ -137,7 +137,7 @@ const draw = () => {
             off.disabled = false;
             return;
           }
-          say("Turned off: BitLogin isn't drawn inside VR there any more. The headset stops at its next check, usually within a day, or at once if you turn it off in the world.");
+          say("Turned off: BitLogin isn't drawn inside VR there any more. The headset stops at its next check, usually the next time it opens there, or at once if you turn it off in the world.");
           saveAllowed(loadAllowed(Date.now() / 1000).map((other) => (other === entry || (other.site === entry.site && other.device === entry.device) ? (({ vr: _vr, ...rest }) => rest)(other) : other)));
           draw();
         });
@@ -166,10 +166,10 @@ const draw = () => {
           }
           say(
             entry.device
-              ? "Signed out: that headset, and no other device. It stops when its signer next checks, usually within a day, and at once if it is signed out in the world itself."
+              ? "Signed out: that headset, and no other device. It stops when its signer next checks, usually the next time it opens a world, and at once if it is signed out in the world itself."
               : words.family
-              ? `Taken back: every site at ${words.family}. Each stops when its signer next checks, usually within a day. To stop one this minute, open it and sign out there.`
-              : `Taken back: ${entry.site}. It stops when its signer next checks, usually within a day. To stop it this minute, open it and sign out there.`
+              ? `Taken back: every site at ${words.family}. Each stops when its signer next checks: the next time it loads, or within the hour if it is open now. To stop one this minute, open it and sign out there.`
+              : `Taken back: ${entry.site}. It stops when its signer next checks: the next time it loads, or within the hour if it is open now. To stop it this minute, open it and sign out there.`
           );
         }
         // What the record now ends goes from the list with it: a family takes its sites' own grants with it, and a
@@ -208,7 +208,7 @@ $("all").addEventListener("click", async () => {
     // Everything on the list was allowed before now, so all of it is taken back.
     saveAllowed([]);
     draw();
-    say("Every site is taken back, on every device. Each stops when its signer next checks, usually within a day.");
+    say("Every site is taken back, on every device. Each stops when its signer next checks: the next time it loads, or within the hour if it is open now.");
   }
   $("all").disabled = false;
 });

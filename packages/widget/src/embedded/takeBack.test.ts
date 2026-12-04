@@ -236,17 +236,17 @@ describe("what counts as having checked", () => {
 });
 
 describe("when a kept grant is checked", () => {
-  it("is asked about on its first page load, then once a day, and locked after three days of silence", () => {
+  it("is asked about on every page load, and locked after three days of silence", () => {
     // Never checked: due at once, and overdue only when the grant itself is three days old.
     expect(checkDue(NOW, NOW - 5, 0)).toBe("due");
     expect(checkDue(NOW, NOW - 3 * DAY + 1, 0)).toBe("due");
     expect(checkDue(NOW, NOW - 3 * DAY, 0)).toBe("overdue");
-    // Checked: nothing more for a day, then due, then overdue at three days.
-    expect(checkDue(NOW, NOW - 20 * DAY, NOW - 60)).toBe("fresh");
-    expect(checkDue(NOW, NOW - 20 * DAY, NOW - DAY + 1)).toBe("fresh");
+    // Checked: due again on the next load a minute on (every load, 2026-12-04), overdue at three days.
+    expect(checkDue(NOW, NOW - 20 * DAY, NOW - 59)).toBe("fresh");
+    expect(checkDue(NOW, NOW - 20 * DAY, NOW - 60)).toBe("due");
     expect(checkDue(NOW, NOW - 20 * DAY, NOW - DAY)).toBe("due");
     expect(checkDue(NOW, NOW - 20 * DAY, NOW - 3 * DAY)).toBe("overdue");
-    expect({ every: TAKE_BACK_LIMITS.checkEverySec, stale: TAKE_BACK_LIMITS.staleSec }).toEqual({ every: DAY, stale: 3 * DAY });
+    expect({ every: TAKE_BACK_LIMITS.checkEverySec, stale: TAKE_BACK_LIMITS.staleSec }).toEqual({ every: 60, stale: 3 * DAY });
   });
 
   it("travels with the key: when it was allowed, and where they write, inside the seal", () => {

@@ -1754,8 +1754,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
     }
 
-    // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked at
-    // most once a day. It can end the grant or leave it be, and nothing else.
+    // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked on
+    // every load, and hourly while a page stays open. It can end the grant or leave it be, and nothing else.
     case "signerCheck": {
       const { signer } = requireUnlocked();
       if (!session.signerOnly || !session.site) return { state: "ok" };

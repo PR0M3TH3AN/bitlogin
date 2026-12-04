@@ -34,8 +34,12 @@ export const TAKE_BACK_LIMITS = {
   sites: 200,
   /** An entry older than the longest a grant can live ends nothing that is left, and may be dropped. In seconds. */
   entrySec: 31 * 24 * 3600,
-  /** A grant is checked when its last check is older than this. In seconds. */
-  checkEverySec: 24 * 3600,
+  /**
+   * A grant is checked when its last check is older than this, in seconds: so on every page load, and hourly while
+   * one stays open (2026-12-04, the owner: the take-back check on every load, not once a day). The minute only stops
+   * frames that load together from asking the same question twice.
+   */
+  checkEverySec: 60,
   /** A grant that has gone this long without a check that succeeded is locked until one does. In seconds. */
   staleSec: 3 * 24 * 3600,
   /** How many of the user's own write relays are carried to a signer. */
