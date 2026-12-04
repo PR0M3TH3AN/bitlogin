@@ -147,6 +147,15 @@ outputs are made by `@cashu/cashu-ts` 4.13.1 as P2PK outputs with these options 
    normalised: no trailing slash added or taken off, no case changed.
 3. **The body is plain proofs**, as BitUnlock's E5 shows: `{ shares: [{ lockTag, mint, proofs }], idempotencyKey }`.
    Never a `cashuB` token.
+4. **Each secret is sent exactly as the library made it** (BitUnlock PR 63, 2026-12-04). BitUnlock's check 5 is
+   narrowed to exactly what these options make:
+   - tags exactly `[["bitunlock", lockTag]]`, with no `sigflag` or `n_sigs` even where they would be harmless;
+   - the secret byte for byte what `JSON.stringify` wrote: no spaces, and no key twice.
+
+   So the wallet keeps each proof's `secret` as the string the library returned, and never parses it and writes it
+   again. Its own check before the swap (rule 1) reads a parsed copy, and sends the original.
+5. **Amounts go as the library gives them.** BitUnlock takes each proof's `amount` as a JSON number, or as the
+   canonical decimal string (`"16"`) that cashu-ts 4's `Amount.toJSON` writes. Nothing is converted.
 
 ## LT6. The sealed note
 
