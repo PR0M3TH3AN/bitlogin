@@ -10,3 +10,4 @@ release/
 .e2e-*.png
 .agents/private/
 .agents/state/
+.semgrep-rules-cache/
