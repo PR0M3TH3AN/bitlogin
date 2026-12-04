@@ -20,9 +20,11 @@ should really stop the site. Today it cannot (§SW18).
 - No page of the sign-in address can read or remove that storage. So the
   list at `/sites/` can show what was allowed and cannot take any of it
   back.
-- A grant ends only when the user signs out at that site, when it reaches
-  its date (thirty days, or seven for a site BitLogin does not know), or
-  when the browser's data is cleared.
+- A grant ends only when the user signs out at that site, when it is
+  taken back, or when the browser's data is cleared. Until 2026-12-04 it
+  also ended at its date (thirty days, or seven for a site BitLogin did
+  not know); since then a remembered site has no date of its own, except
+  one let read private messages (seven days).
 - Nothing local crosses that wall. Shared storage, workers, the cache and
   cookies are all kept apart the same way. The only place both sides can
   reach is outside the browser.
@@ -55,9 +57,18 @@ One replaceable event, signed by the user's everyday key:
   }
   ```
 
-  - `sites`: each site taken back, and the moment it was. At most 200; the
-    oldest go first, and only once they are older than the longest a grant
-    can live (thirty days), since by then no grant they could end is left.
+  - `sites`: each site taken back, and the moment it was, one entry per
+    site (the latest). Never dropped by age: a grant has no end of its own
+    since 2026-12-04, so one an old entry ends may still be kept in a
+    browser not opened since. (Until then they went after thirty days, the
+    longest a grant could live.) A headset's entry (`devices`) still goes
+    after thirty days, its own grant's longest.
+  - **At most 200 of each, and full fails closed** (the orchestrator,
+    2026-12-04). The oldest go, and `all_before` rises to the newest entry
+    pushed out. Every grant made before then counts as taken back and needs
+    its one press again. That costs a visitor at most one press at a
+    long-unused site, and never brings back anything a dropped entry
+    ended. An older BitLogin knows `all_before`, so it is held to it too.
   - `all_before`: "sign out of every site". Every grant made before this
     moment is ended, on every device, including ones no list knows about.
 
@@ -100,9 +111,23 @@ The sign-in address, with a full session.
 
 The embedded signer's worker. Not its page, and never the site.
 
-- **When:** as it takes up a kept grant for the site, if the last check
-  that succeeded is more than a day old; and once a day while a page stays
-  open.
+- **When:** as it takes up a kept grant for the site, on every page load
+  (unless one checked in the last ten seconds, as frames that load
+  together would); and hourly while a page stays open. Once a day until 2026-12-04,
+  when the owner chose every load (NSWP docs/plans/narrowed-for-privacy.md).
+- **One round for frames that load together, not one per frame.** The
+  answer is kept for ten seconds from the round's start in the storage the
+  frames share (the worlds under one shell, each with its signer frame,
+  keep their grants in one place), and every frame there that loads within
+  it uses it. A load past the ten seconds asks afresh (the orchestrator,
+  2026-12-04: a minute was too long, since someone who takes a site back
+  and reloads it to see must see it stop). One frame asks, and the rest wait a few
+  seconds for its answer rather than ask beside it. So ten worlds loading
+  together cost the relays one round, not ten: each round is two
+  questions (the record and the relay list) to each of at most 12
+  relays. A world opened as its own tab keeps its grants apart (the
+  browser partitions an embedded frame's storage by the page it is in),
+  and asks for itself.
 - **How:** one question to the vault relays, for that one record by that
   one author. It keeps the newest validly signed one, decrypts it with the
   key it already holds, and applies the rule in TB3.
@@ -125,8 +150,9 @@ most, and it is the owner's (TB9, question 2):
 - Looser (keep signing however long relays are unreachable) would let
   anyone who can block the user's network keep a taken-back site alive.
 
-So a removal takes effect within a day where relays answer, and within
-three days at worst. Signing out at the site is still the only thing that
+So a removal takes effect at the next load of that site ten seconds or
+more after its last check, or within the hour while its page stays open,
+where relays answer; and within three days at worst. Signing out at the site is still the only thing that
 is immediate. The interface has to say that, and not "removed".
 
 # TB6. What it costs
@@ -155,13 +181,14 @@ relays, each written out in the header.
 
 **Relays learn a little more.** A vault relay already sees the account's
 public key when a capsule is read. With this it also sees that key asked
-about roughly once a day from each browser where a site is remembered, and
-from which network address.
+about on every load of a remembered site, and hourly while one is open,
+and from which network address.
 
 - It does not learn which site: the connection comes from the sign-in
   address's frame, not from the site.
-- It does learn that the person is online then. Checking once a day, and
-  not on every page load, is what keeps that small.
+- It does learn that the person is online then, and roughly when they
+  open a remembered site. Checking once a day kept that small; the owner
+  chose every load instead (2026-12-04), so a take-back lands sooner.
 
 **One more thing at rest:** when a grant was made, and the time of the
 newest record seen. Neither is secret.
@@ -234,12 +261,14 @@ newest record seen. Neither is secret.
      is not a check, and the three-day clock keeps running. A record that
      ends the grant ends it whatever else is true of the round.
 3. **How long may a grant go unchecked?** Checked on its first page load
-   after Allow, then once a day; locked after three days with no check that
+   after Allow, then on every load (once a day until 2026-12-04); locked after three days with no check that
    succeeded.
 4. **"Sign out of every site"?** Yes.
 5. **Should the widget inside an application honour it too?** Not built.
-6. **Longer memory again?** No. Seven days for a site BitLogin does not
-   know stays, as the backstop.
+6. **Longer memory again?** Yes, since 2026-12-04 (the owner, from NSWP's
+   list of what BitLogin narrowed for privacy): a remembered site has no
+   end of its own, and stays until taken back here or signed out of there.
+   Until then: seven days for a site BitLogin did not know, as the backstop.
 
 # TB10. What is built, and where it stops short
 

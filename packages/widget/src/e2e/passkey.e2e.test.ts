@@ -540,7 +540,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const stranger = generatePrivateKey();
         const profiles = [
           await profileOf({ name: "Old Name", picture: "https://pictures.example/old.png" }, nowSec - 500),
-          await profileOf({ name: "Ada\u202e Lovelace  ", picture: "https://pictures.example/ada.png", about: "Line one\nline two" }, nowSec + 2),
+          await profileOf({ name: "Ada\u202e Lovelace  ", picture: "https://pictures.example/ada.png", banner: "https://pictures.example/ada-wide.png", about: "Line one\nline two" }, nowSec + 2),
           { ...(await profileOf({ name: "Forged" }, nowSec + 9)), pubkey: getPublicKeyHex(stranger) }
         ];
         for (const relay of relays) {
@@ -640,12 +640,12 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect(box.y + box.height, id).toBeLessThanOrEqual(660);
         }
         expect((await popup.locator("#allow").boundingBox())!.y).toBeLessThan((await popup.locator("#lasts").boundingBox())!.y);
-        // Remembered unless they untick it, and the window says for how long: seven days for an address BitLogin
-        // does not know. Unticked, it is for this visit.
+        // Remembered unless they untick it, and the window says for how long: until they take it back, with no
+        // end of its own (2026-12-04), whether BitLogin knows the address or not. Unticked, it is for this visit.
         expect(await popup.locator("#remember-row").isVisible()).toBe(true);
         expect(await popup.locator("#remember").isChecked()).toBe(true);
-        expect(await popup.locator("#remember-row").textContent()).toContain("7 days");
-        expect(await popup.locator("#lasts").textContent()).toContain("7 days");
+        expect(await popup.locator("#remember-row").textContent()).not.toContain("days");
+        expect(await popup.locator("#lasts").textContent()).toContain("take it back on Sites you allowed");
         await popup.locator("#remember").uncheck();
         expect(await popup.locator("#lasts").textContent()).toContain("for this visit");
         await popup.waitForTimeout(800);
@@ -666,7 +666,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const [popupAgain] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
         await popupAgain.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
         expect(await popupAgain.locator("#remember").isChecked()).toBe(true);
-        expect(await popupAgain.locator("#lasts").textContent()).toContain("7 days");
+        expect(await popupAgain.locator("#lasts").textContent()).toContain("take it back on Sites you allowed");
         await popupAgain.waitForTimeout(1000);
         await popupAgain.locator("#allow").click();
         await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
@@ -675,10 +675,12 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const state = await ask({ t: "state" });
         expect(state).toMatchObject({ t: "state", unlocked: true, pubkey: me, remembered: true });
         // Who they are: from the newest profile their own key signed, tidied. Not the older one, not the forged one.
-        expect({ name: state.name, picture: state.picture, about: state.about }).toEqual({
+        // And the banner, with the look (2026-12-04): told in state, not only on a pass.
+        expect({ name: state.name, picture: state.picture, about: state.about, banner: state.banner }).toEqual({
           name: "Ada Lovelace",
           picture: "https://pictures.example/ada.png",
-          about: "Line one line two"
+          about: "Line one line two",
+          banner: "https://pictures.example/ada-wide.png"
         });
 
         // A room pass (§SW16): the site names a session key, and the signer makes everything else.
@@ -691,7 +693,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(pass.tags[2][0]).toBe("expiration");
         expect(Number(pass.tags[2][1]) - pass.created_at).toBe(4 * 3600);
         expect(Math.abs(pass.created_at - Date.now() / 1000)).toBeLessThan(120);
-        expect(pass.tags.slice(3)).toEqual([["name", "Ada Lovelace"], ["picture", "https://pictures.example/ada.png"], ["about", "Line one line two"]]);
+        expect(pass.tags.slice(3)).toEqual([["name", "Ada Lovelace"], ["picture", "https://pictures.example/ada.png"], ["banner", "https://pictures.example/ada-wide.png"], ["about", "Line one line two"]]);
         // Not for the identity key itself, not for something that is no key, and never through "sign".
         expect((await ask({ t: "pass", session: me })).t).toBe("refused");
         expect((await ask({ t: "pass", session: "not a key" })).t).toBe("no answer");
@@ -711,9 +713,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await page.waitForFunction(() => typeof (window as any).ask === "function");
         const afterReload = await ask({ t: "state" });
         expect(afterReload).toMatchObject({ t: "state", unlocked: true, pubkey: me, remembered: true });
-        // Seven days, for an address BitLogin does not know.
-        expect(afterReload.until - Date.now() / 1000).toBeGreaterThan(6 * 24 * 3600);
-        expect(afterReload.until - Date.now() / 1000).toBeLessThanOrEqual(7 * 24 * 3600);
+        // No end of its own, for an address BitLogin does not know too (2026-12-04): 9999-12-31.
+        expect(afterReload.until).toBe(253402300799);
         // No window was opened. (Not "the same number": the sign-in window may only now be closing.)
         expect(context.pages().length).toBeLessThanOrEqual(pagesBefore);
         const again = await ask({ t: "sign", event: { kind: 1, content: "after a reload", tags: [] } });
@@ -745,7 +746,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await listing.locator("#me-key").textContent()).toBe(encodeNpub(me));
         expect(await row.getAttribute("data-site")).toBe(site);
         expect(await row.locator(".connect-site").textContent()).toBe(site);
-        expect(await row.textContent()).toContain("Remembered on this device");
+        expect(await row.textContent()).toContain("Remembered on this device until you take it back here");
+        // No end of its own, so no date it ends by (2026-12-04).
+        expect(await row.textContent()).not.toContain("Ends ");
         // Its link to the site gives the site no way back to this page.
         expect(await row.locator("a").getAttribute("rel")).toBe("noopener noreferrer");
         // Taken back (docs/take-back.md): a record goes to the relays, sealed, and the line leaves the list.
@@ -755,12 +758,48 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await listing.locator("#sites li").count()).toBe(0);
         expect(await listing.locator("#empty").isVisible()).toBe(true);
         expect(relays.every((relay) => relay.storedEventKinds().filter((kind) => kind === 30078).length >= 3)).toBe(true);
-        // It is not instant, as the page says. This site's signer asked the relays a moment ago, when its page
-        // was last loaded, and does not ask again for a day: until then it still signs.
+        // Locked by the check, not merely not yet restored. The signer says `state` unasked (no id) only when there is
+        // something to tell: unlocked once a kept grant is taken up, and locked when a check ends it. The check may end
+        // it before the first is said, so what is waited for is the unasked "locked", whatever came before it.
+        const lockedSoon = () =>
+          page.waitForFunction(
+            () => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.id === undefined && m.data.unlocked === false),
+            null,
+            { timeout: 30_000, polling: 250 }
+          );
+        // The last check's round is shared only by loads within ten seconds of its start (takeBack.ts): wait, by its
+        // own time as the signer kept it, until a load would ask afresh. Read from the signer frame's own storage.
+        // (A loop, not waitForFunction: that takes an async predicate's promise as a truthy answer at once.)
+        const roundOver = async () => {
+          const signerFrame = page.frames().find((f) => f.url().startsWith(`${origin}/signer/`))!;
+          for (let waited = 0; ; waited += 500) {
+            const age = await signerFrame.evaluate(async (key) => {
+              const db = await new Promise<IDBDatabase>((ok, no) => {
+                const r = indexedDB.open("bitlogin");
+                r.onsuccess = () => ok(r.result);
+                r.onerror = () => no(r.error);
+              });
+              const raw = await new Promise<unknown>((ok) => {
+                const got = db.transaction("kv").objectStore("kv").get(key);
+                got.onsuccess = () => ok(got.result);
+                got.onerror = () => ok(undefined);
+              });
+              db.close();
+              return typeof raw === "string" ? Date.now() / 1000 - (JSON.parse(raw) as { at: number }).at : Infinity;
+            }, `bitlogin:take-back-round:v1:${me}`);
+            if (age > 10) return;
+            if (waited > 30_000) throw new Error(`The last take-back round is still ${age.toFixed(1)} s old`);
+            await page.waitForTimeout(500);
+          }
+        };
+        // It is not instant, as the page says: a load within ten seconds of this site's last check shares that
+        // check's answer (frames loading together). The first load past that asks, finds the record, and locks
+        // (2026-12-04: on every load).
+        await roundOver();
         await page.reload();
         await page.waitForFunction(() => typeof (window as any).ask === "function");
-        await page.waitForTimeout(1500);
-        expect(await ask({ t: "state" })).toMatchObject({ unlocked: true });
+        await lockedSoon();
+        expect((await ask({ t: "sign", event: { kind: 1, content: "after it was taken back here", tags: [] } })).t).toBe("refused");
         await listing.close();
 
         // Lock: nothing more is signed, and the site is forgotten, across a reload too.
@@ -783,14 +822,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
           if (!again.isClosed()) await again.waitForEvent("close", { timeout: 10_000 }).catch(() => again.close());
         };
-        const lockedSoon = () =>
-          page.waitForFunction(async () => (await (window as any).ask({ t: "state" })).unlocked === false, null, { timeout: 30_000, polling: 500 });
         await allowAgain();
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: true, remembered: true });
         const takingBack = await context.newPage();
         await takingBack.goto(`${origin}/sites/index.html`);
         await takingBack.locator("#sites li[data-site] button").click();
         await takingBack.locator("#said", { hasText: "Taken back" }).waitFor({ timeout: 30_000 });
+        await roundOver();
         await page.reload();
         await page.waitForFunction(() => typeof (window as any).ask === "function");
         await lockedSoon();
@@ -2260,7 +2298,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // No earlier site to name: the first sign-in says only what the family is.
         expect(await first.locator("#family-before").isVisible()).toBe(false);
         expect(await first.locator("#family-domain").textContent()).toBe("bitblocks.network");
-        expect(await first.locator("#family-lasts").textContent()).toContain("30 days");
+        expect(await first.locator("#family-lasts").textContent()).toContain("take it back on Sites you allowed");
         expect(await first.locator("#allow-family").textContent()).toBe("Stay signed in at every bitblocks.network site");
         expect(await first.locator("#allow").textContent()).toBe("Just this one");
         // Choosing the family is the remembering: unticking "remember" leaves it offered.
@@ -2270,7 +2308,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await a.unlocked();
         const aState = await a.ask({ t: "state" });
         expect(aState).toMatchObject({ unlocked: true, pubkey: me, remembered: true });
-        expect(aState.until - Date.now() / 1000).toBeGreaterThan(29 * 24 * 3600);
+        expect(aState.until).toBe(253402300799);
 
         // Another world of the family, never seen: signed in with no window and nothing pressed.
         const b = await visit(B);
@@ -2396,7 +2434,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await second.locator("#family").isVisible()).toBe(true);
         expect(await second.locator("#family-earlier").textContent()).toBe(ONE);
         expect(await second.locator("#family-domain").textContent()).toBe("worlds-test.example");
-        expect(await second.locator("#family-lasts").textContent()).toContain("7 days");
+        expect(await second.locator("#family-lasts").textContent()).toContain("take it back on Sites you allowed");
         expect(await second.locator("#allow-family").textContent()).toBe("Allow every worlds-test.example site");
         expect(await second.locator("#allow").textContent()).toBe("Just this one");
         // A family is never for one visit: unticking "remember" takes the offer away, and ticking it brings it back.
@@ -2409,9 +2447,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await two.unlocked();
         const twoState = await two.ask({ t: "state" });
         expect(twoState).toMatchObject({ unlocked: true, pubkey: me, remembered: true });
-        // Seven days, for a family BitLogin does not know.
-        expect(twoState.until - Date.now() / 1000).toBeGreaterThan(6 * 24 * 3600);
-        expect(twoState.until - Date.now() / 1000).toBeLessThanOrEqual(7 * 24 * 3600);
+        // No end of its own, for a family BitLogin does not know too (2026-12-04).
+        expect(twoState.until).toBe(253402300799);
         if (!second.isClosed()) await second.waitForEvent("close", { timeout: 10_000 }).catch(() => second.close());
 
         // A third site of the family, never seen before: signed in with no window and nothing pressed.
@@ -4072,9 +4109,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           "read its own saved data (testapp:)"
         ]);
         expect(await popup.locator("#app-sensitive li").allTextContents()).toEqual(["change your profile", "delete what you have posted, which can include records BitLogin keeps for you on relays"]);
-        // An application BitLogin does not know is remembered for seven days, unless they untick it.
+        // An application is remembered until it is taken back, unless they untick it (2026-12-04).
         expect(await popup.locator("#remember-app").isChecked()).toBe(true);
-        expect(await popup.locator("#app-lasts").textContent()).toContain("7 days");
+        expect(await popup.locator("#app-lasts").textContent()).toContain("take it back on Sites you allowed");
         await popup.waitForTimeout(1000);
         await popup.locator("#allow-app").click();
         expect(await page.evaluate(() => (window as any).signedIn)).toBe(true);

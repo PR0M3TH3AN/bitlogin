@@ -84,7 +84,7 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
+import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -99,6 +99,8 @@ import {
   isVrTakenBack,
   mergeTakenBack,
   newestTakeBackEvent,
+  readTakeBackRound,
+  takeBackRoundKey,
   NOTHING_TAKEN_BACK,
   readTakenBack,
   RELAY_LIST_KIND,
@@ -1088,9 +1090,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // The profile is this worker's own finding (loadProfile), never a page's word.
         return sealHandoff(everydayPrivateKey, p.recipientPublicKey, sender, p.app, {
           ...(p.site !== undefined ? { site: p.site } : {}),
-          // Only a site that declared nothing is told who they are. An application is held to what it asked,
-          // though the window may have read the profile to show the user which account this is.
-          ...(session.profile && !p.app ? { profile: session.profile } : {}),
+          // Who they are, as a world is told: an application too (2026-12-04, the owner: applications get the
+          // profile, picture and about, as a world does). It still signs only what the user read and allowed.
+          ...(session.profile ? { profile: session.profile } : {}),
           ...(p.remember === true ? { remember: true } : {}),
           ...(p.family !== undefined ? { family: p.family } : {}),
           ...(p.more !== undefined ? { more: p.more } : {}),
@@ -1148,9 +1150,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
               everydayPrivateKey,
               // The application's own grant for as long as the signer worked out for it; the family's by its own name.
               // Way 2: never past the account's grant for the headset's own key.
-              until: Math.min(session.app && family && g.site === family ? Math.floor(now) + keepSecFor(family) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
+              until: Math.min(session.app && family && g.site === family ? keptUntil(now) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
               ...(p.name ? { name: p.name } : {}),
-              ...(session.profile && !session.app ? { profile: session.profile } : {}),
+              ...(session.profile ? { profile: session.profile } : {}),
               at: session.grantAt ?? Math.floor(now),
               ...(session.relays.length ? { relays: session.relays } : {}),
               signed: [],
@@ -1754,8 +1756,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
     }
 
-    // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked at
-    // most once a day. It can end the grant or leave it be, and nothing else.
+    // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked on
+    // every load, and hourly while a page stays open. It can end the grant or leave it be, and nothing else.
     case "signerCheck": {
       const { signer } = requireUnlocked();
       if (!session.signerOnly || !session.site) return { state: "ok" };
@@ -1791,22 +1793,44 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await saveSignerGrant(store, { ...grant, checkedAt: Math.floor(now) }, now);
         return { state: "ok" };
       }
-      const relayUrls = [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12);
-      const pool = readPool(relayUrls);
-      let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
-      let lists: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
-      try {
-        [records, lists] = await Promise.all([
-          pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000),
-          pool.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 5000)
-        ]);
-      } finally {
-        pool.closeAll();
+      // One round for frames that load together (within ten seconds of its start), shared by every frame keeping grants
+      // here (takeBack.ts): asked by the first frame to need it, used by the rest. One being asked now is waited for,
+      // a few seconds, never asked beside. A load past the ten seconds asks afresh.
+      const roundKey = takeBackRoundKey(me);
+      const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
+      let round = await readRound();
+      for (let waited = 0; round?.pending && waited < 6000; waited += 300) {
+        await new Promise((done) => setTimeout(done, 300));
+        round = await readRound();
+      }
+      // Still being asked elsewhere: nothing learned here this time. Overdue stays locked until something is.
+      if (round?.pending) return { state: due === "overdue" ? "stale" : "ok" };
+      if (!round) {
+        const relayUrls = [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12);
+        await store.set(roundKey, JSON.stringify({ at: Math.floor(now), pending: true })).catch(() => {});
+        const pool = readPool(relayUrls);
+        let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+        let lists: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+        try {
+          [records, lists] = await Promise.all([
+            pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000),
+            pool.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 5000)
+          ]);
+        } catch (err) {
+          await store.delete(roundKey).catch(() => {});
+          throw err;
+        } finally {
+          pool.closeAll();
+        }
+        round = { at: Math.floor(now), asked: relayUrls.length, answered: records.respondedCount, records: records.outcomes.flatMap((o) => o.events).slice(0, 24), lists: lists.outcomes.flatMap((o) => o.events).slice(0, 24) };
+        await store.set(roundKey, JSON.stringify(round)).catch(() => {});
       }
       // The page was closed, or the site signed out of, while relays were answering.
       if (session.signer !== signer) return { state: "ok" };
-      // The newest valid record across every relay that answered: never the first to arrive.
-      const newest = newestTakeBackEvent(records.outcomes.flatMap((o) => o.events), me, now);
+      // The newest valid record across every relay that answered: never the first to arrive. A shared round's answer
+      // is as old as the round: it is recorded as checked then (round.at), never now, so a grant isn't counted fresh on
+      // an answer older than it looks.
+      const newest = newestTakeBackEvent(round.records, me, now);
       const record = newest ? openTakenBack(signer, newest.content) : null;
       // Whatever else is true of this round, a record that ends the grant ends it.
       if (record && isTakenBack(record, site, at, grant.device)) {
@@ -1818,13 +1842,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (record && grant.vr && isVrTakenBack(record, site, at)) {
         session.vr = false;
         const { vr: _off, ...rest } = grant;
-        await saveSignerGrant(store, { ...rest, checkedAt: Math.floor(now) }, now);
+        await saveSignerGrant(store, { ...rest, checkedAt: round.at }, now);
         return { state: "vr-off" };
       }
       // Otherwise the round counts as a check only if it could have found one (takeBack.ts, checkLearned).
       const learned = checkLearned({
-        asked: relayUrls.length,
-        answered: records.respondedCount,
+        asked: round.asked,
+        answered: round.answered,
         seenAt: grant.seenAt ?? 0,
         newestAt: newest ? newest.created_at : null,
         readable: record !== null
@@ -1832,12 +1856,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Nothing was learned. A grant too long unchecked is locked until something is.
       if (!learned) return { state: due === "overdue" ? "stale" : "ok" };
       // They may have changed where they write since: the next check follows their list as it is now.
-      const theirs = writeRelaysFrom(lists.outcomes.flatMap((o) => o.events), me);
+      const theirs = writeRelaysFrom(round.lists, me);
       await saveSignerGrant(
         store,
         {
           ...grant,
-          checkedAt: Math.floor(now),
+          checkedAt: round.at,
           seenAt: Math.max(grant.seenAt ?? 0, record && newest ? newest.created_at : 0),
           ...(theirs.length ? { relays: theirs } : {})
         },
@@ -2304,7 +2328,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
         // and every world of the family takes the account up, the same key, no longer a guest.
         const now = Date.now() / 1000;
-        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: Math.floor(now) + keepSecFor(fromGuest), at: Math.floor(now), signed: [] }, now);
+        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
         await forgetGuest(store, fromGuest);
       }
       clearSession();

@@ -226,8 +226,10 @@ const answer = async (asFamily) => {
     const { device, deviceKey } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
     const at = Math.floor(Date.now() / 1000);
     const remembered = !lockOn;
+    // A headset signed in with the account's key stays, as any remembered site (2026-12-04); one with its own key
+    // (Way 2) is held to that key's grant.
     const known = asFamily ? knownFamily(family) : knownAppName(offer.site) !== null;
-    const until = at + (remembered ? (known ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec) : SIGN_LIMITS.visitSec);
+    const until = !remembered ? at + SIGN_LIMITS.visitSec : deviceKey ? at + (known ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec) : SIGN_LIMITS.openUntil;
     recordAllowed({ site: asFamily ? family : offer.site, ...(asFamily ? { members: [offer.site] } : {}), pubkey: me.pubkey, at, until, remembered, device, ...(deviceKey ? { deviceKey } : {}), ...(inVr ? { vr: true } : {}), ...(offer.device !== "a device" ? { deviceLabel: offer.device } : {}) });
     end(`Sent. The headset signs in at ${offer.site} in a moment. You can sign it out from Sites you allowed.`);
   } catch {

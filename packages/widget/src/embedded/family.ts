@@ -13,9 +13,10 @@ import { isPublicRelayHost } from "./takeBack.js";
 export const FAMILY_PREFIX = "https://*.";
 
 /**
- * Families BitLogin knows, by domain: a grant for one is kept thirty days, as
- * for a site it knows, and for any other family seven. It decides that and
- * nothing else: any domain may be a family (SF9.1). An entry here assumes
+ * Families BitLogin knows, by domain. Until 2026-12-04 a grant for one was
+ * kept thirty days and for any other family seven; now none has an end. It
+ * still decides where a family is offered at a first sign-in (SF4a), and guest
+ * accounts. Any domain may be a family (SF9.1). An entry here assumes
  * every name under the domain is run by the same owner (SF9.3); if a world
  * run by someone else is ever hosted under one, its entry is reviewed in the
  * same release. Changed only by a reviewed release.

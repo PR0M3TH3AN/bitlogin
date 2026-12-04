@@ -8,6 +8,55 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **A take-back is checked on every load, not once a day** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). A
+  remembered site's signer asks the user's relays whether it was taken back
+  each time it loads (unless one did in the last ten seconds, as frames
+  loading together under one shell would: they share one round), and hourly
+  while the page stays open. A "Take it back" on another device now stops the
+  site at its next load ten seconds or more after its last check. Relays see the account asked about that much more often.
+  The three days before an unchecked grant locks are unchanged.
+- **An application is handed the profile, as a world is** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). Its
+  signer's `state` now carries `picture` and `about` from the person's own
+  signed profile, cleaned as for a world, where until now an application
+  got only a name. What it may sign is still only the set the user read.
+- **A remembered site stays allowed until it is taken back** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). The
+  one press of Allow for a new site stays; the asking again after 7 or 30
+  days goes. A remembered grant now has no end of its own, held as
+  `until: 253402300799` (9999-12-31), so a site's `state` says that. It ends
+  when the user takes it back on Sites you allowed, signs out at the site,
+  or clears the browser's data.
+  - **Unchanged:** unticking "remember" (this visit, at most 12 hours);
+    the lock (every site for one visit); a grant that lets a site read
+    private messages (seven days); a headset's own key (its grant's end).
+  - **Grants already kept with an end** are judged once per browser, by
+    when this version first ran there (a marker). An end later than that
+    becomes no end, and the grant is written again so. An end at or before
+    it stays ended, and the grant is removed. Nothing that was off is turned on.
+  - **Take-back entries** for sites are no longer dropped after 31 days,
+    since the grant one ends may be any age. There is one per site, at most
+    200. When full, the oldest go and `all_before` rises to the newest one
+    pushed out, so every grant made before then needs its one press again.
+    It fails closed, and an older BitLogin is held to it too.
+  - The Allow window and Sites you allowed no longer show a day count or
+    an end date for a remembered site.
+- **The banner is told with the rest of who someone is** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). The
+  signer's `state` reply carries `banner` beside `picture` and `about`, and
+  BitLogin's application client passes it on, so a world can draw it before
+  any pass. A guest's state carries none, as a guest's pass carries none.
+- **In VR, what you bought elsewhere is shown to a world** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy: what you
+  bought goes with you, shown in VR as on a screen).
+  `VR_SHOWS_BOUGHT_ELSEWHERE` is on. A world asking about something held but
+  bought through another site, or on another device, is put
+  `confirm {what:"have"}`. A yes shows the receipt, and the phone is told
+  which world saw what. At most 5 a day for one world. The pairing's words
+  gain "It can also find out what you bought elsewhere." Off stays a setting
+  and is still tested.
+
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a
   worker's storage connection under it, the worker reads whether its own

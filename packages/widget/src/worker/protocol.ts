@@ -226,7 +226,7 @@ export interface HandoffExportPayload {
 // ---- Taking a site back (docs/take-back.md) ----
 
 export interface LoadProfilePayload {
-  /** False to fetch only the relay list: for an application, which is not told who someone is. */
+  /** False to fetch only the relay list, where the profile isn't wanted. */
   profile?: boolean;
 }
 export interface TakeBackPayload {

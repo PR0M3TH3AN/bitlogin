@@ -14,7 +14,7 @@ if [ -z "$BITBLOCKS_HEAVY_HELD" ]; then exec sh "$(dirname "$0")/heavy.sh" bash 
     npm run typecheck &&
     npm test &&
     npm run security:semgrep &&
-    semgrep scan --config auto --error --timeout 0 packages
+    semgrep scan --config "$(scripts/semgrep-rules.sh)" --error --timeout 0 packages
 } >"$log" 2>&1
 code=$?
 echo "EXIT $code" >>"$log"

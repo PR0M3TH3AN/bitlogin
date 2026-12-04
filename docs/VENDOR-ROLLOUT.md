@@ -32,18 +32,33 @@ Each time `main` moves (added 2026-11-23, after BitPortal found the
    machine, across every project). A browser-test run made by hand goes
    through it too: `sh scripts/heavy.sh npx vitest run <file>`.
 1. Merge to `main` only on the owner's word, with the PR's head pinned.
-2. In `~/Documents/GitHub/bitlogin-main` (a worktree on `main`):
-   `git pull --ff-only`, then `npm run build:demo` **and**
-   `npm run release:artifacts`.
+2. In `~/Documents/GitHub/bitlogin-main` (a worktree on `main`), once the
+   merge's deployment is live: `git pull --ff-only`, then `npm run release`.
+   That one command (`scripts/release.sh`, under the heavy lock):
+   - installs `node_modules` afresh with `npm ci`, every package checked
+     against the lockfile's integrity hash. Never a look at an install that
+     is already there;
+   - builds the demo and the release artifacts from it;
+   - compares every file of the demo's `dist`, and every file of
+     `release/bitlogin-widget-v0.1.0/`, with what bitlogin.network serves,
+     byte for byte (`scripts/check-release-live.mjs`). One difference, or
+     one file the site doesn't serve, fails the release.
 3. Check `release/bitlogin-widget-v0.1.0/integrity.json` names the merge
-   commit, `SHA256SUMS.txt` checks, and every file in it is byte-identical
-   to `packages/demo/dist/vendor/bitlogin/`: the build compared with the
-   live site.
-4. Compare the demo's `dist` with bitlogin.network, file by file.
+   commit, `SHA256SUMS.txt` checks, and `LIVE-CHECK.txt` is there: the
+   comparison's record, written only on a pass.
 
-An app vendors exactly that `release/` folder: the bytes built and tested
-here, not a build of the same source made elsewhere (a bundler names chunks
-differently from one machine to another).
+**An app vendors only from a release that passed that comparison**: a
+`release/` folder with its `LIVE-CHECK.txt`, for the commit it names. These
+are the bytes built and tested here and served live, not a build of the same
+source made elsewhere (a bundler names chunks differently from one machine to
+another).
+
+Why (2026-12-04): one flipped bit in this machine's installed
+`@lightninglabs/lnc-web` (byte 278801, `4` read as `$`) went into every
+release built here from 2026-11-21. Apps vendored it, and their own checks
+passed, as `SHA256SUMS.txt` and `integrity.json` described the corrupt build
+faithfully. The live site, built by a fresh install, never had it. Comparing
+with the live site is what found it.
 
 ## The steps, for each app and each live branch
 

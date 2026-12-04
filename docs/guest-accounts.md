@@ -74,7 +74,7 @@ phrase like any account, and nothing else: no login name, no password, no passke
   wraps the guest's key, with its phrase (a small change in core: the phrase a guest was made from may be
   passed in, so the capsules record a derived key, not an imported one).
 - The same key: every world keeps who they are, their bag, a keeper's lists. Nothing moves between sites.
-- After it: an ordinary account and an ordinary family grant (30 days, a sign-out anywhere ends it). The guest
+- After it: an ordinary account and an ordinary family grant (no end of its own since 2026-12-04; a sign-out anywhere, or a take-back, ends it). The guest
   record is deleted.
 - A guest never secured is kept as long as the browser keeps it; nothing is published for it that BitLogin
   would have to forget.

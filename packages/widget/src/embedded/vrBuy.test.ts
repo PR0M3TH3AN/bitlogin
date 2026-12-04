@@ -184,8 +184,9 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(mint.paid.length).toBe(before + put.lines.length);
   }, 60_000);
 
-  it("a no buys nothing, and a world can't find out what was bought elsewhere: it is asked as if not held, and the press buys and shows nothing", async () => {
-    const f = await frame(3000);
+  it("a no buys nothing, and with the switch off a world can't find out what was bought elsewhere: it is asked as if not held, and the press buys and shows nothing", async () => {
+    // Off is no longer the default (2026-12-04), but stays a setting, so its path is held to what it was.
+    const f = await frame(3000, { showsElsewhere: false });
     const listing = f.sell(`map-${Date.now()}`, 700, "A map");
     const before = mint.paid.length;
     const put = await f.ask({ t: "buy", listing });
