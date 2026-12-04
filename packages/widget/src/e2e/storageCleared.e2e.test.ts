@@ -109,6 +109,10 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
               super(url, options);
               const send = this.postMessage.bind(this);
               this.postMessage = (message: any, ...rest: any[]) => {
+                if (message?.action === "ecashLoad" && (window as any).ecashAsDead) {
+                  setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: { id: message.id, ok: false, error: "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.", errorName: "InvalidStateError" } })), 50);
+                  return;
+                }
                 if (message?.action === "restoreSession" && (window as any).restoreAsDead) {
                   setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: { id: message.id, ok: true, result: { restored: false, why: "InvalidStateError" } } })), 50);
                   return;
@@ -121,6 +125,8 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         const page = await context.newPage();
         const warnings: string[] = [];
         page.on("console", (m) => m.type() === "warning" && /BitLogin panel/u.test(m.text()) && warnings.push(m.text()));
+        const walletErrors: string[] = [];
+        page.on("console", (m) => m.type() === "error" && /the wallet couldn't be opened/u.test(m.text()) && walletErrors.push(m.text()));
         await page.goto(`${client.origin}/`);
         const frame = () => page.frameLocator("#panel");
         const panelFrame = () => page.frames().find((f) => f.url().startsWith(`${signIn.origin}/connect/panel/`))!;
@@ -287,6 +293,11 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         await pressable();
         await signInBelow(first);
         const sameAccount = await door("he: signed in below, Ecash wallet pressed again");
+        // ---- The console line on the other path: the same account, already taken up by the panel's worker, so the
+        // door goes in, and the wallet's own read fails as a dead connection's does. Its error is named.
+        await panelFrame().evaluate(() => ((window as any).ecashAsDead = true));
+        const walletDead = await door("the wallet's read made to fail as a dead connection's, same account");
+        await panelFrame().evaluate(() => ((window as any).ecashAsDead = false));
 
         // ---- Cleared again, and another account made below, in a new account box. Then the wallet.
         await clearPanelStorage();
@@ -301,12 +312,16 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         await panelFrame().evaluate(() => ((window as any).restoreAsDead = true));
         const deadWorker = await door("the panel's worker made to read nothing, signed in below");
         await panelFrame().evaluate(() => ((window as any).restoreAsDead = false));
-        results.push({ warnings });
+        results.push({ warnings, walletErrors });
 
         if (OUT) await writeFile(OUT, JSON.stringify(results, null, 2));
         if (!OBSERVE) {
           expect(foundOut.status).toMatch(/^Sign in first/u);
           expect(sameAccount.opened, JSON.stringify(sameAccount)).toBe(true);
+          expect(walletDead.opened).toBe(false);
+          expect(walletDead.status).toBe("");
+          expect(walletErrors).toHaveLength(1);
+          expect(walletErrors[0]).toContain("the wallet couldn't be opened (InvalidStateError)");
           expect(otherAccount.opened, JSON.stringify(otherAccount)).toBe(true);
           expect(deadWorker.opened).toBe(false);
           expect(warnings).toHaveLength(1);
