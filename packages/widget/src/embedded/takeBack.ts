@@ -36,10 +36,12 @@ export const TAKE_BACK_LIMITS = {
   entrySec: 31 * 24 * 3600,
   /**
    * A grant is checked when its last check is older than this, in seconds: so on every page load, and hourly while
-   * one stays open (2026-12-04, the owner: the take-back check on every load, not once a day). The minute only stops
-   * frames that load together from asking the same question twice.
+   * one stays open (2026-12-04, the owner: the take-back check on every load, not once a day). It is also how long one
+   * round of asking the relays is shared (takeBackRoundKey). Ten seconds covers frames that load together, such as
+   * the worlds under one shell, and no more: a load past it asks afresh, so someone who takes a site back and
+   * reloads it sees it stop (2026-12-04, the orchestrator: a minute was too long).
    */
-  checkEverySec: 60,
+  checkEverySec: 10,
   /** A grant that has gone this long without a check that succeeded is locked until one does. In seconds. */
   staleSec: 3 * 24 * 3600,
   /** How many of the user's own write relays are carried to a signer. */
@@ -265,8 +267,9 @@ export function checkLearned(round: { asked: number; answered: number; seenAt: n
 
 /**
  * One round of asking the relays about an account's take-back, shared by every signer frame that keeps its grants in
- * the same storage (the worlds under one shell, each with its frame): so a check on every load costs the relays one
- * round a minute for the account, however many worlds load (2026-12-04, the orchestrator). `pending` while one frame
+ * the same storage (the worlds under one shell, each with its frame): so frames that load together, within ten
+ * seconds of the round's start (`checkEverySec`), cost the relays one round, however many worlds load (2026-12-04,
+ * the orchestrator). `pending` while one frame
  * is asking, so the others wait for its answer rather than ask beside it. Only signed, public events are kept, and
  * each is checked again where it is used.
  */
@@ -281,7 +284,7 @@ export interface TakeBackRound {
   records: unknown[];
   lists: unknown[];
 }
-/** A round still fresh enough to use (or to wait for), or null: none, unreadable, dated ahead, or older than a minute. */
+/** A round still fresh enough to use (or to wait for), or null: none, unreadable, dated ahead, or older than `checkEverySec`. */
 export function readTakeBackRound(raw: unknown, nowSeconds: number): TakeBackRound | null {
   if (typeof raw !== "string" || raw.length > 200_000) return null;
   let r: Partial<TakeBackRound>;

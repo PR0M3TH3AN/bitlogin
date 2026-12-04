@@ -101,13 +101,16 @@ The sign-in address, with a full session.
 The embedded signer's worker. Not its page, and never the site.
 
 - **When:** as it takes up a kept grant for the site, on every page load
-  (unless one checked in the last minute, as frames that load together
-  would); and hourly while a page stays open. Once a day until 2026-12-04,
+  (unless one checked in the last ten seconds, as frames that load
+  together would); and hourly while a page stays open. Once a day until 2026-12-04,
   when the owner chose every load (NSWP docs/plans/narrowed-for-privacy.md).
-- **One round a minute for the account, not one per frame.** The answer
-  is kept for a minute in the storage the frames share (the worlds under
-  one shell, each with its signer frame, keep their grants in one place),
-  and every frame there uses it. One frame asks, and the rest wait a few
+- **One round for frames that load together, not one per frame.** The
+  answer is kept for ten seconds from the round's start in the storage the
+  frames share (the worlds under one shell, each with its signer frame,
+  keep their grants in one place), and every frame there that loads within
+  it uses it. A load past the ten seconds asks afresh (the orchestrator,
+  2026-12-04: a minute was too long, since someone who takes a site back
+  and reloads it to see must see it stop). One frame asks, and the rest wait a few
   seconds for its answer rather than ask beside it. So ten worlds loading
   together cost the relays one round, not ten: each round is two
   questions (the record and the relay list) to each of at most 12
@@ -136,8 +139,9 @@ most, and it is the owner's (TB9, question 2):
 - Looser (keep signing however long relays are unreachable) would let
   anyone who can block the user's network keep a taken-back site alive.
 
-So a removal takes effect at the site's next load, or within the hour
-while it is open, where relays answer; and within three days at worst. Signing out at the site is still the only thing that
+So a removal takes effect at the next load of that site ten seconds or
+more after its last check, or within the hour while its page stays open,
+where relays answer; and within three days at worst. Signing out at the site is still the only thing that
 is immediate. The interface has to say that, and not "removed".
 
 # TB6. What it costs

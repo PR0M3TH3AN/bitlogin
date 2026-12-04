@@ -1793,8 +1793,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await saveSignerGrant(store, { ...grant, checkedAt: Math.floor(now) }, now);
         return { state: "ok" };
       }
-      // One round a minute for the account, shared by every frame keeping grants here (takeBack.ts): asked by the
-      // first frame to need it, used by the rest. One being asked now is waited for, a few seconds, never asked beside.
+      // One round for frames that load together (within ten seconds of its start), shared by every frame keeping grants
+      // here (takeBack.ts): asked by the first frame to need it, used by the rest. One being asked now is waited for,
+      // a few seconds, never asked beside. A load past the ten seconds asks afresh.
       const roundKey = takeBackRoundKey(me);
       const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
       let round = await readRound();
@@ -1826,7 +1827,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
       // The page was closed, or the site signed out of, while relays were answering.
       if (session.signer !== signer) return { state: "ok" };
-      // The newest valid record across every relay that answered: never the first to arrive.
+      // The newest valid record across every relay that answered: never the first to arrive. A shared round's answer
+      // is as old as the round: it is recorded as checked then (round.at), never now, so a grant isn't counted fresh on
+      // an answer older than it looks.
       const newest = newestTakeBackEvent(round.records, me, now);
       const record = newest ? openTakenBack(signer, newest.content) : null;
       // Whatever else is true of this round, a record that ends the grant ends it.
@@ -1839,7 +1842,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (record && grant.vr && isVrTakenBack(record, site, at)) {
         session.vr = false;
         const { vr: _off, ...rest } = grant;
-        await saveSignerGrant(store, { ...rest, checkedAt: Math.floor(now) }, now);
+        await saveSignerGrant(store, { ...rest, checkedAt: round.at }, now);
         return { state: "vr-off" };
       }
       // Otherwise the round counts as a check only if it could have found one (takeBack.ts, checkLearned).
@@ -1858,7 +1861,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         store,
         {
           ...grant,
-          checkedAt: Math.floor(now),
+          checkedAt: round.at,
           seenAt: Math.max(grant.seenAt ?? 0, record && newest ? newest.created_at : 0),
           ...(theirs.length ? { relays: theirs } : {})
         },
