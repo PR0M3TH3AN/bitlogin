@@ -668,7 +668,9 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
       trouble = "";
       return true;
     } catch (err) {
-      console.error("bitlogin: the wallet couldn't be opened:", err);
+      // Its name said first (2026-12-03): an error from the worker is named after it is made, so its own text says only
+      // "Error", and a dead storage connection ("InvalidStateError") couldn't be told apart.
+      console.error(`bitlogin: the wallet couldn't be opened (${/^[A-Za-z]{1,40}$/u.test(String(err?.name ?? "")) ? err.name : "Error"}):`, err);
       const fromBrowser = checking;
       checking = false;
       trouble = whyNot(err);
