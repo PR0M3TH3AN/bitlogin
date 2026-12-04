@@ -9,6 +9,7 @@ import {
   prepareForSite,
   readHandoffMessage,
   heldReceipts,
+  HELD_MOST,
   readSignerRequest,
   SIGN_LIMITS,
   signClass,
@@ -209,7 +210,10 @@ describe("tips, purchases and receipts, as a site and the signer say them (docs/
     // Never two answers at once.
     expect(window_({ t: "answer", world, bought: { receipt }, tipped: { sats: 21 } })).toBeNull();
     expect(window_({ t: "held", world, receipts: [receipt] })).toEqual({ t: "held", nonce: "n1", world, receipts: [receipt] });
-    expect(window_({ t: "held", world, receipts: Array.from({ length: 61 }, () => receipt) })).toBeNull();
+    // Every good receipt of the account's is handed over now (2026-12-04), up to HELD_MOST: more is not a message.
+    expect(window_({ t: "held", world, receipts: Array.from({ length: HELD_MOST }, () => receipt) })?.t).toBe("held");
+    expect(window_({ t: "held", world, receipts: Array.from({ length: HELD_MOST + 1 }, () => receipt) })).toBeNull();
+    expect(HELD_MOST).toBe(200);
     expect(window_({ t: "held", world, receipts: ["x"] })).toBeNull();
     // A question put to the person travels to BitLogin's page as it was asked.
     const frame = (ask_: unknown) => window_({ t: "frame", world, recipient: key, pubkey: key, ask: ask_ }) as { ask?: unknown } | null;

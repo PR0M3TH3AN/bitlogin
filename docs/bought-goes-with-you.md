@@ -1,6 +1,6 @@
 # What you bought goes with you
 
-**Status:** design, 2026-12-04, with the orchestrator's answers and BitUnlock's. Ready to build; nothing here is built yet. It was asked for by the orchestrator, from the owner's
+**Status:** built, 2026-12-04, as designed with the orchestrator's answers and BitUnlock's (PR "What you bought goes with you"). One part found in building: in VR a frame can't read the person's switch, which is kept on BitLogin's own page, so VR hands over only a receipt BitLogin's page already gave that frame. The page gives none where the switch is off. It was asked for by the orchestrator, from the owner's
 answer on NSWP's list of what BitLogin narrowed for privacy (`docs/plans/narrowed-for-privacy.md`, "Take your
 picks"): "the world a visitor is in told what they own from elsewhere". His words on how to choose bind it: "Try to
 think about the user experience. Not just close it down to the most narrow possible option."

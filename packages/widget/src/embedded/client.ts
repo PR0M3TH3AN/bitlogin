@@ -198,12 +198,23 @@ export interface BitLoginClient {
    */
   buy(listing: string, options?: AskOptions): Promise<{ receipt: NostrEvent; delivery?: string } | null>;
   /**
-   * Whether the user holds a receipt for a listing of this application's
-   * own. No question is put. Null where they hold none, or none this
-   * application may be told of. Whether it was taken back since is the
-   * selling service's to say: ask it.
+   * Whether the user holds a receipt for a listing, whoever sold it and
+   * wherever it was bought (2026-12-04), where they let worlds be told. No
+   * question is put. Null where they hold none, or none this application may
+   * be told of. Whether it was taken back since is the selling service's to
+   * say: ask it.
+   *
+   * A receipt proves what the key named in it holds. Before believing it,
+   * know who presents it: the key `state` gives you here, after the user's
+   * Allow. Never the key the receipt names on its own.
    */
   have(listing: string): Promise<NostrEvent | null>;
+  /**
+   * The same for several listings at once (at most 100), in one answer: a
+   * shop marking what is already owned. Only receipts for listings named here
+   * come back, at most one each. Nothing else held is told.
+   */
+  haveAll(listings: string[]): Promise<NostrEvent[]>;
   /** Remove the frame and stop listening. */
   destroy(): void;
 }
@@ -532,6 +543,15 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const reply = await request({ t: "have", listing: coordinate }).catch(() => null);
       const receipt = reply?.t === "receipt" ? readReceipt(reply.receipt) : null;
       return receiptGood(receipt, { buyer: raw.pubkey ?? "", listing: coordinate, now: Date.now() / 1000 }) ? receipt!.event : null;
+    },
+    async haveAll(listings) {
+      const named = [...new Set((Array.isArray(listings) ? listings : []).map(cleanCoordinate).filter((c): c is string => !!c))].slice(0, 100);
+      if (named.length === 0) return [];
+      const reply = await request({ t: "have", listings: named }).catch(() => null);
+      const sent = reply?.t === "receipts" && Array.isArray(reply.receipts) ? (reply.receipts as unknown[]) : [];
+      const now = Date.now() / 1000;
+      // Believed only as far as each receipt goes, and only for what was asked: anything else is dropped.
+      return sent.map((event) => readReceipt(event)).filter((r): r is NonNullable<typeof r> => !!r && named.includes(r.listing) && receiptGood(r, { buyer: raw.pubkey ?? "", listing: r.listing, now })).map((r) => r.event);
     },
     async getPublicKey() {
       if (!current.signedIn || !current.pubkey) throw new BitLoginRefused("say who is signed in");

@@ -16,7 +16,7 @@ import { cleanSlot, fitsInSave } from "./saves.js";
 import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { GUEST_CHANGES, isListSubject, type GuestChange } from "./guests.js";
-import { cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
+import { bestReceipt, cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
@@ -244,7 +244,8 @@ export type SignerRequest =
    */
   | { t: "guests"; id: string; world: string; list: unknown | null; change: GuestChange; key: string; none: boolean }
   /** Does the person hold a receipt for this listing? Answered at once, with no question, and only for a listing that is this site's own. */
-  | { t: "have"; id: string; listing: string }
+  /** One listing, or several (`listings`): answered only for what is named, never for anything else held. */
+  | { t: "have"; id: string; listing?: string; listings?: string[] }
   // Files (docs/files.md). The person's own file browser is shown: the site sees none of it.
   /** Offer a file to be saved in the person's files: in this site's own folder, unless they choose another. */
   | { t: "file-save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
@@ -364,6 +365,8 @@ export type SignerReply =
   | { t: "receipt"; id: string; receipt: NostrEvent }
   /** Answers `have`: none is held that this site may be told of. */
   | { t: "none"; id: string }
+  /** Answers `have` with `listings`: the receipts held among those named, one per listing at most, and nothing else. */
+  | { t: "receipts"; id: string; receipts: NostrEvent[] }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
   | { t: "file-saved"; id: string; name: string; size: number; private: boolean; url?: string }
   /** Answers `file-pick`: the one file the person chose. */
@@ -422,6 +425,11 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "tip" && cleanSats(d.sats) && (d.to === undefined || (typeof d.to === "string" && HEX64.test(d.to)))) return { t: "tip", id: d.id, sats: cleanSats(d.sats), ...(typeof d.to === "string" ? { to: d.to } : {}) };
   if (d.t === "guests" && typeof d.world === "string" && d.world.startsWith("37300:") && isListSubject(d.world) && GUEST_CHANGES.includes(d.change as GuestChange) && typeof d.key === "string" && HEX64.test(d.key) && (d.list === null || (!!d.list && typeof d.list === "object"))) {
     return { t: "guests", id: d.id, world: d.world, list: d.list, change: d.change as GuestChange, key: d.key, none: d.none === true };
+  }
+  if (d.t === "have" && Array.isArray(d.listings)) {
+    const named = d.listings.map(cleanCoordinate);
+    if (named.length === 0 || named.length > HAVE_MOST || named.some((c) => !c)) return null;
+    return { t: "have", id: d.id, listings: [...new Set(named as string[])] };
   }
   if ((d.t === "buy" || d.t === "have") && cleanCoordinate(d.listing)) return { t: d.t, id: d.id, listing: cleanCoordinate(d.listing) };
   if (d.t === "file-pick") return { t: "file-pick", id: d.id };
@@ -499,8 +507,14 @@ export type Asked =
 
 /** The longest text a purchase may deliver to a site (a key for a sealed world, say). */
 export const DELIVERY_MOST = 20_000;
-/** The most receipts BitLogin's page hands a site's signer at once: the ones for that site's own listings. */
-export const HELD_MOST = 60;
+/**
+ * The most receipts BitLogin's page hands a site's signer at once: every good one of this account's, wherever it was
+ * bought (2026-12-04, the owner: what you bought goes with you), the newest first. A bound on a message and on
+ * what is kept beside a grant, not on what a world may be told: it names what it asks about.
+ */
+export const HELD_MOST = 200;
+/** The most listings a world may name in one `have`: enough for a shop's shelf, in one answer rather than many. */
+export const HAVE_MOST = 100;
 
 /** A file as it passes between pages: its name, what it is, and its bytes. */
 export interface OfferedFile {
@@ -626,6 +640,21 @@ export function heldReceipts(input: readonly unknown[], pubkey: string, services
   for (const item of input.slice(0, HELD_MOST)) {
     const receipt = readReceipt(item, services);
     if (receipt && receipt.buyer === pubkey) out.push(receipt.event);
+  }
+  return out;
+}
+
+/**
+ * What `have` tells a world (docs/bought-goes-with-you.md): for each listing it named, the best good receipt held for
+ * it, and for nothing it didn't name. Whoever sold it and wherever it was bought. A listing held twice is answered
+ * once; one that has run out, is another account's, or isn't signed by a known service is not held.
+ */
+export function answerHave(held: readonly NostrEvent[], named: readonly string[], pubkey: string, services: readonly UnlockService[], nowSeconds: number): NostrEvent[] {
+  const receipts = held.map((event) => readReceipt(event, services)).filter((r): r is NonNullable<typeof r> => !!r);
+  const out: NostrEvent[] = [];
+  for (const listing of new Set(named)) {
+    const best = bestReceipt(receipts, { buyer: pubkey, listing, now: nowSeconds });
+    if (best) out.push(best.event);
   }
   return out;
 }

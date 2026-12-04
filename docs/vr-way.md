@@ -131,10 +131,12 @@ not held. Its limits, said plainly:
   was spent." A world that checks with a key of its own that the listing is on sale can tell the difference. Only
   the service could close that (a quote for a holder that can't be paid). Things sold for a term, or run each time,
   are quoted again and are closed as above.
- On (since 2026-12-04), it is put as
-`confirm` {what:"have", title} → `confirmed` → `bought`, told on the phone ("{site} was shown your receipt for
-{title}, which you bought elsewhere."), held to 5 a day for one world, and the pairing's words gain "It can also find
-out what you bought elsewhere."
+ On (since 2026-12-04), a receipt
+the frame holds from BitLogin's page is handed over as on a screen: `bought` at once, with no question, no phone notice
+and no count (docs/bought-goes-with-you.md). The page hands none where the person turned "Tell worlds what I own"
+off, and the frame can't read that switch itself, so then it is answered as above. For a few hours on 2026-12-04 it
+was put as `confirm` {what:"have"}, told on the phone, and held to 5 a day for one world. The pairing's words say "It
+can also find out what you bought elsewhere." Buying in VR keeps all its limits.
 
 **An application's own room (BitPortal's is one): the rule per frame.** The owner's "Yes, build it" (2026-11-30),
 with the widening said to him. `vr` is never together with an application's permission set **in one session**; an

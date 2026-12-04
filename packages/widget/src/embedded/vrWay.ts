@@ -38,12 +38,11 @@ export type VrPart = (typeof VR_PARTS)[number];
  * device). Off: in VR the world draws the question and presses its own answer, so a world could name any listing,
  * learn that the person holds it, and take the receipt. Off, such a listing is answered exactly as one not held, up to
  * the press, and the press then buys nothing and shows nothing: "Do this on BitLogin's own page." On (the owner,
- * 2026-12-04: what you bought goes with you, shown in VR as on a screen): it is put as a question in VR, told on the
- * phone, and held to `VR_SHOWN_ELSEWHERE_A_DAY`; the pairing's words say so.
+ * 2026-12-04: what you bought goes with you, shown in VR as on a screen): a receipt this frame holds from BitLogin's
+ * page (handed only where the person lets worlds be told) is handed over with no question, no notice and no count, as
+ * on a screen. Buying in VR keeps all its limits. The pairing's words say so.
  */
 export const VR_SHOWS_BOUGHT_ELSEWHERE = true;
-/** The most receipts for things bought elsewhere that one world may be shown in a day, where that is on at all. */
-export const VR_SHOWN_ELSEWHERE_A_DAY = 5;
 /** The line the pairing's words gain where that is on. */
 export const VR_ELSEWHERE_LINE = "It can also find out what you bought elsewhere.";
 

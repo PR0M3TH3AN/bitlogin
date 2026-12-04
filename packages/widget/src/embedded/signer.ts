@@ -45,6 +45,7 @@ import {
   cleanOrigin,
   cleanWalletUri,
   heldReceipts,
+  answerHave,
   prepareAsked,
   type Asked,
   createSignGate,
@@ -371,6 +372,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     services: () => services,
     // As a receipt from BitLogin's page is taken: only one a known service signed, for this account, not run out,
     // and for the listing asked about where one was. Then it is among what `have` answers from.
+    holds: (listing) => heldFor(listing) !== null,
     tookReceipt: (event, listing) => {
       const receipt = readReceipt(event, services);
       if (!pubkey || !receipt || !receiptGood(receipt, { buyer: pubkey, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -498,9 +500,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
 
     if (ask.t === "have") {
-      // Answered from what BitLogin's page handed over: the person's receipts for this site's own listings, and
-      // no others. No question is put, and nothing is fetched. One that has run out is not one.
-      const receipt = heldFor(ask.listing);
+      // Answered from what BitLogin's page handed over: the person's receipts, wherever bought, where they let worlds
+      // be told (2026-12-04). Only for what is named: a world learns nothing of anything else held. No question is
+      // put, and nothing is fetched. One that has run out is not one.
+      if (ask.listings) return say({ t: "receipts", id: ask.id, receipts: pubkey ? answerHave(held, ask.listings, pubkey, services, Date.now() / 1000) : [] });
+      const receipt = ask.listing ? heldFor(ask.listing) : null;
       return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
     }
 
