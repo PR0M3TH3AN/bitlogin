@@ -167,10 +167,20 @@ describe("Connection Vault end-to-end", () => {
       rotatedKeys.capsuleKey,
     );
     expect(rotatedCredential.vault_sudo_key).toBeUndefined();
+    // Read back only once every stand-in relay holds the rotation's new credential (2026-12-03: on a loaded machine the
+    // login raced the rotation's writes, and found no credential that opens with the new password). Waited for, bounded;
+    // the login's own limits are unchanged.
+    for (const until = Date.now() + 15_000; !relays.every((relay) => relay.has(rotation.newCredentialEvent.id)) && Date.now() < until; ) {
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    expect(relays.every((relay) => relay.has(rotation.newCredentialEvent.id))).toBe(true);
     const login = await loginWithPassword({
       loginName,
       password: newPassword,
       vaultRelayUrls,
+    }).catch((err: unknown) => {
+      // Which of its reasons, so a red run says which: "quorum-not-met", "no-matching-event" or "no-valid-candidate".
+      throw new Error(`login after the rotation: ${(err as { reason?: string; code?: string })?.reason ?? (err as { code?: string })?.code ?? "?"}: ${(err as Error)?.message}`);
     });
     expect(Buffer.from(login.connectionVaultRoot!)).toEqual(
       Buffer.from(registration.connectionVaultRoot),
