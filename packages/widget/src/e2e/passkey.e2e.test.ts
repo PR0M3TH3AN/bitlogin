@@ -540,7 +540,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const stranger = generatePrivateKey();
         const profiles = [
           await profileOf({ name: "Old Name", picture: "https://pictures.example/old.png" }, nowSec - 500),
-          await profileOf({ name: "Ada\u202e Lovelace  ", picture: "https://pictures.example/ada.png", about: "Line one\nline two" }, nowSec + 2),
+          await profileOf({ name: "Ada\u202e Lovelace  ", picture: "https://pictures.example/ada.png", banner: "https://pictures.example/ada-wide.png", about: "Line one\nline two" }, nowSec + 2),
           { ...(await profileOf({ name: "Forged" }, nowSec + 9)), pubkey: getPublicKeyHex(stranger) }
         ];
         for (const relay of relays) {
@@ -675,10 +675,12 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const state = await ask({ t: "state" });
         expect(state).toMatchObject({ t: "state", unlocked: true, pubkey: me, remembered: true });
         // Who they are: from the newest profile their own key signed, tidied. Not the older one, not the forged one.
-        expect({ name: state.name, picture: state.picture, about: state.about }).toEqual({
+        // And the banner, with the look (2026-12-04): told in state, not only on a pass.
+        expect({ name: state.name, picture: state.picture, about: state.about, banner: state.banner }).toEqual({
           name: "Ada Lovelace",
           picture: "https://pictures.example/ada.png",
-          about: "Line one line two"
+          about: "Line one line two",
+          banner: "https://pictures.example/ada-wide.png"
         });
 
         // A room pass (§SW16): the site names a session key, and the signer makes everything else.
@@ -691,7 +693,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(pass.tags[2][0]).toBe("expiration");
         expect(Number(pass.tags[2][1]) - pass.created_at).toBe(4 * 3600);
         expect(Math.abs(pass.created_at - Date.now() / 1000)).toBeLessThan(120);
-        expect(pass.tags.slice(3)).toEqual([["name", "Ada Lovelace"], ["picture", "https://pictures.example/ada.png"], ["about", "Line one line two"]]);
+        expect(pass.tags.slice(3)).toEqual([["name", "Ada Lovelace"], ["picture", "https://pictures.example/ada.png"], ["banner", "https://pictures.example/ada-wide.png"], ["about", "Line one line two"]]);
         // Not for the identity key itself, not for something that is no key, and never through "sign".
         expect((await ask({ t: "pass", session: me })).t).toBe("refused");
         expect((await ask({ t: "pass", session: "not a key" })).t).toBe("no answer");
