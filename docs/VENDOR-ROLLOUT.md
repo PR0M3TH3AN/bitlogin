@@ -60,6 +60,27 @@ passed, as `SHA256SUMS.txt` and `integrity.json` described the corrupt build
 faithfully. The live site, built by a fresh install, never had it. Comparing
 with the live site is what found it.
 
+### Rolling back past a remembered site with no end
+
+From the release that carries "a remembered site stays allowed until it is taken
+back" (beta b19660d0, 2026-12-04), a remembered grant is kept with the far date
+9999-12-31. Rolling bitlogin.network, or an app's vendored copy, back to a release
+before it (98a2807 or earlier) fails closed:
+
+- **Sign-ins:** the older code deletes a grant whose end is more than thirty days
+  ahead (98a2807 `packages/widget/src/worker/signerGrant.ts:202`). So each such
+  site asks for one press of Allow again at its next load, and nothing stays
+  signed in that shouldn't. Grants that let a site read private messages (seven
+  days) and a headset's own key keep their real ends and carry on.
+- **Take-backs:** still honoured. The older code knows "everything before",
+  including a line raised when the list was full.
+- **The one misleading line: Sites you allowed.** Its list in this browser keeps
+  the entry, so the older page shows the site as still allowed, "Ends
+  31 December 9999 at the latest". The grant behind it has gone. A row that ends
+  in 9999 was written by the newer version. The site will ask again when next
+  opened, and "Take it back" on that row removes it. Say so to anyone who asks
+  after a rollback.
+
 ## The steps, for each app and each live branch
 
 1. A clean worktree off `origin/<branch>`, so nobody's work in progress is
