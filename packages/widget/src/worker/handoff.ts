@@ -134,6 +134,8 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   // Asking the user's relays whether this site was taken back (docs/take-back.md). It reads one record and the
   // user's relay list, and can only end the grant or leave it be.
   "signerCheck",
+  // Listening, while its page is visible, for a take-back made elsewhere (2026-12-04): its own grant's relays only.
+  "signerWatch",
   // Remembering a site, so the user is not asked on every page load (signerGrant.ts).
   "signerKeep",
   "signerRestore",

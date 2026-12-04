@@ -309,3 +309,11 @@ export function checkDue(nowSeconds: number, grantedAt: number, checkedAt: numbe
   // Never checked: the moment it was made counts as the last time anything was known about it.
   return nowSeconds - Math.max(last, grantedAt) >= TAKE_BACK_LIMITS.staleSec ? "overdue" : "due";
 }
+
+/**
+ * What a visible page asks its own write relays for, to learn of a take-back within seconds (2026-12-04, the owner):
+ * new take-back records by this account, from a little before now.
+ */
+export function takeBackWatchFilter(pubkey: string, sinceSeconds: number): { kinds: number[]; authors: string[]; "#d": string[]; since: number } {
+  return { kinds: [TAKE_BACK_KIND], authors: [pubkey], "#d": [TAKE_BACK_D], since: Math.floor(sinceSeconds) };
+}

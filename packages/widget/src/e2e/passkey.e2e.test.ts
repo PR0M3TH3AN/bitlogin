@@ -770,8 +770,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The last check's round is shared only by loads within ten seconds of its start (takeBack.ts): wait, by its
         // own time as the signer kept it, until a load would ask afresh. Read from the signer frame's own storage.
         // (A loop, not waitForFunction: that takes an async predicate's promise as a truthy answer at once.)
-        const roundOver = async () => {
-          const signerFrame = page.frames().find((f) => f.url().startsWith(`${origin}/signer/`))!;
+        const roundOver = async (on = page) => {
+          // Read in BitLogin's own storage: the signer frame in a site's page, or a page of BitLogin's own.
+          const signerFrame = on.frames().find((f) => f.url().startsWith(`${origin}/`))!;
           for (let waited = 0; ; waited += 500) {
             const age = await signerFrame.evaluate(async (key) => {
               const db = await new Promise<IDBDatabase>((ok, no) => {
@@ -792,12 +793,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await page.waitForTimeout(500);
           }
         };
-        // It is not instant, as the page says: a load within ten seconds of this site's last check shares that
-        // check's answer (frames loading together). The first load past that asks, finds the record, and locks
-        // (2026-12-04: on every load).
-        await roundOver();
-        await page.reload();
-        await page.waitForFunction(() => typeof (window as any).ask === "function");
+        // The site's page is open and visible: it learns within seconds (2026-12-04, the owner: "Yes to all"). Its
+        // signer listens on the account's own write relays, hears the record, asks afresh and locks, with no reload.
         await lockedSoon();
         expect((await ask({ t: "sign", event: { kind: 1, content: "after it was taken back here", tags: [] } })).t).toBe("refused");
         await listing.close();
@@ -812,7 +809,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await account.evaluate(() => window.bitlogin?.activeSession()?.publicKey)).toBe(me);
         expect(errors).toEqual([]);
 
-        // A site allowed and then taken back before its signer has ever asked: the next time its page is loaded,
+        // A site allowed, then taken back while its page isn't open anywhere: the next time its page is loaded,
         // the signer asks, finds the record, and is locked. Nobody signed out at the site.
         const allowAgain = async () => {
           const [again] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
@@ -824,12 +821,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         };
         await allowAgain();
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: true, remembered: true });
+        const siteUrl = page.url();
+        await page.goto("about:blank");
         const takingBack = await context.newPage();
         await takingBack.goto(`${origin}/sites/index.html`);
         await takingBack.locator("#sites li[data-site] button").click();
         await takingBack.locator("#said", { hasText: "Taken back" }).waitFor({ timeout: 30_000 });
-        await roundOver();
-        await page.reload();
+        // Past the ten seconds a round is shared for (takeBack.ts), so the load asks afresh.
+        await roundOver(takingBack);
+        await page.goto(siteUrl);
         await page.waitForFunction(() => typeof (window as any).ask === "function");
         await lockedSoon();
         expect((await ask({ t: "sign", event: { kind: 1, content: "after it was taken back", tags: [] } })).t).toBe("refused");

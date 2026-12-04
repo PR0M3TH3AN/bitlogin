@@ -23,6 +23,7 @@ import {
 } from "@bitlogin/core/account";
 import {
   countAcknowledgements,
+  RelayConnection,
   RelayPool,
   BUILTIN_VAULT_RELAYS,
   BUILTIN_DISCOVERY_RELAYS,
@@ -101,6 +102,8 @@ import {
   mergeTakenBack,
   newestTakeBackEvent,
   readTakeBackRound,
+  takeBackWatchFilter,
+  TAKE_BACK_LIMITS,
   takeBackRoundKey,
   NOTHING_TAKEN_BACK,
   readTakenBack,
@@ -966,6 +969,22 @@ async function vrFloor(asked: { kind: number; content: string; tags: string[][] 
   if (asked.kind === 10002 && !relayListKeeps(asked.tags, newest?.tags ?? [])) throw new Error(`A few relays can be added from here, after the ones you have. Anything else in your relay list is changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
 }
 
+/** A visible signer frame's listening for a take-back made elsewhere (`signerWatch`): one at a time. */
+let takeBackWatch: { closers: (() => void)[]; wait: () => void } | null = null;
+const stopTakeBackWatch = (): void => {
+  const was = takeBackWatch;
+  takeBackWatch = null;
+  if (!was) return;
+  was.wait();
+  for (const close of was.closers) {
+    try {
+      close();
+    } catch {
+      /* already gone */
+    }
+  }
+};
+
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
   // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
@@ -1759,6 +1778,53 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked on
     // every load, and hourly while a page stays open. It can end the grant or leave it be, and nothing else.
+    // While a signer frame's page is visible (2026-12-04, the owner: "Yes to all"): listen on its grant's relays (their
+    // own write relays, at most 4; BitLogin's own where the grant knows none) for a new take-back record by the
+    // account. On one, check afresh, at most once in ten seconds, and where that ends the grant tell the page. What a
+    // relay sends is only a nudge: the check fetches, verifies and opens the record itself.
+    case "signerWatch": {
+      stopTakeBackWatch();
+      const on = (payload as { on?: unknown }).on === true;
+      const { signer } = requireUnlocked();
+      if (!on || !session.signerOnly || !session.site || session.deviceGrant) return {};
+      const site = session.family ?? session.site;
+      const grant = await loadSignerGrant(store, site, Date.now() / 1000);
+      if (!grant) return {};
+      const me = signer.getPublicKey();
+      const relays = (cleanRelays(grant.relays).length ? cleanRelays(grant.relays) : vaultRelayUrls).slice(0, TAKE_BACK_LIMITS.relays);
+      const held = session.signer;
+      let last = 0;
+      let wait: ReturnType<typeof setTimeout> | undefined;
+      const nudge = () => {
+        clearTimeout(wait);
+        wait = setTimeout(async () => {
+          last = Date.now();
+          if (session.signer !== held) return stopTakeBackWatch();
+          const found = (await handle("signerCheck", { site, fresh: true }).catch(() => ({ state: "ok" }))) as { state?: string };
+          if (found.state === "ended") {
+            stopTakeBackWatch();
+            (self as unknown as Worker).postMessage({ notify: "taken-back" } satisfies WorkerNotification);
+          }
+        }, Math.max(500, last + TAKE_BACK_LIMITS.checkEverySec * 1000 - Date.now()));
+      };
+      const filter = takeBackWatchFilter(me, Math.floor(Date.now() / 1000) - TAKE_BACK_LIMITS.skewSec);
+      takeBackWatch = { closers: [], wait: () => clearTimeout(wait) };
+      for (const url of relays) {
+        const connection = new RelayConnection(url, { connectTimeoutMs: READ_CONNECT_MS });
+        const watch = takeBackWatch;
+        void connection
+          .subscribeLive(filter, (event) => {
+            if (event.kind === TAKE_BACK_KIND && event.pubkey === me) nudge();
+          })
+          .then((sub) => {
+            if (takeBackWatch !== watch) return void (sub.close(), connection.close());
+            watch.closers.push(() => (sub.close(), connection.close()));
+          })
+          .catch(() => connection.close());
+      }
+      return {};
+    }
+
     case "signerCheck": {
       const { signer } = requireUnlocked();
       if (!session.signerOnly || !session.site) return { state: "ok" };
@@ -1771,7 +1837,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const me = signer.getPublicKey();
       const at = grantedAt(grant);
       const due = checkDue(now, at, grant.checkedAt ?? 0);
-      if (due === "fresh") return { state: "ok" };
+      // A take-back just seen published (the page listens while visible): asked afresh, whatever was asked lately.
+      const fresh = (payload as SignerSitePayload).fresh === true;
+      if (due === "fresh" && !fresh) return { state: "ok" };
       // Way 2: a headset's own key can't open the account's sealed take-back. It reads the account's public list of
       // devices signed out (kind 37312) instead, and ends where the list names its key.
       if (grant.deviceGrant) {
@@ -1799,7 +1867,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // a few seconds, never asked beside. A load past the ten seconds asks afresh.
       const roundKey = takeBackRoundKey(me);
       const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
-      let round = await readRound();
+      let round = fresh ? null : await readRound();
       for (let waited = 0; round?.pending && waited < 6000; waited += 300) {
         await new Promise((done) => setTimeout(done, 300));
         round = await readRound();
@@ -3255,7 +3323,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
-  "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
+  "takeBack", "signerCheck", "signerWatch", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",

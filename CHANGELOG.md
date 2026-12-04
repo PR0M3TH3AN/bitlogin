@@ -8,6 +8,16 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **A take-back reaches an open page within seconds** (the owner,
+  2026-12-04: "Yes to all"). While a site's page is visible, its signer frame
+  asks its worker to listen on the account's own write relays (at most 4;
+  BitLogin's own, where every take-back is also published, where the grant
+  knows none yet) for a new take-back record. On one, the worker checks afresh
+  (`signerCheck` with `fresh`, past any shared round) and tells the frame
+  (`taken-back`) if that ends the grant, and it locks with no reload. Hidden,
+  it stops (`signerWatch` off). The frame opens no socket itself. Cost: up to
+  4 connections per visible sign-in frame, and relays see that a page is open.
+
 - **A look, signed once and known in every world** (docs/look-signed-once.md;
   BitLogin's side, unused until the kit sends `look`).
   - A world sends `look` with NSWP-05's parts only (eye and chest included),

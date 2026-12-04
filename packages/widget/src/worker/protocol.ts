@@ -370,6 +370,11 @@ export interface SignerKeepPayload {
 
 export interface SignerSitePayload {
   site: string;
+  /**
+   * For signerCheck: a take-back record was just seen published, while the page was open (2026-12-04, the owner):
+   * ask the relays afresh, past any shared round and however lately this grant was checked.
+   */
+  fresh?: boolean;
   /** For signerRestore: the family the site is in, by the embedded signer's Public Suffix List. Its grant is taken up where the site has none of its own. */
   family?: string;
   /** For signerRestore: make the family's guest account where nobody is signed in here and none is kept (docs/guest-accounts.md). */
@@ -594,7 +599,12 @@ export type WorkerNotification =
    * This browser's BitLogin data was cleared under the page, and the session this worker held was kept nowhere any
    * more: it is let go, and the page signs out here (2026-12-03). Says nothing else.
    */
-  | { notify: "signed-out"; why: "storage-cleared" };
+  | { notify: "signed-out"; why: "storage-cleared" }
+  /**
+   * The grant this signer's session holds was taken back elsewhere, learned while its page was visible (2026-12-04):
+   * the worker checked afresh and ended it. Says nothing else.
+   */
+  | { notify: "taken-back" };
 
 // ---- An ecash wallet kept with the account (docs/ecash.md; worker/ecashStore.ts) ----
 export type { EcashState, EcashRoll } from "./ecashStore.js";
@@ -681,6 +691,8 @@ export type WorkerActionMap = {
   profileContent: [Record<string, never>, { content: string | null; answered: boolean }];
   /** The account's newest look note (kind 37301, `d` `default`), as relays hold it: to show what a new one would change. */
   lookCurrent: [Record<string, never>, { event: NostrEvent | null; answered: boolean }];
+  /** A visible signer frame listens for a take-back made elsewhere (on), or stops (off): its own grant's relays only. */
+  signerWatch: [{ on: boolean }, Record<string, never>];
   /**
    * A look (docs/look-signed-once.md), signed by BitLogin's own page session and published to the account's write
    * relays and BitLogin's: only a note that is exactly a look BitLogin builds. Never a signer's session.

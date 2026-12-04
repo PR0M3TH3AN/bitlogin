@@ -128,6 +128,20 @@ The embedded signer's worker. Not its page, and never the site.
   relays. A world opened as its own tab keeps its grants apart (the
   browser partitions an embedded frame's storage by the page it is in),
   and asks for itself.
+- **And within seconds, while a page is visible** (2026-12-04, the owner:
+  "Yes to all", for a lost or borrowed device, where seconds matter). The
+  signer frame asks its worker (`signerWatch`) to listen on the account's
+  own write relays (at most 4, from its grant; BitLogin's own, where every
+  take-back is also published, where the grant knows none yet) for a new
+  take-back record by the account. On one, the worker checks afresh, past
+  any shared round, at most once in ten seconds, and tells the frame
+  (`taken-back`) if that ended the grant. The frame itself opens no socket. The
+  worker fetches, verifies and opens the record as below, and ends the grant
+  where it names the site. So an open page elsewhere locks within seconds.
+  Hidden, every socket is let go; the hourly check and the next load are as
+  before. The cost, put to the owner in these words: up to 4 connections per
+  visible sign-in frame, a little phone battery, and relays seeing that a
+  page is open.
 - **How:** one question to the vault relays, for that one record by that
   one author. It keeps the newest validly signed one, decrypts it with the
   key it already holds, and applies the rule in TB3.

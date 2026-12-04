@@ -4,6 +4,7 @@ import { signNostrEvent } from "@bitlogin/core/nostr";
 import {
   checkDue,
   readTakeBackRound,
+  takeBackWatchFilter,
   takeBackRoundKey,
   checkLearned,
   cleanRelays,
@@ -302,6 +303,11 @@ describe("when a kept grant is checked", () => {
     // Being asked by another frame: waited for, while fresh; a frame that died asking is forgotten after the window.
     expect(readTakeBackRound(JSON.stringify({ at: NOW - 2, pending: true }), NOW)).toMatchObject({ pending: true });
     expect(readTakeBackRound(JSON.stringify({ at: NOW - 10, pending: true }), NOW)).toBeNull();
+  });
+
+  it("asks a visible page's relays for new take-back records by this account only", () => {
+    const me = "a".repeat(64);
+    expect(takeBackWatchFilter(me, NOW + 0.9)).toEqual({ kinds: [30078], authors: [me], "#d": ["bitlogin:taken-back:v1"], since: NOW });
   });
 
   it("travels with the key: when it was allowed, and where they write, inside the seal", () => {
