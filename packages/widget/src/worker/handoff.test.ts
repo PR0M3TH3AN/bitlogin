@@ -168,7 +168,7 @@ describe("a session that arrived by a hand-off", () => {
     // a code and takes up what a phone sealed to it, as it takes up an Allow. Answering one is the phone's own page's,
     // never a signer's: "pairFind", "pairFound", "pairEnd" and "pairAnswer" are not here.
     // Never: exporting the key, raw decrypting, the vault, the account, asking relays anything, or handing the key on again.
-    for (const never of ["exportIdentity", "nip44Decrypt", "nip04Decrypt", "nip44Encrypt", "handoffExport", "vaultRevealNwc", "changePassword", "buildRecoveryExport", "loadProfile", "takeBack", "pairFind", "pairFound", "pairEnd", "pairAnswer"]) {
+    for (const never of ["exportIdentity", "nip44Decrypt", "nip04Decrypt", "nip44Encrypt", "handoffExport", "vaultRevealNwc", "changePassword", "buildRecoveryExport", "loadProfile", "takeBack", "pairFind", "pairFound", "pairEnd", "pairAnswer", "lookCurrent", "lookSave"]) {
       expect(SIGNER_ONLY_ACTIONS.has(never), never).toBe(false);
     }
   });

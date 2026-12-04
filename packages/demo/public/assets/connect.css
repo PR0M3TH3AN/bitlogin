@@ -117,3 +117,8 @@ body.panel [data-window-only] { display: none !important; }
 .headset-number strong { font-size: 2.6rem; font-variant-numeric: tabular-nums; }
 /* VR way's two presses on the phone: the one chosen is marked, and neither is the default. */
 #ask-vr .btn[aria-pressed="true"] { outline: 3px solid var(--fg); outline-offset: 2px; }
+
+/* A look asked for (docs/look-signed-once.md): the figure as it is now, and as asked, side by side. */
+.look-figures { display: flex; gap: 16px; justify-content: center; margin: 8px 0; }
+.look-figures figure { margin: 0; text-align: center; }
+.look-figures figcaption { font-size: .8rem; opacity: .8; }

@@ -17,6 +17,7 @@ import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { GUEST_CHANGES, isListSubject, type GuestChange } from "./guests.js";
 import { bestReceipt, cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
+import { isLookNote, type LookNote } from "./look.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
@@ -226,6 +227,8 @@ export type SignerRequest =
   // "signed" / "wallet" or "refused", under the same id, once they have answered there.
   /** A careful kind: a profile, a deletion, a relay list. */
   | { t: "propose"; id: string; event: unknown }
+  /** A look, by parts only (docs/look-signed-once.md): BitLogin builds every tag, and the person presses on its page. */
+  | { t: "look"; id: string; look: unknown; model?: unknown }
   /** A wallet connection for this world to use. */
   | { t: "wallet"; id: string }
   /** A Lightning invoice, paid from the person's own ecash wallet if they say so (docs/ecash.md). The site never sees the wallet. */
@@ -380,7 +383,7 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -420,6 +423,16 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "lock") return { t: "lock", id: d.id };
   if (d.t === "sign" && d.event && typeof d.event === "object") return { t: "sign", id: d.id, event: d.event };
   if (d.t === "propose" && d.event && typeof d.event === "object") return { t: "propose", id: d.id, event: d.event };
+  // A look: read past 4 KB by nobody. What its parts are is the signer's to read (look.ts), so it can say why.
+  if (d.t === "look" && d.look && typeof d.look === "object") {
+    let size = 0;
+    try {
+      size = JSON.stringify({ look: d.look, model: d.model }).length;
+    } catch {
+      return null;
+    }
+    return size <= 4096 ? { t: "look", id: d.id, look: d.look, ...(d.model !== undefined ? { model: d.model } : {}) } : null;
+  }
   if (d.t === "wallet") return { t: "wallet", id: d.id };
   if (d.t === "pay" && cleanInvoice(d.invoice)) return { t: "pay", id: d.id, invoice: cleanInvoice(d.invoice) };
   if (d.t === "tip" && cleanSats(d.sats) && (d.to === undefined || (typeof d.to === "string" && HEX64.test(d.to)))) return { t: "tip", id: d.id, sats: cleanSats(d.sats), ...(typeof d.to === "string" ? { to: d.to } : {}) };
@@ -495,8 +508,13 @@ export type HandoffMessage =
   | { t: "done"; nonce: string; ok: boolean };
 
 /** What a site put to the person: a careful kind to sign, exactly as it would be signed, or the use of a wallet. */
+/** Why a `look` is refused, where a world can say something true (docs/look-signed-once.md). */
+export type LookRefusal = "guest" | "parts" | "model" | "slow";
+
 export type Asked =
   | { what: "sign"; event: UnsignedForSite }
+  /** A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. */
+  | { what: "look"; event: LookNote }
   | { what: "wallet" }
   | { what: "pay"; invoice: string }
   | { what: "tip"; to?: string; sats: number }
@@ -567,6 +585,11 @@ function readAsked(input: unknown, world: string): Asked | null {
   }
   if (a.what === "buy") return cleanCoordinate((a as { listing?: unknown }).listing) ? { what: "buy", listing: cleanCoordinate((a as { listing?: unknown }).listing) } : null;
   if (a.what === "pay") return cleanInvoice((a as { invoice?: unknown }).invoice) ? { what: "pay", invoice: cleanInvoice((a as { invoice?: unknown }).invoice) } : null;
+  if (a.what === "look") {
+    // Read back as itself: exactly the note BitLogin builds from the parts it holds, and nothing else.
+    const event = (a as { event?: unknown }).event as LookNote | null;
+    return event && typeof event === "object" && Array.isArray(event.tags) && typeof event.created_at === "number" && isLookNote(event) ? { what: "look", event } : null;
+  }
   if (a.what !== "sign") return null;
   const event = prepareAsked(a.event, world, (a.event as { created_at?: number } | null)?.created_at ?? 0);
   // What the signer prepared reads back as itself: the same kind, words and tags, the site's mark included.

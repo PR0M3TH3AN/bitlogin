@@ -679,6 +679,13 @@ export type WorkerActionMap = {
   loadProfile: [LoadProfilePayload, { profile?: Profile; relays?: string[] }];
   /** The words of the account's newest profile note, as relays hold them: to show what a new one would change (§SW20). Null where none was found. */
   profileContent: [Record<string, never>, { content: string | null; answered: boolean }];
+  /** The account's newest look note (kind 37301, `d` `default`), as relays hold it: to show what a new one would change. */
+  lookCurrent: [Record<string, never>, { event: NostrEvent | null; answered: boolean }];
+  /**
+   * A look (docs/look-signed-once.md), signed by BitLogin's own page session and published to the account's write
+   * relays and BitLogin's: only a note that is exactly a look BitLogin builds. Never a signer's session.
+   */
+  lookSave: [{ event: { kind: number; tags: string[][]; content: string; created_at: number } }, { event: NostrEvent; accepted: number }];
   takeBack: [TakeBackPayload, TakeBackResult];
   signerCheck: [SignerSitePayload, SignerCheckResult];
   accountsList: [Record<string, never>, { accounts: KeptAccountInfo[] }];

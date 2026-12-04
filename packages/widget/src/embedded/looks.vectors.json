@@ -1,0 +1,1077 @@
+{
+  "description": "Looks (protocol/05-looks.md). `generated`: the look and mark every implementation must work out from a seed; `grid` is the mark as five rows, # lit. `inline`: the short form that travels, with what a reader must make of it. `avatarEvents`: the same tags read under two keys. `budget` and `heightLimits`: what a look's own model is held to. `models`: what a look note's `model` names (`expect` null: no model may be worn). `heights`: how tall a model is drawn, from what was asked and a world's `avatar.height` (null: none given). `eyes` and `chests`: what a look's `eye` and `chest` may be besides one emoji, the first the default. `screens`: what a Docent's eye and chest show (`docentScreens`), from the look's two, the member (their picture and banner, a guest, `/face`, an emoji written alone in the room until a time) and what this viewer shows (`pictures`, `chat`), at `now`: the eye, an emoji written just now, then `/face`, then the look, then the mark; the chest, the look then the mark.",
+  "generated": [
+    {
+      "seed": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+      "look": {
+        "color": "#8e21a1",
+        "accent": "#8f70c2",
+        "light": "#5f47f5",
+        "build": "medium",
+        "head": "tall",
+        "face": "tee",
+        "accessory": "none",
+        "body": "coat",
+        "shoulders": "mantle",
+        "pattern": "yoke",
+        "finish": "matte",
+        "eye": "picture",
+        "chest": "banner",
+        "mark": "6187"
+      },
+      "grid": [
+        "#####",
+        ".....",
+        ".###.",
+        ".....",
+        ".###."
+      ]
+    },
+    {
+      "seed": "0000000000000000000000000000000000000000000000000000000000000000",
+      "look": {
+        "color": "#26733b",
+        "accent": "#7a5cd6",
+        "light": "#47f5f4",
+        "build": "slight",
+        "head": "faceted",
+        "face": "wide",
+        "accessory": "fins",
+        "body": "coat",
+        "shoulders": "mantle",
+        "pattern": "stripe",
+        "finish": "gloss",
+        "eye": "picture",
+        "chest": "banner",
+        "mark": "0f55"
+      },
+      "grid": [
+        "#.#.#",
+        ".#.#.",
+        "#.#.#",
+        "#####",
+        "....."
+      ]
+    },
+    {
+      "seed": "guest-7f3a91c2",
+      "look": {
+        "color": "#21634f",
+        "accent": "#a13656",
+        "light": "#f5477c",
+        "build": "broad",
+        "head": "wedge",
+        "face": "split",
+        "accessory": "halo",
+        "body": "cloak",
+        "shoulders": "collar",
+        "pattern": "yoke",
+        "finish": "sheen",
+        "eye": "picture",
+        "chest": "banner",
+        "mark": "73ba"
+      },
+      "grid": [
+        ".#.#.",
+        "#####",
+        ".###.",
+        "#...#",
+        "#####"
+      ]
+    },
+    {
+      "seed": "g0123456789abcdef01234567",
+      "look": {
+        "color": "#212e63",
+        "accent": "#a1364c",
+        "light": "#47e5f5",
+        "build": "broad",
+        "head": "faceted",
+        "face": "dots",
+        "accessory": "hat",
+        "body": "coat",
+        "shoulders": "mantle",
+        "pattern": "stripe",
+        "finish": "matte",
+        "eye": "picture",
+        "chest": "banner",
+        "mark": "76eb"
+      },
+      "grid": [
+        "##.##",
+        "#.#.#",
+        "##.##",
+        "##.##",
+        "#####"
+      ]
+    },
+    {
+      "seed": "Alice",
+      "look": {
+        "color": "#8d901d",
+        "accent": "#b89c7a",
+        "light": "#73f547",
+        "build": "broad",
+        "head": "square",
+        "face": "tee",
+        "accessory": "halo",
+        "body": "robe",
+        "shoulders": "collar",
+        "pattern": "yoke",
+        "finish": "gloss",
+        "eye": "picture",
+        "chest": "banner",
+        "mark": "6e90"
+      },
+      "grid": [
+        ".....",
+        ".#.#.",
+        ".#.#.",
+        "#####",
+        ".###."
+      ]
+    },
+    {
+      "seed": "alice",
+      "look": {
+        "color": "#8d901d",
+        "accent": "#b89c7a",
+        "light": "#73f547",
+        "build": "broad",
+        "head": "square",
+        "face": "tee",
+        "accessory": "halo",
+        "body": "robe",
+        "shoulders": "collar",
+        "pattern": "yoke",
+        "finish": "gloss",
+        "eye": "picture",
+        "chest": "banner",
+        "mark": "6e90"
+      },
+      "grid": [
+        ".....",
+        ".#.#.",
+        ".#.#.",
+        "#####",
+        ".###."
+      ]
+    }
+  ],
+  "inline": [
+    {
+      "name": "seed_only",
+      "text": "{\"s\":\"guest-7f3a91c2\"}",
+      "expect": {
+        "valid": true,
+        "look": {
+          "color": "#21634f",
+          "accent": "#a13656",
+          "light": "#f5477c",
+          "build": "broad",
+          "head": "wedge",
+          "face": "split",
+          "accessory": "halo",
+          "body": "cloak",
+          "shoulders": "collar",
+          "pattern": "yoke",
+          "finish": "sheen",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "73ba"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "name": "with_choices",
+      "text": "{\"s\":\"guest-7f3a91c2\",\"head\":\"tall\",\"light\":\"#47F561\"}",
+      "expect": {
+        "valid": true,
+        "look": {
+          "color": "#21634f",
+          "accent": "#a13656",
+          "light": "#47f561",
+          "build": "broad",
+          "head": "tall",
+          "face": "split",
+          "accessory": "halo",
+          "body": "cloak",
+          "shoulders": "collar",
+          "pattern": "yoke",
+          "finish": "sheen",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "73ba"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "name": "unknown_values_keep_the_generated_part",
+      "text": "{\"s\":\"guest-7f3a91c2\",\"head\":\"dragon\",\"color\":\"red\",\"tail\":\"long\"}",
+      "expect": {
+        "valid": true,
+        "look": {
+          "color": "#21634f",
+          "accent": "#a13656",
+          "light": "#f5477c",
+          "build": "broad",
+          "head": "wedge",
+          "face": "split",
+          "accessory": "halo",
+          "body": "cloak",
+          "shoulders": "collar",
+          "pattern": "yoke",
+          "finish": "sheen",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "73ba"
+        },
+        "warnings": [
+          "unknown_value",
+          "unknown_value"
+        ]
+      }
+    },
+    {
+      "name": "a_mark_is_never_a_choice",
+      "text": "{\"s\":\"guest-7f3a91c2\",\"mark\":\"7fff\"}",
+      "expect": {
+        "valid": true,
+        "look": {
+          "color": "#21634f",
+          "accent": "#a13656",
+          "light": "#f5477c",
+          "build": "broad",
+          "head": "wedge",
+          "face": "split",
+          "accessory": "halo",
+          "body": "cloak",
+          "shoulders": "collar",
+          "pattern": "yoke",
+          "finish": "sheen",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "73ba"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "name": "eye_and_chest_chosen",
+      "text": "{\"s\":\"guest-7f3a91c2\",\"eye\":\"😀\",\"chest\":\"mark\"}",
+      "expect": {
+        "valid": true,
+        "look": {
+          "color": "#21634f",
+          "accent": "#a13656",
+          "light": "#f5477c",
+          "build": "broad",
+          "head": "wedge",
+          "face": "split",
+          "accessory": "halo",
+          "body": "cloak",
+          "shoulders": "collar",
+          "pattern": "yoke",
+          "finish": "sheen",
+          "eye": "😀",
+          "chest": "mark",
+          "mark": "73ba"
+        },
+        "warnings": []
+      }
+    },
+    {
+      "name": "eye_and_chest_not_on_the_lists",
+      "text": "{\"s\":\"guest-7f3a91c2\",\"eye\":\"😀😀\",\"chest\":\"a photo\"}",
+      "expect": {
+        "valid": true,
+        "look": {
+          "color": "#21634f",
+          "accent": "#a13656",
+          "light": "#f5477c",
+          "build": "broad",
+          "head": "wedge",
+          "face": "split",
+          "accessory": "halo",
+          "body": "cloak",
+          "shoulders": "collar",
+          "pattern": "yoke",
+          "finish": "sheen",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "73ba"
+        },
+        "warnings": [
+          "unknown_value",
+          "unknown_value"
+        ]
+      }
+    },
+    {
+      "name": "no_seed",
+      "text": "{\"head\":\"tall\"}",
+      "expect": {
+        "valid": false,
+        "look": null,
+        "warnings": []
+      }
+    },
+    {
+      "name": "seed_too_short",
+      "text": "{\"s\":\"abc\"}",
+      "expect": {
+        "valid": false,
+        "look": null,
+        "warnings": []
+      }
+    },
+    {
+      "name": "not_an_object",
+      "text": "[]",
+      "expect": {
+        "valid": false,
+        "look": null,
+        "warnings": []
+      }
+    },
+    {
+      "name": "too_long",
+      "text": "{\"s\":\"guest-7f3a91c2\",\"x\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}",
+      "expect": {
+        "valid": false,
+        "look": null,
+        "warnings": []
+      }
+    }
+  ],
+  "avatarEvents": [
+    {
+      "pubkey": "0000000000000000000000000000000000000000000000000000000000000001",
+      "event": {
+        "kind": 37301,
+        "created_at": 1794430800,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "simple",
+            "color",
+            "#8e21a1"
+          ],
+          [
+            "simple",
+            "accent",
+            "#8f70c2"
+          ],
+          [
+            "simple",
+            "light",
+            "#5f47f5"
+          ],
+          [
+            "simple",
+            "build",
+            "medium"
+          ],
+          [
+            "simple",
+            "head",
+            "wedge"
+          ],
+          [
+            "simple",
+            "face",
+            "tee"
+          ],
+          [
+            "simple",
+            "accessory",
+            "halo"
+          ],
+          [
+            "simple",
+            "body",
+            "coat"
+          ],
+          [
+            "simple",
+            "shoulders",
+            "mantle"
+          ],
+          [
+            "simple",
+            "pattern",
+            "yoke"
+          ],
+          [
+            "simple",
+            "finish",
+            "matte"
+          ],
+          [
+            "simple",
+            "eye",
+            "picture"
+          ],
+          [
+            "simple",
+            "chest",
+            "banner"
+          ],
+          [
+            "alt",
+            "Avatar preference"
+          ]
+        ],
+        "content": ""
+      },
+      "expect": {
+        "look": {
+          "color": "#8e21a1",
+          "accent": "#8f70c2",
+          "light": "#5f47f5",
+          "build": "medium",
+          "head": "wedge",
+          "face": "tee",
+          "accessory": "halo",
+          "body": "coat",
+          "shoulders": "mantle",
+          "pattern": "yoke",
+          "finish": "matte",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "3417"
+        }
+      }
+    },
+    {
+      "pubkey": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+      "event": {
+        "kind": 37301,
+        "created_at": 1794430800,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "simple",
+            "color",
+            "#8e21a1"
+          ],
+          [
+            "simple",
+            "accent",
+            "#8f70c2"
+          ],
+          [
+            "simple",
+            "light",
+            "#5f47f5"
+          ],
+          [
+            "simple",
+            "build",
+            "medium"
+          ],
+          [
+            "simple",
+            "head",
+            "wedge"
+          ],
+          [
+            "simple",
+            "face",
+            "tee"
+          ],
+          [
+            "simple",
+            "accessory",
+            "halo"
+          ],
+          [
+            "simple",
+            "body",
+            "coat"
+          ],
+          [
+            "simple",
+            "shoulders",
+            "mantle"
+          ],
+          [
+            "simple",
+            "pattern",
+            "yoke"
+          ],
+          [
+            "simple",
+            "finish",
+            "matte"
+          ],
+          [
+            "simple",
+            "eye",
+            "picture"
+          ],
+          [
+            "simple",
+            "chest",
+            "banner"
+          ],
+          [
+            "alt",
+            "Avatar preference"
+          ]
+        ],
+        "content": ""
+      },
+      "expect": {
+        "look": {
+          "color": "#8e21a1",
+          "accent": "#8f70c2",
+          "light": "#5f47f5",
+          "build": "medium",
+          "head": "wedge",
+          "face": "tee",
+          "accessory": "halo",
+          "body": "coat",
+          "shoulders": "mantle",
+          "pattern": "yoke",
+          "finish": "matte",
+          "eye": "picture",
+          "chest": "banner",
+          "mark": "6187"
+        }
+      }
+    }
+  ],
+  "budget": {
+    "bytes": 1000000,
+    "triangles": 12000,
+    "meshes": 24,
+    "materials": 8,
+    "texture": 1024,
+    "joints": 128,
+    "morphs": 64,
+    "extensions": [
+      "VRMC_vrm",
+      "VRMC_materials_mtoon",
+      "KHR_materials_unlit"
+    ]
+  },
+  "heightLimits": {
+    "least": 0.85,
+    "standard": 1.7,
+    "most": 2.55
+  },
+  "models": [
+    {
+      "name": "vrm_with_height_and_picture",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "https://files.example/look.vrm",
+            "vrm",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ],
+          [
+            "height",
+            "1.92"
+          ],
+          [
+            "thumb",
+            "https://files.example/look.webp",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ]
+        ]
+      },
+      "expect": {
+        "url": "https://files.example/look.vrm",
+        "format": "vrm",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "height": 1.92,
+        "thumb": {
+          "url": "https://files.example/look.webp",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "glb_too_tall_held_to_the_most",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "https://files.example/look.glb",
+            "glb",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ],
+          [
+            "height",
+            "3.4"
+          ]
+        ]
+      },
+      "expect": {
+        "url": "https://files.example/look.glb",
+        "format": "glb",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "height": 2.55
+      }
+    },
+    {
+      "name": "no_height_is_standard",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "https://files.example/look.vrm",
+            "vrm",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ]
+        ]
+      },
+      "expect": {
+        "url": "https://files.example/look.vrm",
+        "format": "vrm",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "height": 1.7
+      }
+    },
+    {
+      "name": "a_thumb_without_a_hash_is_dropped",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "https://files.example/look.vrm",
+            "vrm",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ],
+          [
+            "thumb",
+            "https://files.example/look.webp"
+          ]
+        ]
+      },
+      "expect": {
+        "url": "https://files.example/look.vrm",
+        "format": "vrm",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "height": 1.7
+      }
+    },
+    {
+      "name": "simple_look_has_no_model",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "simple",
+            "head",
+            "tall"
+          ]
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "plain_http_is_refused",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "http://files.example/look.vrm",
+            "vrm",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ]
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "unknown_format_is_refused",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "https://files.example/look.fbx",
+            "fbx",
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ]
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "no_hash_is_refused",
+      "note": {
+        "kind": 37301,
+        "tags": [
+          [
+            "d",
+            "default"
+          ],
+          [
+            "model",
+            "https://files.example/look.vrm",
+            "vrm"
+          ]
+        ]
+      },
+      "expect": null
+    }
+  ],
+  "heights": [
+    {
+      "asked": "1.72",
+      "world": null,
+      "expect": 1.72
+    },
+    {
+      "asked": "0.3",
+      "world": null,
+      "expect": 0.85
+    },
+    {
+      "asked": "9",
+      "world": null,
+      "expect": 2.55
+    },
+    {
+      "asked": "tall",
+      "world": null,
+      "expect": 1.7
+    },
+    {
+      "asked": "2.4",
+      "world": [
+        1.5,
+        2
+      ],
+      "expect": 2
+    },
+    {
+      "asked": "1.1",
+      "world": [
+        1.5,
+        2
+      ],
+      "expect": 1.5
+    },
+    {
+      "asked": "2.4",
+      "world": [
+        0.1,
+        9
+      ],
+      "expect": 2.4
+    },
+    {
+      "asked": "2.4",
+      "world": [
+        3,
+        4
+      ],
+      "expect": 2.4
+    }
+  ],
+  "screens": [
+    {
+      "name": "as_generated",
+      "look": {
+        "eye": "picture",
+        "chest": "banner"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp"
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "picture"
+        },
+        "chest": {
+          "shows": "banner"
+        }
+      }
+    },
+    {
+      "name": "nothing_to_show_falls_to_the_mark",
+      "look": {
+        "eye": "picture",
+        "chest": "banner"
+      },
+      "member": {},
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "mark"
+        },
+        "chest": {
+          "shows": "mark"
+        }
+      }
+    },
+    {
+      "name": "a_guest_shows_no_pictures",
+      "look": {
+        "eye": "picture",
+        "chest": "picture"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp",
+        "guest": true
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "mark"
+        },
+        "chest": {
+          "shows": "mark"
+        }
+      }
+    },
+    {
+      "name": "pictures_off_here",
+      "look": {
+        "eye": "picture",
+        "chest": "banner"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp"
+      },
+      "shown": {
+        "pictures": false
+      },
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "mark"
+        },
+        "chest": {
+          "shows": "mark"
+        }
+      }
+    },
+    {
+      "name": "emoji_chosen",
+      "look": {
+        "eye": "🦊",
+        "chest": "⭐"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp"
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "emoji",
+          "emoji": "🦊"
+        },
+        "chest": {
+          "shows": "emoji",
+          "emoji": "⭐"
+        }
+      }
+    },
+    {
+      "name": "emoji_where_the_chat_is_off",
+      "look": {
+        "eye": "🦊",
+        "chest": "⭐"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp"
+      },
+      "shown": {
+        "chat": false
+      },
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "mark"
+        },
+        "chest": {
+          "shows": "mark"
+        }
+      }
+    },
+    {
+      "name": "slash_face_beats_the_look",
+      "look": {
+        "eye": "🦊",
+        "chest": "mark"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp",
+        "face": "😎"
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "emoji",
+          "emoji": "😎"
+        },
+        "chest": {
+          "shows": "mark"
+        }
+      }
+    },
+    {
+      "name": "written_just_now_beats_slash_face",
+      "look": {
+        "eye": "picture",
+        "chest": "banner"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp",
+        "face": "😎",
+        "written": {
+          "emoji": "🎉",
+          "until": 1794430801000
+        }
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "emoji",
+          "emoji": "🎉"
+        },
+        "chest": {
+          "shows": "banner"
+        }
+      }
+    },
+    {
+      "name": "written_a_while_ago",
+      "look": {
+        "eye": "picture",
+        "chest": "banner"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp",
+        "written": {
+          "emoji": "🎉",
+          "until": 1794430799999
+        }
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "picture"
+        },
+        "chest": {
+          "shows": "banner"
+        }
+      }
+    },
+    {
+      "name": "the_chest_shows_their_picture",
+      "look": {
+        "eye": "mark",
+        "chest": "picture"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp"
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "mark"
+        },
+        "chest": {
+          "shows": "picture"
+        }
+      }
+    },
+    {
+      "name": "a_bad_value_is_as_left_out",
+      "look": {
+        "eye": "photo",
+        "chest": "🎉🎉"
+      },
+      "member": {
+        "picture": "https://pictures.example/a.webp",
+        "banner": "https://pictures.example/b.webp"
+      },
+      "shown": {},
+      "now": 1794430800000,
+      "expect": {
+        "eye": {
+          "shows": "picture"
+        },
+        "chest": {
+          "shows": "banner"
+        }
+      }
+    }
+  ],
+  "eyes": [
+    "picture",
+    "mark"
+  ],
+  "chests": [
+    "banner",
+    "picture",
+    "mark"
+  ]
+}

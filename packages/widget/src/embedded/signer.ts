@@ -29,6 +29,7 @@
  */
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { isListAsked } from "./guests.js";
+import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
 import { bestReceipt, localService, readReceipt, receiptGood, UNLOCK_SERVICES, type Receipt, type UnlockService } from "../pay/listing.js";
 import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { knownFamily } from "./family.js";
@@ -48,6 +49,7 @@ import {
   answerHave,
   prepareAsked,
   type Asked,
+  type LookRefusal,
   createSignGate,
   handoffMessage,
   passAllowed,
@@ -135,7 +137,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    */
   let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -508,6 +510,23 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
     }
 
+    if (ask.t === "look") {
+      // A look signed once, known in every world (docs/look-signed-once.md). Parts only: BitLogin builds every tag,
+      // and the person presses on BitLogin's own page. Never without that press, and never for a guest, whose look
+      // stays on the device. In VR way, not drawn yet: changed on BitLogin's page for now.
+      const no = (why?: LookRefusal, words?: string) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}), ...(words ? { words } : {}) });
+      if (!pubkey) return no();
+      if (guest) return no("guest");
+      if (vr && !app) return no(undefined, LOOK_WORDS.inVr);
+      const read = readLookAsk(ask.look, ask.model);
+      if ("why" in read) return no(read.why);
+      if (!askGates.look.take(Date.now())) return no("slow");
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "look", event: buildLookNote(read.parts, read.model, Date.now() / 1000) }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
+
     // The careful asks that are the wallet's and the files', where the person chose BitLogin inside VR: drawn by the
     // kit through a `confirm`, at the pace any ask is held to. With VR way off, they go to BitLogin's page, below.
     if (vr && !app && isVrDrawn(ask) && (ask.t !== "guests" || VR_LISTS)) {
@@ -752,6 +771,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A file saved, or the one file the person chose: passed on as BitLogin's own page gave it.
       if (was.ask.what === "save" && msg.saved) reply = { t: "file-saved", id: was.id, ...msg.saved };
       if (was.ask.what === "pick" && msg.file) reply = { t: "file", id: was.id, ...msg.file };
+      if (was.ask.what === "look" && msg.event) {
+        // Signed and published by BitLogin's own page, at the person's press. Passed on only if it is exactly the note
+        // that was put to them, by this account, and a look note in every tag (its time is the page's to set later
+        // than their newest look, so it is checked to be near now, not equal).
+        const signed = msg.event;
+        const asked = was.ask.event;
+        const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === "" && JSON.stringify(signed.tags) === JSON.stringify(asked.tags) && isLookNote(signed) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
+        if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
+      }
       if (was.ask.what === "sign" && msg.event) {
         // BitLogin's own page signed it, with the person's say. It is passed on only if it is exactly what was
         // put to them: signed by the account this site is signed in as, the same kind, words and tags, and now.

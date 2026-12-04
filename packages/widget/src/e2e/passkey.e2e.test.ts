@@ -1150,6 +1150,37 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect((await ask({ t: "propose", event: { kind: 3, content: "", tags: [] } })).t).toBe("refused");
         expect((await ask({ t: "propose", event: { kind: 1059, content: "", tags: [] } })).t).toBe("refused");
 
+        // A look (docs/look-signed-once.md): parts only. A world's `look` alone gets nothing signed and nothing
+        // published: it is told "asking", and only the person's press on BitLogin's own question signs it. A part off
+        // its list is refused with its reason; a look note through `sign` is refused, as a careful kind.
+        expect(await ask({ t: "look", look: { head: "pointy" } })).toMatchObject({ t: "refused", why: "parts" });
+        expect(await ask({ t: "look", look: { head: "tall" }, model: { url: "http://files.example/a.vrm", format: "vrm", sha256: "c".repeat(64) } })).toMatchObject({ t: "refused", why: "model" });
+        expect((await ask({ t: "sign", event: { kind: 37301, content: "", tags: [["d", "default"], ["simple", "head", "tall"], ["alt", "Avatar preference"]] } })).t).toBe("refused");
+        await propose({ t: "look", look: { head: "tall", light: "#47f561", eye: "\u{1F98A}", mark: "ffff", unknown: "dropped" } }, "l1");
+        await asking("l1");
+        await page.waitForTimeout(1500);
+        expect(await worldFrame.evaluate(() => (window as any).heard.some((m: any) => m.data?.id === "l1" && m.data.t !== "asking"))).toBe(false);
+        expect(relays.every((relay) => !relay.storedEventKinds().includes(37301))).toBe(true);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+        await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+        await panel.locator("#look").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await panel.locator("#look-title").textContent()).toBe("Change how you look in every world?");
+        const lookShown = await panel.locator("#look-lines li").allTextContents();
+        expect(lookShown).toContain("Head: tall");
+        // Every colour exactly as its digits, and an emoji with its code points beside it.
+        expect(lookShown).toContain("Light: #47f561");
+        expect(lookShown).toContain("Eye: \u{1F98A} (U+1F98A)");
+        expect(lookShown.join(" ")).not.toContain("ffff");
+        await page.waitForTimeout(1000);
+        await panel.locator("#look-yes").click();
+        const signedLook = await waitFor("l1");
+        expect(signedLook.t).toBe("signed");
+        expect(verifyNostrEvent(signedLook.event)).toBe(true);
+        // Built by BitLogin, tag for tag, in NSWP-05's order, with no site mark: what the window said, and nothing else.
+        expect(signedLook.event).toMatchObject({ kind: 37301, content: "", pubkey: state.pubkey, tags: [["d", "default"], ["simple", "light", "#47f561"], ["simple", "head", "tall"], ["simple", "eye", "\u{1F98A}"], ["alt", "Avatar preference"]] });
+        // And published by BitLogin itself, so the look follows them even if the world drops it.
+        await expect.poll(() => relays.some((relay) => relay.storedEventKinds().includes(37301)), { timeout: 15_000 }).toBe(true);
+
         // A wallet (§SW20): the world asks, the panel offers to connect one for this world, and a pasted connection
         // is saved for the world's address and handed to it.
         const nwc = `nostr+walletconnect://${"ab".repeat(32)}?relay=${encodeURIComponent(relays[0]!.url)}&secret=${"cd".repeat(32)}`;

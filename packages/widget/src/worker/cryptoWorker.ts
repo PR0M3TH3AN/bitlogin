@@ -56,6 +56,7 @@ import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
 import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
+import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
@@ -2900,6 +2901,49 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     }
 
     // The words of their newest profile note, to show what a proposed one would change. Read-only, and theirs.
+    // A look signed once (docs/look-signed-once.md). Both for BitLogin's own page session only: a signer's session
+    // (any world's frame) is refused these by the floor above, as it is not on SIGNER_ONLY_ACTIONS.
+    case "lookCurrent": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("refused");
+      const me = signer.getPublicKey();
+      const relayUrls = [...new Set([...session.relays, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 10);
+      if (relayUrls.length === 0) return { event: null, answered: false };
+      const pool = readPool(relayUrls);
+      try {
+        const found = await pool.queryQuorum({ kinds: [LOOK_KIND], authors: [me], "#d": [LOOK_D], limit: 2 }, 3500);
+        const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === LOOK_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+        return { event: newest ?? null, answered: found.respondedCount > 0 };
+      } finally {
+        pool.closeAll();
+      }
+    }
+    case "lookSave": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("refused");
+      const p = (payload as { event?: { kind?: unknown; tags?: unknown; content?: unknown; created_at?: unknown } }).event;
+      if (!p || !Array.isArray(p.tags) || typeof p.content !== "string" || typeof p.kind !== "number" || typeof p.created_at !== "number") throw new Error("refused");
+      const unsigned = { kind: p.kind, tags: p.tags as string[][], content: p.content, created_at: Math.floor(p.created_at) };
+      // The floor: exactly a look BitLogin builds, and dated near now (later than their newest is the page's to set).
+      if (!isLookNote(unsigned) || Math.abs(unsigned.created_at - Date.now() / 1000) > 600) throw new Error("refused");
+      const event = signer.signEvent(unsigned);
+      const me = signer.getPublicKey();
+      // Their own write relays, and BitLogin's: the look follows them even if the world that asked drops it.
+      let mine: string[] = [];
+      const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+      try {
+        mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+      } finally {
+        finder.closeAll();
+      }
+      const pool = readPool([...new Set([...mine, ...session.relays, ...vaultRelayUrls])].slice(0, 16));
+      try {
+        return { event, accepted: countAcknowledgements(await pool.publishAll(event, 6000)) };
+      } finally {
+        pool.closeAll();
+      }
+    }
+
     case "profileContent": {
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
@@ -3213,7 +3257,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",

@@ -1,12 +1,24 @@
 # A look signed once, known in every world
 
-**Status:** a design, 2026-12-03, approved by the orchestrator the same day
-with the names below. Nothing here is built: building follows the kit's
-phase-3 look editor, and is briefed with NSWP-05's text then. Asked for by the
-orchestrator from NSWP's `docs/backlog/a-look-signed-once.md` (option (b) of
-the Docent's phase 3 plan), which the owner wants as the long-term way: "That
-works for now but yes i like the long term version as well" (2026-12-03).
-Read against NSWP-05 (`protocol/05-looks.md`) at NSWP's main `f7134a8`.
+**Status:** BitLogin's side built, 2026-12-04 (the orchestrator's (a): built to the names below, before NSWP-05
+and NSWP-10's text opens, and unused until the kit sends `look`). Designed 2026-12-03, approved by the orchestrator
+the same day. Built since the design:
+
+- **`eye` and `chest` too** (NSWP's builder, 2026-12-04): NSWP-05's two screens, by its rule: `picture` or `mark`
+  for the eye, `banner`, `picture` or `mark` for the chest, or one emoji, alone, at most 32 bytes. The window shows an
+  emoji as itself with its code points beside it, as it shows a colour by its six digits.
+- **Two worker actions for BitLogin's own page session only:** `lookCurrent` reads the newest look from relays;
+  `lookSave` signs a note only if it is exactly a look BitLogin builds (`isLookNote`), dated near now, and publishes it
+  to the account's write relays and BitLogin's. A world's frame (a signer's session) is refused both, as neither is on
+  `SIGNER_ONLY_ACTIONS`, and refused 37301 through `sign`, as a careful kind.
+- **The figure** is drawn by BitLogin's page from the colours, the head and the build. The person's mark is not drawn
+  on it yet: a small later piece.
+- `embedded/look.ts` is pinned by `look.test.ts` against NSWP's `vectors/looks.json` (copied whole at NSWP main
+  04788a12): every value NSWP's looks use, the eye's and chest's lists, the note's tags and order, and its models.
+
+Asked for by the orchestrator from NSWP's `docs/backlog/a-look-signed-once.md` (option (b) of the Docent's phase 3
+plan), which the owner wants as the long-term way: "That works for now but yes i like the long term version as well"
+(2026-12-03). Read against NSWP-05 (`protocol/05-looks.md`) at NSWP's main `f7134a8`.
 
 ## What it is for
 

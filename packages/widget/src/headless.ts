@@ -141,6 +141,10 @@ export interface HeadlessSigner {
   };
   /** The words of the account's newest profile note on relays, or null; and whether any relay answered. */
   profileContent(): Promise<{ content: string | null; answered: boolean }>;
+  /** BitLogin's own page only: the account's newest look, as relays hold it (docs/look-signed-once.md). */
+  lookCurrent(): Promise<{ event: NostrEvent | null; answered: boolean }>;
+  /** BitLogin's own page only: sign a look note exactly as BitLogin built it, and publish it. */
+  lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }): Promise<{ event: NostrEvent; accepted: number }>;
   /**
    * Paying and buying (docs/paying.md), for BitLogin's own sign-in page and panel, and refused anywhere else:
    * whom a tip is for, a listing as relays hold it, a buyer's permission note for one request to a selling
@@ -432,6 +436,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async profileContent() {
       await requirePubkey();
       return client.profileContent();
+    },
+    async lookCurrent() {
+      await requirePubkey();
+      return client.lookCurrent();
+    },
+    async lookSave(event) {
+      await requirePubkey();
+      return client.lookSave(event);
     },
     guests: {
       async find(subject, scope) {

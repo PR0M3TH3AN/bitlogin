@@ -8,6 +8,20 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **A look, signed once and known in every world** (docs/look-signed-once.md;
+  BitLogin's side, unused until the kit sends `look`).
+  - A world sends `look` with NSWP-05's parts only (eye and chest included),
+    and optionally a `model`. BitLogin builds every tag of the note (kind
+    37301, `d` `default`, NSWP-05's order, `alt`, no site mark). It asks on
+    its own page, in a figure and in words, every colour as its digits and
+    every emoji with its code points.
+  - It signs and publishes the note only on "Use this look everywhere".
+  - Refused with `why`: `guest`, `parts` (a value off its list), `model`,
+    `slow`. In VR way, for now: "Change your look on BitLogin's page."
+  - `client.look(parts, { model })` for applications.
+  - Two worker actions for BitLogin's own page only, `lookCurrent` and
+    `lookSave`; a world's frame can't reach either.
+
 - **What you bought goes with you** (the owner, 2026-12-04;
   docs/bought-goes-with-you.md). A world is told about any listing it names
   that the person holds, whoever sold it and wherever it was bought, where

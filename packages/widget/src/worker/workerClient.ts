@@ -495,6 +495,12 @@ export class WorkerClient {
   profileContent() {
     return this.call("profileContent", {});
   }
+  lookCurrent() {
+    return this.call("lookCurrent", {});
+  }
+  lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }) {
+    return this.call("lookSave", { event });
+  }
   payProfile(pubkey: string) {
     return this.call("payProfile", { pubkey });
   }
