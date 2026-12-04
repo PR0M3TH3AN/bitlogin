@@ -349,6 +349,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       ...(pubkey && (profile?.name || name) ? { name: profile?.name || name! } : {}),
       ...(pubkey && profile?.picture ? { picture: profile.picture } : {}),
       ...(pubkey && profile?.about ? { about: profile.about } : {}),
+      // The banner, with the look (2026-12-04, the owner): so a world can draw it before any pass. Never a guest's.
+      ...(pubkey && !guest && profile?.banner ? { banner: profile.banner } : {}),
       // An application is told what it was approved for, so it can tell that from what it now wants.
       ...(pubkey && app ? { permissions: app } : {}),
       // A world is told what more it was let do, so it asks for nothing that isn't there.

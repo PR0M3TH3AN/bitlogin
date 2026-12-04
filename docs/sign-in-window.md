@@ -825,9 +825,11 @@ empty.
   it): kind 0's `banner`, by exactly the picture's rules: an `https` address
   with no credentials, at most 300 characters, anything else left out. It is
   sealed into the hand-off and kept with the grant as the picture is. A
-  guest's pass carries none. The signer's `state` reply does not carry it:
-  a world reads it from the pass. A verifier that doesn't know the tag
-  ignores it.
+  guest's pass carries none. Since 2026-12-04 (the owner, from NSWP's list
+  of what BitLogin narrowed for privacy: the banner goes with the look) the
+  signer's `state` reply carries it too, beside the picture, so a world can
+  draw it before any pass; never a guest's. Until then a world read it from
+  the pass only. A verifier that doesn't know the tag ignores it.
 
 - **The site supplies the session key and nothing else.** Anything more it
   sends with the request is not read.

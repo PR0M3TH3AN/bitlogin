@@ -41,6 +41,11 @@ would plausibly want. Newest first.
     It fails closed, and an older BitLogin is held to it too.
   - The Allow window and Sites you allowed no longer show a day count or
     an end date for a remembered site.
+- **The banner is told with the rest of who someone is** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). The
+  signer's `state` reply carries `banner` beside `picture` and `about`, and
+  BitLogin's application client passes it on, so a world can draw it before
+  any pass. A guest's state carries none, as a guest's pass carries none.
 
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a

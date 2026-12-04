@@ -322,6 +322,8 @@ export type SignerReply =
       name?: string;
       picture?: string;
       about?: string;
+      /** The wide picture of their profile (kind 0's `banner`), by the picture's rules. Never a guest's. */
+      banner?: string;
       until?: number;
       remembered?: boolean;
       permissions?: AppPermissions;
