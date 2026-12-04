@@ -758,12 +758,48 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await listing.locator("#sites li").count()).toBe(0);
         expect(await listing.locator("#empty").isVisible()).toBe(true);
         expect(relays.every((relay) => relay.storedEventKinds().filter((kind) => kind === 30078).length >= 3)).toBe(true);
-        // It is not instant, as the page says. This site's signer asked the relays a moment ago, when its page
-        // was last loaded, and does not ask again for a day: until then it still signs.
+        // Locked by the check, not merely not yet restored. The signer says `state` unasked (no id) only when there is
+        // something to tell: unlocked once a kept grant is taken up, and locked when a check ends it. The check may end
+        // it before the first is said, so what is waited for is the unasked "locked", whatever came before it.
+        const lockedSoon = () =>
+          page.waitForFunction(
+            () => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.id === undefined && m.data.unlocked === false),
+            null,
+            { timeout: 30_000, polling: 250 }
+          );
+        // The last check's round is shared only by loads within ten seconds of its start (takeBack.ts): wait, by its
+        // own time as the signer kept it, until a load would ask afresh. Read from the signer frame's own storage.
+        // (A loop, not waitForFunction: that takes an async predicate's promise as a truthy answer at once.)
+        const roundOver = async () => {
+          const signerFrame = page.frames().find((f) => f.url().startsWith(`${origin}/signer/`))!;
+          for (let waited = 0; ; waited += 500) {
+            const age = await signerFrame.evaluate(async (key) => {
+              const db = await new Promise<IDBDatabase>((ok, no) => {
+                const r = indexedDB.open("bitlogin");
+                r.onsuccess = () => ok(r.result);
+                r.onerror = () => no(r.error);
+              });
+              const raw = await new Promise<unknown>((ok) => {
+                const got = db.transaction("kv").objectStore("kv").get(key);
+                got.onsuccess = () => ok(got.result);
+                got.onerror = () => ok(undefined);
+              });
+              db.close();
+              return typeof raw === "string" ? Date.now() / 1000 - (JSON.parse(raw) as { at: number }).at : Infinity;
+            }, `bitlogin:take-back-round:v1:${me}`);
+            if (age > 10) return;
+            if (waited > 30_000) throw new Error(`The last take-back round is still ${age.toFixed(1)} s old`);
+            await page.waitForTimeout(500);
+          }
+        };
+        // It is not instant, as the page says: a load within ten seconds of this site's last check shares that
+        // check's answer (frames loading together). The first load past that asks, finds the record, and locks
+        // (2026-12-04: on every load).
+        await roundOver();
         await page.reload();
         await page.waitForFunction(() => typeof (window as any).ask === "function");
-        await page.waitForTimeout(1500);
-        expect(await ask({ t: "state" })).toMatchObject({ unlocked: true });
+        await lockedSoon();
+        expect((await ask({ t: "sign", event: { kind: 1, content: "after it was taken back here", tags: [] } })).t).toBe("refused");
         await listing.close();
 
         // Lock: nothing more is signed, and the site is forgotten, across a reload too.
@@ -786,14 +822,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
           if (!again.isClosed()) await again.waitForEvent("close", { timeout: 10_000 }).catch(() => again.close());
         };
-        const lockedSoon = () =>
-          page.waitForFunction(async () => (await (window as any).ask({ t: "state" })).unlocked === false, null, { timeout: 30_000, polling: 500 });
         await allowAgain();
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: true, remembered: true });
         const takingBack = await context.newPage();
         await takingBack.goto(`${origin}/sites/index.html`);
         await takingBack.locator("#sites li[data-site] button").click();
         await takingBack.locator("#said", { hasText: "Taken back" }).waitFor({ timeout: 30_000 });
+        await roundOver();
         await page.reload();
         await page.waitForFunction(() => typeof (window as any).ask === "function");
         await lockedSoon();

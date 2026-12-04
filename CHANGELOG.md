@@ -11,9 +11,10 @@ would plausibly want. Newest first.
 - **A take-back is checked on every load, not once a day** (the owner,
   2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). A
   remembered site's signer asks the user's relays whether it was taken back
-  each time it loads (unless one did in the last minute), and hourly while
-  the page stays open. A "Take it back" on another device now stops the site
-  at its next load. Relays see the account asked about that much more often.
+  each time it loads (unless one did in the last ten seconds, as frames
+  loading together under one shell would: they share one round), and hourly
+  while the page stays open. A "Take it back" on another device now stops the
+  site at its next load ten seconds or more after its last check. Relays see the account asked about that much more often.
   The three days before an unchecked grant locks are unchanged.
 - **An application is handed the profile, as a world is** (the owner,
   2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). Its
