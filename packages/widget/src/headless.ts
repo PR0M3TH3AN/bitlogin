@@ -60,6 +60,10 @@ export interface HeadlessSigner {
    * relays. One listener; a later call replaces it.
    */
   onSignedOut(listener: (why: "storage-cleared") => void): void;
+  /** The embedded signer: its grant was taken back elsewhere, heard while listening (`watchTakenBack`). */
+  onTakenBack(listener: () => void): void;
+  /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
+  watchTakenBack(on: boolean): Promise<void>;
   /**
    * The accounts kept signed in on this device (docs/account-switching.md):
    * public keys, and what their own profiles call them. Nothing secret.
@@ -201,7 +205,7 @@ export interface HeadlessSigner {
    * In the embedded signer: ask the user's relays whether this site was
    * taken back, if it is time to. "ended" means the grant is gone.
    */
-  checkTakenBack(site: string): Promise<"ok" | "ended" | "stale" | "vr-off">;
+  checkTakenBack(site: string, fresh?: boolean): Promise<"ok" | "ended" | "stale" | "vr-off">;
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff(): Promise<void>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
@@ -379,6 +383,15 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         pubkey = null;
         listener(why);
       };
+    },
+    onTakenBack(listener) {
+      client.onTakenBack = () => {
+        pubkey = null;
+        listener();
+      };
+    },
+    async watchTakenBack(on) {
+      await client.signerWatch(on);
     },
     async accounts() {
       return (await client.accountsList()).accounts;
@@ -591,8 +604,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       await requirePubkey();
       return client.takeBack(what);
     },
-    async checkTakenBack(site) {
-      return (await client.signerCheck({ site })).state;
+    async checkTakenBack(site, fresh) {
+      return (await client.signerCheck({ site, ...(fresh ? { fresh: true } : {}) })).state;
     },
     async roomPass(sessionKey) {
       return client.roomPass({ session: sessionKey });

@@ -191,13 +191,41 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       drop(CLEARED_KEEP_MS);
       say(state());
     });
+    // Taken back elsewhere, heard while this page was visible: the worker ended the grant. Locked, as at a check.
+    made.onTakenBack(() => {
+      if (headless !== made) return;
+      drop();
+      say(state());
+    });
     return (headless = made);
   };
   /** No longer unlocked, with nothing forgotten: the grant is gone already (taken back), or is to be kept (too
    *  long unchecked, and no relay answered). */
   /** `later`: the worker is destroyed after that long, not at once (a sign-out by clearing, above). */
+  /**
+   * A take-back made elsewhere, learned within seconds while this page is visible (2026-12-04, the owner: "Yes to
+   * all", for a lost or borrowed device). The worker listens on the account's own write relays (at most 4, from the
+   * grant; BitLogin's own, where every take-back is also published, where the grant knows none yet) and, on a new
+   * record, checks afresh and tells this frame if the grant ended. This page opens no socket of its own (vrWay.ts's
+   * guard). Only while visible: hidden, the worker lets the relays go, and the hourly check and the next load stay as
+   * they were.
+   */
+  let watchingFor: HeadlessSigner | null = null;
+  const stopWatching = () => {
+    const was = watchingFor;
+    watchingFor = null;
+    if (was) void was.watchTakenBack(false).catch(() => {});
+  };
+  const startWatching = () => {
+    if (document.visibilityState !== "visible" || !headless || !pubkey || !remembered || guest || !site || deviceGrant) return stopWatching();
+    if (watchingFor === headless) return;
+    watchingFor = headless;
+    void headless.watchTakenBack(true).catch(() => {});
+  };
+  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? startWatching() : stopWatching()));
   const drop = (later?: number) => {
     dropPending();
+    stopWatching();
     const was = headless;
     headless = null;
     pubkey = null;
@@ -218,10 +246,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * hourly while the page stays open, and says what it found. Taken back, or too long unchecked with no relay answering: this stops signing,
    * and the site is told only that it is locked.
    */
-  const checkTakenBack = async (): Promise<void> => {
+  const checkTakenBack = async (fresh = false): Promise<void> => {
     const was = headless;
     if (!was || !pubkey || !remembered || !site) return;
-    const found = await was.checkTakenBack(site).catch(() => "ok" as const);
+    const found = await was.checkTakenBack(site, fresh).catch(() => "ok" as const);
     if (found === "ok" || headless !== was) return;
     // VR way turned off on BitLogin's page: still signed in, and nothing more is drawn in VR.
     if (found === "vr-off") {
@@ -303,6 +331,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     else if (kept.check === "due") void checkTakenBack();
     passGate = createSignGate(passLimits, kept.signedPass);
     await takeUpHeld();
+    // Visible now: listen for a take-back made elsewhere.
+    startWatching();
   };
   const remember = (): Promise<void> =>
     (remembering ??= (async () => {
