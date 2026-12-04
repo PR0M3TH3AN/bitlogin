@@ -50,6 +50,11 @@ export interface HeadlessSigner {
    *  Idempotent. */
   restore(): Promise<{ pubkey: string } | null>;
   /**
+   * Why the last `restore()` found nothing, where a cached session was there and couldn't be read: the error's name
+   * ("InvalidStateError", say), and nothing else. Undefined where nothing was cached, or it was restored.
+   */
+  whyNotRestored(): string | undefined;
+  /**
    * The accounts kept signed in on this device (docs/account-switching.md):
    * public keys, and what their own profiles call them. Nothing secret.
    */
@@ -336,6 +341,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
   });
 
   let pubkey: string | null = null;
+  /** Why the last restore found nothing, where a cached session couldn't be read: an error's name only. */
+  let notRestored: string | undefined;
 
   const requirePubkey = async (): Promise<string> => {
     if (pubkey) return pubkey;
@@ -349,7 +356,11 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async restore() {
       const res = await client.restoreSession();
       pubkey = res.restored && res.everydayPublicKey ? res.everydayPublicKey : null;
+      notRestored = pubkey ? undefined : res.why;
       return pubkey ? { pubkey } : null;
+    },
+    whyNotRestored() {
+      return notRestored;
     },
     async accounts() {
       return (await client.accountsList()).accounts;

@@ -42,6 +42,26 @@ describe("encrypted session cache", () => {
     expect(restored?.accountId).toBe(session.accountId);
   });
 
+  it("says why a cached session couldn't be read: the error's name, nothing else (2026-12-03)", async () => {
+    const store = new TestSessionStore();
+    await saveCachedSession(store, session);
+    const names: string[] = [];
+    // Read through a connection the browser has closed.
+    const closed = new TestSessionStore();
+    closed.get = async () => {
+      throw new DOMException("The database connection is closing.", "InvalidStateError");
+    };
+    await expect(loadCachedSession(closed, null, undefined, (name) => names.push(name))).resolves.toBeNull();
+    expect(names).toEqual(["InvalidStateError"]);
+    // Sealed under a key this browser no longer has.
+    store.keys.clear();
+    await expect(loadCachedSession(store, null, undefined, (name) => names.push(name))).resolves.toBeNull();
+    expect(names).toEqual(["InvalidStateError", "OperationError"]);
+    // Nothing cached is not a failure.
+    await expect(loadCachedSession(new TestSessionStore(), null, undefined, (name) => names.push(name))).resolves.toBeNull();
+    expect(names).toHaveLength(2);
+  });
+
   it("deletes a legacy plaintext session instead of restoring it", async () => {
     const store = new TestSessionStore();
     store.values.set("bitlogin:session:v1", JSON.stringify({

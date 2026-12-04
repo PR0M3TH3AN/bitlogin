@@ -473,6 +473,8 @@ export interface RestoreSessionResult {
   everydayPublicKey?: string;
   accountId?: string;
   everydayKeyDerived?: boolean;
+  /** Not restored because a cached session couldn't be read: the error's name, and nothing else (2026-12-03). */
+  why?: string;
 }
 
 // ---- Connection Vault (connection-vault.md §12, phase D; reveal mode) ----

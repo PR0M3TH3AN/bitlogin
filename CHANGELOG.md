@@ -6,6 +6,25 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-03
+
+- **A worker's storage connection is opened again when the browser closes
+  it.** The worker keeps one IndexedDB connection for as long as its page
+  is open. When the browser closed it under a live page (the site's data
+  cleared, say), every read through it failed and was taken as "no
+  session". A panel kept open in a shell said "Sign in first" to someone
+  just signed in below, and only a reload fixed it. Now a closed
+  connection is let go when the browser says so, and a failed open is not
+  kept. An action that finds its connection closed opens a new one and is
+  tried once more. A connection asked to close for a newer version
+  elsewhere now closes.
+- **`restore()` can say why it found nothing.** `RestoreSessionResult` has
+  `why`, the name of the error that kept a cached session from being read
+  (only the name). The headless signer has `whyNotRestored()`. BitLogin's
+  panel writes one console warning, with that name and nothing that names
+  the account, when it says "Sign in first" while this browser's public
+  record names someone.
+
 ## 2026-12-02
 
 - **A guest's bag is signed whole only at BitPortal's own address**

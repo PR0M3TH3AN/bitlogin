@@ -559,8 +559,9 @@ async function resealKeptAccounts(oldKey: Uint8Array | null, newKey: Uint8Array 
 
 /** Take up the cached session, with the lock key where the lock is on: the active one, or a kept account's. */
 async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
-  const cached = await loadCachedSession(store, lockKey, slot);
-  if (!cached) return { restored: false };
+  let why = "";
+  const cached = await loadCachedSession(store, lockKey, slot, (name) => (why = name));
+  if (!cached) return { restored: false, ...(why ? { why } : {}) };
   clearSession();
   session.signer = new NostrSigner(cached.everydayPrivateKey);
   session.everydayPrivateKey = cached.everydayPrivateKey;
