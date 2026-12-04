@@ -7,7 +7,7 @@ import { familyOf, publicSuffixOf, registrableDomain } from "./publicSuffix.js";
 import { PUBLIC_SUFFIX_ICANN, PUBLIC_SUFFIX_PRIVATE } from "./publicSuffixList.js";
 import { isTakenBack, readTakenBack, takeBack, writeTakenBack, NOTHING_TAKEN_BACK } from "./takeBack.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
-import { deleteSignerGrant, GRANT_LIMITS, grantKey, grantSite, grantsToKeep, keepSecFor, loadSignerGrant, saveSignerGrant } from "../worker/signerGrant.js";
+import { deleteSignerGrant, GRANT_LIMITS, grantKey, grantSite, grantsToKeep, keptUntil, loadSignerGrant, saveSignerGrant } from "../worker/signerGrant.js";
 
 const FAMILY = "https://*.bitblocks.network";
 const PORTAL = "https://portal.bitblocks.network";
@@ -153,14 +153,12 @@ describe("a family, as it is kept and sent", () => {
     expect(inFamily(PORTAL, "https://*.Bitblocks.network")).toBe(false);
   });
 
-  it("knows bitblocks.network, and no other, for thirty days", () => {
+  it("knows bitblocks.network, and no other", () => {
     expect(KNOWN_FAMILIES).toEqual(["bitblocks.network"]);
     expect(knownFamily(FAMILY)).toBe(true);
     expect(knownFamily("https://*.example.com")).toBe(false);
-    expect(keepSecFor(FAMILY)).toBe(GRANT_LIMITS.keepSec);
-    expect(keepSecFor("https://*.example.com")).toBe(GRANT_LIMITS.unknownKeepSec);
-    // A site is still known by its own address, never by its family's.
-    expect(keepSecFor("https://newworld.bitblocks.network")).toBe(GRANT_LIMITS.unknownKeepSec);
+    // How long a grant is kept no longer turns on whether BitLogin knows the site (2026-12-04): none has an end.
+    expect(keptUntil(1_794_000_000)).toBe(GRANT_LIMITS.openUntil);
   });
 });
 
@@ -189,8 +187,8 @@ describe("a grant kept for a family", () => {
     expect(await saveSignerGrant(store, { site: FAMILY, everydayPrivateKey: key, until: NOW + 99 * 24 * 3600, signed: [1], signedPass: [2] }, NOW)).toBe(true);
     expect([...store.values.keys()]).toEqual([`bitlogin:signer-grant:v1:${FAMILY}`]);
     const back = await loadSignerGrant(store, FAMILY, NOW + 60);
-    // Never longer than thirty days, whatever was asked.
-    expect(back).toMatchObject({ site: FAMILY, until: NOW + GRANT_LIMITS.keepSec, signed: [1], signedPass: [2] });
+    // No end of its own (2026-12-04): a family stays allowed until it is taken back or signed out of.
+    expect(back).toMatchObject({ site: FAMILY, until: GRANT_LIMITS.openUntil, signed: [1], signedPass: [2] });
     // A site of the family has no grant of its own because its family has one: the worker asks for the family by name.
     expect(await loadSignerGrant(store, PORTAL, NOW)).toBeNull();
     expect(await loadSignerGrant(store, "https://*.example.com", NOW)).toBeNull();
@@ -198,10 +196,10 @@ describe("a grant kept for a family", () => {
     expect(await loadSignerGrant(store, FAMILY, NOW)).toBeNull();
   });
 
-  it("is seven days for a family BitLogin does not know", async () => {
+  it("has no end for a family BitLogin does not know either", async () => {
     const store = new TestStore();
-    await saveSignerGrant(store, { site: "https://*.example.com", everydayPrivateKey: key, until: NOW + 99 * 24 * 3600, signed: [] }, NOW);
-    expect((await loadSignerGrant(store, "https://*.example.com", NOW))!.until).toBe(NOW + GRANT_LIMITS.unknownKeepSec);
+    await saveSignerGrant(store, { site: "https://*.example.com", everydayPrivateKey: key, until: GRANT_LIMITS.openUntil, signed: [] }, NOW);
+    expect((await loadSignerGrant(store, "https://*.example.com", NOW + 99 * 24 * 3600))!.until).toBe(GRANT_LIMITS.openUntil);
   });
 
   it("never holds an application's permissions", async () => {

@@ -196,8 +196,8 @@ const prepare = () =>
     const session = await theWorker();
     const restored = await session.restore();
     if (!restored || restored.pubkey !== who.pubkey) throw new Error("no session");
-    // Their profile is read for every site, to show them which account this is. Only a world is told it: the
-    // worker leaves it out of an application's hand-off. Their relay list is read too: it is where the signer
+    // Their profile is read for every site, to show them which account this is, and handed to the site with the
+    // key: a world and an application alike (2026-12-04). Their relay list is read too: it is where the signer
     // later looks for a take-back (docs/take-back.md).
     const forWho = who.pubkey;
     profileLoaded = session
@@ -260,20 +260,20 @@ const leave = (allowed = false) => {
 };
 
 /**
- * How long it lasts (§SW11). Remembered unless they untick it: thirty days for a site BitLogin knows, seven for
- * any other. Unticked, it is for this visit. With the lock on, every site is for one visit, and there is no box.
+ * How long it lasts (§SW11). Remembered unless they untick it: until they take it back or sign out there, with no
+ * end of its own (2026-12-04, the owner). Unticked, it is for this visit. With the lock on, every site is for one
+ * visit, and there is no box. A site let read private messages is asked again after seven days, and says so.
  */
-const days = () => (found.known ? 30 : 7);
 const lasting = (what, row, box, label, line, after) => {
   const say = () => {
     $(line).textContent = lockOn
       ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site.`
       : $(box).checked
-        ? `It lasts until you sign out of that ${what}, or ${days()} days, on this device.`
+        ? `It lasts on this device until you sign out of that ${what}, or take it back on Sites you allowed.`
         : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again.`;
   };
   $(row).hidden = lockOn;
-  $(label).textContent = `Remember this ${what} on this device for ${days()} days`;
+  $(label).textContent = `Remember this ${what} on this device`;
   $(box).checked = !lockOn;
   $(box).onchange = () => {
     say();
@@ -325,7 +325,7 @@ const showFamily = () => {
     $("family-when").textContent = `on ${new Date(offer.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`;
   }
   $("family-domain").textContent = domain;
-  $("family-lasts").textContent = `It lasts ${found.knownFamily ? 30 : 7} days on this device, or until you sign out of any one of them, which signs you out of them all.`;
+  $("family-lasts").textContent = "It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed.";
   $("allow-family").textContent = familyAsked ? `Stay signed in at every ${domain} site` : `Allow every ${domain} site`;
 };
 
@@ -369,7 +369,7 @@ const askApp = () => {
   if (familyAsked) {
     const domain = familyDomain(found.family);
     $("app-family-domain").textContent = domain;
-    $("app-family-lasts").textContent = `It lasts ${found.knownFamily ? 30 : 7} days on this device, or until you sign out of any one of them, which signs you out of them all.`;
+    $("app-family-lasts").textContent = "It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed.";
     $("allow-app-family").textContent = `Stay signed in at every ${domain} site`;
   }
   fill("app-ordinary", words.ordinary);
@@ -943,16 +943,16 @@ const allow = async (button, forFamily = false, withMore = false) => {
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
     if (asFamily) {
-      recordAllowed({ site: found.family, members: [found.site, ...(offer ? [offer.site] : [])], pubkey: who.pubkey, at, until: at + (found.knownFamily ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec), remembered: true });
+      recordAllowed({ site: found.family, members: [found.site, ...(offer ? [offer.site] : [])], pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true });
       // An application allowed with its family keeps its own grant too, with its set: listed as its own.
-      if (found.wants) recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: at + (found.known ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec), remembered: true, wants: found.wants });
+      if (found.wants) recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true, wants: found.wants });
       status(`Done. Every ${familyDomain(found.family)} site can sign notes as you until you sign out of one of them.`);
       setTimeout(() => leave(true), 700);
       return;
     }
     // A site let read private messages is kept seven days at most, as the signer keeps it.
     const messages = [...found.has, ...(withMore ? found.more : [])].includes("messages");
-    recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: at + (remember ? (found.known && !messages ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec) : SIGN_LIMITS.visitSec), remembered: remember, ...(found.wants ? { wants: found.wants } : {}) });
+    recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: remember ? (messages ? at + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil) : at + SIGN_LIMITS.visitSec, remembered: remember, ...(found.wants ? { wants: found.wants } : {}) });
     const how = remember ? "until you sign out of it" : "for this visit";
     status(found.wants ? `Done. That application can act as you, as you allowed, ${how}.` : withMore ? `Done. That site can sign notes as you, and do what you just allowed, ${how}.` : `Done. That site can sign notes as you ${how}.`);
     setTimeout(() => leave(true), 700);

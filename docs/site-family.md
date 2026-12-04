@@ -150,7 +150,7 @@ Less than a site's own grant, where the two differ:
 | A note and a reaction | Yes | Yes |
 | An application's declared kinds (§SW9) | As approved | **No.** An application that declares kinds still gets its own Allow, at its own origin, with its own list. An application may ask for its family as well; the family still gets only SF5's (SF5a) |
 | Reserved kinds (§SW9) | Only at the named address | Only at the named address, through that address's own grant |
-| How long | 30 days known, 7 unknown | 30 days for a known family (`bitblocks.network`, SF9.3), otherwise 7 |
+| How long | Until taken back (since 2026-12-04; was 30 days known, 7 unknown) | Until taken back or signed out of anywhere in it (since 2026-12-04; was 30 days known, 7 otherwise) |
 
 - **The counts are the family's,** not each site's. Two passes a minute
   and ten an hour (§SW16), three notes a burst and twenty an hour, shared
@@ -218,8 +218,8 @@ carry".
   over by a stranger) or gives away (a service that hosts customers at
   `name.example.com` without being on the Public Suffix List). That
   stranger's page learns who the person is and can sign notes and room
-  passes for itself. Bounded by: the wording at Allow; seven days unless
-  the family is known; no application kinds and no reserved kinds; the
+  passes for itself. Bounded by: the wording at Allow; (until 2026-12-04,
+  seven days unless the family was known; now no end of its own); no application kinds and no reserved kinds; the
   family's shared counts; take-back. A known family (SF9.3) is kept thirty
   days, so its entry is sound only while every name under it is run by
   the same owner.
@@ -269,7 +269,8 @@ carry".
    assumes every name under `bitblocks.network` is the owner's.** If a
    world run by someone else is ever hosted there, the entry is reviewed,
    and removed or narrowed, in the same release. Otherwise that world would
-   get `state`, passes and notes for thirty days without a prompt.
+   get `state`, passes and notes without a prompt, until taken back
+   (thirty days, until 2026-12-04).
    (Caution from the BitPortal session, 2026-11-19.)
 4. **Does taking back one member end the whole family grant?**
    **Decided 2026-11-19: yes** (SF6).

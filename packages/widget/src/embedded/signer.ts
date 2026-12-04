@@ -13,7 +13,7 @@
  * It is locked in a site until BitLogin's own window (embedded/window.ts),
  * where the user pressed Allow, hands it a key that can only sign. It then
  * remembers that site, so they are not asked again each time its page is
- * loaded: for thirty days, or until they sign out of the site (§SW11).
+ * loaded: until they take it back or sign out of the site (§SW11).
  *
  * It never restores this origin's own session, even where a browser would
  * let it: what it takes up is only what it kept for the site it is in, and
@@ -349,6 +349,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       ...(pubkey && (profile?.name || name) ? { name: profile?.name || name! } : {}),
       ...(pubkey && profile?.picture ? { picture: profile.picture } : {}),
       ...(pubkey && profile?.about ? { about: profile.about } : {}),
+      // The banner, with the look (2026-12-04, the owner): so a world can draw it before any pass. Never a guest's.
+      ...(pubkey && !guest && profile?.banner ? { banner: profile.banner } : {}),
       // An application is told what it was approved for, so it can tell that from what it now wants.
       ...(pubkey && app ? { permissions: app } : {}),
       // A world is told what more it was let do, so it asks for nothing that isn't there.
@@ -681,16 +683,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Another account's receipts are not this one's: what was held is let go until BitLogin's page hands over more.
     forgetHeld();
     // A site the user left "remember" ticked for is kept, so they are not asked again when its page is next
-    // loaded: thirty days for one BitLogin knows, seven for any other. A site they unticked it for is allowed
-    // for this visit: it lasts as long as the page does, and nothing is written down. So does one that can't
-    // be kept (a browser that gives an embedded page no storage), and every site while the lock is on.
-    // A family is kept by the family's own name: thirty days for one BitLogin knows, seven for any other.
-    // An application allowed with its family too (SF5a) is kept as itself: by its own address.
-    const known = got.family && !got.app ? knownFamily(got.family) : knownAppName(site) !== null;
+    // loaded: until they take it back or sign out of it there, with no end of its own (2026-12-04, the owner). A
+    // site they unticked it for is allowed for this visit: it lasts as long as the page does, and nothing is
+    // written down. So does one that can't be kept (a browser that gives an embedded page no storage), and every
+    // site while the lock is on. A family is kept by the family's own name; an application allowed with its family
+    // too (SF5a) is kept as itself, by its own address.
     // A site let read private messages is asked again after seven days, however well BitLogin knows it: what
-    // was read can't be unread, so the say is not left standing for a month.
-    const longest = known && !more.includes("messages") ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec;
-    until = Math.floor(Date.now() / 1000) + (got.remember ? longest : SIGN_LIMITS.visitSec);
+    // was read can't be unread, so the say is not left standing (the owner, 2026-11-20).
+    const nowSec = Math.floor(Date.now() / 1000);
+    until = !got.remember ? nowSec + SIGN_LIMITS.visitSec : more.includes("messages") ? nowSec + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil;
     // Way 2: never past the account's grant for the headset's own key.
     if (deviceGrant) until = Math.min(until, Number(deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
     remembered = got.remember === true && (await signer.keepSignerGrant({ site, until, ...(name ? { name } : {}) }).catch(() => false));

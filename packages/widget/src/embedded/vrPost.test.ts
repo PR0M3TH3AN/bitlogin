@@ -125,7 +125,8 @@ describe("the notice on the phone for each, and the lists' own switch", () => {
   });
   it("says of a receipt shown, where that is on at all, which world saw what", () => {
     expect(vrNoticeText({ shown: "A  lamp" }, SITE)).toBe("w1.bitblocks.network was shown your receipt for A lamp, which you bought elsewhere. To turn off BitLogin inside VR: https://bitlogin.network/sites/#vr-off");
-    expect(VR_SHOWS_BOUGHT_ELSEWHERE).toBe(false);
+    // On since 2026-12-04 (the owner: what you bought goes with you, shown in VR as on a screen).
+    expect(VR_SHOWS_BOUGHT_ELSEWHERE).toBe(true);
     expect(VR_SHOWN_ELSEWHERE_A_DAY).toBe(5);
   });
   it("draws a world owner's lists in VR, on the owner's yes to the one address they need", () => {

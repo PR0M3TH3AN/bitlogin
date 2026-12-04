@@ -148,7 +148,7 @@ more: typing it is the check.
 
 ## P5. How long, and signing it out
 
-- **As any grant:** 30 days for a site or family BitLogin knows, 7 for others, one visit with the lock on.
+- **As any grant:** until taken back, with no end of its own (since 2026-12-04; was 30 days known, 7 for others); one visit with the lock on. A headset signed in with its own key (Way 2) is held to that key's grant.
 - **Listed on the phone** in the sites list as that site (or family) with "a headset (Meta Quest Browser), signed in
   from this phone on 25 November".
 - **Signed out from the phone:** today a take-back is per site (or family), for every device of it. Proposed: the

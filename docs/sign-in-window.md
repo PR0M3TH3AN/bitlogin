@@ -10,10 +10,11 @@ signer); the **embedded signer** and its rules (§SW5: `embedded/signer.ts`,
 finding and handing over** (§SW3: `embedded/window.ts`, built as
 `bitlogin-window.js`); and both pages on BitLogin's own site
 (`/signer/`, `/connect/`), with the headers of §SW6; and the signer
-**remembering a site** (§SW11: `worker/signerGrant.ts`). NOT implemented, design only:
-adding a
-passkey to an existing account (§SW7), the optional lock (§SW12, §SW13),
-profiles in the window (§SW14), and fewer presses for a new site (§SW15).
+**remembering a site** (§SW11: `worker/signerGrant.ts`), and the optional
+lock, which covers the remembered session too (§SW12, §SW13; see the
+CHANGELOG). NOT implemented, design only: adding a passkey to an existing
+account (§SW7), profiles in the window (§SW14), and fewer presses for a new
+site (§SW15).
 The order of work is in `docs/TODO.md`.
 **Depends on:** `docs/spec.md` §22.1, §22.4, §26.3; `docs/passkey-login.md`.
 
@@ -131,7 +132,8 @@ Unlocking is not agreeing to everything. `embedded/policy.ts` is the list.
   a malformed request all answer `refused`, with the request's id and
   nothing else.
 - **It lasts** until the site is told to lock (the user's own doing, from
-  the site: signing out of it), or thirty days from Allow. Loading the
+  the site: signing out of it), or it is taken back (`docs/take-back.md`);
+  it has no date of its own since 2026-12-04 (§SW11). Loading the
   site's page again does not end it: §SW11.
 - **It loads itself again, once, if one of its files fails to arrive.** A
   deploy replaces the signer's files together, and a page caught between
@@ -163,13 +165,15 @@ the version an application's permissions will need (§SW9).
 
 - The embedded signer's page, and only that page, may be framed by other
   sites. It must have no interface.
-- **The embedded signer's page may contact relays, over TLS, and nothing
-  else but its own address** (`connect-src 'self' wss:`). Until 2026-11-19
-  it could contact only its own address. The owner opened it so that a
-  signer can find out whether its site was taken back
-  (`docs/take-back.md`, which says what that costs). It is the worker that
-  connects, to ask two questions about the user's own key; nothing is
-  published from this page.
+- **The embedded signer's page may contact relays and HTTPS addresses,
+  over TLS, besides its own address** (`connect-src 'self' wss: https:`).
+  Until 2026-11-19 it could contact only its own address. The owner opened
+  relays (`wss:`) so that a signer can find out whether its site was taken
+  back (`docs/take-back.md`, which says what that costs). `https:` came on
+  2026-11-25 with the VR way (`docs/vr-way.md`), whose wallet and files are
+  answered from this frame, and since 2026-12-02 it also reads the world's
+  own `/.well-known/nswp.json`, with nothing of the person in it. Every such
+  fetch omits credentials and sends no referrer.
 - The window's page must keep its link to the page that opened it (no
   `Cross-Origin-Opener-Policy: same-origin` on that one page).
 - The sign-in panel's page (§SW19) may be framed by the clients BitLogin
@@ -557,9 +561,23 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
   tick travels inside the sealed hand-off; the worker that opens it keeps
   nothing unless the seal says so. The signer's `state` reply says
   `remembered: true` or `false`.
-- **Thirty days for a site BitLogin knows, seven for any other,** from
-  Allow. Decided where the grant is kept, from the site's address, and
-  never longer whatever is asked. Removed when it is past its date.
+- **No end of its own** (since 2026-12-04, the owner, from NSWP's list of
+  what BitLogin narrowed for privacy: "Take your picks"). A remembered site
+  stays allowed until the user takes it back on Sites you allowed
+  (`docs/take-back.md`) or signs out of it there. Held as a date far ahead
+  (9999-12-31), so everything that reads an end still can. Two keep one: a
+  grant that lets a site read private messages (seven days, owner
+  2026-11-20), and a headset's own key (Way 2, its grant's own end).
+  Decided where the grant is kept, never by what a site asks.
+  - **Grants kept before 2026-12-04** with an end of seven or thirty days
+    are judged once per browser, by the moment this version first ran
+    there (a marker, `bitlogin:signer-grants-open-since:v1`, written then).
+    One whose end was later than that has no end from then on, and is
+    written again so. One whose end was at that moment or before stays
+    ended, and is removed when read; one press brings it back for good.
+    Nothing that was off is turned on (the orchestrator, 2026-12-04).
+  - Until 2026-12-04: thirty days for a site BitLogin knew, seven for any
+    other, from Allow.
 - **Never while the lock is on** (§SW12): then every site is for one visit.
 - **The count goes with it.** Three signatures a minute and twenty an hour
   (NSWP's own numbers, from its kit 0.28.0; they were six and sixty) are
@@ -576,7 +594,7 @@ cannot read it, and what is kept for one site is not there for another.
 - The key is at rest in the browser for each site the user allowed, where
   before it was only in the sign-in address's own storage.
 - A site the user allowed can have notes and reactions signed whenever they
-  have that site open, for thirty days, within the count. It cannot use the
+  have that site open, until they take it back, within the count. It cannot use the
   signer when they are not there: the key is in their browser, never with
   the site.
 - **The sign-in address cannot list or take back these grants.** A browser
@@ -786,8 +804,10 @@ place: their own signed profile (kind 0).
   relay about its visitors.
 - If no relay answers within a few seconds, the site is handed the key
   alone and told the name the sign-in address knew, as before.
-- Only a site that declared no permissions is told. An application is held
-  to the set the user read (§SW9).
+- A world and an application are both told (an application since
+  2026-12-04, the owner, from NSWP's list of what BitLogin narrowed for
+  privacy). An application is still held to the set the user read (§SW9)
+  for what it may sign.
 
 The signer's `state` reply now carries `name`, `picture` and `about` where
 there are any.
@@ -808,9 +828,11 @@ empty.
   it): kind 0's `banner`, by exactly the picture's rules: an `https` address
   with no credentials, at most 300 characters, anything else left out. It is
   sealed into the hand-off and kept with the grant as the picture is. A
-  guest's pass carries none. The signer's `state` reply does not carry it:
-  a world reads it from the pass. A verifier that doesn't know the tag
-  ignores it.
+  guest's pass carries none. Since 2026-12-04 (the owner, from NSWP's list
+  of what BitLogin narrowed for privacy: the banner goes with the look) the
+  signer's `state` reply carries it too, beside the picture, so a world can
+  draw it before any pass; never a guest's. Until then a world read it from
+  the pass only. A verifier that doesn't know the tag ignores it.
 
 - **The site supplies the session key and nothing else.** Anything more it
   sends with the request is not read.
@@ -983,8 +1005,8 @@ is said on the page and kept either way.
 - **For one site, by its own address.** Never with a family, never for an
   application: the same rules as `follows`, and the same refusal whole.
 - **Asked again after seven days,** however well BitLogin knows the site: a
-  grant that carries `messages` is kept seven days, not thirty (owner,
-  2026-11-20).
+  grant that carries `messages` is kept seven days (owner, 2026-11-20),
+  where every other remembered grant has no end (since 2026-12-04).
 - **Ended by `lock`,** with everything else.
 
 **Three requests,** each refused unless `more` has `messages`:
