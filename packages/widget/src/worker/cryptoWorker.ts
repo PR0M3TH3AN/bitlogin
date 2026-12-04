@@ -99,6 +99,8 @@ import {
   isVrTakenBack,
   mergeTakenBack,
   newestTakeBackEvent,
+  readTakeBackRound,
+  takeBackRoundKey,
   NOTHING_TAKEN_BACK,
   readTakenBack,
   RELAY_LIST_KIND,
@@ -1754,8 +1756,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
     }
 
-    // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked at
-    // most once a day. It can end the grant or leave it be, and nothing else.
+    // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked on
+    // every load, and hourly while a page stays open. It can end the grant or leave it be, and nothing else.
     case "signerCheck": {
       const { signer } = requireUnlocked();
       if (!session.signerOnly || !session.site) return { state: "ok" };
@@ -1791,22 +1793,41 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await saveSignerGrant(store, { ...grant, checkedAt: Math.floor(now) }, now);
         return { state: "ok" };
       }
-      const relayUrls = [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12);
-      const pool = readPool(relayUrls);
-      let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
-      let lists: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
-      try {
-        [records, lists] = await Promise.all([
-          pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000),
-          pool.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 5000)
-        ]);
-      } finally {
-        pool.closeAll();
+      // One round a minute for the account, shared by every frame keeping grants here (takeBack.ts): asked by the
+      // first frame to need it, used by the rest. One being asked now is waited for, a few seconds, never asked beside.
+      const roundKey = takeBackRoundKey(me);
+      const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
+      let round = await readRound();
+      for (let waited = 0; round?.pending && waited < 6000; waited += 300) {
+        await new Promise((done) => setTimeout(done, 300));
+        round = await readRound();
+      }
+      // Still being asked elsewhere: nothing learned here this time. Overdue stays locked until something is.
+      if (round?.pending) return { state: due === "overdue" ? "stale" : "ok" };
+      if (!round) {
+        const relayUrls = [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12);
+        await store.set(roundKey, JSON.stringify({ at: Math.floor(now), pending: true })).catch(() => {});
+        const pool = readPool(relayUrls);
+        let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+        let lists: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+        try {
+          [records, lists] = await Promise.all([
+            pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000),
+            pool.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 5000)
+          ]);
+        } catch (err) {
+          await store.delete(roundKey).catch(() => {});
+          throw err;
+        } finally {
+          pool.closeAll();
+        }
+        round = { at: Math.floor(now), asked: relayUrls.length, answered: records.respondedCount, records: records.outcomes.flatMap((o) => o.events).slice(0, 24), lists: lists.outcomes.flatMap((o) => o.events).slice(0, 24) };
+        await store.set(roundKey, JSON.stringify(round)).catch(() => {});
       }
       // The page was closed, or the site signed out of, while relays were answering.
       if (session.signer !== signer) return { state: "ok" };
       // The newest valid record across every relay that answered: never the first to arrive.
-      const newest = newestTakeBackEvent(records.outcomes.flatMap((o) => o.events), me, now);
+      const newest = newestTakeBackEvent(round.records, me, now);
       const record = newest ? openTakenBack(signer, newest.content) : null;
       // Whatever else is true of this round, a record that ends the grant ends it.
       if (record && isTakenBack(record, site, at, grant.device)) {
@@ -1823,8 +1844,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
       // Otherwise the round counts as a check only if it could have found one (takeBack.ts, checkLearned).
       const learned = checkLearned({
-        asked: relayUrls.length,
-        answered: records.respondedCount,
+        asked: round.asked,
+        answered: round.answered,
         seenAt: grant.seenAt ?? 0,
         newestAt: newest ? newest.created_at : null,
         readable: record !== null
@@ -1832,7 +1853,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Nothing was learned. A grant too long unchecked is locked until something is.
       if (!learned) return { state: due === "overdue" ? "stale" : "ok" };
       // They may have changed where they write since: the next check follows their list as it is now.
-      const theirs = writeRelaysFrom(lists.outcomes.flatMap((o) => o.events), me);
+      const theirs = writeRelaysFrom(round.lists, me);
       await saveSignerGrant(
         store,
         {

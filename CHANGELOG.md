@@ -8,6 +8,14 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **A take-back is checked on every load, not once a day** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). A
+  remembered site's signer asks the user's relays whether it was taken back
+  each time it loads (unless one did in the last minute), and hourly while
+  the page stays open. A "Take it back" on another device now stops the site
+  at its next load. Relays see the account asked about that much more often.
+  The three days before an unchecked grant locks are unchanged.
+
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a
   worker's storage connection under it, the worker reads whether its own

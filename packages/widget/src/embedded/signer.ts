@@ -211,8 +211,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     else was?.destroy();
   };
   /**
-   * Ask the user's relays whether this site was taken back (docs/take-back.md). The worker asks at most once a
-   * day, and says what it found. Taken back, or too long unchecked with no relay answering: this stops signing,
+   * Ask the user's relays whether this site was taken back (docs/take-back.md). The worker asks on every load and
+   * hourly while the page stays open, and says what it found. Taken back, or too long unchecked with no relay answering: this stops signing,
    * and the site is told only that it is locked.
    */
   const checkTakenBack = async (): Promise<void> => {
@@ -793,7 +793,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (e.origin === me && e.source !== window) void fromWindow(e);
   };
   window.addEventListener("message", onMessage);
-  // While the page stays open, the worker is asked hourly whether a check is due. It is, once a day.
+  // While the page stays open, the worker is asked again every hour.
   const watch = setInterval(() => void checkTakenBack(), 3_600_000);
   // Said to the page that embeds this, where the browser says which page that is: it is here. Nothing is ever sent
   // to an address this doesn't know. Where the browser doesn't say (no ancestorOrigins), nothing is said: the site
