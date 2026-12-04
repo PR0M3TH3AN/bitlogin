@@ -8,6 +8,12 @@ would plausibly want. Newest first.
 
 ## 2026-12-04
 
+- **An application is handed the profile, as a world is** (the owner,
+  2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). Its
+  signer's `state` now carries `picture` and `about` from the person's own
+  signed profile, cleaned as for a world, where until now an application
+  got only a name. What it may sign is still only the set the user read.
+
 - **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
   "Yes, sign it out for bitlogin clear data"). When the browser closes a
   worker's storage connection under it, the worker reads whether its own
