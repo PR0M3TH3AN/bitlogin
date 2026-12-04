@@ -6,6 +6,47 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-04
+
+- **Clearing BitLogin's site data signs an open tab out** (the owner, 2026-12-03:
+  "Yes, sign it out for bitlogin clear data"). When the browser closes a
+  worker's storage connection under it, the worker reads whether its own
+  record is still there. For a full session that is its kept slot, or the
+  active slot while the public record names it. For a signer's session it
+  is `bitlogin:here:v1`, a witness each worker writes, which goes only when
+  the site's data does.
+  - **Gone:** the session is let go. Nothing uses it from then on, and
+    nothing of it is written back, not even by an action that was already
+    under way (a password rotation finishes on relays only).
+  - **Still there, or the store can't be read:** it carries on.
+  - **What a visitor sees:**
+    - The panel says "This browser's BitLogin data was cleared, so you're
+      signed out here. Sign in again."
+    - An account box that was signed in shows the same line, once any
+      action it had under way has ended.
+    - A world's question showing in the panel is answered no, and no key is
+      handed over from memory.
+    - A world's signer frame tells its world it is signed out, as after a
+      take-back.
+    - An open wallet stays on screen with the panel's line.
+  - **The one exception is money already in hand** (the owner, 2026-12-03:
+    "Yes, save them first"). For one hour, a wallet roll still passes, but
+    only its keep: the proofs the page already holds from a mint.
+    - It is sealed to the account and published to its relays only, never to
+      this browser. Nothing on relays is deleted and no history is written.
+    - A roll with nothing to keep is refused, and so is everything else.
+    - The wallet says "Added 20 sats. Sats received just now were saved to
+      your account."
+    - Where no relay takes it, the wallet gives the amount and points to
+      "Restore from the mints", and never says the sats were saved.
+    - A funding invoice paid in that hour is claimed unseeded.
+    - The hour is how long a mint commonly leaves an add-sats invoice
+      payable. After it, a claim stops before it asks the mint
+      (`ecashCanKeep`). The invoice stays paid and on screen, and signing in
+      again in that tab, as the same account, claims it.
+  - **For hosts:** `bitlogin-logout` then carries `detail.cleared`, and the
+    headless signer has `onSignedOut()`.
+
 ## 2026-12-03
 
 - **A worker's storage connection is opened again when the browser closes

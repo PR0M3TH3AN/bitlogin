@@ -25,6 +25,8 @@ export interface EcashStore {
   setMints(mints: string[]): Promise<EcashState>;
   /** `sealed`, where the store can say: called once the new proofs are sealed in this browser, before relays. */
   roll(roll: EcashRoll, sealed?: () => void): Promise<EcashState>;
+  /** Whether what a mint is about to issue can be kept now. Absent: always. Asked by a claim before the mint is. */
+  canKeep?(): Promise<boolean>;
   /**
    * The seed's half in the worker (docs/ecash-seed-counter.md). Where a store has none of these, nothing is ever
    * added by the seed, and every mint stays relay-kept, as before.
@@ -66,7 +68,7 @@ export interface FundQuote {
 
 export class EcashError extends Error {
   constructor(
-    readonly code: "no-wallet" | "not-enough" | "mint" | "not-paid" | "bad-input" | "unsaved",
+    readonly code: "no-wallet" | "not-enough" | "mint" | "not-paid" | "bad-input" | "unsaved" | "signed-out",
     message: string
   ) {
     super(message);
@@ -253,6 +255,9 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
         const wallet = await at(funding.mint);
         const checked = await wallet.checkMintQuoteBolt11(funding.quote);
         if (checked.state !== MintQuoteState.PAID) return false;
+        // Signed out here by clearing, past the moment sats in hand are still kept (2026-12-03): the mint is not asked
+        // to issue what nothing would keep. The invoice stays paid at the mint, to be claimed after signing in again.
+        if (store.canKeep && !(await store.canKeep())) throw new EcashError("signed-out", "This browser's BitLogin data was cleared, so you're signed out here. Your invoice is paid and its sats are waiting at the mint: sign in again and open your wallet to add them.");
         // By the seed where this mint has passed the trial (rule 4), so the key alone can bring these sats back;
         // otherwise as before. A mint with every lane in use stays unseeded: nothing was asked of it yet.
         const seeded = await seededAt(funding.mint, wallet);

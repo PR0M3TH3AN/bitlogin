@@ -55,6 +55,12 @@ export interface HeadlessSigner {
    */
   whyNotRestored(): string | undefined;
   /**
+   * Told when this browser's BitLogin data was cleared under the page and the session was let go (2026-12-03). The
+   * signer then holds no one; sats already in hand from a mint may still be kept, for a few minutes, to the account's
+   * relays. One listener; a later call replaces it.
+   */
+  onSignedOut(listener: (why: "storage-cleared") => void): void;
+  /**
    * The accounts kept signed in on this device (docs/account-switching.md):
    * public keys, and what their own profiles call them. Nothing secret.
    */
@@ -173,6 +179,8 @@ export interface HeadlessSigner {
     setMints(mints: string[]): Promise<EcashState>;
     /** `sealed` is called once the new proofs are sealed in this browser, before any relay is asked. */
     roll(roll: EcashRoll, sealed?: () => void): Promise<EcashState>;
+    /** Whether what a mint is about to issue can be kept now: no, after a sign-out by clearing, past its grace. */
+    canKeep(): Promise<boolean>;
     /** The mints people recommend (NIP-87), the user's own follows first. */
     recommended(): Promise<RankedMint[]>;
     /** The browser's own copy of the wallet, asking no relay: to show at once, marked as being checked. */
@@ -362,6 +370,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     whyNotRestored() {
       return notRestored;
     },
+    onSignedOut(listener) {
+      client.onSignedOut = (why) => {
+        pubkey = null;
+        listener(why);
+      };
+    },
     async accounts() {
       return (await client.accountsList()).accounts;
     },
@@ -506,8 +520,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         await requirePubkey();
         return client.ecashSetMints(mints);
       },
+      async canKeep() {
+        return (await client.ecashCanKeep()).keep;
+      },
       async roll(roll, sealed) {
-        await requirePubkey();
+        // The worker decides, not this page's note of who is signed in: after a sign-out by clearing it still keeps
+        // sats already in hand from a mint (2026-12-03), and with no one signed in it refuses, as before.
         return client.ecashRoll(roll, sealed);
       },
       async recommended() {

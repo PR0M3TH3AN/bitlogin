@@ -77,6 +77,8 @@ export interface EmbeddedSignerOptions {
 
 /** A world owner changing who may come in: ten changes a minute and sixty an hour for one world, each asked on BitLogin's page. */
 const GUEST_LIMITS = { burst: 10, perMs: 60_000, hourly: 60 } as const;
+/** How long a signer frame keeps its worker after a sign-out by clearing: for sats a VR wallet already holds (2026-12-03). */
+const CLEARED_KEEP_MS = 5 * 60_000;
 
 export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): EmbeddedSignerHandle {
   if (typeof window === "undefined" || window.parent === window) return { embedded: false, stop() {} };
@@ -172,10 +174,26 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     pubkey ? bestReceipt(held.map((event) => readReceipt(event, services)).filter((r): r is Receipt => !!r), { buyer: pubkey, listing, now: Date.now() / 1000 }) : null;
 
   // Never restore(): this origin's own session is not the asking site's to use.
-  const load = async (): Promise<HeadlessSigner> => (headless ??= await createHeadlessSigner(options));
+  const load = async (): Promise<HeadlessSigner> => {
+    if (headless) return headless;
+    const made = await createHeadlessSigner(options);
+    if (headless) {
+      made.destroy();
+      return headless;
+    }
+    // This browser's BitLogin data was cleared under the page (2026-12-03): signed out here, and the world is told,
+    // as after a take-back. The worker is let go a few minutes later: sats a VR wallet already holds are still kept.
+    made.onSignedOut(() => {
+      if (headless !== made) return;
+      drop(CLEARED_KEEP_MS);
+      say(state());
+    });
+    return (headless = made);
+  };
   /** No longer unlocked, with nothing forgotten: the grant is gone already (taken back), or is to be kept (too
    *  long unchecked, and no relay answered). */
-  const drop = () => {
+  /** `later`: the worker is destroyed after that long, not at once (a sign-out by clearing, above). */
+  const drop = (later?: number) => {
     dropPending();
     const was = headless;
     headless = null;
@@ -189,7 +207,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     deviceGrant = null;
     devicePub = null;
     vr = false;
-    was?.destroy();
+    if (later && was) setTimeout(() => was.destroy(), later);
+    else was?.destroy();
   };
   /**
    * Ask the user's relays whether this site was taken back (docs/take-back.md). The worker asks at most once a

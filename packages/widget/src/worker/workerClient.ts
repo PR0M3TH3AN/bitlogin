@@ -92,6 +92,8 @@ export class WorkerClient {
   private deadReason = "This BitLogin session was torn down; reload the page to sign in again.";
   /** Set by the element to receive unsolicited worker frames (auth_url). */
   onNotification: ((notification: WorkerNotification) => void) | null = null;
+  /** The session this worker held was let go because this browser's BitLogin data was cleared (2026-12-03). */
+  onSignedOut: ((why: "storage-cleared") => void) | null = null;
 
   constructor() {
     // Deliberately NOT the literal `new Worker(new URL("./x.js", import.meta.url))` shape: Vite
@@ -113,6 +115,10 @@ export class WorkerClient {
       const maybeNotification = msg as unknown as Partial<WorkerNotification>;
       if (maybeNotification.notify === "nip46-auth-url" && typeof (maybeNotification as { url?: unknown }).url === "string") {
         this.onNotification?.(maybeNotification as WorkerNotification);
+        return;
+      }
+      if (maybeNotification.notify === "signed-out") {
+        this.onSignedOut?.("storage-cleared");
         return;
       }
       if (maybeNotification.notify === "ecash-sealed") {
@@ -473,6 +479,9 @@ export class WorkerClient {
   }
   ecashPeek() {
     return this.call("ecashPeek", {});
+  }
+  ecashCanKeep() {
+    return this.call("ecashCanKeep", {});
   }
   drivePeek() {
     return this.call("drivePeek", {});

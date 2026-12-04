@@ -503,10 +503,18 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
           if (request) return void goOn();
           if (!stillHere()) return;
           home();
-          $("ecash-note").textContent = wallet.state().unsaved
-            ? `Added ${sats(mine.amount)}. Kept in this browser: your relays didn't take it yet, and it is sent again next time.`
-            : `Added ${sats(mine.amount)}.`;
+          // Signed out here because this browser's BitLogin data was cleared, after the invoice was shown (2026-12-03):
+          // these sats were sealed to the account and kept on its relays, never in this browser.
+          $("ecash-note").textContent = wallet.state().signedOut
+            ? `Added ${sats(mine.amount)}. Sats received just now were saved to your account.`
+            : wallet.state().unsaved
+              ? `Added ${sats(mine.amount)}. Kept in this browser: your relays didn't take it yet, and it is sent again next time.`
+              : `Added ${sats(mine.amount)}.`;
         } catch (err) {
+          // Signed out here because this browser's BitLogin data was cleared, and too long ago for what the mint issues
+          // to be kept (2026-12-03): the mint wasn't asked. The invoice stays on screen and is asked about again, so
+          // signing in again claims it.
+          if (err?.code === "signed-out") return void ($("ecash-fund-status").textContent = err.message);
           stopPolling();
           fail(err);
         } finally {

@@ -171,6 +171,30 @@ describe("IndexedDbKeyValueStore's connection", () => {
     expect(fake.state.opens).toBe(2);
   });
 
+  it("says when the browser closed it under the store, and only then", async () => {
+    const store = new IndexedDbKeyValueStore();
+    let told = 0;
+    store.onClosedUnder = () => told++;
+    await store.set("k", "v");
+    // A newer version asking: not closed under it.
+    fake.connections[0]!.onversionchange?.();
+    expect(told).toBe(0);
+    await store.get("k");
+    // The browser's close event.
+    fake.connections[1]!.closeByBrowser(false);
+    expect(told).toBe(1);
+    await store.get("k");
+    // Found closing before any event was heard.
+    fake.connections[2]!.closed = true;
+    await store.get("k");
+    expect(told).toBe(2);
+    // A failed open is not a close.
+    fake.connections[3]!.closeByBrowser(false);
+    fake.state.failOpens = 1;
+    await store.get("k");
+    expect(told).toBe(3);
+  });
+
   it("the device key: made once, kept across a reopened connection", async () => {
     const store = new IndexedDbKeyValueStore();
     const key = await store.getOrCreateDeviceKey("bitlogin:session-device-key:v1");

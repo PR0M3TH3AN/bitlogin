@@ -161,7 +161,36 @@ let profileLoaded = Promise.resolve();
 let profile = null;
 /** The one worker this page talks to. Where the lock is on, it is the one that was unlocked. */
 let worker = null;
-const theWorker = async () => (worker ??= await createHeadlessSigner(relays));
+const theWorker = async () => {
+  if (worker) return worker;
+  const made = await createHeadlessSigner(relays);
+  if (worker) {
+    made.destroy();
+    return worker;
+  }
+  made.onSignedOut(() => clearedHere(made));
+  return (worker = made);
+};
+/** What this panel says when this browser's BitLogin data was cleared under it (2026-12-03). */
+const CLEARED = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
+/**
+ * This browser's BitLogin data was cleared under the panel, and its worker let the session go. Nothing is handed over
+ * from memory: a world's question still showing is answered "no", and the account page says why, with the sign-in
+ * below. The worker and the frame stay: sats a wallet already holds from a mint are still kept, for a few minutes.
+ */
+const clearedHere = (from) => {
+  if (from !== worker) return;
+  restoredFor = "";
+  who = null;
+  startOver();
+  if (found?.ask && !finished) void found.answer(null).catch(() => false);
+  finished = true;
+  if (document.documentElement.dataset.panelHidden) return;
+  // The wallet open, perhaps with an invoice being paid: it stays, so what it has in hand is still claimed and kept.
+  if (!$("ecash").hidden) return void status(CLEARED);
+  showAccount();
+  status(CLEARED);
+};
 const prepare = () =>
   (preparing ??= (async () => {
     const session = await theWorker();
@@ -722,6 +751,9 @@ const showAccount = () => {
     widget.addEventListener("bitlogin-logout", (e) => {
       who = null;
       startOver();
+      // Signed out by clearing (2026-12-03): the panel's worker says so itself, and it and the frame are kept a few
+      // minutes, for sats a wallet already holds from a mint.
+      if (e.detail?.cleared) return void status(CLEARED);
       // Signed out: the worker that held the session is let go at once, and a client keeping this panel between
       // openings is told, so it lets the frame go too (§SW19.8). Shown or hidden; nothing about the account goes.
       if (inPanel) {
