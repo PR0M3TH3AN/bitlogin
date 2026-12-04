@@ -146,25 +146,62 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
           await page.evaluate((m) => ((window as any).nextMode = m), mode);
           await page.mouse.click(60, 20);
         };
-        /** What the wallet's door showed: the wallet, or what the panel said instead. */
+        /**
+         * What the wallet's door showed, and how long it took from the press: the wallet's screen, "Sign in first", or,
+         * where neither came, what the panel was showing when the wallet said it couldn't be opened, or at 30 s.
+         */
         const door = async (step: string) => {
           await press("wallet");
-          const opened = await frame()
-            .locator('[data-ecash="setup"], [data-ecash="home"]')
-            .filter({ visible: true })
-            .first()
-            .waitFor({ timeout: 30_000 })
-            .then(() => true)
-            .catch(() => false);
-          const status = ((await panelFrame().evaluate(() => document.getElementById("status")?.textContent?.trim() ?? "")) as string) || "";
-          const result = { step, opened, status };
+          const at = Date.now();
+          let seen: { wallet: boolean; status: string; text: string } | null = null;
+          while (Date.now() - at < 30_000) {
+            seen = await panelFrame()
+              .evaluate(() => {
+                const visible = (sel: string) => {
+                  const e = document.querySelector(sel) as HTMLElement | null;
+                  return !!e && !e.closest("[hidden]") && e.offsetParent !== null;
+                };
+                return { wallet: visible('[data-ecash="setup"]') || visible('[data-ecash="home"]'), status: document.getElementById("status")?.textContent?.trim() ?? "", text: document.body.innerText.replace(/\s+/gu, " ").slice(0, 300) };
+              })
+              .catch(() => null);
+            if (seen && (seen.wallet || /^Sign in first/u.test(seen.status) || /couldn't be opened/u.test(seen.text))) break;
+            await sleep(50);
+          }
+          const tookMs = Date.now() - at;
+          const opened = !!seen?.wallet;
+          const status = seen?.status ?? "";
+          const result = { step, opened, status, tookMs, ...(opened || status ? {} : { showing: seen?.text ?? "" }) };
           results.push(result);
+          if (OUT) await writeFile(OUT, JSON.stringify(results, null, 2));
           return result;
         };
+        /**
+         * Press, and press again until what it opens is there: a press in the panel's first moments after a showing is
+         * dropped (§SW19.8), and the box below may draw its first screen again as its first look finishes.
+         */
+        const pressUntil = async (button: ReturnType<typeof widget>, opens: ReturnType<typeof widget>) => {
+          for (let tries = 0; ; tries++) {
+            await button.click();
+            if (await opens.waitFor({ timeout: 3000 }).then(() => true, () => false)) return;
+            if (tries >= 3) throw new Error(`a press below opened nothing: ${await boxSays()}`);
+            await sleep(500);
+          }
+        };
+        /** What the account box below says, for a step that waited for it in vain. */
+        const boxSays = () =>
+          panelFrame().evaluate(() => {
+            const box = document.querySelector("#account-slot bitlogin-auth");
+            return `boxes:${document.querySelectorAll("#account-slot bitlogin-auth").length} box:${(box?.shadowRoot?.textContent ?? "").replace(/\s+/gu, " ").slice(0, 400)} status:${document.getElementById("status")?.textContent}`;
+          });
         const makeAccount = async () => {
-          await widget().locator('[data-action="goto-create"]').waitFor({ timeout: 60_000 });
+          await widget()
+            .locator('[data-action="goto-create"]')
+            .waitFor({ timeout: 60_000 })
+            .catch(async (err) => {
+              throw new Error(`no new account below: ${await boxSays()} (${err})`);
+            });
           await pressable();
-          await widget().locator('[data-action="goto-create"]').click();
+          await pressUntil(widget().locator('[data-action="goto-create"]'), widget().locator('form[data-form="create-name"] input[name="loginName"]'));
           const loginName = `cleared-${Date.now().toString(36)}`;
           await widget().locator('form[data-form="create-name"] input[name="loginName"]').fill(loginName);
           await widget().locator('form[data-form="create-name"] button[type="submit"]').click();
@@ -181,8 +218,13 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
           return { loginName, password };
         };
         const signInBelow = async (who: { loginName: string; password: string }) => {
-          await widget().locator('[data-action="goto-login"]').waitFor({ timeout: 60_000 });
-          await widget().locator('[data-action="goto-login"]').click();
+          await widget()
+            .locator('[data-action="goto-login"]')
+            .waitFor({ timeout: 60_000 })
+            .catch(async (err) => {
+              throw new Error(`no sign-in below: ${await boxSays()} (${err})`);
+            });
+          await pressUntil(widget().locator('[data-action="goto-login"]'), widget().locator('form[data-form="login"] input[name="loginName"]'));
           await widget().locator('form[data-form="login"] input[name="loginName"]').fill(who.loginName);
           await widget().locator('form[data-form="login"] input[name="password"]').fill(who.password);
           await widget().locator('form[data-form="login"] button[type="submit"]').click();
@@ -199,26 +241,52 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
           results.push({ step: "the panel's storage cleared", storageKey });
           await sleep(500);
         };
-        /** Drop the account box below, so the next showing of the account page makes a new one, as a fresh one is. */
+        /** The account page's Back: its box below goes, so the next showing of the account page makes a new one. */
+        const back = async () => {
+          for (let tries = 0; ; tries++) {
+            await frame().locator("#account-back").click();
+            const gone = await panelFrame()
+              .waitForFunction(() => document.getElementById("account-slot")!.childElementCount === 0, undefined, { timeout: 3000 })
+              .then(() => true)
+              .catch(() => false);
+            if (gone) break;
+            // A press the panel dropped, as it drops one in its first moments after a showing (§SW19.8).
+            if (tries >= 3) throw new Error(`Back left the account box: ${await boxSays()}`);
+            await sleep(1000);
+          }
+          await sleep(300);
+        };
+        /** A new account box below: the account page shown, left with Back, and shown again. */
         const freshBoxBelow = async () => {
-          await panelFrame().evaluate(() => document.getElementById("account-slot")!.replaceChildren());
+          await press("account");
+          await pressable();
+          await back();
           await press("account");
           await pressable();
         };
+        /** Hidden, as the shell hides it between openings. */
+        const hidePanel = async () => {
+          await page.evaluate((signin) => {
+            const kept = document.getElementById("panel") as HTMLIFrameElement;
+            kept.contentWindow!.postMessage({ bitlogin: "bitlogin-panel", v: 1, t: "hide" }, signin);
+            kept.style.display = "none";
+          }, signIn.origin);
+          await sleep(300);
+        };
 
-        // ---- Two throwaway accounts, the first signed in. The wallet opens, and the panel's worker takes it up.
+        // ---- As he found it: signed in, the wallet used, the panel left open and hidden. The browser lets the panel's
+        // storage go meanwhile; nobody presses Sign out. Shown again: signed out. Then his sequence.
         await page.mouse.click(60, 20);
         const first = await makeAccount();
-        await door("signed in, before anything is cleared");
-
-        // ---- The browser clears the panel's storage: signed out, though nothing in the open page knows it.
+        await pressable();
+        await back();
+        await door("he: signed in, the wallet opened");
+        await hidePanel();
         await clearPanelStorage();
-        await door("after the clear: nobody signed in");
-
-        // ---- Signed in again below, in a new account box, as the same account. Then the wallet.
-        await freshBoxBelow();
+        const foundOut = await door("he: shown again, found signed out, Ecash wallet pressed");
+        await pressable();
         await signInBelow(first);
-        const sameAccount = await door("signed in again below, the same account");
+        const sameAccount = await door("he: signed in below, Ecash wallet pressed again");
 
         // ---- Cleared again, and another account made below, in a new account box. Then the wallet.
         await clearPanelStorage();
@@ -237,6 +305,7 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
 
         if (OUT) await writeFile(OUT, JSON.stringify(results, null, 2));
         if (!OBSERVE) {
+          expect(foundOut.status).toMatch(/^Sign in first/u);
           expect(sameAccount.opened, JSON.stringify(sameAccount)).toBe(true);
           expect(otherAccount.opened, JSON.stringify(otherAccount)).toBe(true);
           expect(deadWorker.opened).toBe(false);
