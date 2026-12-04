@@ -23,7 +23,9 @@ would plausibly want. Newest first.
   (only the name). The headless signer has `whyNotRestored()`. BitLogin's
   panel writes one console warning, with that name and nothing that names
   the account, when it says "Sign in first" while this browser's public
-  record names someone.
+  record names someone. The wallet's own "couldn't be opened" console line
+  now names its error too (`InvalidStateError` for a dead connection): an
+  error from the worker used to read only as "Error".
 
 ## 2026-12-02
 
