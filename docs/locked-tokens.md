@@ -1,6 +1,6 @@
 # Sending and collecting locked tokens: the wallet's road
 
-**Status:** a design, 2026-12-03. Nothing here is built. For stage 1 of the selling design the owner accepted
+**Status:** a design, 2026-12-03, with the rules read against BitUnlock's `docs/LOCKED_TOKEN_CHECKING.md` (main 10b2531) added 2026-12-04. Nothing here is built. For stage 1 of the selling design the owner accepted
 (NSWP `docs/plans/selling-in-its-final-form.md`, section 13: "I accept your recommendations"), stages d and e of
 its road: the wallet collecting tokens locked to its own key, then sending them. Read against `main` at d086234,
 `@cashu/cashu-ts` 4.13.1 and NIP-60 and NIP-61 as of mid-2026. Measured first: `docs/reviews/buy-timing-2026-12-03/`.
@@ -109,6 +109,45 @@ token is good for that one share only. Not the order's own id: with that, a mint
 could tell they were one buyer's. BitUnlock keeps each lockTag and each proof's Y, in one step, and refuses either
 seen again.
 
+**What the wallet makes, exactly** (with BitUnlock's `docs/LOCKED_TOKEN_CHECKING.md`, read 2026-12-03). Each share's
+outputs are made by `@cashu/cashu-ts` 4.13.1 as P2PK outputs with these options and no others:
+
+```js
+{ pubkey: leg.lockPubkey, additionalTags: [["bitunlock", leg.lockTag]] }
+```
+
+- `pubkey` is the leg's `lockPubkey` as quoted (`02`/`03` and 64 hex), passed as a single string.
+- `additionalTags` holds the one `bitunlock` tag.
+- Nothing else is passed. No `locktime`, `refundKeys`, `requiredSignatures` or `requiredRefundSignatures`: there is
+  no way back (LT2). No `sigFlag`. No `hashlock`. No `blindKeys`, which would put a blinded key in `data` and add
+  `p2pk_e` to the proof.
+- With these options the library writes the secret `["P2PK", {"nonce", "data", "tags"}]`, in that key order:
+  - `nonce`: 32 random bytes, hex.
+  - `data`: the `pubkey`, as passed.
+  - `tags`: exactly `[["bitunlock", "<lockTag>"]]`.
+
+  It adds no `sigflag` tag (it writes one only for `SIG_ALL`). It adds no `n_sigs`, since one key needs one
+  signature, and no `pubkeys`, `locktime`, `refund` or `n_sigs_refund`.
+- The proof carries `id`, `amount`, `secret`, `C`, and `dleq` (`s`, `e`, `r`) where the mint gave one. It never
+  carries `p2pk_e`.
+
+**Rules for the wallet, against BitUnlock's checks:**
+
+1. **Each secret is checked before the swap that signs it.** It is held to BitUnlock's check 5:
+   - `data` is the leg's `lockPubkey`;
+   - exactly one `["bitunlock", <the leg's lockTag>]`;
+   - no `pubkeys`, `locktime`, `refund`, `n_sigs_refund` or unknown tag;
+   - `n_sigs` absent, or `1`.
+
+   Each share's amounts are also held to check 4: together, exactly the leg's `amountSats`. A token made wrong is
+   the one case where money moves with no receipt (BitUnlock's E11, 2), and once the mint has signed it, it can't be
+   undone. So the swap is never asked for until every output passes. The checks run against BitUnlock's published
+   examples (`test-vectors/locked-token-v1.json`) in the wallet's own tests.
+2. **The share's mint is sent byte for byte as quoted.** BitUnlock compares it exactly (check 2). It is never
+   normalised: no trailing slash added or taken off, no case changed.
+3. **The body is plain proofs**, as BitUnlock's E5 shows: `{ shares: [{ lockTag, mint, proofs }], idempotencyKey }`.
+   Never a `cashuB` token.
+
 ## LT6. The sealed note
 
 NIP-61's nutzap (kind 9321) is public: it says who paid whom and how much. A purchase must not be public (the plan's
@@ -131,6 +170,17 @@ lock's key, the share's lockTag in the lock, neither seen before. Then it issues
 the token is unspent: once minted it is the recipient's, and "spent" only means they collected it. Sending only
 through BitUnlock would make delivery depend on it: a token it never passed on could never be collected.
 
+**Side by side, not BitUnlock first** (settled with BitUnlock, 2026-12-03): the recipient's note and BitUnlock's copy
+go at the same time. Showing BitUnlock first would tie delivery to BitUnlock being up, and a recipient whose token is
+real was paid either way.
+
+**Kept until BitUnlock has taken it.** The wallet keeps each token it sent, with the order and the share, until
+BitUnlock answers that it took them. After any failure to reach BitUnlock (no answer, a 503 with `retry-after`, the
+page closed), the wallet shows the same proofs again: at the next opening, and on the retry BitUnlock asks for. It
+keeps doing so for up to 7 days after the quote's expiry, the window BitUnlock honours (its E4). Shown again, they
+are answered as the first time. A refusal is shown to the buyer with the check BitUnlock named, never retried
+quietly.
+
 **BitUnlock's half:** once every share passes its checks, BitUnlock sends each recipient a second copy, sealed. So a
 recipient may get the same token twice. Whichever arrives first is collected, and the other is then simply spent:
 **collecting takes a second copy of a token it already has as nothing,** never as a fault, and never as "can't be
@@ -149,6 +199,11 @@ The buy screen's list of parts (`docs/paying.md` PY4, PY14) says, for each part,
   names can be paid, so a maker has a wallet (made at "Sell this") before anything of theirs is for sale, and a
   `place` with no ecash profile isn't paid: its share is the author's. Today's Lightning listings, outside a
   platform, are unchanged (`docs/paying.md`).
+- **"Sell this" waits for a new profile to be read.** A maker's 10019 is published when they make the wallet (LT3).
+  BitUnlock reads a key it hasn't seen once, off the request's path, and refuses the listing with
+  `ecash_profile_unread` until then (its E2). So "Sell this" says "Getting your wallet ready for sales" and registers
+  again a few seconds later, then at growing gaps for up to a minute. Only after that does it say the listing
+  couldn't be registered yet, and offer to try again.
 - Never a mint's address the buyer can't check: each is shown as its host.
 
 ## LT8. What was settled, and what isn't
