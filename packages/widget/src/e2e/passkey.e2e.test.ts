@@ -843,11 +843,26 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // No box to tick: with the lock on, nothing is kept for any site, and the window says so.
         expect(await lockedPopup.locator("#remember-row").isVisible()).toBe(false);
         expect(await lockedPopup.locator("#lasts").textContent()).toContain("Your lock is on");
-        await lockedPopup.waitForTimeout(1000);
         // Only what the signer says after this Allow: the page loaded again above may already have heard it say
         // unlocked, from before the lock (a busy machine let a test catch that stale answer, 2026-12-03).
         const heardBefore = await page.evaluate(() => (window as any).heard.length);
-        await lockedPopup.locator("#allow").click();
+        // Allow ignores a press in its first 0.9 s (TOO_SOON_MS), so it is pressed until it says it took one (it
+        // disables itself) rather than after a pause on a clock; then the window's own end (it closes itself after
+        // "Done.") is awaited before the signer's word, so a slow step is named by which one (2026-12-04: this wait
+        // timed out under a load of 14, and passed alone).
+        const allowButton = lockedPopup.locator("#allow");
+        const allowClosed = new Promise<void>((done) => lockedPopup.once("close", () => done()));
+        const allowTaken = async () => lockedPopup.isClosed() || (await allowButton.isDisabled().catch(() => lockedPopup.isClosed()));
+        for (let presses = 0; !(await allowTaken()); presses++) {
+          if (presses === 20) throw new Error("Allow never took the press");
+          await allowButton.click().catch(() => undefined);
+          await lockedPopup.waitForTimeout(250).catch(() => undefined);
+        }
+        let closeTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          allowClosed,
+          new Promise((_, fail) => (closeTimer = setTimeout(() => fail(new Error("The window never closed after Allow")), 30_000)))
+        ]).finally(() => clearTimeout(closeTimer));
         await page.waitForFunction((from) => (window as any).heard.slice(from).some((m: any) => m.data?.t === "state" && m.data.unlocked), heardBefore, { timeout: 30_000 });
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
         await page.reload();
