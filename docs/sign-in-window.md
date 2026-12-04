@@ -10,10 +10,11 @@ signer); the **embedded signer** and its rules (§SW5: `embedded/signer.ts`,
 finding and handing over** (§SW3: `embedded/window.ts`, built as
 `bitlogin-window.js`); and both pages on BitLogin's own site
 (`/signer/`, `/connect/`), with the headers of §SW6; and the signer
-**remembering a site** (§SW11: `worker/signerGrant.ts`). NOT implemented, design only:
-adding a
-passkey to an existing account (§SW7), the optional lock (§SW12, §SW13),
-profiles in the window (§SW14), and fewer presses for a new site (§SW15).
+**remembering a site** (§SW11: `worker/signerGrant.ts`), and the optional
+lock, which covers the remembered session too (§SW12, §SW13; see the
+CHANGELOG). NOT implemented, design only: adding a passkey to an existing
+account (§SW7), profiles in the window (§SW14), and fewer presses for a new
+site (§SW15).
 The order of work is in `docs/TODO.md`.
 **Depends on:** `docs/spec.md` §22.1, §22.4, §26.3; `docs/passkey-login.md`.
 
@@ -164,13 +165,15 @@ the version an application's permissions will need (§SW9).
 
 - The embedded signer's page, and only that page, may be framed by other
   sites. It must have no interface.
-- **The embedded signer's page may contact relays, over TLS, and nothing
-  else but its own address** (`connect-src 'self' wss:`). Until 2026-11-19
-  it could contact only its own address. The owner opened it so that a
-  signer can find out whether its site was taken back
-  (`docs/take-back.md`, which says what that costs). It is the worker that
-  connects, to ask two questions about the user's own key; nothing is
-  published from this page.
+- **The embedded signer's page may contact relays and HTTPS addresses,
+  over TLS, besides its own address** (`connect-src 'self' wss: https:`).
+  Until 2026-11-19 it could contact only its own address. The owner opened
+  relays (`wss:`) so that a signer can find out whether its site was taken
+  back (`docs/take-back.md`, which says what that costs). `https:` came on
+  2026-11-25 with the VR way (`docs/vr-way.md`), whose wallet and files are
+  answered from this frame, and since 2026-12-02 it also reads the world's
+  own `/.well-known/nswp.json`, with nothing of the person in it. Every such
+  fetch omits credentials and sends no referrer.
 - The window's page must keep its link to the page that opened it (no
   `Cross-Origin-Opener-Policy: same-origin` on that one page).
 - The sign-in panel's page (§SW19) may be framed by the clients BitLogin
