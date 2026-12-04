@@ -22,6 +22,7 @@
  * frame this made, at the address it was made for, and that a signed event
  * really is signed, by the same person, and says what was asked.
  */
+import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
 import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
@@ -171,6 +172,16 @@ export interface BitLoginClient {
    * no, nobody answered, or the application isn't signed in.
    */
   propose(event: UnsignedEvent, options?: AskOptions): Promise<NostrEvent | null>;
+  /**
+   * Put a look to the user (docs/look-signed-once.md): NSWP-05's parts only,
+   * each from its list, and a model of their own if any. BitLogin builds the
+   * note, shows it on its own page in words and a figure, and signs and
+   * publishes it only on a press there. Resolves with the signed look note,
+   * checked to be a look built from exactly these parts, or null: they said
+   * no, nobody answered, a part was off its list, or a guest (whose look
+   * stays on the device).
+   */
+  look(parts: LookParts, options?: AskOptions & { model?: LookModel }): Promise<NostrEvent | null>;
   /**
    * Ask to be paid: a Lightning invoice, paid from the user's own ecash
    * wallet if they press Pay on BitLogin's page (docs/ecash.md). The
@@ -512,6 +523,16 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const unmarked = (tags: string[][]) => JSON.stringify(tags.filter((tag) => tag[0] !== SITE_TAG));
       if (signed.pubkey !== raw.pubkey || signed.kind !== event.kind || signed.content !== event.content || unmarked(signed.tags) !== unmarked(event.tags)) return null;
       return signed;
+    },
+    async look(parts, options) {
+      const read = readLookAsk(parts, options?.model);
+      if ("why" in read) return null;
+      const { model: _model, ...asking } = options ?? {};
+      const reply = await askThePerson({ t: "look", look: read.parts, ...(read.model ? { model: read.model } : {}) }, asking);
+      const signed = reply?.event as NostrEvent | undefined;
+      if (reply?.t !== "signed" || !signed || !verifyNostrEvent(signed) || signed.pubkey !== raw.pubkey || !isLookNote(signed)) return null;
+      // Only a look built from exactly these parts and this model: BitLogin's own building, compared tag for tag.
+      return JSON.stringify(buildLookNote(read.parts, read.model, signed.created_at).tags) === JSON.stringify(signed.tags) ? signed : null;
     },
     async pay(invoice, options) {
       const clean = cleanInvoice(invoice);

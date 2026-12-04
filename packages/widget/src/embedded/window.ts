@@ -27,6 +27,7 @@ export { deviceLabel, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAU
 export { renderQrSvg } from "../qr.js";
 export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, type AskedWords } from "./careful.js";
+export { LOOK_PARTS, LOOK_WORDS, lookLines, readLookNote, type LookModel, type LookParts } from "./look.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";
 export { askLockDevice } from "../lockDevice.js";
 export { PANEL_CLIENTS, panelClientAllowed, panelMessage, readPanelControl, readPanelHello, type PanelHello, type PanelMode, type PanelToClient } from "./panel.js";

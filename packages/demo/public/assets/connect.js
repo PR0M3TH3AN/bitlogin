@@ -33,7 +33,10 @@ import {
   knownAppName,
   loadAllowed,
   recordAllowed,
-  SIGN_LIMITS
+  SIGN_LIMITS,
+  LOOK_WORDS,
+  lookLines,
+  readLookNote
 } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
@@ -393,6 +396,7 @@ const sameAccount = () => {
 };
 const answered = async (result, done) => {
   $("confirm").hidden = true;
+  $("look").hidden = true;
   $("wallet").hidden = true;
   $("files").hidden = true;
   $("shop").hidden = true;
@@ -400,6 +404,79 @@ const answered = async (result, done) => {
   const ok = await found.answer(result).catch(() => false);
   status(result === null ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
   setTimeout(() => leave(ok && result !== null), result === null ? 0 : 700);
+};
+/**
+ * A figure in a look, drawn by BitLogin's own code from the parts, never a picture a world sent (docs/look-signed-once.md):
+ * its colours, its head and its build, enough to see what is asked. An SVG built from known values only.
+ */
+const HEAD_PATHS = {
+  round: '<circle cx="40" cy="26" r="14"/>',
+  square: '<rect x="27" y="13" width="26" height="26" rx="3"/>',
+  tall: '<rect x="29" y="6" width="22" height="33" rx="9"/>',
+  wedge: '<path d="M26 14 L54 14 L46 39 L34 39 Z"/>',
+  flat: '<rect x="24" y="20" width="32" height="18" rx="5"/>',
+  faceted: '<path d="M40 11 L53 19 L53 33 L40 40 L27 33 L27 19 Z"/>'
+};
+const lookFigure = (parts) => {
+  const colour = (value, fallback) => (/^#[0-9a-f]{6}$/u.test(value ?? "") ? value : fallback);
+  const main = colour(parts.color, "#8a8f98");
+  const trim = colour(parts.accent, "#c9ccd1");
+  const light = colour(parts.light, "#f5f5f5");
+  const head = HEAD_PATHS[parts.head] ?? HEAD_PATHS.round;
+  const width = parts.build === "slight" ? 20 : parts.build === "broad" ? 34 : 27;
+  return `<svg viewBox="0 0 80 110" width="80" height="110" role="img" aria-label="A figure in this look"><g fill="${main}" stroke="${trim}" stroke-width="2">${head}<rect x="${40 - width / 2}" y="44" width="${width}" height="44" rx="6"/></g><circle cx="35" cy="26" r="2.5" fill="${light}"/><circle cx="45" cy="26" r="2.5" fill="${light}"/><rect x="${40 - width / 2 + 3}" y="60" width="${width - 6}" height="3" fill="${light}"/></svg>`;
+};
+/**
+ * A world asked to change the person's look (docs/look-signed-once.md): BitLogin built the note from parts only. Shown
+ * here in a figure and in words against their newest look, every colour as its six digits; signed by BitLogin's own
+ * session and published to their relays only on "Use this look everywhere".
+ */
+const askLook = async () => {
+  if (!sameAccount()) return;
+  const event = found.ask.event;
+  const next = readLookNote(event);
+  if (!next) return void answered(null);
+  status("Reading your look as it is now.");
+  const read = await Promise.race([prepare().then((session) => session.lookCurrent()), new Promise((done) => setTimeout(() => done(null), 5000))]).catch(() => null);
+  if (finished) return;
+  // Not read in five seconds: the whole new look is shown, and a line says so. None found: their first look.
+  const current = read?.answered ? (read.event ? readLookNote(read.event) ?? { parts: {} } : { parts: {} }) : null;
+  const words = lookLines(current, next);
+  $("look-title").textContent = LOOK_WORDS.title;
+  $("look-site").textContent = `Asked by ${new URL(found.site).host}.`;
+  $("look-who").textContent = who.name || "An account with no name";
+  $("look-who-key").textContent = who.npub;
+  $("look-before").innerHTML = lookFigure(current?.parts ?? {});
+  $("look-after").innerHTML = lookFigure({ ...(current?.parts ?? {}), ...next.parts });
+  fill("look-lines", words.lines);
+  $("look-first").textContent = LOOK_WORDS.first;
+  $("look-first").hidden = !words.first;
+  $("look-yes").textContent = LOOK_WORDS.yes;
+  $("look-no").textContent = LOOK_WORDS.no;
+  status("A site is asking to change how you look in every world. Read it first.");
+  toClient({ t: "size", size: "menu" });
+  $("look").hidden = false;
+  askedAt = performance.now();
+  $("look-no").onclick = () => void answered(null);
+  $("look-yes").onclick = async () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    $("look-yes").disabled = true;
+    let session = null;
+    try {
+      session = await prepare();
+      // Later than their newest look, so it replaces it; BitLogin's own clock otherwise.
+      const newestAt = read?.event?.created_at ?? 0;
+      const created_at = Math.max(Math.floor(Date.now() / 1000), newestAt + 1);
+      // Signed by BitLogin's own session, exactly as it was shown, and published to their relays (the worker's floor
+      // takes only a look it builds). The site's signer checks it is the note that was asked.
+      const saved = await session.lookSave({ kind: event.kind, tags: event.tags, content: event.content, created_at });
+      await answered({ event: saved.event }, "Done. Your look is changed in every world.");
+    } catch {
+      await answered(null);
+    } finally {
+      session?.destroy();
+    }
+  };
 };
 const askSign = async () => {
   if (!sameAccount()) return;
@@ -649,7 +726,7 @@ const ask = () => {
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();
