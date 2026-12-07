@@ -1505,6 +1505,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // The phone's side, at BitLogin's own /pair, signed in: find the offer by its code, the number to match, and the
     // answer: the hand-off an Allow would send that site, sealed to the headset's one-time key, with a device id.
     case "pairFind": {
+      // A pairing begun again: the one before says nothing more.
+      phonePaired?.phone.stop();
       phonePaired = { phone: phonePairing({ relayUrls: vaultRelayUrls }), offers: new Map(), numbers: new Map() };
       const offers = await phonePaired.phone.find(String((payload as { code?: unknown }).code ?? ""));
       for (const offer of offers) phonePaired.offers.set(offer.id, offer);

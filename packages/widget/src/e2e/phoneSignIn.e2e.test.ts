@@ -285,6 +285,8 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
       if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
         notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
+        await said(hs, "headset");
+        notes.push(`headset code step shown: ${await hs!.locator("#step-code").isVisible().catch(() => "?")}, number line: ${await hs!.locator("#number-line").isVisible().catch(() => "?")}`);
         throw 0;
       }
       if (!t.windowClosed) {

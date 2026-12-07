@@ -64,6 +64,29 @@ describe("pairing a headset from a phone", () => {
     }
   }, 30_000);
 
+  it("hears the phone after its sockets drop, and the phone says each note again until it is heard (2026-12-07)", async () => {
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300 });
+    const drop = () => {
+      for (const r of relays) for (const socket of (r as unknown as { wss: { clients: Set<{ terminate(): void }> } }).wss.clients) socket.terminate();
+    };
+    try {
+      const phone = phonePairing({ relayUrls: urls });
+      const offers = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+      expect(offers).toHaveLength(1);
+      // A Wi-Fi blip, or the headset asleep while the person used their phone: every socket gone, and the phone's
+      // note said while the headset had none. Before, the headset heard nothing more until its code ran out.
+      drop();
+      const number = await phone.found(offers[0]!);
+      expect(await until(() => headset.state().status === "found", 10_000)).toBe(true);
+      expect(headset.state().number).toBe(number);
+      drop();
+      await phone.answer(offers[0]!, sealHandoff(generatePrivateKey(), offers[0]!.key, generatePrivateKey(), undefined, { site: SITE, remember: true }));
+      expect(await until(() => headset.state().status === "paired", 10_000)).toBe(true);
+    } finally {
+      headset.cancel();
+    }
+  }, 40_000);
+
   it("on BitLogin's own page (Way 1): the offer names the world's signer, and the hand-off is kept sealed for it, unopened", async () => {
     // The world's signer's one-time hand-off key, as its "frame" gives it to the page.
     const signerKey = generatePrivateKey();

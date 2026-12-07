@@ -34,11 +34,28 @@ export async function pairTag(code: unknown, salt: string, key: string): Promise
 }
 const now = (): number => Math.floor(Date.now() / 1000);
 
+/**
+ * How often a listener checks its sockets, and a phone says again what it said (2026-12-07). Notes here are ephemeral:
+ * a relay passes one on to whoever is listening that moment and keeps none. A headset whose socket dropped (a Wi-Fi
+ * blip, the headset asleep while the person used their phone) heard nothing more for the rest of the code's five
+ * minutes, and showed no number: 0 of 4 such runs signed in. Now the socket is opened again, and the phone's note is
+ * there to be heard when it is.
+ */
+export const PAIR_RETRY_MS = 2000;
+/** How long a phone says a note again: "found" while the person reads the number and taps it; the answer, a while. */
+const FOUND_REPEAT_MS = 90_000;
+const ANSWER_REPEAT_MS = 30_000;
+
 /** Listen live on every relay that will connect: each event once. Closed by what it returns. */
-async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void): Promise<() => void> {
+async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS): Promise<() => void> {
   const seen = new Set<string>();
   const connections: RelayConnection[] = [];
   const subs: { close(): void }[] = [];
+  // A socket that dropped is opened again: the connection asks for every subscription again as it opens. A no-op on
+  // an open one.
+  const watch = setInterval(() => {
+    for (const connection of connections) void connection.connect().catch(() => {});
+  }, retryMs);
   await Promise.all(
     urls.map(async (url) => {
       try {
@@ -57,6 +74,7 @@ async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (ev
     })
   );
   return () => {
+    clearInterval(watch);
     for (const sub of subs) sub.close();
     for (const connection of connections) connection.close();
   };
@@ -227,6 +245,8 @@ export interface PhonePairing {
    * right. Null where nothing came: the number was wrong (the headset stopped), or it didn't answer.
    */
   pick(offer: PairOffer, number: number, opts?: { waitMs?: number }): Promise<string | null>;
+  /** Stop saying the last note again: the pairing is over here. */
+  stop(): void;
 }
 
 export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairing {
@@ -234,14 +254,33 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
   const signer = new NostrSigner(generatePrivateKey());
   /** The code the person gave, for the offers it was found to fit: sent only to those, sealed to their own key. */
   const codes = new Map<string, string>();
-  const note = async (offer: PairOffer, content: string) => {
+  /** The note being said again, one at a time: the next note to the headset replaces it. */
+  let repeating: (() => void) | null = null;
+  const quiet = () => {
+    repeating?.();
+    repeating = null;
+  };
+  const note = async (offer: PairOffer, content: string, repeatForMs = 0) => {
+    quiet();
     const pool = new RelayPool([...opts.relayUrls]);
+    // Signed afresh each time it is said: a relay may pass on an event id once only.
+    const send = () => pool.publishAll(signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", offer.key], ["e", offer.id], ["expiration", String(now() + ANSWER_TTL_SEC)]], content }), 6000);
     try {
-      const event = signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", offer.key], ["e", offer.id], ["expiration", String(now() + ANSWER_TTL_SEC)]], content });
-      await pool.publishAll(event, 6000);
-    } finally {
+      await send();
+    } catch (err) {
       pool.closeAll();
+      throw err;
     }
+    if (repeatForMs <= 0) return pool.closeAll();
+    // Said again until the next note, or for a while: a headset that heard it once ignores it after (it is by the
+    // same key, and the headset has moved on), and one whose socket dropped hears it once it is back.
+    const timer = setInterval(() => void send().catch(() => []), PAIR_RETRY_MS);
+    const ending = setTimeout(quiet, repeatForMs);
+    repeating = () => {
+      clearInterval(timer);
+      clearTimeout(ending);
+      pool.closeAll();
+    };
   };
   return {
     async find(input, { waitMs = 6000, settleMs = 2000 } = {}) {
@@ -288,15 +327,16 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       const code = codes.get(offer.key);
       if (!code) throw new Error("That headset wasn't found by its code here.");
       const n = pairNumber();
-      await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ found: n, code })));
+      await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ found: n, code })), FOUND_REPEAT_MS);
       return n;
     },
     async end(offer) {
       await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ end: true })));
     },
     async answer(offer, sealed) {
-      await note(offer, JSON.stringify(sealed));
+      await note(offer, JSON.stringify(sealed), ANSWER_REPEAT_MS);
     },
+    stop: quiet,
     async pick(offer, number, { waitMs = 25_000 } = {}) {
       const me = signer.getPublicKey();
       return new Promise<string | null>((done) => {
