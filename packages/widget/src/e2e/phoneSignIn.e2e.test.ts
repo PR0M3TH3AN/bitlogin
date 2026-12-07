@@ -1,0 +1,340 @@
+/**
+ * Way 1, run as a person does it, many times, with the live site's headers (docs/pair-a-headset.md; 2026-12-07).
+ *
+ * A pretend Quest: a world at an https address, using BitLogin's real client (`signInFromPhone()`), from its press.
+ * A pretend phone, signed in, at /pair/. Three stand-in relays that keep no ephemeral notes, as real relays don't.
+ * Nothing leaves this machine: the world is answered here, every relay is a mock relay here.
+ *
+ * Why it exists: from 2026-11-25 to 2026-12-07 the live headset page was served with Cross-Origin-Opener-Policy:
+ * same-origin, which cut its link to the world, and no phone could sign a headset in on the live site. The e2e
+ * server served no headers, so every browser test passed. This one serves vercel.json's (liveHeaders.ts).
+ *
+ * The gate runs `base` a few times. For counts, name scenarios and runs, and where to write each run's line:
+ *
+ *   PHONE_SCEN=base,blip PHONE_RUNS=20 PHONE_LOG=/tmp/runs.jsonl npx vitest run packages/widget/src/e2e/phoneSignIn.e2e.test.ts
+ *
+ * Each run is one line: which step it reached, how long each took from the press, and what the pages said.
+ */
+import { createServer, type Server } from "node:http";
+import { appendFileSync, existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { liveHeaders } from "./liveHeaders.js";
+
+const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
+const QUEST = "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/35.1 Chrome/126.0 VR Safari/537.36";
+const LOG = process.env.PHONE_LOG ?? "";
+
+let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+
+function startServer(relayList: string): Promise<{ server: Server; origin: string }> {
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+      const filePath = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+      if (!existsSync(filePath)) return void res.writeHead(404).end("not found");
+      let body: string | Buffer = await readFile(filePath);
+      if (relative === "/account.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${relayList}" discovery-relays="${relayList}">`);
+      if (["/connect/index.html", "/pair/index.html", "/headset/index.html", "/signer/index.html", "/sites/index.html"].includes(relative)) {
+        body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}">`);
+      }
+      res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(filePath)] ?? "application/octet-stream", "cache-control": "no-store" });
+      res.end(body);
+    } catch (err) {
+      res.writeHead(500).end(String(err));
+    }
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => {
+      const a = server.address();
+      resolve({ server, origin: `http://localhost:${typeof a === "object" && a ? a.port : 0}` });
+    })
+  );
+}
+
+/** A world as a kit-built one makes its client: an application's set, and "Sign In using Phone" from the press. */
+const worldPage = (origin: string) => `<!doctype html><meta charset="utf-8"><title>a world</title>
+<button id="phone">Sign In using Phone</button>
+<script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  window.marks = {};
+  const c = createBitLoginClient({ at: "${origin}", permissions: { name: "A world", sign: [1] } });
+  window.client = c;
+  c.onChange((s) => { if ((s.signedIn || s.needsMore) && !marks.state) { marks.state = Date.now(); marks.how = s.signedIn ? "signedIn" : "needsMore"; } });
+  c.ready().then(() => { marks.ready = Date.now(); }, (e) => { marks.readyError = String(e); });
+  document.getElementById("phone").onclick = () => {
+    (marks.presses ??= []).push(Date.now());
+    const r = c.signInFromPhone();
+    marks.opened = r.opened;
+    r.done.then((ok) => { marks.done = Date.now(); marks.ok = ok; });
+  };
+</script>`;
+
+interface Scenario {
+  /** Per relay, the first `drop` of three pass on no ephemeral note; every relay passes them on `delayMs` late. */
+  drop?: number;
+  delayMs?: number;
+  eoseDelayMs?: number;
+  /** Every relay socket dropped once, just after the code shows: a Wi-Fi blip, or the headset waking. */
+  blipAtCode?: boolean;
+  /** A second press of the world's button once the first code shows (the window was behind the world). */
+  doublePress?: boolean;
+  /** The headset window closed by the person after the number was tapped, before the phone's yes. */
+  closeBeforeYes?: boolean;
+  /** The phone's page frozen (a background tab, another app) this long, right after "yes, I'm holding it". */
+  freezePhoneMs?: number;
+  /** The code typed on the phone, in lower case with a space, rather than the QR's link. */
+  typed?: boolean;
+}
+const SCENARIOS: Record<string, Scenario> = {
+  base: {},
+  typed: { typed: true },
+  slow: { delayMs: 1500, eoseDelayMs: 2500 },
+  drop1: { drop: 1 },
+  drop2: { drop: 2 },
+  drop3: { drop: 3 },
+  blip: { blipAtCode: true },
+  doublePress: { doublePress: true },
+  closeBeforeYes: { closeBeforeYes: true },
+  phoneBackground: { freezePhoneMs: 15_000 }
+};
+
+interface Run {
+  scen: string;
+  run: number;
+  /** Reached the world: its signer holds the phone's grant, and the window closed. */
+  ok: boolean;
+  stoppedAt?: string;
+  /** Milliseconds from the press. */
+  ms: Record<string, number>;
+  world?: string;
+  notes: string[];
+}
+
+describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's headers (pair-a-headset.md)", () => {
+  let relays: MockRelay[] = [];
+  let server: Server;
+  let origin = "";
+  let browser: import("playwright").Browser;
+  let phone: import("playwright").BrowserContext;
+  let runs = 0;
+  const passOn = new Map<MockRelay, (event: { kind: number }) => void>();
+
+  beforeAll(async () => {
+    relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+    for (const relay of relays) {
+      relay.keepsEphemeral = false;
+      passOn.set(relay, (relay as unknown as { broadcast(e: unknown): void }).broadcast.bind(relay));
+    }
+    ({ server, origin } = await startServer(relays.map((r) => r.url).join(",")));
+    // The flag is the e2e's only, for an https world reaching BitLogin at a local address; never in anything shipped.
+    browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+    // The phone, signed in once with a throwaway account the page makes.
+    phone = await browser.newContext();
+    const account = await phone.newPage();
+    await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+    const widget = account.locator("bitlogin-auth");
+    await widget.locator('[data-action="goto-create"]').click();
+    await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(`phone-${Date.now().toString(36)}`);
+    await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+    await widget.locator("#saved-check").check();
+    await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
+    await widget.locator(".phrase-word").first().waitFor({ timeout: 90_000 });
+    const words = (await widget.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+    await widget.locator('[data-action="goto-verify-phrase"]').click();
+    const inputs = widget.locator('form[data-form="verify-phrase"] input');
+    for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number(((await inputs.nth(i).getAttribute("name")) ?? "").replace("confirm-", ""))]!);
+    await widget.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+    await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+    await account.close();
+  }, 240_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    server?.close();
+    await Promise.all(relays.map((r) => r.close()));
+  });
+
+  const setRelays = (o: Scenario) => {
+    relays.forEach((relay, i) => {
+      const send = passOn.get(relay)!;
+      const drops = (o.drop ?? 0) > i;
+      (relay as unknown as { broadcast(e: { kind: number }): void }).broadcast = (event) => {
+        if (drops && event.kind >= 20000 && event.kind < 30000) return;
+        if (o.delayMs) setTimeout(() => send(event), o.delayMs);
+        else send(event);
+      };
+      relay.eoseDelayMs = o.eoseDelayMs ?? 0;
+    });
+  };
+  const blip = () => {
+    for (const relay of relays) for (const socket of (relay as unknown as { wss: { clients: Set<{ terminate(): void }> } }).wss.clients) socket.terminate();
+  };
+
+  async function run(scen: string): Promise<Run> {
+    const o = SCENARIOS[scen]!;
+    setRelays(o);
+    const n = ++runs;
+    const host = `https://w${n}x${Date.now().toString(36)}.bitblocks.network`;
+    const headset = await browser.newContext({ userAgent: QUEST });
+    const t: Record<string, number> = {};
+    const notes: string[] = [];
+    let stoppedAt = "";
+    let world: string | undefined;
+    let hs: import("playwright").Page | null = null;
+    let pair: import("playwright").Page | null = null;
+    const said = async (page: import("playwright").Page | null, who: string) => notes.push(`${who} said: ${((await page?.locator("#said").textContent().catch(() => null)) ?? "(page gone)").trim()}`);
+    const step = async (name: string, p: Promise<unknown>) => {
+      try {
+        await p;
+        t[name] = Date.now();
+        return true;
+      } catch {
+        stoppedAt ||= name;
+        return false;
+      }
+    };
+    try {
+      await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, async (route) => {
+        const url = new URL(route.request().url());
+        // The world serves BitLogin's client from its own address, as a world vendors it.
+        if (url.pathname.startsWith("/vendor/bitlogin/")) {
+          const file = join(DIST, normalize(url.pathname));
+          return route.fulfill({ status: 200, contentType: MIME[extname(file)] ?? "text/plain", headers: { "cache-control": "no-store" }, body: await readFile(file) });
+        }
+        return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(origin) });
+      });
+      const page = await headset.newPage();
+      await page.goto(`${host}/`);
+      await page.waitForFunction(() => (window as any).marks.ready, null, { timeout: 30_000 });
+      t.press = Date.now();
+      const popup = headset.waitForEvent("page", { timeout: 10_000 });
+      await page.locator("#phone").click();
+      if (!(await step("windowOpened", popup.then((p) => (hs = p))))) throw 0;
+      hs!.on("close", () => (t.windowClosed ??= Date.now()));
+      if (!(await step("codeShown", hs!.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 })))) {
+        await said(hs, "headset");
+        throw 0;
+      }
+      const code = ((await hs!.locator("#code").textContent()) ?? "").trim();
+      if (o.doublePress) {
+        await page.locator("#phone").click();
+        await hs!.waitForTimeout(500);
+        await hs!.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 }).catch(() => {});
+        const again = ((await hs!.locator("#code").textContent().catch(() => "")) ?? "").trim();
+        notes.push(again === code ? "second press: the same code kept" : "second press: a new code; the phone has the first");
+      }
+      if (o.blipAtCode) blip();
+
+      pair = await phone.newPage();
+      if (o.typed) {
+        await pair.goto(`${origin}/pair/`);
+        await pair.locator("#code").fill(code.toLowerCase().replace("-", " "));
+        await pair.locator("#find").click();
+      } else await pair.goto(`${origin}/pair/#${code}`);
+      if (!(await step("phoneAsks", pair.locator("#step-holding").waitFor({ state: "visible", timeout: 20_000 })))) {
+        await said(pair, "phone");
+        throw 0;
+      }
+      await pair.waitForTimeout(1000);
+      await pair.locator("#holding-yes").click();
+      if (o.freezePhoneMs) {
+        const cdp = await phone.newCDPSession(pair);
+        await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+        await new Promise((r) => setTimeout(r, o.freezePhoneMs));
+        await cdp.send("Page.setWebLifecycleState", { state: "active" });
+      }
+      const found = await step(
+        "phoneFound",
+        Promise.race([
+          pair.locator("#step-number").waitFor({ state: "visible", timeout: 40_000 }),
+          pair.locator("#again").waitFor({ state: "visible", timeout: 40_000 }).then(() => Promise.reject(new Error("ended")))
+        ])
+      );
+      if (!found) {
+        await said(pair, "phone");
+        throw 0;
+      }
+      if (!(await step("numberShown", hs!.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 })))) {
+        await said(hs, "headset");
+        throw 0;
+      }
+      const number = ((await hs!.locator("#number").textContent()) ?? "").trim();
+      await pair.waitForTimeout(1000);
+      await pair.locator("#numbers button", { hasText: number }).click();
+      if (!(await step("phoneAsksSite", pair.locator("#step-ask").waitFor({ state: "visible", timeout: 20_000 })))) throw 0;
+      if (o.closeBeforeYes) await hs!.close();
+      await pair.waitForTimeout(1000);
+      if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
+      await pair.locator("#ask-site-only").click();
+      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 40_000 })))) {
+        await said(pair, "phone");
+        throw 0;
+      }
+      // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
+      if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
+        notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
+        throw 0;
+      }
+      if (!t.windowClosed) {
+        const gone = await hs!.waitForEvent("close", { timeout: 15_000 }).then(() => true, () => false);
+        if (!gone) {
+          await said(hs, "headset");
+          stoppedAt = "windowClosed";
+        }
+      }
+      await page.waitForFunction(() => (window as any).marks.done, null, { timeout: 5000 }).catch(() => {});
+      const m = await page.evaluate(() => (window as any).marks);
+      if (m.done) t.done = m.done;
+      world = `${m.how}; done said ${m.ok}`;
+    } catch (e) {
+      if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);
+      stoppedAt ||= "error";
+    } finally {
+      await pair?.close().catch(() => {});
+      await headset.close().catch(() => {});
+    }
+    const ms: Record<string, number> = {};
+    for (const [k, v] of Object.entries(t)) if (k !== "press") ms[k] = v - t.press!;
+    const result: Run = { scen, run: n, ok: !stoppedAt, ...(stoppedAt ? { stoppedAt } : {}), ms, ...(world ? { world } : {}), notes };
+    console.log(JSON.stringify(result));
+    if (LOG) appendFileSync(LOG, `${JSON.stringify(result)}\n`);
+    return result;
+  }
+
+  const named = (process.env.PHONE_SCEN ?? "").split(",").filter(Boolean);
+  const count = Number(process.env.PHONE_RUNS ?? "0");
+
+  it.skipIf(named.length > 0)(
+    "signs a headset in from a phone on the first try, three times running, with the headers the live site sends",
+    async () => {
+      // The page keeps its link to the world, as the live site serves it.
+      expect(liveHeaders("/headset/")).not.toHaveProperty("cross-origin-opener-policy");
+      for (let i = 0; i < 3; i++) {
+        const r = await run("base");
+        expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+        // In about the time a person takes, with a second's pause before each tap: well under half a minute.
+        expect(r.ms.windowClosed).toBeLessThan(30_000);
+      }
+    },
+    300_000
+  );
+
+  for (const scen of named) {
+    it(`${scen}, ${count || 1} times: counts only`, async () => {
+      expect(SCENARIOS[scen], `a scenario named ${scen}`).toBeTruthy();
+      for (let i = 0; i < (count || 1); i++) await run(scen);
+    }, 60_000 + (count || 1) * 120_000);
+  }
+});

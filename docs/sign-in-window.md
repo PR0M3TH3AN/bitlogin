@@ -175,7 +175,10 @@ the version an application's permissions will need (§SW9).
   own `/.well-known/nswp.json`, with nothing of the person in it. Every such
   fetch omits credentials and sends no referrer.
 - The window's page must keep its link to the page that opened it (no
-  `Cross-Origin-Opener-Policy: same-origin` on that one page).
+  `Cross-Origin-Opener-Policy: same-origin` on that one page). So must the
+  headset page (`docs/pair-a-headset.md`), for the same reason: it finds the
+  world's signer through its opener. It was served with the header from
+  2026-11-25 to 2026-12-07, and found no world on the live site in that time.
 - The sign-in panel's page (§SW19) may be framed by the clients BitLogin
   lists, by exact origin, and by nothing else; it may use passkeys.
 - Every other page keeps `frame-ancestors 'none'` and the rest of the

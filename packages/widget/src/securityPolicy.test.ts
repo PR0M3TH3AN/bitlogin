@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PANEL_CLIENTS } from "./embedded/panel.js";
+import { liveHeaders } from "./e2e/liveHeaders.js";
 
 const widgetSource = readFileSync(
   new URL("./element.ts", import.meta.url),
@@ -226,9 +227,9 @@ describe("widget security policy", () => {
     );
   });
 
-  // Four sets of headers (docs/sign-in-window.md §SW6, §SW19): every page; the embedded signer, which other sites
-  // frame; the sign-in window, which must keep its link to the page that opened it; and the sign-in panel, which
-  // only the clients BitLogin lists may frame. Nothing else differs.
+  // Five sets of headers (docs/sign-in-window.md §SW6, §SW19; docs/pair-a-headset.md): every page; the headset page
+  // and the sign-in window, which must each keep their link to the page that opened them; the embedded signer, which
+  // other sites frame; and the sign-in panel, which only the clients BitLogin lists may frame. Nothing else differs.
   const ruleFor = (source: string) => {
     const rule = vercel.headers.find((entry) => entry.source === source);
     expect(rule, `a header rule for ${source}`).toBeTruthy();
@@ -237,12 +238,13 @@ describe("widget security policy", () => {
 
   it("pins the deployment CSP and baseline browser headers", () => {
     expect(vercel.headers.map((entry) => entry.source)).toEqual([
-      "/((?!signer/|connect/).*)",
+      "/((?!signer/|connect/|headset/).*)",
+      "/headset/(.*)",
       "/signer/(.*)",
       "/connect/((?!panel/).*)",
       "/connect/panel/(.*)",
     ]);
-    const headers = ruleFor("/((?!signer/|connect/).*)");
+    const headers = ruleFor("/((?!signer/|connect/|headset/).*)");
     expect(headers.get("Content-Security-Policy")).toContain(
       "default-src 'none'",
     );
@@ -323,13 +325,13 @@ describe("widget security policy", () => {
   it("serves the workers, the signer frame's too, under the general rule: no https from a worker", () => {
     // A dedicated worker takes the policy of its own script's response: /vendor/ is under the general rule, so the
     // signer frame's widening to https (VR way) reaches its page and never its worker.
-    const general = ruleFor("/((?!signer/|connect/).*)");
-    expect(new RegExp(vercel.headers.find((entry) => entry.source === "/((?!signer/|connect/).*)")!.source.replace(/^\//u, "^/")).test("/vendor/bitlogin/cryptoWorker.js")).toBe(true);
+    const general = ruleFor("/((?!signer/|connect/|headset/).*)");
+    expect(new RegExp(vercel.headers.find((entry) => entry.source === "/((?!signer/|connect/|headset/).*)")!.source.replace(/^\//u, "^/")).test("/vendor/bitlogin/cryptoWorker.js")).toBe(true);
     expect(general.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss:(;|$)/u);
   });
 
   it("lets the sign-in window keep its link to the page that opened it, and nothing else", () => {
-    const everything = ruleFor("/((?!signer/|connect/).*)");
+    const everything = ruleFor("/((?!signer/|connect/|headset/).*)");
     const connect = ruleFor("/connect/((?!panel/).*)");
     // The window finds the signer through window.opener. Cross-Origin-Opener-Policy: same-origin would cut that.
     expect(connect.has("Cross-Origin-Opener-Policy")).toBe(false);
@@ -345,6 +347,34 @@ describe("widget security policy", () => {
     expect([...connect]).toEqual([...rest]);
     expect(connect.get("X-Frame-Options")).toBe("DENY");
     expect(connect.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  });
+
+  it("lets the headset page keep its link to the world that opened it, and is otherwise every page (2026-12-07)", () => {
+    // Way 1 finds the world's signer through window.opener, as the sign-in window does. Served with
+    // Cross-Origin-Opener-Policy: same-origin from 2026-11-25 to 2026-12-07, the page never found a world, and no
+    // phone could sign a headset in on the live site.
+    const everything = ruleFor("/((?!signer/|connect/|headset/).*)");
+    const headset = ruleFor("/headset/(.*)");
+    expect(headset.has("Cross-Origin-Opener-Policy")).toBe(false);
+    const rest = new Map(everything);
+    rest.delete("Cross-Origin-Opener-Policy");
+    expect([...headset]).toEqual([...rest]);
+    expect(headset.get("X-Frame-Options")).toBe("DENY");
+    // The general rule no longer reaches it, and still reaches the phone's page and everything else.
+    const general = new RegExp(vercel.headers[0]!.source.replace(/^\//u, "^/"));
+    expect(general.test("/headset/")).toBe(false);
+    expect(general.test("/pair/")).toBe(true);
+    expect(general.test("/account.html")).toBe(true);
+  });
+
+  it("gives the e2e servers the live site's headers, path by path, as Vercel matches them", () => {
+    expect(liveHeaders("/headset/")).not.toHaveProperty("cross-origin-opener-policy");
+    expect(liveHeaders("/connect/")).not.toHaveProperty("cross-origin-opener-policy");
+    expect(liveHeaders("/pair/")).toMatchObject({ "cross-origin-opener-policy": "same-origin", "x-frame-options": "DENY" });
+    expect(liveHeaders("/account.html")).toMatchObject({ "cross-origin-opener-policy": "same-origin" });
+    expect(liveHeaders("/signer/index.html")).not.toHaveProperty("x-frame-options");
+    expect(liveHeaders("/signer/index.html")).toMatchObject({ "cross-origin-resource-policy": "same-origin" });
+    for (const path of ["/headset/", "/pair/", "/signer/", "/connect/panel/"]) expect(liveHeaders(path)).not.toHaveProperty("content-security-policy");
   });
 
   it("lets only the clients BitLogin lists frame the sign-in panel, and changes nothing else", () => {

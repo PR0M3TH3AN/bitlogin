@@ -43,6 +43,7 @@ import { startMockUnlock } from "../pay/mockUnlock.js";
 import { NostrSigner } from "@bitlogin/core/account";
 import { startMockBlossom } from "../drive/mockBlossom.js";
 import { RelayPool } from "../../../core/src/nostr/pool.js";
+import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = {
@@ -103,6 +104,8 @@ function startServer(relayUrls: string[]): Promise<{ server: Server; origin: str
         body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}"${unlockNamed ? ` data-unlock-service="${unlockNamed}"` : ""}${deviceKeysOn && relative === "/pair/index.html" ? ' data-device-keys="on"' : ""}${vrWayOn && (relative === "/pair/index.html" || relative === "/headset/index.html") ? ' data-vr-way="on"' : ""}>`);
       }
       res.writeHead(200, {
+        // The live site's headers, as vercel.json gives them (liveHeaders.ts): COOP on /headset/ went unseen here once.
+        ...liveHeaders(url.pathname),
         "content-type": MIME[extname(filePath)] ?? "application/octet-stream",
         // No service worker interference in the harness.
         "cache-control": "no-store"
