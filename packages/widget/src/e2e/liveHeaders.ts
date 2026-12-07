@@ -1,0 +1,43 @@
+/**
+ * The headers the live site sends for a path, read from vercel.json itself, for the e2e servers (2026-12-07).
+ *
+ * The headset page was served with Cross-Origin-Opener-Policy: same-origin from 2026-11-25 to 2026-12-07. That cut its
+ * link to the world that opened it, and no phone could sign a headset in on the live site. The e2e server served no
+ * headers, so every browser test passed. Serving them here makes a browser test fail where the live site would.
+ *
+ * Every header but the Content-Security-Policy: that one allows `wss:` relays only, and the tests' stand-in relays are
+ * `ws://127.0.0.1`. Its rules are pinned by securityPolicy.test.ts instead.
+ */
+import { readFileSync } from "node:fs";
+
+const vercel = JSON.parse(readFileSync(new URL("../../../../vercel.json", import.meta.url), "utf8")) as {
+  headers: { source: string; headers: { key: string; value: string }[] }[];
+};
+/**
+ * Whether a path is under a rule's source, for the two shapes vercel.json uses: "/x/(.*)", and "/x/((?!a/|b/).*)"
+ * (everything under /x/ but what starts with a/ or b/). Any other shape is refused, so a new kind of rule is seen here
+ * rather than matched wrongly. (No regular expression is built from the file: the pinned rules forbid one.)
+ */
+export function underSource(source: string, path: string): boolean {
+  const open = source.indexOf("(");
+  const prefix = source.slice(0, open);
+  const rest = source.slice(open);
+  if (open < 1 || !prefix.startsWith("/") || !prefix.endsWith("/")) throw new Error(`A header rule of a shape not read here: ${source}`);
+  if (!path.startsWith(prefix)) return false;
+  if (rest === "(.*)") return true;
+  if (!rest.startsWith("((?!") || !rest.endsWith(").*)")) throw new Error(`A header rule of a shape not read here: ${source}`);
+  const except = rest.slice("((?!".length, -").*)".length).split("|");
+  if (except.some((name) => !/^[a-z0-9-]+\/$/u.test(name))) throw new Error(`A header rule of a shape not read here: ${source}`);
+  return !except.some((name) => path.slice(prefix.length).startsWith(name));
+}
+const rules = vercel.headers.map((rule) => ({ source: rule.source, headers: rule.headers }));
+
+/** As Vercel applies them: every rule whose source matches the path, later ones winning. */
+export function liveHeaders(pathname: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const rule of rules) {
+    if (!underSource(rule.source, pathname)) continue;
+    for (const { key, value } of rule.headers) if (key !== "Content-Security-Policy") out[key.toLowerCase()] = value;
+  }
+  return out;
+}
