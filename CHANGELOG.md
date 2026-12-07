@@ -8,6 +8,20 @@ would plausibly want. Newest first.
 
 ## 2026-12-07
 
+- **A guest is carried to BitPortal's new address** (BitPortal's move to
+  bitportal.network). BitLogin's frame under the new portal makes a one-time
+  key (`carryReady`). The frame under the old portal seals the guest's phrase
+  to it (`carrySeal`). The new one opens it and keeps the guest
+  (`carryOpen`): the same key, name and bag.
+  - Only at the exact addresses, never a world.
+  - Never over a guest or an account already there.
+  - The one-time key is used once, within ten minutes, and a seal is made at
+    most once a minute.
+  - The old guest is kept.
+  - Refusals say why: `address`, `none`, `taken`, `slow`, `expired`, `box`.
+  - The limit is in docs/site-family.md: the old side trusts BitPortal's
+    page to carry the new side's key.
+
 - **BitPortal's new address is known** (the owner: "bitportal.network is
   the main one going forward"). `https://bitportal.network` and
   `https://www.bitportal.network` join `KNOWN_APPS` beside

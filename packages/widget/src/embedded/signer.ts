@@ -29,6 +29,7 @@
  */
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { isListAsked } from "./guests.js";
+import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
 import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
 import { bestReceipt, localService, readReceipt, receiptGood, UNLOCK_SERVICES, type Receipt, type UnlockService } from "../pay/listing.js";
 import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
@@ -509,6 +510,24 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
       return;
     }
+    if (ask.t === "carryReady" || ask.t === "carrySeal" || ask.t === "carryOpen") {
+      // Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts). Asked of a signer with nobody
+      // signed in too: the new side is empty by design. Only BitPortal's own pages, at
+      // their exact addresses, which the browser vouches for; the worker checks again and holds every other pin.
+      const carryNo = (why?: CarryRefusal) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}) });
+      if (!site || !(ask.t === "carrySeal" ? CARRY_FROM : CARRY_TO).includes(site)) return carryNo("address");
+      try {
+        const h = await load();
+        if (ask.t === "carryReady") return say({ t: "carryTo", id: ask.id, to: await h.carryReady(site) });
+        if (ask.t === "carrySeal") return say({ t: "carrySealed", id: ask.id, sealed: await h.carrySeal(site, ask.to) });
+        const carried = await h.carryOpen(site, ask.sealed);
+        return say({ t: "carried", id: ask.id, pubkey: carried });
+      } catch (err) {
+        const code = (err as { code?: unknown }).code;
+        return carryNo(typeof code === "string" && code.startsWith("carry-") ? (code.slice(6) as CarryRefusal) : undefined);
+      }
+    }
+
     // Everything else is asked of an unlocked signer. Every way it can fail says the same thing: refused.
     const refuse = () => say({ t: "refused", id: ask.id });
     if (pubkey && Date.now() / 1000 >= until) lock();

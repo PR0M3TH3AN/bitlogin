@@ -689,6 +689,9 @@ export type WorkerActionMap = {
   loadProfile: [LoadProfilePayload, { profile?: Profile; relays?: string[] }];
   /** The words of the account's newest profile note, as relays hold them: to show what a new one would change (§SW20). Null where none was found. */
   profileContent: [Record<string, never>, { content: string | null; answered: boolean }];
+  carryReady: [{ site: string }, { to: string }];
+  carrySeal: [{ site: string; to: string }, { sealed: { senderPublicKey: string; payload: string } }];
+  carryOpen: [{ site: string; sealed: { senderPublicKey: string; payload: string } }, { pubkey: string }];
   /** The account's newest look note (kind 37301, `d` `default`), as relays hold it: to show what a new one would change. */
   lookCurrent: [Record<string, never>, { event: NostrEvent | null; answered: boolean }];
   /** A visible signer frame listens for a take-back made elsewhere (on), or stops (off): its own grant's relays only. */

@@ -504,6 +504,15 @@ export class WorkerClient {
   signerWatch(on: boolean) {
     return this.call("signerWatch", { on });
   }
+  carryReady(site: string) {
+    return this.call("carryReady", { site });
+  }
+  carrySeal(site: string, to: string) {
+    return this.call("carrySeal", { site, to });
+  }
+  carryOpen(site: string, sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("carryOpen", { site, sealed });
+  }
   lookCurrent() {
     return this.call("lookCurrent", {});
   }

@@ -1960,6 +1960,78 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
+    "a guest made at BitPortal's old address is carried to bitportal.network as the same guest, at a desk and on a phone, by BitLogin's own frames (site-family.md)",
+    async () => {
+      // BitPortal's pages, its old portal and its new one, and worlds under each: a page with BitLogin's signer frame,
+      // as BitPortal's /carry/ pages carry the one-time key and the sealed box between them.
+      const page_ = `<!doctype html><meta charset="utf-8"><title>a page</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 8000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        // A desk, and a phone (mobile emulation: its screen, touch and user agent). Each its own browser storage.
+        for (const [label, options] of [["desk", {}], ["phone", playwright!.devices["Pixel 7"]]] as const) {
+          const context = await browser.newContext(options);
+          await context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitportal)\.network\//u, (route) =>
+            route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: page_ })
+          );
+          const at = async (host: string) => {
+            const page = await context.newPage();
+            await page.goto(`https://${host}/`);
+            await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+            return { page, ask: (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>> };
+          };
+          // A guest made at the old portal.
+          const old = await at("portal.bitblocks.network");
+          const made = await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true });
+          expect(made, label).toMatchObject({ unlocked: true, guest: true });
+          const guest = made.pubkey as string;
+          // The new portal: BitLogin's frame there is empty (a browser keeps it by the top site), and makes a one-time key.
+          const fresh = await at("bitportal.network");
+          const ready = await fresh.ask({ t: "carryReady" });
+          expect(ready, label).toMatchObject({ t: "carryTo" });
+          expect(ready.to, label).toMatch(/^[0-9a-f]{64}$/u);
+          // A world can't ask either side: only BitPortal's exact addresses.
+          expect(await (await at("gw1.bitblocks.network")).ask({ t: "carrySeal", to: ready.to }), label).toMatchObject({ t: "refused", why: "address" });
+          expect(await (await at("gw1.bitportal.network")).ask({ t: "carryReady" }), label).toMatchObject({ t: "refused", why: "address" });
+          // The old side seals the guest to that key. The box says nothing of the phrase.
+          const box = await old.ask({ t: "carrySeal", to: ready.to });
+          expect(box, label).toMatchObject({ t: "carrySealed" });
+          expect(Object.keys(box.sealed).sort(), label).toEqual(["payload", "senderPublicKey"]);
+          // At most once a minute.
+          expect(await old.ask({ t: "carrySeal", to: ready.to }), label).toMatchObject({ t: "refused", why: "slow" });
+          // The new side opens it and keeps the guest: the same key, so the same name and the same bag.
+          expect(await fresh.ask({ t: "carryOpen", sealed: box.sealed }), label).toMatchObject({ t: "carried", pubkey: guest });
+          expect(await fresh.ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
+          // And in a world of the new family, the same guest.
+          expect(await (await at("gw2.bitportal.network")).ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          // The one-time key is gone: the same box can't be opened again. And nothing is written over the guest now here.
+          expect(await fresh.ask({ t: "carryOpen", sealed: box.sealed }), label).toMatchObject({ t: "refused", why: "expired" });
+          expect(await fresh.ask({ t: "carryReady" }), label).toMatchObject({ t: "refused", why: "taken" });
+          // The old guest is kept: nothing is lost if a carry stops halfway.
+          expect(await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          await context.close();
+        }
+      } finally {
+        await browser.close();
+      }
+    },
+    240_000
+  );
+
+  it(
     "a visitor who arrives signed out is a guest account at once, the same guest in every world of the family (guest-accounts.md)",
     async () => {
       const FAMILY = "https://*.bitblocks.network";

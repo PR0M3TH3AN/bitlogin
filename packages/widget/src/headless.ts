@@ -145,6 +145,12 @@ export interface HeadlessSigner {
   };
   /** The words of the account's newest profile note on relays, or null; and whether any relay answered. */
   profileContent(): Promise<{ content: string | null; answered: boolean }>;
+  /** Carrying a guest to BitPortal's new address (embedded/carry.ts): the new side's one-time key, for `site`. */
+  carryReady(site: string): Promise<string>;
+  /** The old side: the guest's phrase sealed to that key. */
+  carrySeal(site: string, to: string): Promise<{ senderPublicKey: string; payload: string }>;
+  /** The new side: open it with the one-time key and keep the guest. Its public key. */
+  carryOpen(site: string, sealed: { senderPublicKey: string; payload: string }): Promise<string>;
   /** BitLogin's own page only: the account's newest look, as relays hold it (docs/look-signed-once.md). */
   lookCurrent(): Promise<{ event: NostrEvent | null; answered: boolean }>;
   /** BitLogin's own page only: sign a look note exactly as BitLogin built it, and publish it. */
@@ -449,6 +455,15 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async profileContent() {
       await requirePubkey();
       return client.profileContent();
+    },
+    async carryReady(site) {
+      return (await client.carryReady(site)).to;
+    },
+    async carrySeal(site, to) {
+      return (await client.carrySeal(site, to)).sealed;
+    },
+    async carryOpen(site, sealed) {
+      return (await client.carryOpen(site, sealed)).pubkey;
     },
     async lookCurrent() {
       await requirePubkey();

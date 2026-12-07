@@ -18,6 +18,7 @@ import { cleanSats } from "../pay/lightning.js";
 import { GUEST_CHANGES, isListSubject, type GuestChange } from "./guests.js";
 import { bestReceipt, cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
 import { isLookNote, type LookNote } from "./look.js";
+import { readCarried, type CarryRefusal } from "./carry.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
@@ -227,6 +228,10 @@ export type SignerRequest =
   // "signed" / "wallet" or "refused", under the same id, once they have answered there.
   /** A careful kind: a profile, a deletion, a relay list. */
   | { t: "propose"; id: string; event: unknown }
+  /** Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts): BitPortal's own pages only. */
+  | { t: "carryReady"; id: string }
+  | { t: "carrySeal"; id: string; to: string }
+  | { t: "carryOpen"; id: string; sealed: { senderPublicKey: string; payload: string } }
   /** A look, by parts only (docs/look-signed-once.md): BitLogin builds every tag, and the person presses on its page. */
   | { t: "look"; id: string; look: unknown; model?: unknown }
   /** A wallet connection for this world to use. */
@@ -368,6 +373,10 @@ export type SignerReply =
   | { t: "receipt"; id: string; receipt: NostrEvent }
   /** Answers `have`: none is held that this site may be told of. */
   | { t: "none"; id: string }
+  /** Carrying a guest (embedded/carry.ts): the new side's one-time key, the old side's sealed box, the guest kept. */
+  | { t: "carryTo"; id: string; to: string }
+  | { t: "carrySealed"; id: string; sealed: { senderPublicKey: string; payload: string } }
+  | { t: "carried"; id: string; pubkey: string }
   /** Answers `have` with `listings`: the receipts held among those named, one per listing at most, and nothing else. */
   | { t: "receipts"; id: string; receipts: NostrEvent[] }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
@@ -383,7 +392,7 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | CarryRefusal }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -405,6 +414,9 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   const d = data as Record<string, unknown>;
   if (d.nswp !== SIGNER_PROTOCOL || d.v !== PROTOCOL_VERSION || typeof d.id !== "string" || !ID.test(d.id)) return null;
   if (d.t === "state") return { t: "state", id: d.id };
+  if (d.t === "carryReady") return { t: "carryReady", id: d.id };
+  if (d.t === "carrySeal" && typeof d.to === "string" && /^[0-9a-f]{64}$/u.test(d.to)) return { t: "carrySeal", id: d.id, to: d.to };
+  if (d.t === "carryOpen" && readCarried(d.sealed)) return { t: "carryOpen", id: d.id, sealed: readCarried(d.sealed)! };
   if (d.t === "pair") return { t: "pair", id: d.id };
   // VR way's asks: read here as any ask is; whether VR way is on, and the confirm, are the signer's.
   if (d.t === "walletState" || d.t === "filesList" || d.t === "vrOff") return { t: d.t, id: d.id };
