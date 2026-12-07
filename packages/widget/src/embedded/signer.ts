@@ -274,9 +274,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     void headless?.pairCancel().catch(() => {});
   };
   /** Lock: the site is forgotten, and the key goes with the worker that held it. */
-  const lock = () => {
+  const lock = (): Promise<void> => {
     stopPairing();
     dropPending();
+    stopWatching();
     const was = headless;
     const forSite = site;
     const forFamily = familyOf(site) || undefined;
@@ -293,7 +294,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     devicePub = null;
     vr = false;
     forgetHeld();
-    if (was) void (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
+    // Answered only once the grant is forgotten (2026-12-07): a page loaded again at once must not find it kept. The
+    // take-back listener added work to the worker's queue on load, and a sign-out answered first lost that race.
+    if (!was) return Promise.resolve();
+    return (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
   };
   /**
    * Take up what was kept for this site, once, as soon as it is known which
@@ -372,7 +376,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     };
   }
   const state = (id?: string): SignerReply => {
-    if (pubkey && Date.now() / 1000 >= until) lock();
+    if (pubkey && Date.now() / 1000 >= until) void lock();
     return {
       t: "state",
       ...(id ? { id } : {}),
@@ -429,7 +433,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     await remember();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "lock") {
-      lock();
+      await lock();
       return say(state(ask.id));
     }
     if (ask.t === "wantFamily") {
@@ -530,7 +534,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
 
     // Everything else is asked of an unlocked signer. Every way it can fail says the same thing: refused.
     const refuse = () => say({ t: "refused", id: ask.id });
-    if (pubkey && Date.now() / 1000 >= until) lock();
+    if (pubkey && Date.now() / 1000 >= until) void lock();
     if (!headless || !pubkey) return refuse();
     // Way 2: a headset holding its own key makes passes and nothing else, and says so in words a world can show.
     if (deviceGrant && ask.t !== "pass") return say({ t: "refused", id: ask.id, words: FROM_PHONE });
@@ -863,7 +867,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
       back({ t: "done", nonce: msg.nonce, ok: true });
     } catch {
-      lock();
+      void lock();
       back({ t: "done", nonce: msg.nonce, ok: false });
     }
     say(state());
@@ -892,7 +896,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     stop() {
       clearInterval(watch);
       window.removeEventListener("message", onMessage);
-      lock();
+      void lock();
     }
   };
 }
