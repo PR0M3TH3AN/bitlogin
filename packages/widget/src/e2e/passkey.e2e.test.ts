@@ -770,8 +770,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The last check's round is shared only by loads within ten seconds of its start (takeBack.ts): wait, by its
         // own time as the signer kept it, until a load would ask afresh. Read from the signer frame's own storage.
         // (A loop, not waitForFunction: that takes an async predicate's promise as a truthy answer at once.)
-        const roundOver = async () => {
-          const signerFrame = page.frames().find((f) => f.url().startsWith(`${origin}/signer/`))!;
+        const roundOver = async (on = page) => {
+          // Read in BitLogin's own storage: the signer frame in a site's page, or a page of BitLogin's own.
+          const signerFrame = on.frames().find((f) => f.url().startsWith(`${origin}/`))!;
           for (let waited = 0; ; waited += 500) {
             const age = await signerFrame.evaluate(async (key) => {
               const db = await new Promise<IDBDatabase>((ok, no) => {
@@ -792,12 +793,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await page.waitForTimeout(500);
           }
         };
-        // It is not instant, as the page says: a load within ten seconds of this site's last check shares that
-        // check's answer (frames loading together). The first load past that asks, finds the record, and locks
-        // (2026-12-04: on every load).
-        await roundOver();
-        await page.reload();
-        await page.waitForFunction(() => typeof (window as any).ask === "function");
+        // The site's page is open and visible: it learns within seconds (2026-12-04, the owner: "Yes to all"). Its
+        // signer listens on the account's own write relays, hears the record, asks afresh and locks, with no reload.
         await lockedSoon();
         expect((await ask({ t: "sign", event: { kind: 1, content: "after it was taken back here", tags: [] } })).t).toBe("refused");
         await listing.close();
@@ -812,7 +809,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await account.evaluate(() => window.bitlogin?.activeSession()?.publicKey)).toBe(me);
         expect(errors).toEqual([]);
 
-        // A site allowed and then taken back before its signer has ever asked: the next time its page is loaded,
+        // A site allowed, then taken back while its page isn't open anywhere: the next time its page is loaded,
         // the signer asks, finds the record, and is locked. Nobody signed out at the site.
         const allowAgain = async () => {
           const [again] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
@@ -824,12 +821,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         };
         await allowAgain();
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: true, remembered: true });
+        const siteUrl = page.url();
+        await page.goto("about:blank");
         const takingBack = await context.newPage();
         await takingBack.goto(`${origin}/sites/index.html`);
         await takingBack.locator("#sites li[data-site] button").click();
         await takingBack.locator("#said", { hasText: "Taken back" }).waitFor({ timeout: 30_000 });
-        await roundOver();
-        await page.reload();
+        // Past the ten seconds a round is shared for (takeBack.ts), so the load asks afresh.
+        await roundOver(takingBack);
+        await page.goto(siteUrl);
         await page.waitForFunction(() => typeof (window as any).ask === "function");
         await lockedSoon();
         expect((await ask({ t: "sign", event: { kind: 1, content: "after it was taken back", tags: [] } })).t).toBe("refused");
@@ -1149,6 +1149,37 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // A kind that is never signed can't be put to them either, and nor can a whole follow list.
         expect((await ask({ t: "propose", event: { kind: 3, content: "", tags: [] } })).t).toBe("refused");
         expect((await ask({ t: "propose", event: { kind: 1059, content: "", tags: [] } })).t).toBe("refused");
+
+        // A look (docs/look-signed-once.md): parts only. A world's `look` alone gets nothing signed and nothing
+        // published: it is told "asking", and only the person's press on BitLogin's own question signs it. A part off
+        // its list is refused with its reason; a look note through `sign` is refused, as a careful kind.
+        expect(await ask({ t: "look", look: { head: "pointy" } })).toMatchObject({ t: "refused", why: "parts" });
+        expect(await ask({ t: "look", look: { head: "tall" }, model: { url: "http://files.example/a.vrm", format: "vrm", sha256: "c".repeat(64) } })).toMatchObject({ t: "refused", why: "model" });
+        expect((await ask({ t: "sign", event: { kind: 37301, content: "", tags: [["d", "default"], ["simple", "head", "tall"], ["alt", "Avatar preference"]] } })).t).toBe("refused");
+        await propose({ t: "look", look: { head: "tall", light: "#47f561", eye: "\u{1F98A}", mark: "ffff", unknown: "dropped" } }, "l1");
+        await asking("l1");
+        await page.waitForTimeout(1500);
+        expect(await worldFrame.evaluate(() => (window as any).heard.some((m: any) => m.data?.id === "l1" && m.data.t !== "asking"))).toBe(false);
+        expect(relays.every((relay) => !relay.storedEventKinds().includes(37301))).toBe(true);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+        await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+        await panel.locator("#look").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await panel.locator("#look-title").textContent()).toBe("Change how you look in every world?");
+        const lookShown = await panel.locator("#look-lines li").allTextContents();
+        expect(lookShown).toContain("Head: tall");
+        // Every colour exactly as its digits, and an emoji with its code points beside it.
+        expect(lookShown).toContain("Light: #47f561");
+        expect(lookShown).toContain("Eye: \u{1F98A} (U+1F98A)");
+        expect(lookShown.join(" ")).not.toContain("ffff");
+        await page.waitForTimeout(1000);
+        await panel.locator("#look-yes").click();
+        const signedLook = await waitFor("l1");
+        expect(signedLook.t).toBe("signed");
+        expect(verifyNostrEvent(signedLook.event)).toBe(true);
+        // Built by BitLogin, tag for tag, in NSWP-05's order, with no site mark: what the window said, and nothing else.
+        expect(signedLook.event).toMatchObject({ kind: 37301, content: "", pubkey: state.pubkey, tags: [["d", "default"], ["simple", "light", "#47f561"], ["simple", "head", "tall"], ["simple", "eye", "\u{1F98A}"], ["alt", "Avatar preference"]] });
+        // And published by BitLogin itself, so the look follows them even if the world drops it.
+        await expect.poll(() => relays.some((relay) => relay.storedEventKinds().includes(37301)), { timeout: 15_000 }).toBe(true);
 
         // A wallet (§SW20): the world asks, the panel offers to connect one for this world, and a pasted connection
         // is saved for the world's address and handed to it.
@@ -1730,15 +1761,18 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     480_000
   );
 
+  // At BitPortal's old address and its new one (the owner, 2026-12-04/05: "bitportal.network is the main one going
+  // forward"): the same guest, panel and securing, with the portal at each and its worlds under it.
+  for (const [PORTAL_HOST, DOMAIN] of [["portal.bitblocks.network", "bitblocks.network"], ["bitportal.network", "bitportal.network"]] as const)
   it(
-    "a guest is told so in BitLogin's panel, in its browser's words, and secures the account there with the same key (guest-accounts.md G6, G8)",
+    `a guest is told so in BitLogin's panel, in its browser's words, and secures the account there with the same key (guest-accounts.md G6, G8), with the portal at ${PORTAL_HOST}`,
     async () => {
       // BitLogin at a public https address and the portal at its own: the panel answers only its listed client, and
       // a local BitLogin only local ones. Both are answered here, and the relay too: nothing real is asked.
       const SIGNIN = "https://signin.bitlogin-test.example";
       // Two relays: making an account needs a quorum of them.
 
-      const FAMILY = "https://*.bitblocks.network";
+      const FAMILY = `https://*.${DOMAIN}`;
       const upstreams = await Promise.all([MockRelay.start(), MockRelay.start()]);
       // The relays as BitLogin's worker reaches them: over TLS, under made-up public names this browser resolves to this
       // machine (as walletOpen.e2e does), each carried to a local one.
@@ -1823,8 +1857,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${RELAY}" data-discovery-relays="${RELAY}">`);
           return route.fulfill({ status: 200, contentType: MIME[extname(file)] ?? "application/octet-stream", headers: { "cache-control": "no-store" }, body });
         });
-        await context.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) =>
-          route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: new URL(route.request().url()).hostname === "portal.bitblocks.network" ? portalPage : worldPage })
+        await context.route(new RegExp(`^https://([a-z0-9]+\\.)?${DOMAIN.replace(/\./gu, "\\.")}/`, "u"), (route) =>
+          route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: new URL(route.request().url()).hostname === PORTAL_HOST ? portalPage : worldPage })
         );
         const world = async (host: string) => {
           const page = await context.newPage();
@@ -1832,7 +1866,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
           return { page, ask: (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>> };
         };
-        const one = await world("gp1.bitblocks.network");
+        const one = await world(`gp1.${DOMAIN}`);
         const made = await one.ask({ t: "want", family: FAMILY, guest: true });
         expect(made).toMatchObject({ unlocked: true, guest: true });
         const guest = made.pubkey as string;
@@ -1840,9 +1874,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // BitPortal's own page, with no shell: the room is the top page, with its own signer frame and the panel side by
         // side. Its signer is the same guest; the panel, mounted by it on "secure", opens on "Secure this account".
         const room = await context.newPage();
-        await room.goto("https://portal.bitblocks.network/#secure-own");
+        await room.goto(`https://${PORTAL_HOST}/#secure-own`);
         await room.waitForFunction(() => (window as any).heard?.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
-        expect(await room.evaluate(() => (window as any).ask({ t: "want", family: "https://*.bitblocks.network", guest: true }))).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
+        expect(await room.evaluate((family) => (window as any).ask({ t: "want", family, guest: true }), FAMILY)).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
         const roomWidget = room.frameLocator("#panel").locator("#account-slot bitlogin-auth");
         await roomWidget.locator('form[data-form="create-name"]').waitFor({ timeout: 60_000 });
         expect(await roomWidget.locator("h1, h2").first().textContent()).toContain("Secure this account");
@@ -1850,14 +1884,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // And asked by the room itself, the panel finds the room's own signer beside it (two deep from the panel, as
         // framesOfClient looks): it goes on to sign in, never "BitLogin's signer wasn't found".
         const asking = await context.newPage();
-        await asking.goto("https://portal.bitblocks.network/#ask-own");
+        await asking.goto(`https://${PORTAL_HOST}/#ask-own`);
         await asking.frameLocator("#panel").locator("#signin").waitFor({ state: "visible", timeout: 60_000 });
         expect(await asking.frameLocator("#panel").locator("#status").textContent()).not.toContain("wasn't found");
         await asking.close();
 
         // The portal shows BitLogin's panel: it says this is a guest, and how long a guest lasts here.
         const portal = await context.newPage();
-        await portal.goto("https://portal.bitblocks.network/");
+        await portal.goto(`https://${PORTAL_HOST}/`);
         const panel = portal.frameLocator("#panel");
         await panel.locator("#guest").waitFor({ state: "visible", timeout: 60_000 }).catch(async (err) => {
           const f = portal.frames().find((x) => x.url().includes("/connect/panel/"));
@@ -1890,7 +1924,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // panel resumes from its last showing puts it there: only the mode.
         await portal.close();
         const securing = await context.newPage();
-        await securing.goto("https://portal.bitblocks.network/#secure");
+        await securing.goto(`https://${PORTAL_HOST}/#secure`);
         widget = securing.frameLocator("#panel").locator("#account-slot bitlogin-auth");
         await widget.locator('form[data-form="create-name"]').waitFor({ timeout: 60_000 });
         expect(await widget.locator("h1, h2").first().textContent()).toContain("Secure this account");
@@ -1904,13 +1938,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await completeRecoveryCeremony(widget);
         await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
         expect(await securing.frameLocator("#panel").locator("#guest").isVisible()).toBe(false);
-        const two = await world("gp2.bitblocks.network");
+        const two = await world(`gp2.${DOMAIN}`);
         await two.page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
         const after = await two.ask({ t: "state" });
         expect(after).toMatchObject({ unlocked: true, pubkey: guest });
         expect(after.guest).toBeUndefined();
         // Opened on "secure" with no guest kept any more: the account page, nothing to secure.
-        await securing.goto("https://portal.bitblocks.network/#secure");
+        await securing.goto(`https://${PORTAL_HOST}/#secure`);
         await securing.frameLocator("#panel").locator("#account").waitFor({ state: "visible", timeout: 60_000 });
         expect(await securing.frameLocator("#panel").locator("#guest").isVisible()).toBe(false);
         // Its bag is still its own to write: now as an account, which a world asks for at first use.
@@ -1923,6 +1957,78 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       }
     },
     600_000
+  );
+
+  it(
+    "a guest made at BitPortal's old address is carried to bitportal.network as the same guest, at a desk and on a phone, by BitLogin's own frames (site-family.md)",
+    async () => {
+      // BitPortal's pages, its old portal and its new one, and worlds under each: a page with BitLogin's signer frame,
+      // as BitPortal's /carry/ pages carry the one-time key and the sealed box between them.
+      const page_ = `<!doctype html><meta charset="utf-8"><title>a page</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 8000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        // A desk, and a phone (mobile emulation: its screen, touch and user agent). Each its own browser storage.
+        for (const [label, options] of [["desk", {}], ["phone", playwright!.devices["Pixel 7"]]] as const) {
+          const context = await browser.newContext(options);
+          await context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitportal)\.network\//u, (route) =>
+            route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: page_ })
+          );
+          const at = async (host: string) => {
+            const page = await context.newPage();
+            await page.goto(`https://${host}/`);
+            await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+            return { page, ask: (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>> };
+          };
+          // A guest made at the old portal.
+          const old = await at("portal.bitblocks.network");
+          const made = await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true });
+          expect(made, label).toMatchObject({ unlocked: true, guest: true });
+          const guest = made.pubkey as string;
+          // The new portal: BitLogin's frame there is empty (a browser keeps it by the top site), and makes a one-time key.
+          const fresh = await at("bitportal.network");
+          const ready = await fresh.ask({ t: "carryReady" });
+          expect(ready, label).toMatchObject({ t: "carryTo" });
+          expect(ready.to, label).toMatch(/^[0-9a-f]{64}$/u);
+          // A world can't ask either side: only BitPortal's exact addresses.
+          expect(await (await at("gw1.bitblocks.network")).ask({ t: "carrySeal", to: ready.to }), label).toMatchObject({ t: "refused", why: "address" });
+          expect(await (await at("gw1.bitportal.network")).ask({ t: "carryReady" }), label).toMatchObject({ t: "refused", why: "address" });
+          // The old side seals the guest to that key. The box says nothing of the phrase.
+          const box = await old.ask({ t: "carrySeal", to: ready.to });
+          expect(box, label).toMatchObject({ t: "carrySealed" });
+          expect(Object.keys(box.sealed).sort(), label).toEqual(["payload", "senderPublicKey"]);
+          // At most once a minute.
+          expect(await old.ask({ t: "carrySeal", to: ready.to }), label).toMatchObject({ t: "refused", why: "slow" });
+          // The new side opens it and keeps the guest: the same key, so the same name and the same bag.
+          expect(await fresh.ask({ t: "carryOpen", sealed: box.sealed }), label).toMatchObject({ t: "carried", pubkey: guest });
+          expect(await fresh.ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
+          // And in a world of the new family, the same guest.
+          expect(await (await at("gw2.bitportal.network")).ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          // The one-time key is gone: the same box can't be opened again. And nothing is written over the guest now here.
+          expect(await fresh.ask({ t: "carryOpen", sealed: box.sealed }), label).toMatchObject({ t: "refused", why: "expired" });
+          expect(await fresh.ask({ t: "carryReady" }), label).toMatchObject({ t: "refused", why: "taken" });
+          // The old guest is kept: nothing is lost if a carry stops halfway.
+          expect(await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          await context.close();
+        }
+      } finally {
+        await browser.close();
+      }
+    },
+    240_000
   );
 
   it(

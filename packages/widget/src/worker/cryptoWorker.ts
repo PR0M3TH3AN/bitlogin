@@ -23,6 +23,7 @@ import {
 } from "@bitlogin/core/account";
 import {
   countAcknowledgements,
+  RelayConnection,
   RelayPool,
   BUILTIN_VAULT_RELAYS,
   BUILTIN_DISCOVERY_RELAYS,
@@ -56,6 +57,7 @@ import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
 import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
+import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
@@ -85,7 +87,8 @@ import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type Ec
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
+import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
+import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
 
@@ -100,6 +103,8 @@ import {
   mergeTakenBack,
   newestTakeBackEvent,
   readTakeBackRound,
+  takeBackWatchFilter,
+  TAKE_BACK_LIMITS,
   takeBackRoundKey,
   NOTHING_TAKEN_BACK,
   readTakenBack,
@@ -965,6 +970,25 @@ async function vrFloor(asked: { kind: number; content: string; tags: string[][] 
   if (asked.kind === 10002 && !relayListKeeps(asked.tags, newest?.tags ?? [])) throw new Error(`A few relays can be added from here, after the ones you have. Anything else in your relay list is changed only on BitLogin's own page. ${VR_OWN_PAGE}`);
 }
 
+/** A visible signer frame's listening for a take-back made elsewhere (`signerWatch`): one at a time. */
+let takeBackWatch: { closers: (() => void)[]; wait: () => void } | null = null;
+const stopTakeBackWatch = (): void => {
+  const was = takeBackWatch;
+  takeBackWatch = null;
+  if (!was) return;
+  was.wait();
+  for (const close of was.closers) {
+    try {
+      close();
+    } catch {
+      /* already gone */
+    }
+  }
+};
+
+/** A carry step refused, with its reason (embedded/carry.ts): said to BitPortal's page as `why`. */
+const carryRefused = (why: CarryRefusal): Error => Object.assign(new Error(`carry: ${why}`), { code: `carry-${why}` });
+
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
   // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
@@ -1386,6 +1410,61 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     }
     // In a world's signer frame, signed in as its family's guest: that guest's phrase, sealed to a phone's throwaway
     // key with a key made for this alone. Asked by BitLogin's own headset page through the signer, never by a world.
+    // Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts, docs/site-family.md). The site is
+    // the signer page's, which the browser vouches for; only the exact addresses there are answered.
+    case "carryReady": {
+      const site = String((payload as { site?: unknown }).site ?? "");
+      if (!CARRY_TO.includes(site)) throw carryRefused("address");
+      // Never over a guest or an account already here.
+      if (session.signer || (await loadGuest(store, CARRY_TO_FAMILY)) || (await store.get("bitlogin:session:v1")) !== undefined || (await loadSignerGrant(store, site, Date.now() / 1000)) || (await loadSignerGrant(store, CARRY_TO_FAMILY, Date.now() / 1000))) throw carryRefused("taken");
+      return { to: await keepCarryKey(store, Date.now() / 1000) };
+    }
+    case "carrySeal": {
+      const p = payload as { site?: unknown; to?: unknown };
+      const site = String(p.site ?? "");
+      if (!CARRY_FROM.includes(site)) throw carryRefused("address");
+      if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw carryRefused("box");
+      const guest = await loadGuest(store, CARRY_FROM_FAMILY);
+      if (!guest) throw carryRefused("none");
+      try {
+        if (!(await takeCarrySeal(store, Date.now() / 1000))) throw carryRefused("slow");
+        // The phrase alone, sealed to the new side's one-time key, from a throwaway sender, as guestSeal does. The
+        // guest stays kept here: nothing is lost if the carry stops halfway.
+        const sender = generatePrivateKey();
+        try {
+          const sealer = new NostrSigner(sender.slice());
+          return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(p.to, JSON.stringify({ phrase: guest.phrase })) } };
+        } finally {
+          wipe(sender);
+        }
+      } finally {
+        wipe(guest.key);
+      }
+    }
+    case "carryOpen": {
+      const p = payload as { site?: unknown; sealed?: unknown };
+      const site = String(p.site ?? "");
+      if (!CARRY_TO.includes(site)) throw carryRefused("address");
+      const sealed = readCarried(p.sealed);
+      // The one-time key is taken here, once, whatever follows.
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key) throw carryRefused("expired");
+      try {
+        if (!sealed) throw carryRefused("box");
+        if (session.signer || (await loadGuest(store, CARRY_TO_FAMILY)) || (await store.get("bitlogin:session:v1")) !== undefined || (await loadSignerGrant(store, site, Date.now() / 1000)) || (await loadSignerGrant(store, CARRY_TO_FAMILY, Date.now() / 1000))) throw carryRefused("taken");
+        let phrase: unknown;
+        try {
+          phrase = (JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as { phrase?: unknown }).phrase;
+        } catch {
+          throw carryRefused("box");
+        }
+        if (typeof phrase !== "string") throw carryRefused("box");
+        return { pubkey: await keepCarriedGuest(store, CARRY_TO_FAMILY, phrase).catch(() => Promise.reject(carryRefused("box"))) };
+      } finally {
+        wipe(key);
+      }
+    }
+
     case "guestSeal": {
       const to = (payload as { to?: unknown }).to;
       // The switch is held where this begins and ends: the headset page's offer (headsetBegin) and the phone's pick.
@@ -1758,6 +1837,53 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked on
     // every load, and hourly while a page stays open. It can end the grant or leave it be, and nothing else.
+    // While a signer frame's page is visible (2026-12-04, the owner: "Yes to all"): listen on its grant's relays (their
+    // own write relays, at most 4; BitLogin's own where the grant knows none) for a new take-back record by the
+    // account. On one, check afresh, at most once in ten seconds, and where that ends the grant tell the page. What a
+    // relay sends is only a nudge: the check fetches, verifies and opens the record itself.
+    case "signerWatch": {
+      stopTakeBackWatch();
+      const on = (payload as { on?: unknown }).on === true;
+      const { signer } = requireUnlocked();
+      if (!on || !session.signerOnly || !session.site || session.deviceGrant) return {};
+      const site = session.family ?? session.site;
+      const grant = await loadSignerGrant(store, site, Date.now() / 1000);
+      if (!grant) return {};
+      const me = signer.getPublicKey();
+      const relays = (cleanRelays(grant.relays).length ? cleanRelays(grant.relays) : vaultRelayUrls).slice(0, TAKE_BACK_LIMITS.relays);
+      const held = session.signer;
+      let last = 0;
+      let wait: ReturnType<typeof setTimeout> | undefined;
+      const nudge = () => {
+        clearTimeout(wait);
+        wait = setTimeout(async () => {
+          last = Date.now();
+          if (session.signer !== held) return stopTakeBackWatch();
+          const found = (await handle("signerCheck", { site, fresh: true }).catch(() => ({ state: "ok" }))) as { state?: string };
+          if (found.state === "ended") {
+            stopTakeBackWatch();
+            (self as unknown as Worker).postMessage({ notify: "taken-back" } satisfies WorkerNotification);
+          }
+        }, Math.max(500, last + TAKE_BACK_LIMITS.checkEverySec * 1000 - Date.now()));
+      };
+      const filter = takeBackWatchFilter(me, Math.floor(Date.now() / 1000) - TAKE_BACK_LIMITS.skewSec);
+      takeBackWatch = { closers: [], wait: () => clearTimeout(wait) };
+      for (const url of relays) {
+        const connection = new RelayConnection(url, { connectTimeoutMs: READ_CONNECT_MS });
+        const watch = takeBackWatch;
+        void connection
+          .subscribeLive(filter, (event) => {
+            if (event.kind === TAKE_BACK_KIND && event.pubkey === me) nudge();
+          })
+          .then((sub) => {
+            if (takeBackWatch !== watch) return void (sub.close(), connection.close());
+            watch.closers.push(() => (sub.close(), connection.close()));
+          })
+          .catch(() => connection.close());
+      }
+      return {};
+    }
+
     case "signerCheck": {
       const { signer } = requireUnlocked();
       if (!session.signerOnly || !session.site) return { state: "ok" };
@@ -1770,7 +1896,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const me = signer.getPublicKey();
       const at = grantedAt(grant);
       const due = checkDue(now, at, grant.checkedAt ?? 0);
-      if (due === "fresh") return { state: "ok" };
+      // A take-back just seen published (the page listens while visible): asked afresh, whatever was asked lately.
+      const fresh = (payload as SignerSitePayload).fresh === true;
+      if (due === "fresh" && !fresh) return { state: "ok" };
       // Way 2: a headset's own key can't open the account's sealed take-back. It reads the account's public list of
       // devices signed out (kind 37312) instead, and ends where the list names its key.
       if (grant.deviceGrant) {
@@ -1798,7 +1926,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // a few seconds, never asked beside. A load past the ten seconds asks afresh.
       const roundKey = takeBackRoundKey(me);
       const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
-      let round = await readRound();
+      let round = fresh ? null : await readRound();
       for (let waited = 0; round?.pending && waited < 6000; waited += 300) {
         await new Promise((done) => setTimeout(done, 300));
         round = await readRound();
@@ -2900,6 +3028,49 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     }
 
     // The words of their newest profile note, to show what a proposed one would change. Read-only, and theirs.
+    // A look signed once (docs/look-signed-once.md). Both for BitLogin's own page session only: a signer's session
+    // (any world's frame) is refused these by the floor above, as it is not on SIGNER_ONLY_ACTIONS.
+    case "lookCurrent": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("refused");
+      const me = signer.getPublicKey();
+      const relayUrls = [...new Set([...session.relays, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 10);
+      if (relayUrls.length === 0) return { event: null, answered: false };
+      const pool = readPool(relayUrls);
+      try {
+        const found = await pool.queryQuorum({ kinds: [LOOK_KIND], authors: [me], "#d": [LOOK_D], limit: 2 }, 3500);
+        const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === LOOK_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+        return { event: newest ?? null, answered: found.respondedCount > 0 };
+      } finally {
+        pool.closeAll();
+      }
+    }
+    case "lookSave": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("refused");
+      const p = (payload as { event?: { kind?: unknown; tags?: unknown; content?: unknown; created_at?: unknown } }).event;
+      if (!p || !Array.isArray(p.tags) || typeof p.content !== "string" || typeof p.kind !== "number" || typeof p.created_at !== "number") throw new Error("refused");
+      const unsigned = { kind: p.kind, tags: p.tags as string[][], content: p.content, created_at: Math.floor(p.created_at) };
+      // The floor: exactly a look BitLogin builds, and dated near now (later than their newest is the page's to set).
+      if (!isLookNote(unsigned) || Math.abs(unsigned.created_at - Date.now() / 1000) > 600) throw new Error("refused");
+      const event = signer.signEvent(unsigned);
+      const me = signer.getPublicKey();
+      // Their own write relays, and BitLogin's: the look follows them even if the world that asked drops it.
+      let mine: string[] = [];
+      const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+      try {
+        mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+      } finally {
+        finder.closeAll();
+      }
+      const pool = readPool([...new Set([...mine, ...session.relays, ...vaultRelayUrls])].slice(0, 16));
+      try {
+        return { event, accepted: countAcknowledgements(await pool.publishAll(event, 6000)) };
+      } finally {
+        pool.closeAll();
+      }
+    }
+
     case "profileContent": {
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
@@ -3211,9 +3382,9 @@ const KNOWN_ACTIONS = new Set<string>([
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
-  "takeBack", "signerCheck", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
+  "takeBack", "signerCheck", "signerWatch", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",

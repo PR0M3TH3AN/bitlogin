@@ -29,6 +29,8 @@
  */
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { isListAsked } from "./guests.js";
+import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
+import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
 import { bestReceipt, localService, readReceipt, receiptGood, UNLOCK_SERVICES, type Receipt, type UnlockService } from "../pay/listing.js";
 import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { knownFamily } from "./family.js";
@@ -45,8 +47,10 @@ import {
   cleanOrigin,
   cleanWalletUri,
   heldReceipts,
+  answerHave,
   prepareAsked,
   type Asked,
+  type LookRefusal,
   createSignGate,
   handoffMessage,
   passAllowed,
@@ -134,7 +138,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    */
   let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -188,13 +192,41 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       drop(CLEARED_KEEP_MS);
       say(state());
     });
+    // Taken back elsewhere, heard while this page was visible: the worker ended the grant. Locked, as at a check.
+    made.onTakenBack(() => {
+      if (headless !== made) return;
+      drop();
+      say(state());
+    });
     return (headless = made);
   };
   /** No longer unlocked, with nothing forgotten: the grant is gone already (taken back), or is to be kept (too
    *  long unchecked, and no relay answered). */
   /** `later`: the worker is destroyed after that long, not at once (a sign-out by clearing, above). */
+  /**
+   * A take-back made elsewhere, learned within seconds while this page is visible (2026-12-04, the owner: "Yes to
+   * all", for a lost or borrowed device). The worker listens on the account's own write relays (at most 4, from the
+   * grant; BitLogin's own, where every take-back is also published, where the grant knows none yet) and, on a new
+   * record, checks afresh and tells this frame if the grant ended. This page opens no socket of its own (vrWay.ts's
+   * guard). Only while visible: hidden, the worker lets the relays go, and the hourly check and the next load stay as
+   * they were.
+   */
+  let watchingFor: HeadlessSigner | null = null;
+  const stopWatching = () => {
+    const was = watchingFor;
+    watchingFor = null;
+    if (was) void was.watchTakenBack(false).catch(() => {});
+  };
+  const startWatching = () => {
+    if (document.visibilityState !== "visible" || !headless || !pubkey || !remembered || guest || !site || deviceGrant) return stopWatching();
+    if (watchingFor === headless) return;
+    watchingFor = headless;
+    void headless.watchTakenBack(true).catch(() => {});
+  };
+  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? startWatching() : stopWatching()));
   const drop = (later?: number) => {
     dropPending();
+    stopWatching();
     const was = headless;
     headless = null;
     pubkey = null;
@@ -215,10 +247,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * hourly while the page stays open, and says what it found. Taken back, or too long unchecked with no relay answering: this stops signing,
    * and the site is told only that it is locked.
    */
-  const checkTakenBack = async (): Promise<void> => {
+  const checkTakenBack = async (fresh = false): Promise<void> => {
     const was = headless;
     if (!was || !pubkey || !remembered || !site) return;
-    const found = await was.checkTakenBack(site).catch(() => "ok" as const);
+    const found = await was.checkTakenBack(site, fresh).catch(() => "ok" as const);
     if (found === "ok" || headless !== was) return;
     // VR way turned off on BitLogin's page: still signed in, and nothing more is drawn in VR.
     if (found === "vr-off") {
@@ -242,9 +274,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     void headless?.pairCancel().catch(() => {});
   };
   /** Lock: the site is forgotten, and the key goes with the worker that held it. */
-  const lock = () => {
+  const lock = (): Promise<void> => {
     stopPairing();
     dropPending();
+    stopWatching();
     const was = headless;
     const forSite = site;
     const forFamily = familyOf(site) || undefined;
@@ -261,7 +294,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     devicePub = null;
     vr = false;
     forgetHeld();
-    if (was) void (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
+    // Answered only once the grant is forgotten (2026-12-07): a page loaded again at once must not find it kept. The
+    // take-back listener added work to the worker's queue on load, and a sign-out answered first lost that race.
+    if (!was) return Promise.resolve();
+    return (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
   };
   /**
    * Take up what was kept for this site, once, as soon as it is known which
@@ -300,6 +336,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     else if (kept.check === "due") void checkTakenBack();
     passGate = createSignGate(passLimits, kept.signedPass);
     await takeUpHeld();
+    // Visible now: listen for a take-back made elsewhere.
+    startWatching();
   };
   const remember = (): Promise<void> =>
     (remembering ??= (async () => {
@@ -338,7 +376,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     };
   }
   const state = (id?: string): SignerReply => {
-    if (pubkey && Date.now() / 1000 >= until) lock();
+    if (pubkey && Date.now() / 1000 >= until) void lock();
     return {
       t: "state",
       ...(id ? { id } : {}),
@@ -371,6 +409,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     services: () => services,
     // As a receipt from BitLogin's page is taken: only one a known service signed, for this account, not run out,
     // and for the listing asked about where one was. Then it is among what `have` answers from.
+    holds: (listing) => heldFor(listing) !== null,
     tookReceipt: (event, listing) => {
       const receipt = readReceipt(event, services);
       if (!pubkey || !receipt || !receiptGood(receipt, { buyer: pubkey, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -394,7 +433,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     await remember();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "lock") {
-      lock();
+      await lock();
       return say(state(ask.id));
     }
     if (ask.t === "wantFamily") {
@@ -475,9 +514,27 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
       return;
     }
+    if (ask.t === "carryReady" || ask.t === "carrySeal" || ask.t === "carryOpen") {
+      // Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts). Asked of a signer with nobody
+      // signed in too: the new side is empty by design. Only BitPortal's own pages, at
+      // their exact addresses, which the browser vouches for; the worker checks again and holds every other pin.
+      const carryNo = (why?: CarryRefusal) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}) });
+      if (!site || !(ask.t === "carrySeal" ? CARRY_FROM : CARRY_TO).includes(site)) return carryNo("address");
+      try {
+        const h = await load();
+        if (ask.t === "carryReady") return say({ t: "carryTo", id: ask.id, to: await h.carryReady(site) });
+        if (ask.t === "carrySeal") return say({ t: "carrySealed", id: ask.id, sealed: await h.carrySeal(site, ask.to) });
+        const carried = await h.carryOpen(site, ask.sealed);
+        return say({ t: "carried", id: ask.id, pubkey: carried });
+      } catch (err) {
+        const code = (err as { code?: unknown }).code;
+        return carryNo(typeof code === "string" && code.startsWith("carry-") ? (code.slice(6) as CarryRefusal) : undefined);
+      }
+    }
+
     // Everything else is asked of an unlocked signer. Every way it can fail says the same thing: refused.
     const refuse = () => say({ t: "refused", id: ask.id });
-    if (pubkey && Date.now() / 1000 >= until) lock();
+    if (pubkey && Date.now() / 1000 >= until) void lock();
     if (!headless || !pubkey) return refuse();
     // Way 2: a headset holding its own key makes passes and nothing else, and says so in words a world can show.
     if (deviceGrant && ask.t !== "pass") return say({ t: "refused", id: ask.id, words: FROM_PHONE });
@@ -498,10 +555,29 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
 
     if (ask.t === "have") {
-      // Answered from what BitLogin's page handed over: the person's receipts for this site's own listings, and
-      // no others. No question is put, and nothing is fetched. One that has run out is not one.
-      const receipt = heldFor(ask.listing);
+      // Answered from what BitLogin's page handed over: the person's receipts, wherever bought, where they let worlds
+      // be told (2026-12-04). Only for what is named: a world learns nothing of anything else held. No question is
+      // put, and nothing is fetched. One that has run out is not one.
+      if (ask.listings) return say({ t: "receipts", id: ask.id, receipts: pubkey ? answerHave(held, ask.listings, pubkey, services, Date.now() / 1000) : [] });
+      const receipt = ask.listing ? heldFor(ask.listing) : null;
       return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
+    }
+
+    if (ask.t === "look") {
+      // A look signed once, known in every world (docs/look-signed-once.md). Parts only: BitLogin builds every tag,
+      // and the person presses on BitLogin's own page. Never without that press, and never for a guest, whose look
+      // stays on the device. In VR way, not drawn yet: changed on BitLogin's page for now.
+      const no = (why?: LookRefusal, words?: string) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}), ...(words ? { words } : {}) });
+      if (!pubkey) return no();
+      if (guest) return no("guest");
+      if (vr && !app) return no(undefined, LOOK_WORDS.inVr);
+      const read = readLookAsk(ask.look, ask.model);
+      if ("why" in read) return no(read.why);
+      if (!askGates.look.take(Date.now())) return no("slow");
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "look", event: buildLookNote(read.parts, read.model, Date.now() / 1000) }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
     }
 
     // The careful asks that are the wallet's and the files', where the person chose BitLogin inside VR: drawn by the
@@ -748,6 +824,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A file saved, or the one file the person chose: passed on as BitLogin's own page gave it.
       if (was.ask.what === "save" && msg.saved) reply = { t: "file-saved", id: was.id, ...msg.saved };
       if (was.ask.what === "pick" && msg.file) reply = { t: "file", id: was.id, ...msg.file };
+      if (was.ask.what === "look" && msg.event) {
+        // Signed and published by BitLogin's own page, at the person's press. Passed on only if it is exactly the note
+        // that was put to them, by this account, and a look note in every tag (its time is the page's to set later
+        // than their newest look, so it is checked to be near now, not equal).
+        const signed = msg.event;
+        const asked = was.ask.event;
+        const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === "" && JSON.stringify(signed.tags) === JSON.stringify(asked.tags) && isLookNote(signed) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
+        if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
+      }
       if (was.ask.what === "sign" && msg.event) {
         // BitLogin's own page signed it, with the person's say. It is passed on only if it is exactly what was
         // put to them: signed by the account this site is signed in as, the same kind, words and tags, and now.
@@ -782,7 +867,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
       back({ t: "done", nonce: msg.nonce, ok: true });
     } catch {
-      lock();
+      void lock();
       back({ t: "done", nonce: msg.nonce, ok: false });
     }
     say(state());
@@ -811,7 +896,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     stop() {
       clearInterval(watch);
       window.removeEventListener("message", onMessage);
-      lock();
+      void lock();
     }
   };
 }

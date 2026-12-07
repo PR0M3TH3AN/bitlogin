@@ -22,6 +22,7 @@
  * frame this made, at the address it was made for, and that a signed event
  * really is signed, by the same person, and says what was asked.
  */
+import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
 import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
@@ -172,6 +173,16 @@ export interface BitLoginClient {
    */
   propose(event: UnsignedEvent, options?: AskOptions): Promise<NostrEvent | null>;
   /**
+   * Put a look to the user (docs/look-signed-once.md): NSWP-05's parts only,
+   * each from its list, and a model of their own if any. BitLogin builds the
+   * note, shows it on its own page in words and a figure, and signs and
+   * publishes it only on a press there. Resolves with the signed look note,
+   * checked to be a look built from exactly these parts, or null: they said
+   * no, nobody answered, a part was off its list, or a guest (whose look
+   * stays on the device).
+   */
+  look(parts: LookParts, options?: AskOptions & { model?: LookModel }): Promise<NostrEvent | null>;
+  /**
    * Ask to be paid: a Lightning invoice, paid from the user's own ecash
    * wallet if they press Pay on BitLogin's page (docs/ecash.md). The
    * application never sees the wallet. Call it from the user's own press.
@@ -198,12 +209,23 @@ export interface BitLoginClient {
    */
   buy(listing: string, options?: AskOptions): Promise<{ receipt: NostrEvent; delivery?: string } | null>;
   /**
-   * Whether the user holds a receipt for a listing of this application's
-   * own. No question is put. Null where they hold none, or none this
-   * application may be told of. Whether it was taken back since is the
-   * selling service's to say: ask it.
+   * Whether the user holds a receipt for a listing, whoever sold it and
+   * wherever it was bought (2026-12-04), where they let worlds be told. No
+   * question is put. Null where they hold none, or none this application may
+   * be told of. Whether it was taken back since is the selling service's to
+   * say: ask it.
+   *
+   * A receipt proves what the key named in it holds. Before believing it,
+   * know who presents it: the key `state` gives you here, after the user's
+   * Allow. Never the key the receipt names on its own.
    */
   have(listing: string): Promise<NostrEvent | null>;
+  /**
+   * The same for several listings at once (at most 100), in one answer: a
+   * shop marking what is already owned. Only receipts for listings named here
+   * come back, at most one each. Nothing else held is told.
+   */
+  haveAll(listings: string[]): Promise<NostrEvent[]>;
   /** Remove the frame and stop listening. */
   destroy(): void;
 }
@@ -502,6 +524,16 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       if (signed.pubkey !== raw.pubkey || signed.kind !== event.kind || signed.content !== event.content || unmarked(signed.tags) !== unmarked(event.tags)) return null;
       return signed;
     },
+    async look(parts, options) {
+      const read = readLookAsk(parts, options?.model);
+      if ("why" in read) return null;
+      const { model: _model, ...asking } = options ?? {};
+      const reply = await askThePerson({ t: "look", look: read.parts, ...(read.model ? { model: read.model } : {}) }, asking);
+      const signed = reply?.event as NostrEvent | undefined;
+      if (reply?.t !== "signed" || !signed || !verifyNostrEvent(signed) || signed.pubkey !== raw.pubkey || !isLookNote(signed)) return null;
+      // Only a look built from exactly these parts and this model: BitLogin's own building, compared tag for tag.
+      return JSON.stringify(buildLookNote(read.parts, read.model, signed.created_at).tags) === JSON.stringify(signed.tags) ? signed : null;
+    },
     async pay(invoice, options) {
       const clean = cleanInvoice(invoice);
       if (!clean) return null;
@@ -532,6 +564,15 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const reply = await request({ t: "have", listing: coordinate }).catch(() => null);
       const receipt = reply?.t === "receipt" ? readReceipt(reply.receipt) : null;
       return receiptGood(receipt, { buyer: raw.pubkey ?? "", listing: coordinate, now: Date.now() / 1000 }) ? receipt!.event : null;
+    },
+    async haveAll(listings) {
+      const named = [...new Set((Array.isArray(listings) ? listings : []).map(cleanCoordinate).filter((c): c is string => !!c))].slice(0, 100);
+      if (named.length === 0) return [];
+      const reply = await request({ t: "have", listings: named }).catch(() => null);
+      const sent = reply?.t === "receipts" && Array.isArray(reply.receipts) ? (reply.receipts as unknown[]) : [];
+      const now = Date.now() / 1000;
+      // Believed only as far as each receipt goes, and only for what was asked: anything else is dropped.
+      return sent.map((event) => readReceipt(event)).filter((r): r is NonNullable<typeof r> => !!r && named.includes(r.listing) && receiptGood(r, { buyer: raw.pubkey ?? "", listing: r.listing, now })).map((r) => r.event);
     },
     async getPublicKey() {
       if (!current.signedIn || !current.pubkey) throw new BitLoginRefused("say who is signed in");

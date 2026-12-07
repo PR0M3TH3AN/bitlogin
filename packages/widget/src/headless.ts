@@ -60,6 +60,10 @@ export interface HeadlessSigner {
    * relays. One listener; a later call replaces it.
    */
   onSignedOut(listener: (why: "storage-cleared") => void): void;
+  /** The embedded signer: its grant was taken back elsewhere, heard while listening (`watchTakenBack`). */
+  onTakenBack(listener: () => void): void;
+  /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
+  watchTakenBack(on: boolean): Promise<void>;
   /**
    * The accounts kept signed in on this device (docs/account-switching.md):
    * public keys, and what their own profiles call them. Nothing secret.
@@ -141,6 +145,16 @@ export interface HeadlessSigner {
   };
   /** The words of the account's newest profile note on relays, or null; and whether any relay answered. */
   profileContent(): Promise<{ content: string | null; answered: boolean }>;
+  /** Carrying a guest to BitPortal's new address (embedded/carry.ts): the new side's one-time key, for `site`. */
+  carryReady(site: string): Promise<string>;
+  /** The old side: the guest's phrase sealed to that key. */
+  carrySeal(site: string, to: string): Promise<{ senderPublicKey: string; payload: string }>;
+  /** The new side: open it with the one-time key and keep the guest. Its public key. */
+  carryOpen(site: string, sealed: { senderPublicKey: string; payload: string }): Promise<string>;
+  /** BitLogin's own page only: the account's newest look, as relays hold it (docs/look-signed-once.md). */
+  lookCurrent(): Promise<{ event: NostrEvent | null; answered: boolean }>;
+  /** BitLogin's own page only: sign a look note exactly as BitLogin built it, and publish it. */
+  lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }): Promise<{ event: NostrEvent; accepted: number }>;
   /**
    * Paying and buying (docs/paying.md), for BitLogin's own sign-in page and panel, and refused anywhere else:
    * whom a tip is for, a listing as relays hold it, a buyer's permission note for one request to a selling
@@ -197,7 +211,7 @@ export interface HeadlessSigner {
    * In the embedded signer: ask the user's relays whether this site was
    * taken back, if it is time to. "ended" means the grant is gone.
    */
-  checkTakenBack(site: string): Promise<"ok" | "ended" | "stale" | "vr-off">;
+  checkTakenBack(site: string, fresh?: boolean): Promise<"ok" | "ended" | "stale" | "vr-off">;
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff(): Promise<void>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
@@ -376,6 +390,15 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         listener(why);
       };
     },
+    onTakenBack(listener) {
+      client.onTakenBack = () => {
+        pubkey = null;
+        listener();
+      };
+    },
+    async watchTakenBack(on) {
+      await client.signerWatch(on);
+    },
     async accounts() {
       return (await client.accountsList()).accounts;
     },
@@ -432,6 +455,23 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async profileContent() {
       await requirePubkey();
       return client.profileContent();
+    },
+    async carryReady(site) {
+      return (await client.carryReady(site)).to;
+    },
+    async carrySeal(site, to) {
+      return (await client.carrySeal(site, to)).sealed;
+    },
+    async carryOpen(site, sealed) {
+      return (await client.carryOpen(site, sealed)).pubkey;
+    },
+    async lookCurrent() {
+      await requirePubkey();
+      return client.lookCurrent();
+    },
+    async lookSave(event) {
+      await requirePubkey();
+      return client.lookSave(event);
     },
     guests: {
       async find(subject, scope) {
@@ -579,8 +619,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       await requirePubkey();
       return client.takeBack(what);
     },
-    async checkTakenBack(site) {
-      return (await client.signerCheck({ site })).state;
+    async checkTakenBack(site, fresh) {
+      return (await client.signerCheck({ site, ...(fresh ? { fresh: true } : {}) })).state;
     },
     async roomPass(sessionKey) {
       return client.roomPass({ session: sessionKey });

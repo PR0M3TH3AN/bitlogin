@@ -578,6 +578,10 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
     Nothing that was off is turned on (the orchestrator, 2026-12-04).
   - Until 2026-12-04: thirty days for a site BitLogin knew, seven for any
     other, from Allow.
+  - **Rolled back** to a version before this, every grant kept with the far
+    date is deleted at its site's next load, and the site asks again: it
+    fails closed. Sites you allowed shows such a row as ending in 9999 until
+    it is taken back. `docs/VENDOR-ROLLOUT.md` says what to tell people.
 - **Never while the lock is on** (§SW12): then every site is for one visit.
 - **The count goes with it.** Three signatures a minute and twenty an hour
   (NSWP's own numbers, from its kit 0.28.0; they were six and sixty) are

@@ -167,9 +167,11 @@ page hands it receipts, by message, the way it hands over the session:
 - at sign-in, once the person presses Allow; after each purchase; and
   whenever BitLogin's page is shown for a site that is signed in already
   (it put a question), so something bought on another device reaches it;
-- only receipts for **that site's own listings**: sold by a key in the
-  site's own `/.well-known/nswp.json` `publishers`, or bought through that
-  site. A site is never told what was bought elsewhere;
+- every good receipt of this account's, wherever it was bought, the newest
+  first and at most 200 (since 2026-12-04, the owner: what you bought goes
+  with you; `docs/bought-goes-with-you.md`). Until then, only receipts for
+  that site's own listings. A site is still told only about the listings it
+  names: never the whole list;
 - each is checked by the signer again: a known service's signature, and
   this account as the buyer;
 - kept by the worker beside the site's grant, where the site is
@@ -180,14 +182,18 @@ page hands it receipts, by message, the way it hands over the session:
   worker (`signerHold`, `signerHeld`), each only for the site its
   hand-off was sealed for. Added with the owner's say on 2026-11-21.
 
-`have` is answered from those, with no question and no network. One that
-has run out is not one. **Whether a receipt was taken back is the selling
+`have` is answered from those, with no question and no network, for one
+listing (`listing`) or several in one ask (`listings`, at most 100, answered
+`{t:"receipts"}` with only those held among the ones named). One that has
+run out is not one. **Whether a receipt was taken back is the selling
 service's to say**: a site that cares asks it (the plan has the kit do
 this, and remember the answer for a day).
 
-A person can turn the hand-over off, under Purchases: "Tell a world what I
-bought from it, without asking me each time". Then `have` says `none`, and
-`buy` asks before it shows a receipt.
+A person can turn the hand-over off, under Purchases: "Tell worlds what I
+own, without asking me each time" (on by default; until 2026-12-04 "Tell a
+world what I bought from it"). Then `have` says `none`, and `buy` asks before
+it shows a receipt. On, `buy` of something held, wherever it was bought, hands
+the receipt over with no window.
 
 An account that has never bought anything in this browser has nothing
 looked up at sign-in, so sign-in is no slower for it. The cost: a receipt

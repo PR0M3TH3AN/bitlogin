@@ -16,7 +16,9 @@ import { cleanSlot, fitsInSave } from "./saves.js";
 import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { GUEST_CHANGES, isListSubject, type GuestChange } from "./guests.js";
-import { cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
+import { bestReceipt, cleanCoordinate, readReceipt, type UnlockService } from "../pay/listing.js";
+import { isLookNote, type LookNote } from "./look.js";
+import { readCarried, type CarryRefusal } from "./carry.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
@@ -156,7 +158,7 @@ export function passAllowed(app: { sign: readonly number[] } | null): boolean {
  */
 export const GUEST_BAG_KIND = 37308;
 /** Where a guest's bag may be signed whole: the family's own client, by its exact address. */
-export const GUEST_BAG_SITES: readonly string[] = ["https://portal.bitblocks.network"];
+export const GUEST_BAG_SITES: readonly string[] = ["https://portal.bitblocks.network", "https://bitportal.network", "https://www.bitportal.network"];
 export function prepareForGuest(input: unknown, site: string, nowSeconds: number): UnsignedForSite | null {
   const e = input as { kind?: unknown; tags?: unknown } | null;
   const bag = GUEST_BAG_SITES.includes(site) && e?.kind === GUEST_BAG_KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === "d") && e.tags.filter((t) => Array.isArray(t) && t[0] === "d").every((t) => (t as unknown[])[1] === "bag" && (t as unknown[]).length === 2);
@@ -226,6 +228,12 @@ export type SignerRequest =
   // "signed" / "wallet" or "refused", under the same id, once they have answered there.
   /** A careful kind: a profile, a deletion, a relay list. */
   | { t: "propose"; id: string; event: unknown }
+  /** Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts): BitPortal's own pages only. */
+  | { t: "carryReady"; id: string }
+  | { t: "carrySeal"; id: string; to: string }
+  | { t: "carryOpen"; id: string; sealed: { senderPublicKey: string; payload: string } }
+  /** A look, by parts only (docs/look-signed-once.md): BitLogin builds every tag, and the person presses on its page. */
+  | { t: "look"; id: string; look: unknown; model?: unknown }
   /** A wallet connection for this world to use. */
   | { t: "wallet"; id: string }
   /** A Lightning invoice, paid from the person's own ecash wallet if they say so (docs/ecash.md). The site never sees the wallet. */
@@ -244,7 +252,8 @@ export type SignerRequest =
    */
   | { t: "guests"; id: string; world: string; list: unknown | null; change: GuestChange; key: string; none: boolean }
   /** Does the person hold a receipt for this listing? Answered at once, with no question, and only for a listing that is this site's own. */
-  | { t: "have"; id: string; listing: string }
+  /** One listing, or several (`listings`): answered only for what is named, never for anything else held. */
+  | { t: "have"; id: string; listing?: string; listings?: string[] }
   // Files (docs/files.md). The person's own file browser is shown: the site sees none of it.
   /** Offer a file to be saved in the person's files: in this site's own folder, unless they choose another. */
   | { t: "file-save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
@@ -364,6 +373,12 @@ export type SignerReply =
   | { t: "receipt"; id: string; receipt: NostrEvent }
   /** Answers `have`: none is held that this site may be told of. */
   | { t: "none"; id: string }
+  /** Carrying a guest (embedded/carry.ts): the new side's one-time key, the old side's sealed box, the guest kept. */
+  | { t: "carryTo"; id: string; to: string }
+  | { t: "carrySealed"; id: string; sealed: { senderPublicKey: string; payload: string } }
+  | { t: "carried"; id: string; pubkey: string }
+  /** Answers `have` with `listings`: the receipts held among those named, one per listing at most, and nothing else. */
+  | { t: "receipts"; id: string; receipts: NostrEvent[] }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
   | { t: "file-saved"; id: string; name: string; size: number; private: boolean; url?: string }
   /** Answers `file-pick`: the one file the person chose. */
@@ -377,7 +392,7 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | CarryRefusal }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -399,6 +414,9 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   const d = data as Record<string, unknown>;
   if (d.nswp !== SIGNER_PROTOCOL || d.v !== PROTOCOL_VERSION || typeof d.id !== "string" || !ID.test(d.id)) return null;
   if (d.t === "state") return { t: "state", id: d.id };
+  if (d.t === "carryReady") return { t: "carryReady", id: d.id };
+  if (d.t === "carrySeal" && typeof d.to === "string" && /^[0-9a-f]{64}$/u.test(d.to)) return { t: "carrySeal", id: d.id, to: d.to };
+  if (d.t === "carryOpen" && readCarried(d.sealed)) return { t: "carryOpen", id: d.id, sealed: readCarried(d.sealed)! };
   if (d.t === "pair") return { t: "pair", id: d.id };
   // VR way's asks: read here as any ask is; whether VR way is on, and the confirm, are the signer's.
   if (d.t === "walletState" || d.t === "filesList" || d.t === "vrOff") return { t: d.t, id: d.id };
@@ -417,11 +435,26 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "lock") return { t: "lock", id: d.id };
   if (d.t === "sign" && d.event && typeof d.event === "object") return { t: "sign", id: d.id, event: d.event };
   if (d.t === "propose" && d.event && typeof d.event === "object") return { t: "propose", id: d.id, event: d.event };
+  // A look: read past 4 KB by nobody. What its parts are is the signer's to read (look.ts), so it can say why.
+  if (d.t === "look" && d.look && typeof d.look === "object") {
+    let size = 0;
+    try {
+      size = JSON.stringify({ look: d.look, model: d.model }).length;
+    } catch {
+      return null;
+    }
+    return size <= 4096 ? { t: "look", id: d.id, look: d.look, ...(d.model !== undefined ? { model: d.model } : {}) } : null;
+  }
   if (d.t === "wallet") return { t: "wallet", id: d.id };
   if (d.t === "pay" && cleanInvoice(d.invoice)) return { t: "pay", id: d.id, invoice: cleanInvoice(d.invoice) };
   if (d.t === "tip" && cleanSats(d.sats) && (d.to === undefined || (typeof d.to === "string" && HEX64.test(d.to)))) return { t: "tip", id: d.id, sats: cleanSats(d.sats), ...(typeof d.to === "string" ? { to: d.to } : {}) };
   if (d.t === "guests" && typeof d.world === "string" && d.world.startsWith("37300:") && isListSubject(d.world) && GUEST_CHANGES.includes(d.change as GuestChange) && typeof d.key === "string" && HEX64.test(d.key) && (d.list === null || (!!d.list && typeof d.list === "object"))) {
     return { t: "guests", id: d.id, world: d.world, list: d.list, change: d.change as GuestChange, key: d.key, none: d.none === true };
+  }
+  if (d.t === "have" && Array.isArray(d.listings)) {
+    const named = d.listings.map(cleanCoordinate);
+    if (named.length === 0 || named.length > HAVE_MOST || named.some((c) => !c)) return null;
+    return { t: "have", id: d.id, listings: [...new Set(named as string[])] };
   }
   if ((d.t === "buy" || d.t === "have") && cleanCoordinate(d.listing)) return { t: d.t, id: d.id, listing: cleanCoordinate(d.listing) };
   if (d.t === "file-pick") return { t: "file-pick", id: d.id };
@@ -487,8 +520,13 @@ export type HandoffMessage =
   | { t: "done"; nonce: string; ok: boolean };
 
 /** What a site put to the person: a careful kind to sign, exactly as it would be signed, or the use of a wallet. */
+/** Why a `look` is refused, where a world can say something true (docs/look-signed-once.md). */
+export type LookRefusal = "guest" | "parts" | "model" | "slow";
+
 export type Asked =
   | { what: "sign"; event: UnsignedForSite }
+  /** A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. */
+  | { what: "look"; event: LookNote }
   | { what: "wallet" }
   | { what: "pay"; invoice: string }
   | { what: "tip"; to?: string; sats: number }
@@ -499,8 +537,14 @@ export type Asked =
 
 /** The longest text a purchase may deliver to a site (a key for a sealed world, say). */
 export const DELIVERY_MOST = 20_000;
-/** The most receipts BitLogin's page hands a site's signer at once: the ones for that site's own listings. */
-export const HELD_MOST = 60;
+/**
+ * The most receipts BitLogin's page hands a site's signer at once: every good one of this account's, wherever it was
+ * bought (2026-12-04, the owner: what you bought goes with you), the newest first. A bound on a message and on
+ * what is kept beside a grant, not on what a world may be told: it names what it asks about.
+ */
+export const HELD_MOST = 200;
+/** The most listings a world may name in one `have`: enough for a shop's shelf, in one answer rather than many. */
+export const HAVE_MOST = 100;
 
 /** A file as it passes between pages: its name, what it is, and its bytes. */
 export interface OfferedFile {
@@ -553,6 +597,11 @@ function readAsked(input: unknown, world: string): Asked | null {
   }
   if (a.what === "buy") return cleanCoordinate((a as { listing?: unknown }).listing) ? { what: "buy", listing: cleanCoordinate((a as { listing?: unknown }).listing) } : null;
   if (a.what === "pay") return cleanInvoice((a as { invoice?: unknown }).invoice) ? { what: "pay", invoice: cleanInvoice((a as { invoice?: unknown }).invoice) } : null;
+  if (a.what === "look") {
+    // Read back as itself: exactly the note BitLogin builds from the parts it holds, and nothing else.
+    const event = (a as { event?: unknown }).event as LookNote | null;
+    return event && typeof event === "object" && Array.isArray(event.tags) && typeof event.created_at === "number" && isLookNote(event) ? { what: "look", event } : null;
+  }
   if (a.what !== "sign") return null;
   const event = prepareAsked(a.event, world, (a.event as { created_at?: number } | null)?.created_at ?? 0);
   // What the signer prepared reads back as itself: the same kind, words and tags, the site's mark included.
@@ -626,6 +675,21 @@ export function heldReceipts(input: readonly unknown[], pubkey: string, services
   for (const item of input.slice(0, HELD_MOST)) {
     const receipt = readReceipt(item, services);
     if (receipt && receipt.buyer === pubkey) out.push(receipt.event);
+  }
+  return out;
+}
+
+/**
+ * What `have` tells a world (docs/bought-goes-with-you.md): for each listing it named, the best good receipt held for
+ * it, and for nothing it didn't name. Whoever sold it and wherever it was bought. A listing held twice is answered
+ * once; one that has run out, is another account's, or isn't signed by a known service is not held.
+ */
+export function answerHave(held: readonly NostrEvent[], named: readonly string[], pubkey: string, services: readonly UnlockService[], nowSeconds: number): NostrEvent[] {
+  const receipts = held.map((event) => readReceipt(event, services)).filter((r): r is NonNullable<typeof r> => !!r);
+  const out: NostrEvent[] = [];
+  for (const listing of new Set(named)) {
+    const best = bestReceipt(receipts, { buyer: pubkey, listing, now: nowSeconds });
+    if (best) out.push(best.event);
   }
   return out;
 }

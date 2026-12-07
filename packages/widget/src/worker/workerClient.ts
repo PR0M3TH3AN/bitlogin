@@ -94,6 +94,8 @@ export class WorkerClient {
   onNotification: ((notification: WorkerNotification) => void) | null = null;
   /** The session this worker held was let go because this browser's BitLogin data was cleared (2026-12-03). */
   onSignedOut: ((why: "storage-cleared") => void) | null = null;
+  /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
+  onTakenBack: (() => void) | null = null;
 
   constructor() {
     // Deliberately NOT the literal `new Worker(new URL("./x.js", import.meta.url))` shape: Vite
@@ -119,6 +121,10 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "signed-out") {
         this.onSignedOut?.("storage-cleared");
+        return;
+      }
+      if (maybeNotification.notify === "taken-back") {
+        this.onTakenBack?.();
         return;
       }
       if (maybeNotification.notify === "ecash-sealed") {
@@ -494,6 +500,24 @@ export class WorkerClient {
   }
   profileContent() {
     return this.call("profileContent", {});
+  }
+  signerWatch(on: boolean) {
+    return this.call("signerWatch", { on });
+  }
+  carryReady(site: string) {
+    return this.call("carryReady", { site });
+  }
+  carrySeal(site: string, to: string) {
+    return this.call("carrySeal", { site, to });
+  }
+  carryOpen(site: string, sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("carryOpen", { site, sealed });
+  }
+  lookCurrent() {
+    return this.call("lookCurrent", {});
+  }
+  lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }) {
+    return this.call("lookSave", { event });
   }
   payProfile(pubkey: string) {
     return this.call("payProfile", { pubkey });

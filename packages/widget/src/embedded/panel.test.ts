@@ -5,8 +5,13 @@ const REAL = "https://bitlogin.network";
 
 describe("the sign-in panel (sign-in-window.md §SW19)", () => {
   it("is shown only by a client BitLogin lists, by exact origin", () => {
-    expect(PANEL_CLIENTS).toEqual(["https://portal.bitblocks.network"]);
+    // BitPortal at its old address and its new one (the owner, 2026-12-04/05: "bitportal.network is the main one").
+    expect(PANEL_CLIENTS).toEqual(["https://portal.bitblocks.network", "https://bitportal.network", "https://www.bitportal.network"]);
     expect(panelClientAllowed("https://portal.bitblocks.network", REAL)).toBe(true);
+    expect(panelClientAllowed("https://bitportal.network", REAL)).toBe(true);
+    expect(panelClientAllowed("https://www.bitportal.network", REAL)).toBe(true);
+    // A world at the new home is still a world: never a client that may draw the panel.
+    for (const world of ["https://grove.bitportal.network", "http://bitportal.network", "https://bitportal.network.evil.example"]) expect(panelClientAllowed(world, REAL), world).toBe(false);
     for (const page of [
       "https://gallery.bitblocks.network",
       "https://bitblocks.network",

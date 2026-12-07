@@ -6,7 +6,87 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-07
+
+- **Signing out of a site answers only once its grant is forgotten.** `lock`
+  (an application's `signOut`) waited for nothing: a page loaded again at
+  once could still find the grant kept, and be signed in. The take-back
+  listener's work on page load made that race lose. The listener stops
+  first, the grant is forgotten, and then the answer is sent. Found by the
+  release gate on beta 30d7439, bisected to PR 103.
+
+- **A guest is carried to BitPortal's new address** (BitPortal's move to
+  bitportal.network). BitLogin's frame under the new portal makes a one-time
+  key (`carryReady`). The frame under the old portal seals the guest's phrase
+  to it (`carrySeal`). The new one opens it and keeps the guest
+  (`carryOpen`): the same key, name and bag.
+  - Only at the exact addresses, never a world.
+  - Never over a guest or an account already there.
+  - The one-time key is used once, within ten minutes, and a seal is made at
+    most once a minute.
+  - The old guest is kept.
+  - Refusals say why: `address`, `none`, `taken`, `slow`, `expired`, `box`.
+  - The limit is in docs/site-family.md: the old side trusts BitPortal's
+    page to carry the new side's key.
+
+- **BitPortal's new address is known** (the owner: "bitportal.network is
+  the main one going forward"). `https://bitportal.network` and
+  `https://www.bitportal.network` join `KNOWN_APPS` beside
+  `https://portal.bitblocks.network`, with the same name, reserved kinds
+  (27300, 27302, 27303) and `bitportal/` names: one application at three
+  addresses, whose names are its own at each.
+  - `bitportal.network` joins the known families, so its worlds share one
+    Allow.
+  - The new addresses may draw the panel (`PANEL_CLIENTS`, and its
+    `frame-ancestors` in `vercel.json`), and may sign a guest's bag whole.
+  - A site that vendors BitLogin and draws the panel needs nothing new. A
+    deployment must change one header: the panel's `frame-ancestors`.
+  - A guest made at the old address doesn't follow to the new one by itself
+    yet: that is the next piece.
+
 ## 2026-12-04
+
+- **A take-back reaches an open page within seconds** (the owner,
+  2026-12-04: "Yes to all"). While a site's page is visible, its signer frame
+  asks its worker to listen on the account's own write relays (at most 4;
+  BitLogin's own, where every take-back is also published, where the grant
+  knows none yet) for a new take-back record. On one, the worker checks afresh
+  (`signerCheck` with `fresh`, past any shared round) and tells the frame
+  (`taken-back`) if that ends the grant, and it locks with no reload. Hidden,
+  it stops (`signerWatch` off). The frame opens no socket itself. Cost: up to
+  4 connections per visible sign-in frame, and relays see that a page is open.
+
+- **A look, signed once and known in every world** (docs/look-signed-once.md;
+  BitLogin's side, unused until the kit sends `look`).
+  - A world sends `look` with NSWP-05's parts only (eye and chest included),
+    and optionally a `model`. BitLogin builds every tag of the note (kind
+    37301, `d` `default`, NSWP-05's order, `alt`, no site mark). It asks on
+    its own page, in a figure and in words, every colour as its digits and
+    every emoji with its code points.
+  - It signs and publishes the note only on "Use this look everywhere".
+  - Refused with `why`: `guest`, `parts` (a value off its list), `model`,
+    `slow`. In VR way, for now: "Change your look on BitLogin's page."
+  - `client.look(parts, { model })` for applications.
+  - Two worker actions for BitLogin's own page only, `lookCurrent` and
+    `lookSave`; a world's frame can't reach either.
+
+- **What you bought goes with you** (the owner, 2026-12-04;
+  docs/bought-goes-with-you.md). A world is told about any listing it names
+  that the person holds, whoever sold it and wherever it was bought, where
+  they let worlds be told:
+  - BitLogin's page hands a site's signer every good receipt of the
+    account's, newest first, at most 200 (until now only the site's own).
+  - `have` takes one `listing` or several `listings` (at most 100), answered
+    `{t:"receipts"}`, and the application client gains `haveAll`. A world is
+    never told about a listing it didn't name.
+  - `buy` of something held anywhere hands the receipt over with no window.
+  - The switch is now "Tell worlds what I own, without asking me each time",
+    on by default. Off, `have` says `none` and `buy` asks first.
+  - In VR, a held receipt from elsewhere is handed over as on a screen. The
+    question, the phone notice and the 5 a day from earlier today are gone.
+    Buying in VR keeps its limits.
+  - A relying party must check who presents a receipt (the key `state`
+    gives after Allow), never the key the receipt names on its own.
 
 - **A take-back is checked on every load, not once a day** (the owner,
   2026-12-04, on NSWP's list of what BitLogin narrowed for privacy). A

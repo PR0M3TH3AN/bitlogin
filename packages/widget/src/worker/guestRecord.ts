@@ -9,7 +9,7 @@
  */
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { deriveEverydayPrivateKey } from "@bitlogin/core/account";
-import { entropyToRecoveryPhrase, getPublicKeyHex, randomEntropy128, recoveryPhraseToSeed, wipe } from "@bitlogin/core/crypto";
+import { entropyToRecoveryPhrase, getPublicKeyHex, isValidRecoveryPhrase, randomEntropy128, recoveryPhraseToSeed, wipe } from "@bitlogin/core/crypto";
 import { readFamily } from "../embedded/family.js";
 
 type GuestStore = KeyValueStore & Partial<{ getOrCreateDeviceKey(key: string): Promise<CryptoKey> }>;
@@ -127,4 +127,93 @@ export async function loadPairedPhrase(store: GuestStore, nowSeconds: number): P
 }
 export async function forgetPairedPhrase(store: GuestStore): Promise<void> {
   await store.delete(PAIRED_KEY);
+}
+
+/**
+ * Carrying a guest to BitPortal's new address (2026-12-07; the owner's "bitportal.network is the main one going
+ * forward", and the orchestrator's yes to this design). A browser keeps this frame's storage by the top site, so the
+ * guest kept under the old portal is not here under the new one. BitLogin's frame under the new site makes a one-time
+ * key; the frame under the old site seals the guest's phrase to it; the new one opens it and keeps the guest. BitPortal's
+ * pages only carry the public key and the sealed box between them. See docs/site-family.md for the limit.
+ */
+const CARRY_KEY = "bitlogin:carry-key:v1";
+const CARRY_SEALED_AT = "bitlogin:carry-sealed:v1";
+/** How long the one-time key may wait to be used, in seconds. */
+export const CARRY_TTL_SEC = 600;
+/** The least time between two seals of a guest from one browser's old side, in seconds. */
+export const CARRY_SEAL_EVERY_SEC = 60;
+
+async function sealHere(store: GuestStore, value: unknown): Promise<string> {
+  const deviceKey = await store.getOrCreateDeviceKey!(GUEST_DEVICE_KEY);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, deviceKey, new TextEncoder().encode(JSON.stringify(value)));
+  return JSON.stringify({ v: 1, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) });
+}
+async function openHere(store: GuestStore, raw: string | undefined): Promise<unknown> {
+  if (!raw || typeof store.getOrCreateDeviceKey !== "function") return null;
+  const sealed = JSON.parse(raw) as { v?: unknown; iv?: unknown; ciphertext?: unknown };
+  if (sealed.v !== 1 || typeof sealed.iv !== "string" || typeof sealed.ciphertext !== "string") return null;
+  const deviceKey = await store.getOrCreateDeviceKey(GUEST_DEVICE_KEY);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buffer(fromBase64(sealed.iv)) }, deviceKey, buffer(fromBase64(sealed.ciphertext)));
+  return JSON.parse(new TextDecoder().decode(plain)) as unknown;
+}
+
+/** The new side: a one-time key, kept sealed here for ten minutes. Returns its public half. A newer one replaces it. */
+export async function keepCarryKey(store: GuestStore, nowSeconds: number): Promise<string> {
+  if (typeof store.getOrCreateDeviceKey !== "function") throw new Error("No storage here to keep a guest in.");
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const hex = Array.from(secret, (b) => b.toString(16).padStart(2, "0")).join("");
+    const pubkey = getPublicKeyHex(secret);
+    await store.set(CARRY_KEY, await sealHere(store, { key: hex, at: Math.floor(nowSeconds) }));
+    return pubkey;
+  } finally {
+    wipe(secret);
+  }
+}
+
+/** The new side: the one-time key, taken once. Gone after this call whatever it finds, and null after ten minutes. */
+export async function takeCarryKey(store: GuestStore, nowSeconds: number): Promise<Uint8Array | null> {
+  try {
+    const p = (await openHere(store, await store.get(CARRY_KEY))) as { key?: unknown; at?: unknown } | null;
+    if (!p || typeof p.key !== "string" || !/^[0-9a-f]{64}$/u.test(p.key) || typeof p.at !== "number") return null;
+    if (nowSeconds - p.at > CARRY_TTL_SEC || nowSeconds < p.at - 60) return null;
+    return Uint8Array.from(p.key.match(/.{2}/gu)!, (pair) => Number.parseInt(pair, 16));
+  } catch {
+    return null;
+  } finally {
+    await store.delete(CARRY_KEY).catch(() => {});
+  }
+}
+
+/** The old side: whether a seal may be made now (at most once a minute), and if so, counted. */
+export async function takeCarrySeal(store: GuestStore, nowSeconds: number): Promise<boolean> {
+  const last = Number(await store.get(CARRY_SEALED_AT).catch(() => undefined));
+  if (Number.isFinite(last) && nowSeconds - last < CARRY_SEAL_EVERY_SEC && nowSeconds >= last) return false;
+  await store.set(CARRY_SEALED_AT, String(Math.floor(nowSeconds)));
+  return true;
+}
+
+/**
+ * The new side: keep a carried guest's phrase as this family's guest. Never over a guest already kept here: throws,
+ * and nothing is written. (Whether an account is signed in here is the caller's to check.) Returns its public key.
+ */
+export async function keepCarriedGuest(store: GuestStore, familyInput: string, phrase: string): Promise<string> {
+  const family = readFamily(familyInput);
+  if (!family || typeof store.getOrCreateDeviceKey !== "function") throw new Error("A guest is kept only for a family.");
+  if (await loadGuest(store, family)) throw new Error("A guest is kept here already.");
+  // A phrase that isn't one (twelve words with their checksum) is refused before anything is written.
+  if (typeof phrase !== "string" || !isValidRecoveryPhrase(phrase)) throw new Error("That isn't a guest's phrase.");
+  const key = await fromPhrase(phrase);
+  let pubkey: string;
+  try {
+    pubkey = getPublicKeyHex(key);
+  } finally {
+    wipe(key);
+  }
+  await store.set(GUEST_PREFIX + family, await sealHere(store, { family, phrase }));
+  const kept = await loadGuest(store, family);
+  if (!kept || getPublicKeyHex(kept.key) !== pubkey) throw new Error("The guest could not be kept here.");
+  wipe(kept.key);
+  return pubkey;
 }

@@ -60,6 +60,10 @@ describe("a guest account", () => {
   it("has its bag signed whole only at BitPortal's own address: a world puts one thing in with bagAdd", () => {
     const bag = { kind: 37308, content: "", tags: [["d", "bag"], ["a", `37303:${"a".repeat(64)}:lantern`]] };
     expect(prepareForGuest(bag, "https://portal.bitblocks.network", 1000)).toMatchObject({ kind: 37308 });
+    // And at BitPortal's new address (2026-12-04/05); a world there is still a world.
+    expect(prepareForGuest(bag, "https://bitportal.network", 1000)).toMatchObject({ kind: 37308 });
+    expect(prepareForGuest(bag, "https://www.bitportal.network", 1000)).toMatchObject({ kind: 37308 });
+    expect(prepareForGuest(bag, "https://grove.bitportal.network", 1000)).toBeNull();
     for (const world of ["https://w1.bitblocks.network", "https://grove.bitblocks.network", "https://bitblocks.network", "https://portal.bitblocks.network.example", "http://portal.bitblocks.network", "https://portal.bitblocks.network:8443", "https://evil.example"]) {
       expect(prepareForGuest(bag, world, 1000), world).toBeNull();
       // A note is still a note, wherever the guest is.
