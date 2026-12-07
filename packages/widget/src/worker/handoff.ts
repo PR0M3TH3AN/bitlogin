@@ -136,6 +136,10 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "signerCheck",
   // Listening, while its page is visible, for a take-back made elsewhere (2026-12-04): its own grant's relays only.
   "signerWatch",
+  // Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts), between BitLogin's own frames.
+  "carryReady",
+  "carrySeal",
+  "carryOpen",
   // Remembering a site, so the user is not asked on every page load (signerGrant.ts).
   "signerKeep",
   "signerRestore",

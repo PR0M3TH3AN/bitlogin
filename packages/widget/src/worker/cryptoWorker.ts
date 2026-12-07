@@ -87,7 +87,8 @@ import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type Ec
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, forgetPairedPhrase, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest } from "./guestRecord.js";
+import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
+import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
 
@@ -985,6 +986,9 @@ const stopTakeBackWatch = (): void => {
   }
 };
 
+/** A carry step refused, with its reason (embedded/carry.ts): said to BitPortal's page as `why`. */
+const carryRefused = (why: CarryRefusal): Error => Object.assign(new Error(`carry: ${why}`), { code: `carry-${why}` });
+
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
   // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
@@ -1406,6 +1410,61 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     }
     // In a world's signer frame, signed in as its family's guest: that guest's phrase, sealed to a phone's throwaway
     // key with a key made for this alone. Asked by BitLogin's own headset page through the signer, never by a world.
+    // Carrying a guest from BitPortal's old address to its new one (embedded/carry.ts, docs/site-family.md). The site is
+    // the signer page's, which the browser vouches for; only the exact addresses there are answered.
+    case "carryReady": {
+      const site = String((payload as { site?: unknown }).site ?? "");
+      if (!CARRY_TO.includes(site)) throw carryRefused("address");
+      // Never over a guest or an account already here.
+      if (session.signer || (await loadGuest(store, CARRY_TO_FAMILY)) || (await store.get("bitlogin:session:v1")) !== undefined || (await loadSignerGrant(store, site, Date.now() / 1000)) || (await loadSignerGrant(store, CARRY_TO_FAMILY, Date.now() / 1000))) throw carryRefused("taken");
+      return { to: await keepCarryKey(store, Date.now() / 1000) };
+    }
+    case "carrySeal": {
+      const p = payload as { site?: unknown; to?: unknown };
+      const site = String(p.site ?? "");
+      if (!CARRY_FROM.includes(site)) throw carryRefused("address");
+      if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw carryRefused("box");
+      const guest = await loadGuest(store, CARRY_FROM_FAMILY);
+      if (!guest) throw carryRefused("none");
+      try {
+        if (!(await takeCarrySeal(store, Date.now() / 1000))) throw carryRefused("slow");
+        // The phrase alone, sealed to the new side's one-time key, from a throwaway sender, as guestSeal does. The
+        // guest stays kept here: nothing is lost if the carry stops halfway.
+        const sender = generatePrivateKey();
+        try {
+          const sealer = new NostrSigner(sender.slice());
+          return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(p.to, JSON.stringify({ phrase: guest.phrase })) } };
+        } finally {
+          wipe(sender);
+        }
+      } finally {
+        wipe(guest.key);
+      }
+    }
+    case "carryOpen": {
+      const p = payload as { site?: unknown; sealed?: unknown };
+      const site = String(p.site ?? "");
+      if (!CARRY_TO.includes(site)) throw carryRefused("address");
+      const sealed = readCarried(p.sealed);
+      // The one-time key is taken here, once, whatever follows.
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key) throw carryRefused("expired");
+      try {
+        if (!sealed) throw carryRefused("box");
+        if (session.signer || (await loadGuest(store, CARRY_TO_FAMILY)) || (await store.get("bitlogin:session:v1")) !== undefined || (await loadSignerGrant(store, site, Date.now() / 1000)) || (await loadSignerGrant(store, CARRY_TO_FAMILY, Date.now() / 1000))) throw carryRefused("taken");
+        let phrase: unknown;
+        try {
+          phrase = (JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as { phrase?: unknown }).phrase;
+        } catch {
+          throw carryRefused("box");
+        }
+        if (typeof phrase !== "string") throw carryRefused("box");
+        return { pubkey: await keepCarriedGuest(store, CARRY_TO_FAMILY, phrase).catch(() => Promise.reject(carryRefused("box"))) };
+      } finally {
+        wipe(key);
+      }
+    }
+
     case "guestSeal": {
       const to = (payload as { to?: unknown }).to;
       // The switch is held where this begins and ends: the headset page's offer (headsetBegin) and the phone's pick.
@@ -3323,7 +3382,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
-  "takeBack", "signerCheck", "signerWatch", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
+  "takeBack", "signerCheck", "signerWatch", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",

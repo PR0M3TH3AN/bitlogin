@@ -280,9 +280,38 @@ carry".
    name under it is the owner's. The portal's new addresses join `KNOWN_APPS`
    (the same name, reserved kinds and `bitportal/` names as the old one, one
    application at three addresses), `PANEL_CLIENTS` with the panel's
-   `frame-ancestors`, and where a guest's bag may be signed whole. A guest
-   does not follow by itself: a browser keeps the signer frame's storage by
-   the top site, so carrying one to the new address is its own piece.
+   `frame-ancestors`, and where a guest's bag may be signed whole.
+   **Carrying a guest to the new address** (2026-12-07, the orchestrator's
+   yes, without a press). A browser keeps BitLogin's frame's storage by the
+   top site, so a guest kept under `portal.bitblocks.network` isn't there
+   under `bitportal.network`: the visitor would get a new name and an empty
+   bag. BitPortal's `/carry/` pages hand it over, once, in the visitor's
+   browser (`embedded/carry.ts`):
+   - the frame under the new portal makes a one-time key
+     (`carryReady`), kept sealed there for ten minutes and used once;
+   - the frame under the old portal seals the guest's phrase to it
+     (`carrySeal`), from a throwaway sender, as a headset's guest is sealed
+     to a phone;
+   - the frame under the new portal opens it and keeps the guest
+     (`carryOpen`). Same key, so the same name and the same bag.
+   BitPortal's pages carry only the public key and the sealed box, in the
+   URL's fragment, never a query. Nothing goes to any server. The pins:
+   - only the exact addresses: sealing at `https://portal.bitblocks.network`,
+     opening at `https://bitportal.network` or `www.`, never a world;
+   - nothing written over a guest or an account already on the new side;
+   - a seal at most once a minute;
+   - the old guest kept, so nothing is lost if a carry stops halfway.
+   **The limit, plainly.** The old frame can't prove the key it seals to was
+   made by BitLogin's frame on the new side: the two frames are BitLogin's,
+   but in storage kept apart, and share no secret a guest could hold. So a
+   compromised BitPortal page (its own code, or something injected into it)
+   could hand the old frame a key of its own, and take that guest's phrase.
+   That is accepted, with the pins above, because:
+   - only BitPortal's own pages can ask;
+   - a guest holds no wallet and no purchases;
+   - BitPortal is already trusted to sign a guest's whole bag.
+   A press on BitLogin's page wouldn't close it: a press only shows a person
+   was there, not whose key it is.
 4. **Does taking back one member end the whole family grant?**
    **Decided 2026-11-19: yes** (SF6).
 
