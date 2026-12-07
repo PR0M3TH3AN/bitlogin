@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PANEL_CLIENTS } from "./embedded/panel.js";
-import { liveHeaders } from "./e2e/liveHeaders.js";
+import { liveHeaders, underSource } from "./e2e/liveHeaders.js";
 
 const widgetSource = readFileSync(
   new URL("./element.ts", import.meta.url),
@@ -361,10 +361,14 @@ describe("widget security policy", () => {
     expect([...headset]).toEqual([...rest]);
     expect(headset.get("X-Frame-Options")).toBe("DENY");
     // The general rule no longer reaches it, and still reaches the phone's page and everything else.
-    const general = new RegExp(vercel.headers[0]!.source.replace(/^\//u, "^/"));
-    expect(general.test("/headset/")).toBe(false);
-    expect(general.test("/pair/")).toBe(true);
-    expect(general.test("/account.html")).toBe(true);
+    const general = vercel.headers[0]!.source;
+    expect(underSource(general, "/headset/")).toBe(false);
+    expect(underSource(general, "/headset/index.html")).toBe(false);
+    expect(underSource(general, "/pair/")).toBe(true);
+    expect(underSource(general, "/account.html")).toBe(true);
+    expect(underSource("/connect/((?!panel/).*)", "/connect/panel/")).toBe(false);
+    expect(underSource("/connect/((?!panel/).*)", "/connect/")).toBe(true);
+    expect(() => underSource("/:path*", "/")).toThrow();
   });
 
   it("gives the e2e servers the live site's headers, path by path, as Vercel matches them", () => {

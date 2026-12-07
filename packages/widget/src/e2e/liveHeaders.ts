@@ -13,13 +13,30 @@ import { readFileSync } from "node:fs";
 const vercel = JSON.parse(readFileSync(new URL("../../../../vercel.json", import.meta.url), "utf8")) as {
   headers: { source: string; headers: { key: string; value: string }[] }[];
 };
-const rules = vercel.headers.map((rule) => ({ match: new RegExp(`^${rule.source}$`, "u"), headers: rule.headers }));
+/**
+ * Whether a path is under a rule's source, for the two shapes vercel.json uses: "/x/(.*)", and "/x/((?!a/|b/).*)"
+ * (everything under /x/ but what starts with a/ or b/). Any other shape is refused, so a new kind of rule is seen here
+ * rather than matched wrongly. (No regular expression is built from the file: the pinned rules forbid one.)
+ */
+export function underSource(source: string, path: string): boolean {
+  const open = source.indexOf("(");
+  const prefix = source.slice(0, open);
+  const rest = source.slice(open);
+  if (open < 1 || !prefix.startsWith("/") || !prefix.endsWith("/")) throw new Error(`A header rule of a shape not read here: ${source}`);
+  if (!path.startsWith(prefix)) return false;
+  if (rest === "(.*)") return true;
+  if (!rest.startsWith("((?!") || !rest.endsWith(").*)")) throw new Error(`A header rule of a shape not read here: ${source}`);
+  const except = rest.slice("((?!".length, -").*)".length).split("|");
+  if (except.some((name) => !/^[a-z0-9-]+\/$/u.test(name))) throw new Error(`A header rule of a shape not read here: ${source}`);
+  return !except.some((name) => path.slice(prefix.length).startsWith(name));
+}
+const rules = vercel.headers.map((rule) => ({ source: rule.source, headers: rule.headers }));
 
 /** As Vercel applies them: every rule whose source matches the path, later ones winning. */
 export function liveHeaders(pathname: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const rule of rules) {
-    if (!rule.match.test(pathname)) continue;
+    if (!underSource(rule.source, pathname)) continue;
     for (const { key, value } of rule.headers) if (key !== "Content-Security-Policy") out[key.toLowerCase()] = value;
   }
   return out;
