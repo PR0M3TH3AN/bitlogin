@@ -23,7 +23,12 @@ export const PANEL_VERSION = 1;
  * client the owner runs is trusted with that, and it is a top-level page a
  * world inside it can't script.
  */
-export const PANEL_CLIENTS: readonly string[] = ["https://portal.bitblocks.network"];
+export const PANEL_CLIENTS: readonly string[] = [
+  "https://portal.bitblocks.network",
+  // BitPortal's new address (the owner, 2026-12-04/05), and its www name.
+  "https://bitportal.network",
+  "https://www.bitportal.network"
+];
 
 /**
  * Whether `client` may show the panel served from `me`. A listed client, and

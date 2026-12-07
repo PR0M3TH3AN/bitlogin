@@ -99,6 +99,10 @@ export const KNOWN_APPS: Readonly<Record<string, { name: string; reserved?: read
   "https://bitunlock.network": { name: "BitUnlock" },
   // `bitportal/settings` is a visitor's BitPortal settings, sealed to their own key: BitPortal's to write, no one else's.
   "https://portal.bitblocks.network": { name: "BitPortal", reserved: [27300, 27302, 27303], names: ["bitportal/"] },
+  // BitPortal's new address, the main one going forward (the owner, 2026-12-04/05: "bitportal.network is the main one
+  // going forward"; BitPortal docs/plans/move-to-bitportal-network.md). The same app at both while it moves.
+  "https://bitportal.network": { name: "BitPortal", reserved: [27300, 27302, 27303], names: ["bitportal/"] },
+  "https://www.bitportal.network": { name: "BitPortal", reserved: [27300, 27302, 27303], names: ["bitportal/"] },
   "https://imsatisfied.app": { name: "Satisfied" },
   "https://adzaps.net": { name: "AdZap" },
   "https://www.adzaps.net": { name: "AdZap" },
@@ -213,8 +217,11 @@ export function mayHold(site: string, perms: AppPermissions): boolean {
  */
 export function namesOfOthers(site: string): string[] {
   if (isLocalAddress(here()) && isLocalAddress(site)) return [];
+  // The same application at another of its addresses is not another (BitPortal while it moves to bitportal.network,
+  // 2026-12-04/05): its names are its own there too.
+  const own = Object.prototype.hasOwnProperty.call(KNOWN_APPS, site) ? KNOWN_APPS[site]!.name : null;
   return Object.entries(KNOWN_APPS)
-    .filter(([address]) => address !== site)
+    .filter(([address, app]) => address !== site && app.name !== own)
     .flatMap(([, app]) => app.names ?? []);
 }
 

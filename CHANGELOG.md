@@ -6,6 +6,23 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-07
+
+- **BitPortal's new address is known** (the owner: "bitportal.network is
+  the main one going forward"). `https://bitportal.network` and
+  `https://www.bitportal.network` join `KNOWN_APPS` beside
+  `https://portal.bitblocks.network`, with the same name, reserved kinds
+  (27300, 27302, 27303) and `bitportal/` names: one application at three
+  addresses, whose names are its own at each.
+  - `bitportal.network` joins the known families, so its worlds share one
+    Allow.
+  - The new addresses may draw the panel (`PANEL_CLIENTS`, and its
+    `frame-ancestors` in `vercel.json`), and may sign a guest's bag whole.
+  - A site that vendors BitLogin and draws the panel needs nothing new. A
+    deployment must change one header: the panel's `frame-ancestors`.
+  - A guest made at the old address doesn't follow to the new one by itself
+    yet: that is the next piece.
+
 ## 2026-12-04
 
 - **A take-back reaches an open page within seconds** (the owner,

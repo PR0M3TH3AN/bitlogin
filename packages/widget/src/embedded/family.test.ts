@@ -153,9 +153,14 @@ describe("a family, as it is kept and sent", () => {
     expect(inFamily(PORTAL, "https://*.Bitblocks.network")).toBe(false);
   });
 
-  it("knows bitblocks.network, and no other", () => {
-    expect(KNOWN_FAMILIES).toEqual(["bitblocks.network"]);
+  it("knows bitblocks.network and bitportal.network, and no other", () => {
+    expect(KNOWN_FAMILIES).toEqual(["bitblocks.network", "bitportal.network"]);
     expect(knownFamily(FAMILY)).toBe(true);
+    // BitPortal's worlds' new home (2026-12-04/05): its family is known, and its worlds are in it.
+    expect(knownFamily("https://*.bitportal.network")).toBe(true);
+    expect(inFamily("https://grove.bitportal.network", "https://*.bitportal.network")).toBe(true);
+    expect(inFamily("https://bitportal.network", "https://*.bitportal.network")).toBe(true);
+    expect(inFamily("https://grove.bitportal.network", FAMILY)).toBe(false);
     expect(knownFamily("https://*.example.com")).toBe(false);
     // How long a grant is kept no longer turns on whether BitLogin knows the site (2026-12-04): none has an end.
     expect(keptUntil(1_794_000_000)).toBe(GRANT_LIMITS.openUntil);

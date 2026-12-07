@@ -21,7 +21,11 @@ export const FAMILY_PREFIX = "https://*.";
  * run by someone else is ever hosted under one, its entry is reviewed in the
  * same release. Changed only by a reviewed release.
  */
-export const KNOWN_FAMILIES: readonly string[] = ["bitblocks.network"];
+export const KNOWN_FAMILIES: readonly string[] = [
+  "bitblocks.network",
+  // BitPortal's worlds' new home (the owner, 2026-12-04/05): <world>.bitportal.network, run by the same owner.
+  "bitportal.network"
+];
 
 /** A family as it may be kept or sent: exactly `https://*.` and a public name in lower case. "" for anything else. */
 export function readFamily(input: unknown): string {

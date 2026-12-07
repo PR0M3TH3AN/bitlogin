@@ -157,7 +157,7 @@ export function passAllowed(app: { sign: readonly number[] } | null): boolean {
  */
 export const GUEST_BAG_KIND = 37308;
 /** Where a guest's bag may be signed whole: the family's own client, by its exact address. */
-export const GUEST_BAG_SITES: readonly string[] = ["https://portal.bitblocks.network"];
+export const GUEST_BAG_SITES: readonly string[] = ["https://portal.bitblocks.network", "https://bitportal.network", "https://www.bitportal.network"];
 export function prepareForGuest(input: unknown, site: string, nowSeconds: number): UnsignedForSite | null {
   const e = input as { kind?: unknown; tags?: unknown } | null;
   const bag = GUEST_BAG_SITES.includes(site) && e?.kind === GUEST_BAG_KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === "d") && e.tags.filter((t) => Array.isArray(t) && t[0] === "d").every((t) => (t as unknown[])[1] === "bag" && (t as unknown[]).length === 2);

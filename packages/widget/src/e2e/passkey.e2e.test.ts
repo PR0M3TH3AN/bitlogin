@@ -1761,15 +1761,18 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     480_000
   );
 
+  // At BitPortal's old address and its new one (the owner, 2026-12-04/05: "bitportal.network is the main one going
+  // forward"): the same guest, panel and securing, with the portal at each and its worlds under it.
+  for (const [PORTAL_HOST, DOMAIN] of [["portal.bitblocks.network", "bitblocks.network"], ["bitportal.network", "bitportal.network"]] as const)
   it(
-    "a guest is told so in BitLogin's panel, in its browser's words, and secures the account there with the same key (guest-accounts.md G6, G8)",
+    `a guest is told so in BitLogin's panel, in its browser's words, and secures the account there with the same key (guest-accounts.md G6, G8), with the portal at ${PORTAL_HOST}`,
     async () => {
       // BitLogin at a public https address and the portal at its own: the panel answers only its listed client, and
       // a local BitLogin only local ones. Both are answered here, and the relay too: nothing real is asked.
       const SIGNIN = "https://signin.bitlogin-test.example";
       // Two relays: making an account needs a quorum of them.
 
-      const FAMILY = "https://*.bitblocks.network";
+      const FAMILY = `https://*.${DOMAIN}`;
       const upstreams = await Promise.all([MockRelay.start(), MockRelay.start()]);
       // The relays as BitLogin's worker reaches them: over TLS, under made-up public names this browser resolves to this
       // machine (as walletOpen.e2e does), each carried to a local one.
@@ -1854,8 +1857,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${RELAY}" data-discovery-relays="${RELAY}">`);
           return route.fulfill({ status: 200, contentType: MIME[extname(file)] ?? "application/octet-stream", headers: { "cache-control": "no-store" }, body });
         });
-        await context.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) =>
-          route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: new URL(route.request().url()).hostname === "portal.bitblocks.network" ? portalPage : worldPage })
+        await context.route(new RegExp(`^https://([a-z0-9]+\\.)?${DOMAIN.replace(/\./gu, "\\.")}/`, "u"), (route) =>
+          route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: new URL(route.request().url()).hostname === PORTAL_HOST ? portalPage : worldPage })
         );
         const world = async (host: string) => {
           const page = await context.newPage();
@@ -1863,7 +1866,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
           return { page, ask: (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>> };
         };
-        const one = await world("gp1.bitblocks.network");
+        const one = await world(`gp1.${DOMAIN}`);
         const made = await one.ask({ t: "want", family: FAMILY, guest: true });
         expect(made).toMatchObject({ unlocked: true, guest: true });
         const guest = made.pubkey as string;
@@ -1871,9 +1874,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // BitPortal's own page, with no shell: the room is the top page, with its own signer frame and the panel side by
         // side. Its signer is the same guest; the panel, mounted by it on "secure", opens on "Secure this account".
         const room = await context.newPage();
-        await room.goto("https://portal.bitblocks.network/#secure-own");
+        await room.goto(`https://${PORTAL_HOST}/#secure-own`);
         await room.waitForFunction(() => (window as any).heard?.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
-        expect(await room.evaluate(() => (window as any).ask({ t: "want", family: "https://*.bitblocks.network", guest: true }))).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
+        expect(await room.evaluate((family) => (window as any).ask({ t: "want", family, guest: true }), FAMILY)).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
         const roomWidget = room.frameLocator("#panel").locator("#account-slot bitlogin-auth");
         await roomWidget.locator('form[data-form="create-name"]').waitFor({ timeout: 60_000 });
         expect(await roomWidget.locator("h1, h2").first().textContent()).toContain("Secure this account");
@@ -1881,14 +1884,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // And asked by the room itself, the panel finds the room's own signer beside it (two deep from the panel, as
         // framesOfClient looks): it goes on to sign in, never "BitLogin's signer wasn't found".
         const asking = await context.newPage();
-        await asking.goto("https://portal.bitblocks.network/#ask-own");
+        await asking.goto(`https://${PORTAL_HOST}/#ask-own`);
         await asking.frameLocator("#panel").locator("#signin").waitFor({ state: "visible", timeout: 60_000 });
         expect(await asking.frameLocator("#panel").locator("#status").textContent()).not.toContain("wasn't found");
         await asking.close();
 
         // The portal shows BitLogin's panel: it says this is a guest, and how long a guest lasts here.
         const portal = await context.newPage();
-        await portal.goto("https://portal.bitblocks.network/");
+        await portal.goto(`https://${PORTAL_HOST}/`);
         const panel = portal.frameLocator("#panel");
         await panel.locator("#guest").waitFor({ state: "visible", timeout: 60_000 }).catch(async (err) => {
           const f = portal.frames().find((x) => x.url().includes("/connect/panel/"));
@@ -1921,7 +1924,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // panel resumes from its last showing puts it there: only the mode.
         await portal.close();
         const securing = await context.newPage();
-        await securing.goto("https://portal.bitblocks.network/#secure");
+        await securing.goto(`https://${PORTAL_HOST}/#secure`);
         widget = securing.frameLocator("#panel").locator("#account-slot bitlogin-auth");
         await widget.locator('form[data-form="create-name"]').waitFor({ timeout: 60_000 });
         expect(await widget.locator("h1, h2").first().textContent()).toContain("Secure this account");
@@ -1935,13 +1938,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await completeRecoveryCeremony(widget);
         await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
         expect(await securing.frameLocator("#panel").locator("#guest").isVisible()).toBe(false);
-        const two = await world("gp2.bitblocks.network");
+        const two = await world(`gp2.${DOMAIN}`);
         await two.page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
         const after = await two.ask({ t: "state" });
         expect(after).toMatchObject({ unlocked: true, pubkey: guest });
         expect(after.guest).toBeUndefined();
         // Opened on "secure" with no guest kept any more: the account page, nothing to secure.
-        await securing.goto("https://portal.bitblocks.network/#secure");
+        await securing.goto(`https://${PORTAL_HOST}/#secure`);
         await securing.frameLocator("#panel").locator("#account").waitFor({ state: "visible", timeout: 60_000 });
         expect(await securing.frameLocator("#panel").locator("#guest").isVisible()).toBe(false);
         // Its bag is still its own to write: now as an account, which a world asks for at first use.
