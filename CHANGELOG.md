@@ -8,6 +8,13 @@ would plausibly want. Newest first.
 
 ## 2026-12-07
 
+- **Signing out of a site answers only once its grant is forgotten.** `lock`
+  (an application's `signOut`) waited for nothing: a page loaded again at
+  once could still find the grant kept, and be signed in. The take-back
+  listener's work on page load made that race lose. The listener stops
+  first, the grant is forgotten, and then the answer is sent. Found by the
+  release gate on beta 30d7439, bisected to PR 103.
+
 - **A guest is carried to BitPortal's new address** (BitPortal's move to
   bitportal.network). BitLogin's frame under the new portal makes a one-time
   key (`carryReady`). The frame under the old portal seals the guest's phrase
