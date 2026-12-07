@@ -272,6 +272,17 @@ carry".
    get `state`, passes and notes without a prompt, until taken back
    (thirty days, until 2026-12-04).
    (Caution from the BitPortal session, 2026-11-19.)
+   **`bitportal.network` added 2026-12-07** (the owner, 2026-12-04/05:
+   "bitportal.network is the main one going forward"; BitPortal's
+   `docs/plans/move-to-bitportal-network.md`). The portal moves from
+   `portal.bitblocks.network` to `bitportal.network` (and `www.`), and its
+   worlds to `<world>.bitportal.network`. The same assumption holds: every
+   name under it is the owner's. The portal's new addresses join `KNOWN_APPS`
+   (the same name, reserved kinds and `bitportal/` names as the old one, one
+   application at three addresses), `PANEL_CLIENTS` with the panel's
+   `frame-ancestors`, and where a guest's bag may be signed whole. A guest
+   does not follow by itself: a browser keeps the signer frame's storage by
+   the top site, so carrying one to the new address is its own piece.
 4. **Does taking back one member end the whole family grant?**
    **Decided 2026-11-19: yes** (SF6).
 

@@ -169,6 +169,13 @@ describe("prepareForApp", () => {
     const portal = "https://portal.bitblocks.network";
     const asks = readPermissions({ sign: [30078], read: [30078], appData: ["bitportal/"] })!;
     expect(mayHold(portal, asks)).toBe(true);
+    // The same at BitPortal's new address (2026-12-04/05), and its name and reserved kinds with it.
+    for (const at of ["https://bitportal.network", "https://www.bitportal.network"]) {
+      expect(mayHold(at, asks), at).toBe(true);
+      expect(knownAppName(at)).toBe("BitPortal");
+      expect(mayHold(at, readPermissions({ sign: [27300, 27302, 27303] })!), at).toBe(true);
+    }
+    expect(mayHold("https://grove.bitportal.network", asks)).toBe(false);
     expect(mayHold(SITE, asks)).toBe(false);
     // Nor a name inside it, nor one covering it.
     expect(mayHold(SITE, readPermissions({ sign: [30078], appData: ["bitportal/settings/"] })!)).toBe(false);
@@ -259,8 +266,9 @@ describe("kinds reserved to a named address", () => {
     // A name on Object.prototype is not an application.
     expect(knownAppName("constructor")).toBeNull();
     expect(knownAppName("__proto__")).toBeNull();
-    // Only BitPortal's address has anything reserved to it.
-    expect(Object.entries(KNOWN_APPS).filter(([, app]) => app.reserved?.length).map(([site]) => site)).toEqual([PORTAL]);
+    // Only BitPortal's addresses have anything reserved to them: its old one and its new ones (2026-12-04/05).
+    expect(Object.entries(KNOWN_APPS).filter(([, app]) => app.reserved?.length).map(([site]) => site)).toEqual([PORTAL, "https://bitportal.network", "https://www.bitportal.network"]);
+    expect(new Set(Object.entries(KNOWN_APPS).filter(([, app]) => app.reserved?.length).map(([, app]) => app.name))).toEqual(new Set(["BitPortal"]));
     for (const site of Object.keys(KNOWN_APPS)) expect(site, site).toMatch(/^https:\/\/[a-z0-9.-]+$/u);
   });
 
