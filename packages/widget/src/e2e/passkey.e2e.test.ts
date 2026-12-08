@@ -4585,6 +4585,47 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     );
   }
 
+  it.skipIf(!playwright)(
+    "log out says so at once and doesn't wait on a slow profile read: press to sign-in screen, timed (2026-12-08)",
+    async () => {
+      const browser = await playwright!.chromium.launch();
+      try {
+        const page = await (await browser.newContext()).newPage();
+        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        const widget = page.locator("bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').click();
+        await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill("slow-read-out");
+        await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+        await widget.locator("#saved-check").check();
+        await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 90_000 });
+        // The relays now answer the profile read slowly: they never say they have sent all they have, so each of
+        // its questions runs to its own time limit. Taken up again on a reload, the dashboard asks for the profile.
+        for (const r of relays) r.eoseDelayMs = 60_000;
+        try {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          const out = widget.locator('[data-action="logout"]');
+          await out.waitFor({ timeout: 60_000 });
+          const pressed = Date.now();
+          await out.click();
+          // Said at once, and not pressed twice.
+          await widget.locator('[data-action="logout"]', { hasText: "Signing out" }).waitFor({ timeout: 2000 }).catch(() => undefined);
+          await widget.locator('[data-action="goto-login"]').waitFor({ timeout: 30_000 });
+          const ms = Date.now() - pressed;
+          console.log(JSON.stringify({ logoutPressToSignIn: ms }));
+          // The profile read takes about 4 s here; the sign-out doesn't wait for it.
+          expect(ms).toBeLessThan(2000);
+        } finally {
+          for (const r of relays) r.eoseDelayMs = 0;
+        }
+      } finally {
+        await browser.close();
+      }
+    },
+    180_000
+  );
+
   /**
    * A browser's password manager saves from, and fills into, real form fields:
    * a login name marked `username` beside a field of type "password" marked

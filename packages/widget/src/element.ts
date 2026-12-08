@@ -95,6 +95,8 @@ export class BitLoginAuthElement extends HTMLElement {
 
   private screen: Screen = "welcome";
   private busy = false;
+  /** Log out was pressed, and the worker hasn't answered yet. */
+  private signingOut = false;
   private errorMessage: string | undefined;
   /**
    * The relays that may hold the account didn't all answer (RelaysSlowError, 2026-11-26): the words, the same press
@@ -441,7 +443,19 @@ export class BitLoginAuthElement extends HTMLElement {
       this.goto("welcome");
       return;
     }
-    await this.worker.logout();
+    // Said at once, and pressed once (2026-12-08): the worker signs out after what it is already doing, which could
+    // take a while with nothing on screen to say so.
+    if (this.signingOut) return;
+    this.signingOut = true;
+    this.render();
+    try {
+      await this.worker.logout();
+    } catch (err) {
+      // Said, with the button back: the press isn't left looking stuck.
+      this.signingOut = false;
+      return this.fail(err);
+    }
+    this.signingOut = false;
     this.session = null;
     this.passkeySession = false;
     this.phraseRebuildsIdentity = false;
@@ -2999,7 +3013,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <div class="divider"></div>
           ${accountActions}
           ${method === "bitlogin" ? this.renderLockButtons() : ""}
-          <button class="secondary" type="button" data-action="logout">Log out</button>
+          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? '<span class="spinner"></span>Signing out…' : "Log out"}</button>
         `;
       }
 
@@ -3032,7 +3046,7 @@ export class BitLoginAuthElement extends HTMLElement {
             </button>
           </form>
           <p class="small">The PIN opens only what this browser kept. It is not your password, and it is never sent anywhere.</p>
-          <button class="link" type="button" data-action="logout">Forgot it? Sign out of this browser, and sign in again</button>
+          <button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? "Signing out…" : "Forgot it? Sign out of this browser, and sign in again"}</button>
         `;
 
       case "lock-settings": {
@@ -3227,7 +3241,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${
             this.revealNeedsProof
               ? `<div class="notice warn" data-reveal-needs-proof>To show your private key here, prove it's you first: sign out, sign in again, and come back to this screen within five minutes. That way someone who finds this open can't read your key.</div>
-                <button class="secondary" type="button" data-action="logout">Sign out now</button>`
+                <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? '<span class="spinner"></span>Signing out…' : "Sign out now"}</button>`
               : ""
           }
           ${
