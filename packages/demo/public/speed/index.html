@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<meta name="robots" content="noindex" />
+<title>BitLogin — how fast is this device</title>
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="../assets/site.css" />
+<link rel="stylesheet" href="../assets/connect.css" />
+</head>
+<body class="connect">
+
+<nav class="nav">
+  <a class="brand" href="../index.html"><img class="lockup" src="../assets/lockup.svg" alt="BitLogin" /></a>
+  <div class="links"><a href="../connect/">Your account</a></div>
+</nav>
+
+<main class="connect-main">
+  <section class="connect-card">
+    <h1>How fast is this device</h1>
+    <p>This times the two slow steps BitLogin runs on purpose: checking a password when you sign in, and checking a code when you pair a headset.</p>
+    <p class="connect-small">Nothing is typed and nothing is sent: it runs on made-up input, on this device only, and keeps nothing.</p>
+    <div class="cta-row"><button id="run" class="btn primary" type="button">Time this device</button></div>
+    <p id="said" class="connect-status" role="status"></p>
+    <dl id="results" hidden>
+      <dt>Sign-in</dt><dd id="signIn"></dd>
+      <dt>Pairing a headset</dt><dd id="pairing"></dd>
+    </dl>
+    <div class="cta-row"><button id="copy" class="btn secondary" type="button" hidden>Copy the numbers</button></div>
+  </section>
+</main>
+
+<script type="module" src="../assets/speed.js"></script>
+</body>
+</html>

@@ -40,7 +40,10 @@ export default defineConfig({
         // What the panel's first screen doesn't need (lazy.ts): fetched at idle, and fixed names so that a fetch
         // that failed can be asked for again under a new address. bitlogin.js imports both by these names.
         "bitlogin-passphrase": resolve(__dirname, "src/passphraseEntry.ts"),
-        "bitlogin-qr": resolve(__dirname, "src/qr.ts")
+        "bitlogin-qr": resolve(__dirname, "src/qr.ts"),
+        // The /speed/ page's worker (speedWorker.ts): times BitLogin's two slow hashes on this device. For BitLogin's
+        // own page only; nothing an application vendors loads it.
+        "bitlogin-speed": resolve(__dirname, "src/speedWorker.ts")
       },
       formats: ["es"],
       fileName: (_format, entryName) => `${entryName}.js`

@@ -43,7 +43,8 @@ These are the open questions that are yours: keys, money, pairing, and the proto
 ## Keys and signing in
 
 7. **The password hash's memory** (Argon2id, 64 MiB, 3 passes).
-   - **Recommend: keep it, and time a sign-in on your Quest at the desk visit first.**
+   - **Recommend: keep it, and time it on your Quest at the desk visit first,** at `bitlogin.network/speed/` once
+     that page is released (it types nothing and sends nothing).
    - Keep: a downloaded account file stays as hard to guess as it is.
    - Lower: sign-in is quicker on a headset, and guessing gets cheaper. Every account would need moving to the new
      setting, and old copies stay crackable at the old cost.
@@ -76,7 +77,7 @@ These are the open questions that are yours: keys, money, pairing, and the proto
     - Turned on before the kit checks grants, a visitor would arrive in worlds as a guest.
 13. **The pairing code's hash cost.**
     - It is set at 19 MiB and 2 passes, at about 121 ms per guess on a laptop.
-    - **Recommend: keep it until it is timed on your Quest and phone at the desk visit, then decide.**
+    - **Recommend: keep it until it is timed on your Quest and phone at the desk visit (`/speed/`), then decide.**
     - Lower: pairing is quicker, and the five-minute code is cheaper to guess. Higher: the reverse.
 14. **The careful read's wait for a silent relay.**
     - It is 2.5 s, and the proposal is 1.5 s.
