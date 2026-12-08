@@ -308,14 +308,18 @@ const LANE: Record<string, string> = {
   ecashLoad: "ecash", ecashSetMints: "ecash", ecashRoll: "ecash", ecashKeepTrial: "ecash",
   // The seed's outputs and this browser's lanes (docs/ecash-seed-counter.md): no relay, no wait behind a wallet read.
   ecashLaneGet: "seed", ecashDraw: "seed", ecashReserve: "seed", ecashForward: "seed", ecashBlinded: "seed", ecashUnblind: "seed", ecashTrialOutput: "seed", ecashRepin: "seed",
-  // Asks relays which mints people recommend, and writes nothing: a line of its own, so it holds up no wallet work.
-  ecashMints: "mints",
   driveLoad: "drive", driveSave: "drive", blossomServers: "drive", blossomSetServers: "drive", blossomAuth: "drive",
   receiptsLoad: "receipts", receiptsKeep: "receipts",
-  paySettingsLoad: "paySettings", paySettingsSave: "paySettings",
-  // Reads the account's profile and relay list, and keeps them only if the session is still the one that asked.
-  loadProfile: "profile", profileContent: "profile"
+  paySettingsLoad: "paySettings", paySettingsSave: "paySettings"
 };
+
+/**
+ * Asked outside the queue (2026-12-08): they only read relays, and nothing after them waits. A sign-out used to wait
+ * for them, about 3 s on slow relays (each relay question has a 4 s limit), with the press showing nothing.
+ * `loadProfile` keeps what it read only if the session is still the one that asked, and queues its one write (its
+ * case, below).
+ */
+const READS_OUTSIDE_QUEUE = new Set(["loadProfile", "profileContent", "ecashMints"]);
 
 // ---- The optional lock (lock.ts, spec §21.5) ----
 
@@ -1817,9 +1821,16 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // Still the same session: a sign-out while relays were answering must not leave any of it behind.
         if (session.signer !== signer) return {};
         session.profile = profiles ? newestProfile(profiles.outcomes.flatMap((outcome) => outcome.events), me) : null;
-        // What the chooser calls this account: as its own profile has it, when last read.
-        if (session.profile && !session.signerOnly) await saveKept(store, describeKept(await loadKept(store), me, session.profile));
         session.relays = writeRelaysFrom(lists.outcomes.flatMap((outcome) => outcome.events), me);
+        // What the chooser calls this account: as its own profile has it, when last read. The relays were asked
+        // outside the queue (a sign-out doesn't wait on them, 2026-12-08); the one write is queued, and made only if
+        // this is still the session that asked, so it can't bring an account back after a sign-out.
+        const profile = session.profile;
+        if (profile && !session.signerOnly) {
+          await requestQueue.run("profile", async () => {
+            if (session.signer === signer) await saveKept(store, describeKept(await loadKept(store), me, profile));
+          });
+        }
       } finally {
         pool.closeAll();
       }
@@ -3456,7 +3467,7 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
   const run =
     // The peeks too: they read the browser's own sealed copy and change nothing, and they are what is on screen while
     // the queue is busy asking relays (docs/panel-speed-2026-11-23.md).
-    action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek"
+    action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || READS_OUTSIDE_QUEUE.has(action)
       ? (operation: () => Promise<unknown>) => operation()
       : (operation: () => Promise<unknown>) => requestQueue.run(LANE[action] ?? null, operation);
   run(() => handle(action, payload, id)).then(
