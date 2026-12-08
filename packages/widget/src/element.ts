@@ -35,6 +35,9 @@ import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker
 import type { Profile } from "./embedded/profile.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 
+/** The screens that show a password BitLogin made: each gets it from the lazily loaded wordlist (lazy.ts). */
+type CredentialScreen = "create-credential" | "change-password" | "recover-new-credentials";
+
 type Screen =
   | "welcome"
   | "extension-confirm"
@@ -194,6 +197,11 @@ export class BitLoginAuthElement extends HTMLElement {
   private takingUpKept = false;
   private revealNeedsProof = false;
   private changePasswordNewCredential = "";
+  /**
+   * The screen whose new password couldn't be made: the wordlist didn't load (offline before the service worker had
+   * it, or a fetch that failed). That screen says so and offers to try again; nothing already done is undone.
+   */
+  private credentialUnmade: CredentialScreen | null = null;
 
   // Imported keys only (spec §15.7): a generated identity is derived from the
   // recovery phrase, so the phrase alone rebuilds it. An imported key is not,
@@ -967,7 +975,43 @@ export class BitLoginAuthElement extends HTMLElement {
     if (screen !== "export") this.revealNeedsProof = false;
     this.screen = screen;
     this.errorMessage = undefined;
+    this.credentialUnmade = null;
     this.render();
+  }
+
+  /**
+   * A new password for one of the screens that show one. If the wordlist can't be loaded, the screen stays as it is
+   * (a password it already showed is kept) and says so, with a press that tries again: never an error page, and
+   * never anything already done (a recovery, say) thrown away.
+   */
+  private async makeCredential(screen: CredentialScreen): Promise<void> {
+    let secret: string;
+    try {
+      secret = await generatedPassphrase();
+    } catch {
+      this.credentialUnmade = screen;
+      this.render();
+      return;
+    }
+    if (screen === "create-credential") {
+      this.generatedCredential = secret;
+      this.savedCheckbox = false;
+    } else if (screen === "change-password") this.changePasswordNewCredential = secret;
+    else this.newCredentialAfterRecovery = secret;
+    if (this.credentialUnmade === screen) this.credentialUnmade = null;
+    this.render();
+  }
+
+  /** The made password, to read and copy; or, while there is none, why not and a press to try again. */
+  private renderNewCredential(screen: CredentialScreen, secret: string, copyLabel: string): string {
+    const unmade =
+      this.credentialUnmade === screen
+        ? `<div class="notice warn" role="alert" data-credential-unmade>BitLogin couldn't make ${secret ? "a different" : "a new"} password: part of BitLogin didn't load. Check your connection, then try again.</div>
+          <button class="${secret ? "secondary" : "primary"}" type="button" data-action="retry-credential">Make a new password</button>`
+        : "";
+    if (!secret) return unmade || `<p class="small" aria-live="polite"><span class="spinner"></span>Making a new password…</p>`;
+    return `<div class="credential-box" id="credential-box">${escapeHtml(secret)}</div>
+          <button class="secondary" type="button" data-action="copy-credential">${copyLabel}</button>${unmade}`;
   }
 
   private setBusy(busy: boolean): void {
@@ -1208,20 +1252,19 @@ export class BitLoginAuthElement extends HTMLElement {
         this.goto("confirm-phrase");
         return;
       case "goto-change-password":
-        void generatedPassphrase().then((secret) => {
-          this.changePasswordNewCredential = secret;
-          this.goto("change-password");
-        }, (err: unknown) => this.fail(err));
+        this.changePasswordNewCredential = "";
+        this.goto("change-password");
+        void this.makeCredential("change-password");
         return;
       case "goto-export":
         this.goto("export");
         return;
       case "regenerate-credential":
-        void generatedPassphrase().then((secret) => {
-          this.generatedCredential = secret;
-          this.savedCheckbox = false;
-          this.render();
-        }, (err: unknown) => this.fail(err));
+        void this.makeCredential("create-credential");
+        return;
+      case "retry-credential":
+        if (this.screen === "create-credential" || this.screen === "change-password" || this.screen === "recover-new-credentials")
+          void this.makeCredential(this.screen);
         return;
       case "copy-credential": {
         const box = this.root.querySelector<HTMLElement>("#credential-box");
@@ -1659,13 +1702,10 @@ export class BitLoginAuthElement extends HTMLElement {
       return;
     }
     this.loginName = name;
-    try {
-      this.generatedCredential = await generatedPassphrase();
-    } catch (err) {
-      return this.fail(err);
-    }
+    this.generatedCredential = "";
     this.savedCheckbox = false;
     this.goto("create-credential");
+    await this.makeCredential("create-credential");
   }
 
   private async handleCreateCredentialSubmit(): Promise<void> {
@@ -1673,6 +1713,7 @@ export class BitLoginAuthElement extends HTMLElement {
     // silently un-check it on the retry render.
     this.savedCheckbox = (this.root.querySelector("#saved-check") as HTMLInputElement | null)?.checked ?? false;
     const password = this.generatedCredential;
+    if (!password) return;
     if (!this.savedCheckbox) {
       this.errorMessage = "Please confirm you saved your password before continuing.";
       this.render();
@@ -2142,7 +2183,7 @@ export class BitLoginAuthElement extends HTMLElement {
       return this.offerRebuild(phrase, err);
     }
     this.recoveredByRebuild = false;
-    await this.adoptRecoverResult(result);
+    this.adoptRecoverResult(result);
   }
 
   /** The rebuild from the phrase, previewed first (spec §17.6). */
@@ -2175,15 +2216,13 @@ export class BitLoginAuthElement extends HTMLElement {
     try {
       const result = await this.worker.rebuildFromPhrase({ phrase: this.recoverPhraseInput });
       this.recoveredByRebuild = true;
-      await this.adoptRecoverResult(result);
+      this.adoptRecoverResult(result);
     } catch (err) {
       this.fail(err);
     }
   }
 
-  private async adoptRecoverResult(result: RecoverResult): Promise<void> {
-    // First, so the screen's state changes all at once after it (the wordlist is normally here already: lazy.ts).
-    const newCredential = await generatedPassphrase();
+  private adoptRecoverResult(result: RecoverResult): void {
     this.rebuildPreview = null;
     this.recoverPhraseInput = "";
     this.recoveredPreview = {
@@ -2193,9 +2232,11 @@ export class BitLoginAuthElement extends HTMLElement {
     };
     this.session = { publicKey: result.everydayPublicKey, npub: encodeNpub(result.everydayPublicKey), accountId: result.accountId, method: "bitlogin" };
     this.phraseRebuildsIdentity = result.everydayKeyDerived;
-    this.newCredentialAfterRecovery = newCredential;
+    // The recovery is kept first; the new password is made after, and if it can't be, the screen offers to try again.
+    this.newCredentialAfterRecovery = "";
     this.busy = false;
     this.goto("recover-new-credentials");
+    void this.makeCredential("recover-new-credentials");
   }
 
   private async handleRecoverNewCredentialsSubmit(): Promise<void> {
@@ -2206,6 +2247,7 @@ export class BitLoginAuthElement extends HTMLElement {
       return;
     }
     const newPassword = this.newCredentialAfterRecovery;
+    if (!newPassword) return;
     this.setBusy(true);
     await this.worker.completeRecovery({ newLoginName, newPassword });
     this.loginName = newLoginName;
@@ -2220,6 +2262,7 @@ export class BitLoginAuthElement extends HTMLElement {
   private async handleChangePasswordSubmit(): Promise<void> {
     const oldPassword = this.field("oldPassword");
     const newPassword = this.changePasswordNewCredential;
+    if (!newPassword) return;
     await this.attemptChangePassword(oldPassword, newPassword);
   }
 
@@ -2801,9 +2844,8 @@ export class BitLoginAuthElement extends HTMLElement {
         return `
           <h2>Your generated password</h2>
           <p class="sub">BitLogin generates your password because no server can rate-limit guesses against a downloadable encrypted file.</p>
-          <div class="credential-box" id="credential-box">${escapeHtml(this.generatedCredential)}</div>
-          <button class="secondary" type="button" data-action="copy-credential">Copy</button>
-          <button class="secondary" type="button" data-action="regenerate-credential">Generate a different one</button>
+          ${this.renderNewCredential("create-credential", this.generatedCredential, "Copy")}
+          ${this.generatedCredential ? `<button class="secondary" type="button" data-action="regenerate-credential">Generate a different one</button>` : ""}
           ${this.renderError()}
           <form data-form="create-credential" autocomplete="on">
             ${this.renderSavableLogin(this.loginName, this.generatedCredential)}
@@ -2811,7 +2853,7 @@ export class BitLoginAuthElement extends HTMLElement {
               <input type="checkbox" id="saved-check" ${this.savedCheckbox ? "checked" : ""} />
               I have saved this password somewhere safe.
             </label>
-            <button class="primary" type="submit" ${this.busy ? "disabled" : ""}>${submitLabel}</button>
+            <button class="primary" type="submit" ${this.busy || !this.generatedCredential ? "disabled" : ""}>${submitLabel}</button>
           </form>
         `;
       }
@@ -2968,14 +3010,13 @@ export class BitLoginAuthElement extends HTMLElement {
           } DM relay(s) from your public events.</p>
           ${chainWarning}
           <p class="sub">Now set a new login name. BitLogin generated a new high-entropy password for this account.</p>
-          <div class="credential-box" id="credential-box">${escapeHtml(this.newCredentialAfterRecovery)}</div>
-          <button class="secondary" type="button" data-action="copy-credential">Copy generated password</button>
+          ${this.renderNewCredential("recover-new-credentials", this.newCredentialAfterRecovery, "Copy generated password")}
           ${this.renderError()}
           <form data-form="recover-new-credentials" autocomplete="on">
             <label for="newLoginName">New login name</label>
             <input type="text" name="newLoginName" id="newLoginName" autocomplete="username" autocapitalize="none" spellcheck="false" required />
             ${this.renderSavablePassword(this.newCredentialAfterRecovery)}
-            <button class="primary" type="submit" ${this.busy ? "disabled" : ""}>${submitLabel}</button>
+            <button class="primary" type="submit" ${this.busy || !this.newCredentialAfterRecovery ? "disabled" : ""}>${submitLabel}</button>
           </form>
         `;
       }
@@ -3220,8 +3261,7 @@ export class BitLoginAuthElement extends HTMLElement {
               : ""
           }
           <p class="sub">Your old password's capsule will be tombstoned and a deletion request issued. This does not erase copies an attacker may already have downloaded, and a relay that hasn't processed the deletion may keep serving the old password's capsule until a device that has already seen the new generation refuses it.</p>
-          <div class="credential-box" id="credential-box">${escapeHtml(this.changePasswordNewCredential)}</div>
-          <button class="secondary" type="button" data-action="copy-credential">Copy generated password</button>
+          ${this.renderNewCredential("change-password", this.changePasswordNewCredential, "Copy generated password")}
           ${this.renderError()}
           <form data-form="change-password" autocomplete="on">
             <label for="savedLoginName">Login name</label>
@@ -3229,7 +3269,7 @@ export class BitLoginAuthElement extends HTMLElement {
             <label for="oldPassword">Current password</label>
             <input type="password" name="oldPassword" id="oldPassword" autocomplete="current-password" required />
             ${this.renderSavablePassword(this.changePasswordNewCredential)}
-            <button class="primary" type="submit" ${this.busy ? "disabled" : ""}>
+            <button class="primary" type="submit" ${this.busy || !this.changePasswordNewCredential ? "disabled" : ""}>
               ${this.busy ? '<span class="spinner"></span>Rotating…' : "Confirm rotation"}
             </button>
           </form>

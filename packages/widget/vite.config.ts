@@ -36,7 +36,11 @@ export default defineConfig({
         // protocol with it: loaded when a wallet is opened, and by nothing an application vendors.
         "bitlogin-ecash": resolve(__dirname, "src/ecash/index.ts"),
         // The file browser's engine (docs/files.md), for BitLogin's own pages only.
-        "bitlogin-files": resolve(__dirname, "src/drive/index.ts")
+        "bitlogin-files": resolve(__dirname, "src/drive/index.ts"),
+        // What the panel's first screen doesn't need (lazy.ts): fetched at idle, and fixed names so that a fetch
+        // that failed can be asked for again under a new address. bitlogin.js imports both by these names.
+        "bitlogin-passphrase": resolve(__dirname, "src/passphraseEntry.ts"),
+        "bitlogin-qr": resolve(__dirname, "src/qr.ts")
       },
       formats: ["es"],
       fileName: (_format, entryName) => `${entryName}.js`

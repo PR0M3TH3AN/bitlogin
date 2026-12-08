@@ -29,7 +29,7 @@ try {
 /** The built chunk that holds a piece of code, found by something only it says. */
 function chunkWith(marker: string): string | undefined {
   const vendor = join(DIST, "vendor", "bitlogin");
-  return readdirSync(vendor).find((f) => /^bitlogin-shared-.+\.js$/u.test(f) && readFileSync(join(vendor, f), "utf8").includes(marker));
+  return readdirSync(vendor).find((f) => /^bitlogin-.+\.js$/u.test(f) && readFileSync(join(vendor, f), "utf8").includes(marker));
 }
 
 describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart (2026-12-08)", () => {
@@ -108,6 +108,83 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       await browser.close();
     }
   }, 120_000);
+
+  it("a wordlist that doesn't load loses nothing: the recovery is kept, and the screen makes the password once it can", async () => {
+    // The page's own way to the wordlist: the small module that makes a passphrase. (The wordlist's chunk itself is
+    // also the worker's, which has long since loaded it by the time anything here could fail.) Refused at any
+    // address: a retry asks for it under a new one (lazy.ts).
+    const maker = chunkWith("Passphrase of ")!;
+    expect(maker, "the file that makes a passphrase").toBe("bitlogin-passphrase.js");
+    expect(readFileSync(join(DIST, "vendor", "bitlogin", "cryptoWorker.js"), "utf8")).not.toContain(maker);
+    const browser = await playwright!.chromium.launch();
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      let blocked = true;
+      let refused = 0;
+      await context.route((url) => url.pathname.endsWith(`/${maker}`), (route) => (blocked ? (refused++, route.abort("internetdisconnected")) : route.continue()));
+      const open = async () => {
+        const page = await context.newPage();
+        await page.goto(`${site.origin}/account.html`, { waitUntil: "domcontentloaded" });
+        const widget = page.locator("bitlogin-auth");
+        await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
+        return { page, widget };
+      };
+
+      // Making an account: the name is taken, the password screen says it couldn't make one and offers to try again.
+      const a = await open();
+      await expect.poll(() => refused, { timeout: 10_000 }).toBeGreaterThan(0); // the idle fetch was tried, and failed
+      await a.widget.locator('[data-action="goto-create"]').click();
+      await a.widget.locator('form[data-form="create-name"] input[name="loginName"]').fill("unmade-name");
+      await a.widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+      await a.widget.locator("[data-credential-unmade]").waitFor({ timeout: 10_000 });
+      expect(await a.widget.locator(".notice.error").count()).toBe(0);
+      expect(await a.widget.locator('form[data-form="create-credential"] button[type="submit"]').isDisabled()).toBe(true);
+      await a.widget.locator('[data-action="retry-credential"]').click();
+      await a.widget.locator("[data-credential-unmade]").waitFor({ timeout: 10_000 }); // still refused: still offered
+      blocked = false;
+      await a.widget.locator('[data-action="retry-credential"]').click();
+      await expect.poll(async () => ((await a.widget.locator("#credential-box").textContent({ timeout: 10_000 })) ?? "").trim().split(" ").length, { timeout: 10_000 }).toBeGreaterThan(3);
+      expect(await a.widget.locator('form[data-form="create-credential"] button[type="submit"]').isDisabled()).toBe(false);
+      await a.page.close();
+      blocked = true;
+
+      // Recovering: the phrase is taken and the identity rebuilt; then the wordlist fails. Nothing is thrown away.
+      refused = 0;
+      const b = await open();
+      await expect.poll(() => refused, { timeout: 10_000 }).toBeGreaterThan(0);
+      if ((await b.widget.locator('[data-action="goto-recover"]').count()) === 0) await b.widget.locator('[data-action="toggle-more"]').click();
+      await b.widget.locator('[data-action="goto-recover"]').click();
+      // A phrase that belongs to no account (the stand-in relays are empty): it rebuilds the identity it makes.
+      await b.widget.locator('form[data-form="recover-phrase"] input[name="phrase"]').fill(`${"abandon ".repeat(11)}about`);
+      await b.widget.locator('form[data-form="recover-phrase"] button[type="submit"]').click();
+      const next = await Promise.race([
+        b.widget.locator('[data-action="rebuild-confirm"]').waitFor({ timeout: 90_000 }).then(() => "rebuild"),
+        b.widget.locator(".notice.error").first().waitFor({ timeout: 90_000 }).then(async () => `error: ${await b.widget.locator(".notice.error").first().textContent()}`)
+      ]);
+      expect(next).toBe("rebuild");
+      const npub = ((await b.widget.locator(".credential-box").textContent()) ?? "").trim();
+      expect(npub).toMatch(/^npub1/u);
+      await b.widget.locator('[data-action="rebuild-confirm"]').click();
+      await b.widget.locator('form[data-form="recover-new-credentials"]').waitFor({ timeout: 90_000 });
+      await b.widget.locator("[data-credential-unmade]").waitFor({ timeout: 10_000 });
+      expect(await b.widget.locator(".notice.error").count()).toBe(0);
+      expect(await b.widget.locator("#credential-box").count()).toBe(0);
+      expect(await b.widget.locator('form[data-form="recover-new-credentials"] button[type="submit"]').isDisabled()).toBe(true);
+
+      // The wordlist comes back: one press makes the password, and the same recovery finishes, with no second run.
+      blocked = false;
+      await b.widget.locator('[data-action="retry-credential"]').click();
+      await expect.poll(async () => ((await b.widget.locator("#credential-box").textContent({ timeout: 10_000 })) ?? "").trim().split(" ").length, { timeout: 10_000 }).toBeGreaterThan(3);
+      expect(await b.widget.locator("[data-credential-unmade]").count()).toBe(0);
+      await b.widget.locator('form[data-form="recover-new-credentials"] input[name="newLoginName"]').fill("kept-recovery");
+      await b.widget.locator('form[data-form="recover-new-credentials"] button[type="submit"]').click();
+      await b.widget.locator(".who .pubkey").waitFor({ timeout: 90_000 });
+      const session = await b.page.evaluate(() => (window as unknown as { bitlogin?: { activeSession(): { npub?: string } | null } }).bitlogin?.activeSession() ?? null);
+      expect(session?.npub).toBe(npub);
+    } finally {
+      await browser.close();
+    }
+  }, 240_000);
 
   it("works offline after a first visit: the create screen's passphrase and the connection code's QR", async () => {
     const browser = await playwright!.chromium.launch();

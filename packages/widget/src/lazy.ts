@@ -4,16 +4,33 @@
  * after the panel's first paint, so a press that needs one finds it already here, as before. The service worker
  * keeps both, so this works offline too.
  */
-type PassphraseModule = typeof import("@bitlogin/core/account/passphrase");
+type PassphraseModule = typeof import("./passphraseEntry.js");
 type QrModule = typeof import("./qr.js");
 
 let passphraseLoading: Promise<PassphraseModule> | undefined;
 let passphraseLoaded: PassphraseModule | undefined;
+let passphraseTries = 0;
 let qrLoading: Promise<QrModule> | undefined;
 let qrLoaded: QrModule | undefined;
+let qrTries = 0;
+
+/**
+ * A built file asked for again, under a new address. A browser keeps a failed `import()`'s answer for the life of the
+ * page, so the same address would fail again without being fetched; a query makes it a new one. The service worker
+ * matches without the query (sw.js: ignoreSearch), so offline it still answers from what it kept. The name is joined
+ * at run time so the bundler leaves it alone, as workerClient.ts does for the worker.
+ */
+function again(file: string, attempt: number): string {
+  const url = new URL([".", file].join("/"), import.meta.url);
+  url.searchParams.set("retry", String(attempt));
+  return url.href;
+}
 
 export function loadPassphrase(): Promise<PassphraseModule> {
-  passphraseLoading ??= import("@bitlogin/core/account/passphrase").then(
+  const attempt = passphraseTries++;
+  passphraseLoading ??= (
+    attempt === 0 ? import("./passphraseEntry.js") : (import(/* @vite-ignore */ again("bitlogin-passphrase.js", attempt)) as Promise<PassphraseModule>)
+  ).then(
     (module) => (passphraseLoaded = module),
     (err: unknown) => {
       // Asked again on the next press: a failed fetch (offline before the service worker had it) is not kept.
@@ -25,7 +42,8 @@ export function loadPassphrase(): Promise<PassphraseModule> {
 }
 
 export function loadQr(): Promise<QrModule> {
-  qrLoading ??= import("./qr.js").then(
+  const attempt = qrTries++;
+  qrLoading ??= (attempt === 0 ? import("./qr.js") : (import(/* @vite-ignore */ again("bitlogin-qr.js", attempt)) as Promise<QrModule>)).then(
     (module) => (qrLoaded = module),
     (err: unknown) => {
       qrLoading = undefined;
