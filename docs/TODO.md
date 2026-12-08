@@ -1,6 +1,12 @@
 # BitLogin — open items
 
-Updated: 2026-11-19
+Updated: 2026-12-08
+
+**Read this first (2026-12-08).** Much of what this file says is "on `beta`" reached `main` in #36 to #64, and is
+live. A remembered site's "thirty days" (and "seven for any other") became no end until it is taken back, in #88. A
+take-back is checked on every load (#85) and an open page hears it within seconds (#103). The item-by-item check of
+2026-12-08 ticked what is done; the sections at the end gather what was only in session notes, branches and the
+design docs' own "later" paragraphs, so that nothing lives anywhere else.
 
 ## Sign-in window: what shipped, and what is next (2026-11-19)
 
@@ -103,9 +109,11 @@ that moved.
     how many wrong tries (eight suggested).
   - Browser test: lock, unlock by each way, wrong tries, a reload, and that
     a site can read none of it.
-- [ ] **4. The same lock on the sign-in address's own session (§SW13).**
+- [x] **4. The same lock on the sign-in address's own session (§SW13).**
+  Done (2026-12-08 check): the lock covers the sign-in address's own session, and the window asks before Allow (`docs/sign-in-window.md` §SW13).
   Then a new site is: the window, unlock, Allow, with no password.
-- [ ] **5. Several profiles.** `docs/account-switching.md` first (a design,
+- [x] **5. Several profiles.** `docs/account-switching.md` first (a design,
+  Done (2026-12-08 check): kept accounts and a chooser, each a whole account (#38, `docs/account-switching.md`).
   not built), then the picker in the window and a profile per remembered
   site (§SW14). **Decide before building:** whether each profile is a whole
   account with its own password and phrase, as that design says, or whether
@@ -122,7 +130,8 @@ that moved.
   possible as built: a browser does not let the sign-in address see what
   was kept for it inside other sites (§SW11). Needs a design, perhaps a
   record on relays every signer checks.
-- [ ] **8. Names of BitLogin's own.** The messages and the tag are NSWP's
+- [x] **8. Names of BitLogin's own.** The messages and the tag are NSWP's
+  Done (2026-12-08 check): the names were decided: `bitlogin:site`, with NSWP's envelope kept (`docs/sign-in-window.md` §SW9.10 item 3).
   (`nswp-signer`, `nswp-handoff`, `nswp:world`), kept so that kit worked
   unchanged. Decide BitLogin's with the version item 1 needs.
 - [ ] **9. A check that the live sign-in address is a reviewed build.** One
@@ -168,7 +177,8 @@ that moved.
     `sign` still refuses kind 27300. Accepted by NSWP's `verifyRoomPass`.
   - [ ] The kit side is the NSWP session's: ask for a pass after unlock,
     check it, join by name, and read `picture` and `about`.
-  - [ ] Not available to an application that declared permissions. Add a
+  - [x] Not available to an application that declared permissions. Add a
+    Done (2026-12-08 check): `client.roomPass` for an app whose set signs 27300 (#64, `embedded/client.ts`).
     declared permission for it if one ever needs it.
   - [ ] A profile is as it was when the site was allowed: it is not fetched
     again until the user is next asked. Decide whether that is fresh enough.
@@ -303,9 +313,9 @@ that moved.
     press; mirroring; the client library's methods; Cashu payment.
   - [ ] **Owner: try the wallet with a few real sats,** at a mint you
     choose. It has only seen a mock mint and a test mint of pretend sats.
-  - [ ] Ecash still to do: secrets derived from a seed (so nothing is lost
-    in a crash), sending a token, nutzaps (NIP-61), a wallet page outside
-    the panel.
+  - [ ] Ecash still to do: sending a token, nutzaps (NIP-61), a wallet page
+    outside the panel. (Secrets derived from a seed, so nothing is lost in a
+    crash, are built: #68, `docs/ecash-seed-counter.md`.)
 
 **In a headset** (read from BitPortal's `AGENTS.md` and the NSWP plans
 `signing-in-worlds.md` and `in-game-identity.md`, 2026-11-19). These bound
@@ -668,7 +678,8 @@ build before the standalone build is considered successful.
 
 - [ ] Support a headless mode so applications can use BitLogin without
       rendering `<bitlogin-auth>`.
-- [ ] Keep `<bitlogin-auth>` as the default easy-to-integrate UI.
+- [x] Keep `<bitlogin-auth>` as the default easy-to-integrate UI.
+  Done (2026-12-08 check): it is still the default (`packages/widget/src/index.ts`).
 - [ ] Allow applications to open the login dialog programmatically, including
       `await bitlogin.login()`.
 - [ ] Allow configurable login methods, for example
@@ -756,7 +767,8 @@ backed by automated tests and release artifacts.
 
 ### Context warnings to resolve
 
-- [ ] Replace unresolved package references such as `@file:bitlogin/widget`,
+- [x] Replace unresolved package references such as `@file:bitlogin/widget`,
+  Superseded (2026-12-08 check): no `@file:` reference is left anywhere outside this file.
       `@file:bitlogin/widget/standalone`, and `@file:bitlogin/core` with actual
       documented package paths or mark them as examples only; do not publish
       links to files or exports that do not exist.
@@ -890,7 +902,8 @@ go-ahead.
 
 ### New asks (not tracked elsewhere in this file)
 
-- [ ] **Pair a device without a QR or a long paste.** A standalone VR headset
+- [x] **Pair a device without a QR or a long paste.** A standalone VR headset
+  Done (2026-12-08 check): phone sign-in for a headset, a short code with number matching at `/headset/` (`docs/pair-a-headset.md`; #65, #67, #72, #112). Pairing started inside a world stays paused: see the design-doc list below.
   can't use either NIP-46 path: a phone can't scan a `nostrconnect` QR shown
   inside the headset, and pasting a `bunker://` URI with controllers isn't
   practical. Wanted: the new device shows a short code and the user approves it
@@ -908,7 +921,7 @@ go-ahead.
   calls PRF support uneven and lists no headset browser. BitPortal's Phase 2
   will run this matrix; results belong in that document.
 
-### Built on `beta`, 2026-11-20 (not on `main`)
+### Built on `beta`, 2026-11-20 (on `main` since #40, #41 and #43)
 
 - [x] **Saves** (NSWP-12): `save`, `find`, `open` in the world signer
   (`docs/sign-in-window.md` §SW16a).
@@ -967,3 +980,176 @@ upside AND highest risk in the stack.
   passwords), Argon2id + AES-256-GCM, `window.nostr` compatibility so Nostr
   "disappears into the background" — are the right ones. Hold that line; don't
   soften the passphrase-entropy stance for UX.
+
+## Gathered 2026-12-08: open work that lived only in sessions, branches and plans
+
+The owner, 2026-12-08: "I just want a better way to keep track of everything so our ideas don't get lost or
+forgotten." What follows was held in a session's notes, on a branch, or in a design doc's own "later" paragraph, and
+is now here. Each item names where it came from. Held items say what they wait for.
+
+### On hold: built on a branch, not on `beta`
+
+- [ ] **The maker's listing and the place of a sale (`feat/maker-listing`, 12 commits; it includes `feat/place-share`'s 4).**
+  Built and tried against BitUnlock's sandbox, never merged: the place of a sale named by its world alone
+  (`placeWorld`) and paid at the key that signs that world's announcement, behind a switch that is off; a maker's own
+  note read as a listing under a platform, with the buy screen "Made by … Sold through …"; `have` by the four rules;
+  BitUnlock's short proof (`bitunlock:proof:v1`) kept from the unlock, fetched as the holder where missing, checked,
+  and handed beside each receipt in `have`, `show` and `bought`; `show`, a world asking to be shown one thing once,
+  with "Stop showing" on Sites you allowed. On hold: the orchestrator said both branches stay off `main`; it waits for
+  the orchestrator to resume it.
+- [ ] **"Stop showing", paused mid-work.** Uncommitted in the `bitlogin-release-panel` checkout. Before any commit:
+  settle its flaky e2e step, and remove the DIAGNOSTIC block and the `appendFileSyncDiag` import from
+  `passkey.e2e.test.ts`. On hold with the item above.
+- [ ] **The signer's own check reads the account's `shown` record,** so a "Stop showing" reaches the signer without
+  BitLogin being opened there (the orchestrator said yes, 2026-12-03). Not built. On hold with the items above.
+
+### Next to build
+
+- [ ] **The account page at bitlogin.network's own `/connect/`:** signed in there, a way to your own page, wallet,
+  files and receipts. A plan document first, then the build. The owner's ask is NSWP's
+  `docs/backlog/bitlogin-account-at-its-own-site.md` (state: asked, briefed).
+- [ ] **`client.show`,** the application side of `show` (needs the branch above).
+- [ ] **The rule for several platforms** selling one maker's thing: written down on `feat/maker-listing`, not built.
+- [ ] **Locked tokens, sending at one mint and then across mints** (`docs/locked-tokens.md` LT9 steps 3 and 4,
+  LT5 to LT7): BitUnlock checking locked tokens; the wallet has no token sending yet (`walletToken` is typed in
+  `policy.ts` and never sent). Step 2, collecting, is in the design-doc list below.
+- [ ] **The NIP-61 addition, upstream** (`docs/locked-tokens.md` LT9 step 5).
+- [ ] **Drop the record-not-found trace from the main checkout.** "Trace v3" is still uncommitted in
+  `~/Documents/GitHub/bitlogin` (`pool.ts`, `mockRelay.ts` and four account e2e tests). It is backed up on
+  `wip/relay-trace-2026-11-26`; the fault it traced was found and mended (`docs/relays-slow.md`).
+
+### On hold: the owner's decisions
+
+- [ ] **On hold: open the wallet's quicker opening** (`docs/locked-tokens.md` LT0, LT9 step 1): waits for the owner's word, as the plan says.
+- [ ] **On hold: make a new recovery phrase,** behind the password: a new capsule wrapping the same key, the old one retired, at the cost of the derivation road. The orchestrator is to put it to the owner.
+- [ ] **On hold: the key vault design** waits for the owner's word.
+- [ ] **On hold: try mints that charge a fee,** at a press naming the cost. Today such a mint isn't tried (`ecash/mintTrial.ts`). Waits for the owner's decision.
+- [ ] **On hold: turn `DEVICE_KEYS` on** (off in `embedded/deviceGrant.ts`), and later offer it as a third pairing choice. Waits for the owner's word, once BitPortal's kit is ready.
+- [ ] **On hold: time the pairing hash on the owner's Quest and phone.** The constant stays as it is until then (`docs/pair-a-headset.md`).
+- [ ] **On hold: the owner's own account key for the reserved-records check.** On 2026-12-08 a read-only check of BitLogin's built-in relays found no record under a reserved name (and no deletion naming one) for the owner's official key. His bitlogin.network account may sign as another key; it waits for him to give it.
+- [ ] **On hold: the password hash's memory (argon2id, 64 MiB).** Raised by the whole-stack performance review; any change to its parameters is a security decision for the orchestrator and the owner. Left as it is.
+- [ ] **On hold: pick some of an app's declared permissions and not others;** today it is all or nothing (`docs/sign-in-window.md:328`).
+- [ ] **On hold: one lock per profile, or one unlock for all?** (`docs/sign-in-window.md:764`).
+- [ ] **On hold: let a world frame the sign-in panel itself on phones and headsets;** needs world origins listed and a clickjacking decision (`docs/sign-in-window.md:1297`).
+- [ ] **On hold: a take-back reaching the widget embedded in an app,** which may publish an emptier record (`docs/take-back.md` §TB9 Q5; `element.ts` never calls `signerCheck`).
+- [ ] **On hold: rotate the identity after a suspected compromise:** a new key, a signed move notice, contacts told; also covers a lost headset. Must be designed before a public launch; does it ship before the public beta? (`docs/spec.md:1286`, open decision #12).
+- [ ] **On hold: a user-chosen archival relay, and whether BitLogin runs its own vault relay** (`docs/spec.md` decision #10).
+- [ ] **On hold: an optional OPAQUE layer** for hosted deployments that want revocable passwords (`docs/spec.md` decision #11).
+- [ ] **On hold: propose the protocol as a public NIP, and which parts get independent audits** (`docs/spec.md` decisions #13 and #14).
+- [ ] **On hold: turn shared prices on,** at beta or at main; built and off (`SHARES_OPEN_AT` is empty; `docs/paying.md:380`).
+- [ ] **On hold: a restore asks each mint about some 3,300 outputs per keyset** (about 20 s each): accept it or narrow it (`docs/ecash-seed-counter.md:337`).
+- [ ] **On hold: other NIP-60 wallets see the same sats but can't restore them from BitLogin's seed:** accept or align (`docs/ecash-seed-counter.md:341`).
+- [ ] **On hold: portable entitlements** (any issuer, a restorable library, revocation, BitRoad and BitVid) are not built; receipts cover BitUnlock only. Pursue or retire? (`docs/portable-entitlements.md:487`).
+- [ ] **On hold: phone-approval sign-in (§SF5 to §SF7) and backup codes (§SF8):** pursue them or not; and whether approval returns the capsule key or a blinded share (§SF12.1) (`docs/second-factor.md`).
+- [ ] **On hold: a passkey as a second factor, a full recovery path, or a limited one:** nothing chosen (`docs/future-recovery-options.md`).
+- [ ] **On hold: portable app state's first step,** the key root and the opaque record ids (`docs/portable-app-state.md:459`).
+- [ ] **On hold: cut the careful read's wait from 2.5 s to 1.5 s** (`READ_ANSWER_MS`, about 1 s saved per silent relay) (`docs/panel-speed-2026-11-23.md:385`).
+- [ ] **On hold: a daily spending cap in VR,** held for the owner (`docs/vr-way.md:269`).
+- [ ] **On hold: the instant press that meets the idle prefetch.** Since #118 the wordlist and QR code are fetched at idle after the panel's first paint; a press in that first instant opens the login form 11 to 28 ms later, though still sooner from page start than before. Putting the prefetch off a second, or yielding to the first press, is the orchestrator's call.
+
+### On hold: waits on others
+
+- [ ] **On hold: try guest and block lists with a real NSWP-kit world asking;** only a pretend world has been tried. Waits for such a world (`docs/guest-lists.md:5`).
+- [ ] **On hold: the look question in a headset,** from BitLogin's own page (refused in VR today). Waits for the headset work (`docs/look-signed-once.md:224`).
+- [ ] **On hold: NSWP-05 and NSWP-10's text, and the kit's `addLookEditor` sending `look`.** Waits for NSWP's kit and spec (`docs/look-signed-once.md:240`).
+- [ ] **On hold: the first real tip:** timing on real relays, how real lightning addresses round or refuse, whether the note shows, the fee reserve returned. Waits for the owner's first real tip (`docs/first-real-payment.md:28`).
+- [ ] **On hold: recovering a failed payment by asking the mint what was spent,** tried only on a mock mint. Waits for a real mint (`docs/first-real-payment.md:52`).
+- [ ] **On hold: open buying at bitlogin.network** (`BUYING_OPEN_AT` names the beta site only). Waits for an end-to-end purchase against BitUnlock's test service, BitUnlock's fix for listing names with a space being live, and then the owner's word (`docs/paying.md:258`, `:286`).
+- [ ] **On hold: BitUnlock's `already_owned` answer lets a world learn a visitor owns an item;** only BitUnlock can close it (`docs/vr-way.md:129`).
+- [ ] **On hold: an S3 import screen** warning about unscoped keys and suggesting an object prefix. Waits for the external vault review (`docs/vault-ux.md:63`).
+- [ ] **On hold: phone approval for revealing high-tier records** (a key split two ways). Waits for `docs/second-factor.md` §SF5 to §SF7 (`docs/vault-ux.md:80`).
+- [ ] **On hold: move the S3C format to its own repository** once a second implementation exists (`docs/connection-vault.md:618`).
+- [ ] **On hold: SeedPass managed accounts:** reconcile the capsule formats; can a BitLogin key be a SeedPass child? Waits for SeedPass PR #989 and `@seedpass/core` being published (`docs/seedpass-interop.md`).
+- [ ] **On hold: a flaky passkey test under heavy load.** "Every way in and every way back" timed out at its 90 s wait inside a whole `npm test` run at load 15 to 19 on 8 cores (2026-12-08), and passed straight after. Waits for a failure on a quiet machine before it is looked into (the orchestrator's call).
+
+### From the design docs: open, not yet planned
+
+**Sign-in window** (`docs/sign-in-window.md`)
+- [ ] **With the lock on, it locks again on every page load,** so an app of many pages asks once per page (`:663`).
+- [ ] **A site that opens the window with `noopener` gets no frame and no Allow,** and there is no fallback (`:1127`).
+- [ ] **Broker mode for a wallet connection:** BitLogin spends and the site never sees the connection's address; today a world is handed it (`:1128`; `docs/nwc-connections.md:351`).
+- [ ] **Signing in with an existing passkey inside the panel's frame** has not been tested; only making one has (`:1248`).
+- [ ] **Messages and decrypting are asked every time,** not approved once; needs the lock's panel inside a site (item 13) (`:503`).
+
+**Sites, families and bags**
+- [ ] **A site allowed on its own before its family existed keeps its own grant,** so signing out elsewhere leaves it signed in (`docs/site-family.md:348`).
+- [ ] **A record of what each world added to a bag,** with "take these out" on the sites page (`docs/bag-add.md:129`).
+- [ ] **A hostile world can fill a bag with junk** up to 200 items, blocking honest adds (low) (`docs/bag-add.md:121`).
+- [ ] **Guest lists for an application client, and a headset view of them** (low; left out on purpose) (`docs/guest-lists.md:72`).
+
+**Your look** (`docs/look-signed-once.md`)
+- [ ] **Draw the person's mark** (the eye or chest picture) on the look figure on BitLogin's page (`:15`).
+- [ ] **A "Remove my look" button** on the account page (`:238`).
+
+**The account and identity** (`docs/spec.md`, `docs/login-methods.md`, `docs/account-switching.md`)
+- [ ] **`ncryptsec` (NIP-49) export and import,** beside the `nsec` export (`docs/spec.md:1739`).
+- [ ] **NIP-05 names:** none hosted or issued (low) (`docs/spec.md:2056`).
+- [ ] **Offer extension or remote-signer users a full BitLogin account** (a new derived account, or the §SF10 import) (optional) (`docs/login-methods.md:208`).
+- [ ] **"Log out all accounts" on a device** (`docs/account-switching.md:372`).
+- [ ] **A switch of account doesn't reach other open tabs** until they reload (`docs/account-switching.md:384`).
+- [ ] **Confirm before switching** while an app has a signature or payment waiting (`docs/account-switching.md:231`).
+- [ ] **Extension and remote-signer sessions are never kept as switchable accounts** (by design for now) (`docs/account-switching.md:378`).
+
+**Relays and messages**
+- [ ] **A relays page in the account:** each relay's role, status, last read and write, Add and Test; including which relays refuse wallet records (`docs/relay-and-messaging-portability.md:89`; `docs/wallet-robustness.md:41`).
+- [ ] **An account-wide message inbox:** sync, sent messages recovered, conversations rebuilt, an encrypted local index; only world-scoped messages exist (`docs/relay-and-messaging-portability.md:414`).
+- [ ] **A second relay probe** of the five candidates (nostr.hanshan.io, relay.nearhood.co.uk, relay.jmoose.rocks, relay-fra.zombi.cloudrodion.com, relay.solomonstr.com), and the probe's `--discover` half, never run (session notes, 2026-11-20 and 2026-11-21).
+
+**Wallet and ecash** (`docs/wallet-robustness.md`, `docs/ecash.md`, `docs/locked-tokens.md`)
+- [ ] **A single relay that takes wallet records counts as none,** so records wait in the browser and copies pile up there (`docs/wallet-robustness.md:48`).
+- [ ] **An export or backup of the ecash wallet** kept apart from relays (`docs/wallet-robustness.md:51`).
+- [ ] **Opening another app's NIP-60 wallet,** and a test proving BitLogin never replaces that app's wallet record (`docs/wallet-robustness.md:53`).
+- [ ] **Units other than sats** (a "usd" wallet is refused today) (`docs/ecash.md:144`).
+- [ ] **A spending allowance a site may use without a press** (`docs/ecash.md:144`).
+- [ ] **Try the wallet in Brave and Safari,** and against a mint that is slow to pay (`docs/ecash.md:146`).
+- [ ] **The wallet's opening asks only about records not checked in a day,** with the full check behind "Check with the mints"; today every proof is checked each time (`docs/locked-tokens.md:26`).
+- [ ] **Merge a mint's proofs into fewer records,** so reading from relays doesn't grow with history (`docs/locked-tokens.md:31`).
+- [ ] **Run the buy-timing review again** after the opening fix, to measure what it saved (`docs/locked-tokens.md:36`).
+- [ ] **Collecting locked tokens** (LT9 step 2): publish kind 10019 when the wallet is made, collect while a page is open, show "how much is waiting" (`docs/locked-tokens.md:233`).
+- [ ] **Two devices sharing one account and one wallet:** the same balance, and a spend on one shows on the other (`docs/first-real-payment.md:80`).
+
+**Paying** (`docs/paying.md`, `docs/vr-way.md`)
+- [ ] **LUD-06: check the invoice's description** against the lightning address's metadata; only the amount is checked (`docs/paying.md:237`).
+- [ ] **Pay a purchase from a wallet connection (NWC)** as well as ecash, and accept the visitor's own trusted issuers (`docs/paying.md:231`).
+- [ ] **Refunds in the interface** (`docs/paying.md:231`).
+- [ ] **A browser test of the price-floor screen's words;** only the rule is tested (`docs/paying.md:233`).
+- [ ] **A purchase with no ecash wallet stops at "Open my wallet";** pick it up again afterwards (`docs/paying.md:235`).
+- [ ] **Tips and shared-price listings can't be paid in VR:** the frame can't reach the address naming who gets the shares (`docs/vr-way.md:266`).
+
+**Files** (`docs/files.md`)
+- [ ] **A world listing its own folder** (`:142`).
+- [ ] **`blossom:` links (BUD-10), resuming an interrupted upload, files over 50 MB** (`:146`).
+- [ ] **Sharing a private file with another person** (`:147`).
+- [ ] **Two devices editing one folder:** the later edit wins and the earlier is lost; merge them? (`:70`).
+
+**Connection Vault and wallet connections** (`docs/connection-vault.md`, `docs/nwc-connections.md`, `docs/vault-ux.md`)
+- [ ] **A saved, revocable record of which app may use which stored connection** (Phase D) (`docs/connection-vault.md:497`).
+- [ ] **Bind a stored connection to an app's public key,** not only its origin (`app_pubkey` is always null) (`docs/connection-vault.md:614`).
+- [ ] **Rollback protection lives only on the device;** a remote marker that only goes up would stop a fresh install taking stale records (design) (`docs/connection-vault.md:645`).
+- [ ] **Phase E: a vault root in hardware,** an extension or native client, a cross-origin authorization protocol (long-term) (`docs/connection-vault.md:503`).
+- [ ] **Declared capabilities, budget and expiry for a wallet connection,** refreshing from `get_info`, the suspended state in use, the `wallet.*` app API (`docs/nwc-connections.md:7`).
+- [ ] **An adapter per wallet provider,** so revoking a connection is done at the wallet (future) (`docs/nwc-connections.md:424`).
+- [ ] **A "Connected apps" page:** site, connection, date and devices, with "Revoke access" per row and "Revoke all" (`docs/vault-ux.md:52`).
+
+**Second factor** (`docs/second-factor.md`)
+- [ ] **A passkey as the device factor,** removing the PIN guessing risk (§SF12.2).
+- [ ] **Several enrolled phones,** each with its own gate in the envelope (§SF12.3).
+- [ ] **Register kind numbers for pairing and approval notes;** must approval relays support NIP-42? (§SF12.5).
+
+**App state** (`docs/portable-app-state.md`)
+- [ ] **Encrypted per-app settings kept on relays:** namespaces, conflicts, export, deletion. None of it is built (`:6`).
+
+**Speed** (`docs/panel-speed-2026-11-23.md`)
+- [ ] **Let `/connect/panel/` use the site's service worker;** only the home page registers it (`:163`).
+- [ ] **Measure against real relays,** a full-size account, phones and slow networks (`:472`).
+
+**A headset** (`docs/pair-a-headset.md`)
+- [ ] **Pairing started inside a world stays paused** (`PAIRING_PAUSED = true`) until a world can't draw a fake code (`:8`).
+- [ ] **A signed-in phone securing a headset's guest without signing out,** by making the account in its own worker (`:264`).
+- [ ] **`/headset/` can't make a brand-new account for a headset with no guest** (`:268`).
+
+### To look at when there is time
+
+- [ ] **The VR sign path can hold the sign lane for up to 4 s** (its own floor, `vrFloor`), so a world's sign request can still wait behind it (found with #116).
+- [ ] **A wordlist chunk that fails after the passphrase file loaded** still needs a reload: the browser keeps that chunk's failed answer (#118 retries only the file itself). And a QR code that can't load shows a spinner, with no words.
+- [ ] **`gh pr edit` fails on this repository** (GitHub's retired classic Projects); edit a pull request's body through `gh api -X PATCH repos/PR0M3TH3AN/bitlogin/pulls/<n>`.
