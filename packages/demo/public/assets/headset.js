@@ -47,14 +47,45 @@ const stop = () => {
 };
 window.addEventListener("pagehide", stop);
 
+/**
+ * How long this page keeps looking for the world before it says it can't find it (2026-12-07). A headset may hold the
+ * world back while this page is in front, so the world's signer can be slow to answer; one try of 6 s used to end it.
+ */
+const FIND_FOR_MS = 120_000;
+/** Times the grant is offered to the world's signer, 8 s each, before the page says it wasn't taken. */
+const PASS_TRIES = 8;
+const FIND_AGAIN_MS = 1500;
+let findingSince = 0;
+let findAgain = null;
+const lookNow = () => {
+  if (!findAgain) return;
+  clearTimeout(findAgain);
+  findAgain = null;
+  void begin();
+};
+window.addEventListener("focus", lookNow);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && lookNow());
+
 const begin = async () => {
   $("again").hidden = true;
   $("step-code").hidden = true;
   say("Finding the world you came from.");
+  findingSince ||= Date.now();
   // Where the page has two signers (an application's client and a family site's beside it), the family site's: a
   // headset is signed in from a phone as a site of the family, never with an application's set.
   found ??= await findEmbeddedSigner({ prefer: "world" }).catch(() => null);
-  if (!found) return say("This page finds the world that opened it. Open it from the world's \"Sign In using Phone\".");
+  if (!found) {
+    if (Date.now() - findingSince < FIND_FOR_MS) {
+      say("Finding the world you came from. If this stays, go back to the world for a moment, then come back to this page.");
+      findAgain = setTimeout(lookNow, FIND_AGAIN_MS);
+      return;
+    }
+    findingSince = 0;
+    $("again-button").textContent = "Find the world again";
+    $("again").hidden = false;
+    return say("This page didn't find the world that opened it. Go back to the world, press \"Sign In using Phone\" there, or press Find the world again.");
+  }
+  $("again-button").textContent = "Show a new code";
   $("site").textContent = found.site;
   $("site-line").hidden = false;
   if (creating) {
@@ -67,7 +98,9 @@ const begin = async () => {
   handedOver = false;
   try {
     worker ??= await createHeadlessSigner(relays);
-    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating);
+    // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
+    // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
+    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, creating ? undefined : (found.wants ?? undefined));
     const url = pairUrl(location.origin, offer.code);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
     $("qr").replaceChildren(document.importNode(svg, true));
@@ -119,14 +152,22 @@ const look = async () => {
   if (now.status === "paired" && now.sealed) {
     $("step-code").hidden = true;
     say("Signing in.");
-    // To the world's own signer, by the hand-off, as Allow passes one. It checks the site and keeps the grant.
-    const ok = await found.passOn(now.sealed).catch(() => false);
+    // To the world's own signer, by the hand-off, as Allow passes one. It checks the site and keeps the grant. A world
+    // held back while this page is in front answers late: the page asks again, for about a minute, rather than drop
+    // the grant (2026-12-07). Then the phone is told how it ended, so it says so rather than only "Sent.".
+    let ok = false;
+    for (let tries = 0; tries < PASS_TRIES && !ok; tries += 1) {
+      if (tries === 1) say("Waiting for the world to answer. If it is paused, go back to it for a moment; this page keeps trying.");
+      ok = await found.passOn(now.sealed).catch(() => false);
+    }
+    const told = worker.headsetTell(ok).catch(() => undefined);
     if (!ok) {
       say("The world didn't take it. Close this page, and sign in again from the world.");
       return;
     }
     say(creating ? "Signed in as your new account. Go back to the world." : "Signed in. Go back to the world.");
-    setTimeout(() => window.close(), 2000);
+    // Closed once the phone is told, or 3 s more at most: the window doesn't wait on a slow relay.
+    setTimeout(() => void Promise.race([told, new Promise((r) => setTimeout(r, 3000))]).then(() => window.close()), 2000);
     return;
   }
   if (now.status === "ended" || now.status === "expired" || now.status === "paired") {

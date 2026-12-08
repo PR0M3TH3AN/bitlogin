@@ -16,6 +16,7 @@ import { RelayConnection, RelayPool, type NostrEvent, type NostrFilter } from "@
 import { deriveArgon2idAt, hexToBytes } from "@bitlogin/core/crypto";
 import { ANSWER_TTL_SEC, CREATE_WAIT_SEC, makeCode, makePairSalt, normalizeCode, PAIR_COST, PAIR_KIND, PAIR_TAG, PAIR_TRIED_MOST, PAIR_TTL_SEC, pairHint, pairNumber, pairSecret, readOffer, type PairOffer } from "../embedded/pair.js";
 import { openAppHandoff, type SealedHandoff } from "./handoff.js";
+import type { AppPermissions } from "../embedded/permissions.js";
 
 type Opened = ReturnType<typeof openAppHandoff>;
 
@@ -97,7 +98,15 @@ export interface HeadsetPairing {
   send(content: string): Promise<void>;
   /** Stop: the one-time key is dropped, and nothing more is heard. */
   cancel(): void;
+  /**
+   * Way 1, once paired: tell the phone whether the world took it (2026-12-07), so the phone says what happened, not
+   * only that it sent. The one-time key is kept for this alone, a minute and a half at most, then dropped.
+   */
+  tell(signedIn: boolean): Promise<void>;
 }
+
+/** How long a paired headset keeps its one-time key to tell the phone how it ended. */
+export const TELL_WITHIN_MS = 90_000;
 
 export async function startHeadsetPairing(opts: {
   relayUrls: readonly string[];
@@ -119,6 +128,8 @@ export async function startHeadsetPairing(opts: {
    * (`pick`), once. Only then is anything sealed to that phone, and only then is its answer heard.
    */
   create?: boolean;
+  /** Way 1: what the world's application asks for, for the phone to show and allow in its one Allow. Already read. */
+  wants?: AppPermissions;
 }): Promise<HeadsetPairing> {
   const key = generatePrivateKey();
   const me = getPublicKeyHex(key);
@@ -139,15 +150,25 @@ export async function startHeadsetPairing(opts: {
   let timer: ReturnType<typeof setInterval> | null = null;
   let ending: ReturnType<typeof setTimeout> | null = null;
 
+  let dropped = false;
+  let telling: ReturnType<typeof setTimeout> | null = null;
+  const drop = () => {
+    if (dropped) return;
+    dropped = true;
+    if (telling) clearTimeout(telling);
+    pool.closeAll();
+    signer.destroy?.();
+    wipe(key);
+  };
   const stop = (to: HeadsetStatus) => {
     if (status === "paired" || status === "ended" || status === "expired") return;
     status = to;
     if (timer) clearInterval(timer);
     if (ending) clearTimeout(ending);
     stopListening();
-    pool.closeAll();
-    signer.destroy?.();
-    wipe(key);
+    // Paired on BitLogin's own page, with a phone to tell: the key is kept to tell it how it ended, and no longer.
+    if (to === "paired" && opts.to && phone) telling = setTimeout(drop, TELL_WITHIN_MS);
+    else drop();
   };
   const offer = () => {
     if (status !== "waiting" && status !== "found") return;
@@ -155,7 +176,7 @@ export async function startHeadsetPairing(opts: {
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to && !opts.create ? { wants: opts.wants } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };
@@ -227,7 +248,20 @@ export async function startHeadsetPairing(opts: {
       const event = signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", phone], ["expiration", String(now() + ANSWER_TTL_SEC)]], content });
       await pool.publishAll(event, 6000);
     },
-    cancel: () => stop("ended")
+    cancel: () => {
+      stop("ended");
+      drop();
+    },
+    async tell(signedIn) {
+      if (status !== "paired" || dropped || !phone) return;
+      try {
+        // Sealed to the phone's throwaway key: relays see only that a note passed.
+        const content = signer.nip44Encrypt(phone, JSON.stringify({ signedIn }));
+        await pool.publishAll(signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", phone], ["expiration", String(now() + ANSWER_TTL_SEC)]], content }), 6000);
+      } finally {
+        drop();
+      }
+    }
   };
 }
 
@@ -247,6 +281,11 @@ export interface PhonePairing {
   pick(offer: PairOffer, number: number, opts?: { waitMs?: number }): Promise<string | null>;
   /** Stop saying the last note again: the pairing is over here. */
   stop(): void;
+  /**
+   * What the headset said once it had the answer (2026-12-07): true, the world took it and is signed in; false, it
+   * didn't; null, nothing came within `waitMs`. Heard from the moment the answer was sent.
+   */
+  outcome(offer: PairOffer, opts?: { waitMs?: number }): Promise<boolean | null>;
 }
 
 export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairing {
@@ -254,6 +293,25 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
   const signer = new NostrSigner(generatePrivateKey());
   /** The code the person gave, for the offers it was found to fit: sent only to those, sealed to their own key. */
   const codes = new Map<string, string>();
+  /** What each headset said after its answer, listened for before the answer went. */
+  const outcomes = new Map<string, { said: boolean | null; heard: Promise<void>; close: () => void; hear: () => void }>();
+  const listenForOutcome = async (offer: PairOffer) => {
+    if (outcomes.has(offer.id)) return;
+    let hear = () => {};
+    const entry = { said: null as boolean | null, heard: new Promise<void>((done) => (hear = done)), close: () => {}, hear: () => hear() };
+    outcomes.set(offer.id, entry);
+    entry.close = await listen(opts.relayUrls, { kinds: [PAIR_KIND], "#p": [signer.getPublicKey()], since: now() - 10 }, (event) => {
+      if (event.pubkey !== offer.key || expired(event)) return;
+      try {
+        const said = JSON.parse(signer.nip44Decrypt(offer.key, event.content)) as { signedIn?: unknown };
+        if (typeof said.signedIn !== "boolean") return;
+        entry.said = said.signedIn;
+        entry.hear();
+      } catch {
+        /* not that note */
+      }
+    });
+  };
   /** The note being said again, one at a time: the next note to the headset replaces it. */
   let repeating: (() => void) | null = null;
   const quiet = () => {
@@ -334,7 +392,18 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ end: true })));
     },
     async answer(offer, sealed) {
+      await listenForOutcome(offer).catch(() => {});
       await note(offer, JSON.stringify(sealed), ANSWER_REPEAT_MS);
+    },
+    async outcome(offer, { waitMs = 45_000 } = {}) {
+      const entry = outcomes.get(offer.id);
+      if (!entry) return null;
+      await Promise.race([entry.heard, new Promise((done) => setTimeout(done, waitMs))]);
+      entry.close();
+      outcomes.delete(offer.id);
+      // Heard: the answer need not be said again.
+      if (entry.said !== null) quiet();
+      return entry.said;
     },
     stop: quiet,
     async pick(offer, number, { waitMs = 25_000 } = {}) {

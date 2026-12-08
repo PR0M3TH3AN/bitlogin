@@ -5,6 +5,7 @@
  */
 import { labelSalt } from "@bitlogin/core/crypto";
 import { cleanOrigin } from "./policy.js";
+import { heldAsLocal, mayHold, readPermissions, RESERVED_KINDS, type AppPermissions } from "./permissions.js";
 
 /**
  * Paused (the owner's "Yes, pause it now", 2026-11-25): a world draws everything a headset shows, the code and the
@@ -103,6 +104,15 @@ export interface PairOffer {
   to?: string;
   /** The headset holds a guest, and asks for it to be secured as an account made on the phone. */
   create?: true;
+  /**
+   * What the world's application asks for beyond a note and a reaction, as its signer told BitLogin's headset page
+   * (2026-12-07, the owner: "one approval on the phone"). Shown on the phone, every item in words, and allowed there in
+   * the one Allow: the world is then signed in with nothing more to press in the headset. Read again here, and only for
+   * a set this site may hold.
+   */
+  wants?: AppPermissions;
+  /** The set names kinds a named address keeps, and both BitLogin and the site are local copies: the phone says so. */
+  local?: true;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -124,21 +134,24 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   let create = false;
   let salt = "";
   let hint = "";
+  let wants: AppPermissions | undefined;
   try {
-    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown };
+    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown; wants?: unknown };
     create = content.create === true;
     if (typeof content.salt === "string" && /^[0-9a-f]{32}$/u.test(content.salt)) salt = content.salt;
     if (typeof content.hint === "string" && /^[0-9a-f]{2}$/u.test(content.hint)) hint = content.hint;
     const said = content.device;
     if (typeof said === "string" && said.length > 0 && said.length <= 48 && /^[\p{L}\p{N} ._()-]+$/u.test(said)) device = said;
     if (typeof content.to === "string" && HEX64.test(content.to)) to = content.to;
+    const set = content.wants === undefined ? null : readPermissions(content.wants);
+    if (set && mayHold(site, set)) wants = set;
   } catch {
     /* "a device" */
   }
   // An offer with no salt or hint is of the kind before 2026-11-30, which named its code by a hash that could be
   // searched: it is no offer.
   if (!salt || !hint) return null;
-  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}) };
+  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}), ...(wants && to && !create ? { wants } : {}), ...(wants && to && !create && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {}) };
 }
 
 /** What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it. */

@@ -263,7 +263,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           });
           frame!.postMessage(handoffMessage({ t: "grant", nonce, world, sealed }), me);
           const ok = await answered;
-          window.removeEventListener("message", onMessage);
+          // Still listening where it wasn't taken in time (2026-12-07): a world held back while this page is in front
+          // answers late, and the page asks again. That answer, when it comes, is the one heard.
+          if (ok) window.removeEventListener("message", onMessage);
           return ok;
         },
         hold(receipts) {
