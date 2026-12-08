@@ -1042,6 +1042,8 @@ embedded widget), and the user-chosen archival relay joined the relays page item
 
 ### On hold: the owner's decisions
 
+The owner's one-page summary of these, each with a recommendation and its cost to a visitor, is `docs/owner-decisions.md`.
+
 - [ ] **On hold: open the wallet's quicker opening** (`docs/locked-tokens.md` LT0, LT9 step 1): waits for the owner's word, as the plan says.
 - [ ] **On hold: make a new recovery phrase,** behind the password: a new capsule wrapping the same key, the old one retired, at the cost of the derivation road. The orchestrator is to put it to the owner.
 - [ ] **On hold: the key vault design** waits for the owner's word.
