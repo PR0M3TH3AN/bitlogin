@@ -43,3 +43,31 @@ export async function stillHere(store: KeyValueStore, held: HeldSession): Promis
     return null;
   }
 }
+
+/** The first wait between reads of a store that can't be read, and the longest: each wait is twice the last. */
+export const UNREADABLE_FIRST_GAP_MS = 400;
+export const UNREADABLE_MOST_GAP_MS = 10_000;
+
+/**
+ * Asked again until the store answers (2026-12-07). It used to be asked four times, over about 2.4 s, and then nothing
+ * was done: on a slow device, a store that took longer to open again after a clear left the tab signed in, and the
+ * world was never told. A read that fails is still never taken as "gone": it is asked again, with a growing gap.
+ *
+ * Stops, answering null, once `held` says the session is no longer the one asked about (signed out or replaced). It
+ * ends with the page itself: the worker that asks goes when its page closes.
+ */
+export async function stillHereOnceKnown(
+  read: () => Promise<boolean | null>,
+  held: () => boolean,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms))
+): Promise<boolean | null> {
+  let gap = UNREADABLE_FIRST_GAP_MS;
+  for (;;) {
+    const here = await read();
+    if (here !== null) return here;
+    if (!held()) return null;
+    await sleep(gap);
+    gap = Math.min(gap * 2, UNREADABLE_MOST_GAP_MS);
+    if (!held()) return null;
+  }
+}
