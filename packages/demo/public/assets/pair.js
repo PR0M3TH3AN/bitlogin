@@ -3,7 +3,7 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { familyDomain, familyOf, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { describePermissions, familyDomain, familyOf, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -110,25 +110,54 @@ const find = async (code) => {
       $("typed").focus();
       return;
     }
-    if (!me) return end("Sign in to BitLogin on this phone first, then come back to this page.");
-    number = await worker.pairFound(offer.id);
-    say("");
-    $("numbers").replaceChildren(
-      ...numberChoices(number).map((n) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "btn secondary pair-number";
-        button.textContent = String(n);
-        button.addEventListener("click", () => {
-          if (shownLongEnough()) void tapped(n);
-        });
-        return button;
-      })
-    );
-    show("step-number");
+    // Not signed in on this phone (2026-12-07): signed in here, on this page, and on with the same code. It used to end
+    // here, with the code already gone from the address, to be found and typed again within its five minutes.
+    if (!me) return signInHere();
+    await showNumbers();
   } catch {
     end("That didn't work, and nothing was signed in. Start again on the headset.");
   }
+};
+
+/** BitLogin's own sign-in, in this page, for a phone not signed in: then the number, for the headset already found. */
+const signInHere = async () => {
+  await customElements.whenDefined("bitlogin-auth");
+  const widget = document.createElement("bitlogin-auth");
+  if (relays.vaultRelays.length) widget.setAttribute("vault-relays", relays.vaultRelays.join(","));
+  if (relays.discoveryRelays.length) widget.setAttribute("discovery-relays", relays.discoveryRelays.join(","));
+  widget.addEventListener("bitlogin-login", async () => {
+    me = await readCachedSession().catch(() => null);
+    const restored = await worker.restore().catch(() => null);
+    widget.remove();
+    if (!me || !restored || restored.pubkey !== me.pubkey) return end("You are signed in, but this page couldn't take it up. Start again on the headset.");
+    try {
+      await showNumbers();
+    } catch {
+      end("That didn't work, and nothing was signed in. Start again on the headset.");
+    }
+  });
+  $("widget-slot").replaceChildren(widget);
+  say("Sign in to BitLogin on this phone. The headset waits, with the same code.");
+  show("step-secure");
+};
+
+/** The headset is told a number, and the person is asked which number it shows. */
+const showNumbers = async () => {
+  number = await worker.pairFound(offer.id);
+  say("");
+  $("numbers").replaceChildren(
+    ...numberChoices(number).map((n) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn secondary pair-number";
+      button.textContent = String(n);
+      button.addEventListener("click", () => {
+        if (shownLongEnough()) void tapped(n);
+      });
+      return button;
+    })
+  );
+  show("step-number");
 };
 
 const tapped = async (n) => {
@@ -199,6 +228,21 @@ const ask = () => {
   $("ask-code").textContent = `Code ${shownCode}`;
   const known = knownAppName(offer.site);
   $("ask-lasts").textContent = [known ? `BitLogin knows this address: it is ${known}.` : "", lockOn ? "Your lock is on, so it stays signed in for this visit only." : ""].filter(Boolean).join(" ");
+  // What the world's application asks for, where the offer carried it (2026-12-07): every item in words, before the one
+  // Allow. Signing the headset in allows all of it, and nothing is left to allow in the headset.
+  const app = offer.wants ?? null;
+  $("ask-app").hidden = !app;
+  if (app) {
+    const words = describePermissions(app, offer.site);
+    const fill = (id, lines) => $(id).replaceChildren(...lines.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
+    fill("ask-app-ordinary", words.ordinary);
+    fill("ask-app-sensitive", words.sensitive);
+    $("ask-app-sensitive-block").hidden = words.sensitive.length === 0;
+    // Its own name only where BitLogin has none for it, and said as its own word.
+    $("ask-app-name").textContent = app.name && !known ? `It calls itself ${app.name}. Anyone can call themselves anything: go by the address.` : "";
+    $("ask-app-name").hidden = !app.name || !!known;
+    $("ask-app-local").hidden = !offer.local;
+  }
   $("ask-family").hidden = !offerFamily;
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
@@ -230,8 +274,21 @@ const answer = async (asFamily) => {
     // (Way 2) is held to that key's grant.
     const known = asFamily ? knownFamily(family) : knownAppName(offer.site) !== null;
     const until = !remembered ? at + SIGN_LIMITS.visitSec : deviceKey ? at + (known ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec) : SIGN_LIMITS.openUntil;
-    recordAllowed({ site: asFamily ? family : offer.site, ...(asFamily ? { members: [offer.site] } : {}), pubkey: me.pubkey, at, until, remembered, device, ...(deviceKey ? { deviceKey } : {}), ...(inVr ? { vr: true } : {}), ...(offer.device !== "a device" ? { deviceLabel: offer.device } : {}) });
-    end(`Sent. The headset signs in at ${offer.site} in a moment. You can sign it out from Sites you allowed.`);
+    recordAllowed({ site: asFamily ? family : offer.site, ...(asFamily ? { members: [offer.site] } : {}), pubkey: me.pubkey, at, until, remembered, device, ...(deviceKey ? { deviceKey } : {}), ...(inVr ? { vr: true } : {}), ...(offer.device !== "a device" ? { deviceLabel: offer.device } : {}), ...(offer.wants && !deviceKey ? { wants: offer.wants } : {}) });
+    if (!offer.to) {
+      end(`Sent. The headset signs in at ${offer.site} in a moment. You can sign it out from Sites you allowed.`);
+      return;
+    }
+    // Way 1: the headset says whether the world took it (2026-12-07). "Sent." alone meant published, not received.
+    say("Sent. Waiting for the headset to say it's signed in.");
+    const signedIn = await worker.pairOutcome().catch(() => null);
+    end(
+      signedIn === true
+        ? `Signed in on the headset at ${offer.site}. You can sign it out from Sites you allowed.`
+        : signedIn === false
+          ? `The headset got it, but the world there didn't take it. Close the headset's BitLogin page, and press Sign In using Phone in the world again.`
+          : `Sent, but the headset hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
+    );
   } catch {
     end("That didn't work, and nothing was signed in. Start again on the headset.");
   }

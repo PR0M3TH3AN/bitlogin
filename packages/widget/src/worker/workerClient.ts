@@ -390,8 +390,8 @@ export class WorkerClient {
   pairCancel() {
     return this.call("pairCancel", {});
   }
-  headsetBegin(site: string, device: string, to: string, create?: boolean) {
-    return this.call("headsetBegin", { site, device, to, ...(create ? { create: true } : {}) });
+  headsetBegin(site: string, device: string, to: string, create?: boolean, wants?: unknown) {
+    return this.call("headsetBegin", { site, device, to, ...(create ? { create: true } : {}), ...(wants !== undefined && wants !== null ? { wants } : {}) });
   }
   headsetSend(sealed: { senderPublicKey: string; payload: string }) {
     return this.call("headsetSend", { sealed });
@@ -404,6 +404,9 @@ export class WorkerClient {
   }
   headsetPoll() {
     return this.call("headsetPoll", {});
+  }
+  headsetTell(signedIn: boolean) {
+    return this.call("headsetTell", { signedIn });
   }
   vrNotice(paid: number) {
     return this.call("vrNotice", { paid });
@@ -440,7 +443,10 @@ export class WorkerClient {
   }
   pairAnswer(offer: string, number: number, family?: string, vr?: boolean) {
     return this.call("pairAnswer", { offer, number, ...(family ? { family } : {}), ...(vr ? { vr: true } : {}) });
+  }  pairOutcome() {
+    return this.call("pairOutcome", {});
   }
+
   signerTouch(payload: SignerTouchPayload) {
     return this.call("signerTouch", payload);
   }

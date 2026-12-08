@@ -69,7 +69,7 @@ const worldPage = (origin: string) => `<!doctype html><meta charset="utf-8"><tit
 <script type="module">
   import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
   window.marks = {};
-  const c = createBitLoginClient({ at: "${origin}", permissions: { name: "A world", sign: [1] } });
+  const c = createBitLoginClient({ at: "${origin}", permissions: { name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] } });
   window.client = c;
   c.onChange((s) => { if ((s.signedIn || s.needsMore) && !marks.state) { marks.state = Date.now(); marks.how = s.signedIn ? "signedIn" : "needsMore"; } });
   c.ready().then(() => { marks.ready = Date.now(); }, (e) => { marks.readyError = String(e); });
@@ -101,6 +101,10 @@ interface Scenario {
    * this much later. Two of the headset page's hellos (one each 350 ms) then reach it before it answers.
    */
   slowFrameMs?: number;
+  /** The world's signer hears no hello for this long after the first: the world held back while the page is in front. */
+  deafFrameMs?: number;
+  /** A phone not signed in to BitLogin: it makes its account on the pairing page itself, and goes on with the code. */
+  phoneOut?: boolean;
 }
 const SCENARIOS: Record<string, Scenario> = {
   base: {},
@@ -113,7 +117,9 @@ const SCENARIOS: Record<string, Scenario> = {
   doublePress: { doublePress: true },
   closeBeforeYes: { closeBeforeYes: true },
   phoneBackground: { freezePhoneMs: 15_000 },
-  slowFrame: { slowFrameMs: 500 }
+  slowFrame: { slowFrameMs: 500 },
+  deafFrame: { deafFrameMs: 8000 },
+  phoneOut: { phoneOut: true }
 };
 
 interface Run {
@@ -135,6 +141,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
   let browser: import("playwright").Browser;
   let phone: import("playwright").BrowserContext;
   let runs = 0;
+  const phoneOutContexts: import("playwright").BrowserContext[] = [];
   const passOn = new Map<MockRelay, (event: { kind: number }) => void>();
 
   beforeAll(async () => {
@@ -220,6 +227,27 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
             add(type, type === "message" ? (e: Event) => void setTimeout(() => listener(e), ms) : listener, options);
         }, o.slowFrameMs);
       }
+      if (o.deafFrameMs) {
+        await headset.addInitScript((ms: number) => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          let first = 0;
+          const add = window.addEventListener.bind(window);
+          (window as any).addEventListener = (type: string, listener: any, options?: any) =>
+            add(
+              type,
+              type === "message"
+                ? (e: MessageEvent) => {
+                    if (e.data && e.data.t === "hello") {
+                      first ||= Date.now();
+                      if (Date.now() - first < ms) return;
+                    }
+                    listener(e);
+                  }
+                : listener,
+              options
+            );
+        }, o.deafFrameMs);
+      }
       await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, async (route) => {
         const url = new URL(route.request().url());
         // The world serves BitLogin's client from its own address, as a world vendors it.
@@ -251,7 +279,9 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       }
       if (o.blipAtCode) blip();
 
-      pair = await phone.newPage();
+      const phoneHere = o.phoneOut ? await browser.newContext() : phone;
+      if (o.phoneOut) phoneOutContexts.push(phoneHere);
+      pair = await phoneHere.newPage();
       if (o.typed) {
         await pair.goto(`${origin}/pair/`);
         await pair.locator("#code").fill(code.toLowerCase().replace("-", " "));
@@ -263,6 +293,25 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       }
       await pair.waitForTimeout(1000);
       await pair.locator("#holding-yes").click();
+      if (o.phoneOut) {
+        // Signed in here, on this page: an account made with BitLogin's own sign-up, as a person would, then on.
+        if (!(await step("phoneSignInShown", pair.locator("#step-secure").waitFor({ state: "visible", timeout: 30_000 })))) {
+          await said(pair, "phone");
+          throw 0;
+        }
+        const widget = pair.locator("bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').click();
+        await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(`out-${Date.now().toString(36)}`);
+        await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+        await widget.locator("#saved-check").check();
+        await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
+        await widget.locator(".phrase-word").first().waitFor({ timeout: 90_000 });
+        const words = (await widget.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+        await widget.locator('[data-action="goto-verify-phrase"]').click();
+        const inputs = widget.locator('form[data-form="verify-phrase"] input');
+        for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number(((await inputs.nth(i).getAttribute("name")) ?? "").replace("confirm-", ""))]!);
+        await widget.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+      }
       if (o.freezePhoneMs) {
         const cdp = await phone.newCDPSession(pair);
         await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
@@ -296,6 +345,14 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         await said(pair, "phone");
         throw 0;
       }
+      // What the phone ends by saying, once the headset tells it, or once it stops waiting (fix 4, 2026-12-07).
+      const phoneEnds = () =>
+        pair.waitForFunction(() => { const t = document.querySelector("#said")?.textContent ?? ""; return t !== "" && !t.includes("Waiting for the headset"); }, null, { timeout: 60_000 })
+          .then(async () => notes.push(`phone ends: ${((await pair.locator("#said").textContent()) ?? "").trim()}`), () => notes.push("phone still waiting after 60 s"));
+      if (o.closeBeforeYes) {
+        await phoneEnds();
+        throw 0;
+      }
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
       if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
         notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
@@ -314,11 +371,13 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       const m = await page.evaluate(() => (window as any).marks);
       if (m.done) t.done = m.done;
       world = `${m.how}; done said ${m.ok}`;
+      await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
     } catch (e) {
       if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);
       stoppedAt ||= "error";
     } finally {
       await pair?.close().catch(() => {});
+      for (const c of phoneOutContexts.splice(0)) await c.close().catch(() => {});
       await headset.close().catch(() => {});
     }
     const ms: Record<string, number> = {};
@@ -339,14 +398,23 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       expect(liveHeaders("/headset/")).not.toHaveProperty("cross-origin-opener-policy");
       for (let i = 0; i < 3; i++) {
         const r = await run("base");
-        expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+        // Signed in for all the world's application asked, allowed on the phone: nothing left to allow in the headset.
+        expect(r, JSON.stringify(r)).toMatchObject({ ok: true, world: "signedIn; done said true" });
         // In about the time a person takes, with a second's pause before each tap: well under half a minute.
         expect(r.ms.windowClosed).toBeLessThan(30_000);
+        // And the phone says so, told by the headset, rather than only "Sent.".
+        expect(r.ms.phoneTold, JSON.stringify(r)).toBeGreaterThan(0);
       }
       // And with the world's signer slow to answer, as on a headset: two hellos reach it before it does. Each began a
       // key of its own, the page kept the first, and the grant was refused: 0 of 10 before 2026-12-07.
       const slow = await run("slowFrame");
       expect(slow, JSON.stringify(slow)).toMatchObject({ ok: true });
+      // Pressed again while its page was behind the world: the page is brought forward, and the phone's code still works.
+      const twice = await run("doublePress");
+      expect(twice, JSON.stringify(twice)).toMatchObject({ ok: true, notes: ["second press: the same code kept"] });
+      // The world held back for 8 s while the page is in front: the page keeps looking, and finds it.
+      const late = await run("deafFrame");
+      expect(late, JSON.stringify(late)).toMatchObject({ ok: true });
     },
     360_000
   );

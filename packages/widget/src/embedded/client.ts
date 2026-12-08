@@ -406,21 +406,49 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     decrypt: (peer: string, ciphertext: string) => text({ t: "decrypt", peer, text: ciphertext, scheme }, "decrypt that")
   });
 
+  /** The headset page this opened and is still open, with what was said of it: a second press comes back to it. */
+  let phonePage: { window: Window; mode: string; done: Promise<boolean> } | null = null;
   /** BitLogin's own headset page, opened from the person's press: to sign in from a phone, or to secure the guest there. */
   const fromPhone = (mode: "" | "#create", ok: () => boolean): { opened: boolean; done: Promise<boolean> } => {
+    // Pressed again while its page is still open (a headset may keep the window behind the world, 2026-12-07): that
+    // page is brought forward, and its code kept. Opening it again reloaded it with a new code, and the phone that
+    // already had the first was told no headset showed it.
+    if (phonePage && !phonePage.window.closed && phonePage.mode === mode) {
+      try {
+        phonePage.window.focus();
+      } catch {
+        /* brought forward where the browser lets it */
+      }
+      return { opened: true, done: phonePage.done };
+    }
     // Opened first, in the press itself: a wait before it can cost the press, and the browser then refuses the window.
     // Without `noopener`: the page finds this page's frame through its link back, as the sign-in window does.
     const opened = window.open(`${at}/headset/${mode}`, "bitlogin-headset", "popup");
     if (!opened) return { opened: false, done: Promise.resolve(false) };
     void introduce().catch(() => {});
     const done = new Promise<boolean>((resolve) => {
+      // Signed in, the moment the signer says so (2026-12-07): as `signIn` resolves, not only once the page has gone.
+      // A headset may keep the page open, or behind the world, after it said it signed in.
+      const stop = onChangeOnce(() => {
+        if (!ok()) return false;
+        clearInterval(watch);
+        resolve(true);
+        return true;
+      });
       const watch = setInterval(() => {
         if (!opened.closed) return;
         clearInterval(watch);
         void request({ t: "state" })
           .catch(() => undefined)
-          .then(() => resolve(ok()));
+          .then(() => {
+            stop();
+            resolve(ok());
+          });
       }, 400);
+    });
+    phonePage = { window: opened, mode, done };
+    void done.then(() => {
+      if (phonePage?.done === done) phonePage = null;
     });
     return { opened: true, done };
   };

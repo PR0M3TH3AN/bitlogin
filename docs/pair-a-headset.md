@@ -54,9 +54,14 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   approved set) by the signer page and again by the worker. A delegated or derived key would sign as someone else, and
   worlds would not know it was them. What keeps the headset narrow is the same as any site: the grant's rules, its
   expiry, and taking it back. Nothing here is wider than an Allow.
-- **An application's set** is not given by pairing: a headset signs in as a world (or its family), and an
-  application asks for its set in its own Allow later, on a screen. (Pairing has no screen on the headset to read a
-  set on.)
+- **An application's set, on the phone (Way 1, the owner's "Yes" of 2026-12-07 to "One approval on the phone?"):**
+  where the world asks for one, BitLogin's headset page carries it from the world's signer into the offer (`wants`).
+  The phone reads it again, keeps only a set the site may hold (`mayHold`), and shows every item in plain words on its
+  "Sign in this headset?" screen before the press. That press is the Allow: the hand-off carries the set, exactly as
+  Allow in the window does, and the world ends signed in, with nothing left to allow in the headset. Until then a
+  pairing gave the site only, and the person allowed the set a second time inside the headset. An offer with no
+  world's signer (`to`), or one creating an account, carries no set. Way 2 gives none: an application asks for its set
+  in its own Allow later.
 
 ## P2. The two notes, over relays
 
@@ -122,6 +127,11 @@ pass (27300). Sent to BitLogin's own vault relays (the built-in list both ends a
 - **With the lock on**, the headset is signed in for its visit only, as any site. In this first version the page does
   not unlock: where BitLogin is locked on the phone it says so, and asks to unlock it on the account page and come back.
 - The press guard (0.9 s) as on Allow.
+- **Not signed in on the phone:** BitLogin's sign-in shows in the page, and on signing in the same offer goes on to the
+  number. The code is not asked again.
+- **After the press (Way 1):** "Sent. Waiting for the headset to say it's signed in." The headset tells the phone,
+  sealed to its throwaway key, whether the world took it, and the phone says "Signed in on the headset at <site>", or
+  that the world didn't take it, or, with no word within 45 s, that it was sent but the headset hasn't said.
 
 ## P4a. Number matching (against the device-flow phish)
 
