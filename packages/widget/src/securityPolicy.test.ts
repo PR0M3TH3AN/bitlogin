@@ -20,7 +20,7 @@ const vercel = JSON.parse(
   }>;
   redirects?: Array<{ source: string; destination: string; permanent: boolean }>;
 };
-const demoPages = ["index.html", "docs.html", "demo.html", "signer/index.html", "connect/index.html"].map((name) =>
+const demoPages = ["index.html", "docs.html", "demo.html", "signer/index.html", "connect/index.html", "speed/index.html"].map((name) =>
   readFileSync(new URL(`../../demo/public/${name}`, import.meta.url), "utf8"),
 );
 
