@@ -141,7 +141,7 @@ deployment above.
 ## Reference docs
 
 - [Integration guide](/docs.html) — full walkthrough with code samples.
-- [Live account manager demo](/account.html) — create/login/recover, sign a
+- [Live account manager demo](/demo.html) — create/login/recover, sign a
   test event, rotate password, export identity.
 - [Protocol specification](https://github.com/PR0M3TH3AN/bitlogin/blob/main/docs/spec.md) —
   the full BitLogin protocol (crypto construction, capsule formats,

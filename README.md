@@ -93,7 +93,7 @@ account (spec §11.6, §17.6). An imported key is not in the phrase, so that
 sign-up does not finish until the key itself is saved too (spec §15.7). A
 cross-origin or extension build is what would change this, and is not
 shipped. See `packages/demo/public/docs.html` for the full integration
-guide, and `packages/demo/public/account.html` for a working example
+guide, and `packages/demo/public/demo.html` for a working example
 (create → confirm recovery phrase → sign an event → check backup health →
 rotate password → export identity).
 
@@ -205,7 +205,7 @@ session, though; the fix below is unchanged.
 Mount `<bitlogin-auth>` into a container that your own re-renders never
 replace (toggle visibility with the `hidden` attribute instead of removing
 it from the DOM), not into a template string that gets thrown away and
-rebuilt. See `packages/demo/public/account.html` for a working single-page
+rebuilt. See `packages/demo/public/demo.html` for a working single-page
 example. The BitRoad project (a sibling Nostr commerce app that embeds
 BitLogin as a sign-in option) hit exactly this bug during integration and
 fixed it by giving the element a permanent, never-replaced mount point in

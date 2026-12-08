@@ -1,11 +1,12 @@
-# Your BitLogin account at bitlogin.network itself (plan, 2026-12-08)
+# Your BitLogin account at bitlogin.network itself (built on `beta`, 2026-12-08)
 
 The owner's ask is NSWP's `docs/backlog/bitlogin-account-at-its-own-site.md` (2026-12-03). He was signed in at
 `bitlogin.network/account.html` and found no wallet there: "im logged in but i dont see what your asking about". Then:
 "we should probably change the "try it" page on bitlogin.network over to this new admin panel so it can be accessed
 from bitlogin as well."
 
-This is a plan. Nothing here is built yet.
+Planned and built on 2026-12-08. AO7's three questions were settled before the build. The e2e is
+`packages/widget/src/e2e/ownAddress.e2e.test.ts`. Run against the old `connect.js`, it fails.
 
 ## AO1. What is there today (`beta`, 2026-12-08)
 
@@ -33,6 +34,8 @@ This is a plan. Nothing here is built yet.
 - **Straight to a door by its address.** `/connect/#wallet`, `#files` and `#purchases` open that door through
   `openFromButton`, as the panel's modes do. A link from anywhere, or the owner's bookmark, lands on the wallet.
   - These words are read only at the page's own address. `#switch` keeps its meaning for a window a site opened.
+  - A link to a door from the page already open opens it too: only the address's fragment changes, with no reload,
+    so the page listens for that change.
   - Nothing in the address is ever acted on beyond which door opens. There is no question, payment or amount in it.
 - **What the panel has that the page at its own address doesn't:**
   - The guest line. It needs a client's family, and here there is none.
@@ -73,7 +76,8 @@ Nothing a developer uses is lost.
   - In the panel, "Reveal private key" asks for a proof of who is there within five minutes (`fresh-secrets`,
     §SW19.7).
   - At `account.html` it never has.
-  - The orchestrator decides which way the page at its own address goes (AO7).
+  - At the page's own address it asks for that proof, the same as the panel (AO7, decided by the orchestrator on the owner's word, 2026-12-08).
+    `demo.html` stays without it.
 
 ## AO5. Phones and a headset's browser
 
@@ -103,7 +107,9 @@ New e2e, on stand-in relays and a mock mint only:
 - `/connect/` still refuses to be framed. This is the header test, extended.
 - `account.html` answers with the redirect to `/connect/`. `demo.html` holds the bare element.
 
-## AO7. For the orchestrator to settle before the build
+## AO7. Settled before the build (decided by the orchestrator on the owner's word, 2026-12-08)
+
+Yes to the fresh proof ("the two can't differ"), `/connect/` itself, and the redirect. What was asked:
 
 1. **The private key at the page's own address: `fresh-secrets` or not.**
    - Recommended: yes, the same as the panel. Someone who finds a signed-in browser open can't read the key off it.

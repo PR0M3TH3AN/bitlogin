@@ -1,0 +1,175 @@
+/**
+ * "Your BitLogin account" at bitlogin.network's own address (docs/account-at-its-own-address.md, 2026-12-08).
+ *
+ * Opened by its own address, with no site having opened it, `/connect/` is the panel's own account page: the same
+ * widget and the same doors. It is not the "nothing to do here" it said before. A door opens straight from the address,
+ * with the lock's PIN first where the lock is on. Whoever is signed in at the site's own storage (the demo, or the old
+ * Try it page) is signed in there at once. The private key asks for a fresh proof, as in the panel. A window a site
+ * opened is unchanged.
+ *
+ * Everything is on this machine: BitLogin's built pages and three stand-in relays. A throwaway account only; no mint is
+ * asked anything.
+ */
+import { createServer, type Server } from "node:http";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { liveHeaders } from "./liveHeaders.js";
+
+const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
+
+let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+
+function serveDist(relays: string): Promise<{ server: Server; origin: string }> {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+    const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+    if (!existsSync(file)) return void res.writeHead(404).end();
+    let body: Buffer | string = await readFile(file);
+    if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+    if (relative === "/demo.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${relays}" discovery-relays="${relays}">`);
+    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...liveHeaders(url.pathname) }).end(body);
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done({ server, origin: `http://localhost:${(server.address() as { port: number }).port}` })));
+}
+
+describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
+  const relays: MockRelay[] = [];
+  let site: { server: Server; origin: string };
+
+  beforeAll(async () => {
+    // Three: an account is made only once enough relays hold it.
+    for (let i = 0; i < 3; i++) relays.push(await MockRelay.start());
+    site = await serveDist(relays.map((relay) => relay.url).join(","));
+  }, 60_000);
+
+  afterAll(async () => {
+    site?.server.close();
+    for (const relay of relays) await relay.close();
+  });
+
+  it(
+    "is the account page, signed out and signed in, with its doors, the lock and a fresh proof for the key",
+    async () => {
+      const browser = await playwright!.chromium.launch();
+      try {
+        const context = await browser.newContext({ serviceWorkers: "block" });
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
+
+        // ---- Signed out, at its own address: the account page, offering sign-in, never "nothing to do here".
+        await page.goto(`${site.origin}/connect/`, { waitUntil: "domcontentloaded" });
+        const own = page.locator("#account-slot bitlogin-auth");
+        await own.locator('[data-action="goto-create"]').waitFor({ timeout: 60_000 });
+        expect(await page.locator("#account h1").textContent()).toBe("Your BitLogin account");
+        for (const door of ["#open-files", "#open-library", "#open-ecash"]) expect(await page.locator(door).isVisible()).toBe(true);
+        expect(await page.locator("#account-back").isVisible()).toBe(false);
+        expect(await page.locator("nav .links a.active").textContent()).toBe("Your account");
+        expect(await page.locator("#status").textContent()).not.toContain("nothing to do here");
+        expect(await page.title()).toBe("BitLogin — your account");
+        expect(await own.getAttribute("fresh-secrets")).toBe("");
+
+        // ---- A door from the address, signed out: the account page, saying to sign in first.
+        await page.goto(`${site.origin}/connect/#purchases`, { waitUntil: "domcontentloaded" });
+        await page.locator("#status", { hasText: "Sign in first, below. Then open Purchases." }).waitFor({ timeout: 60_000 });
+        expect(await page.locator("#account").isVisible()).toBe(true);
+
+        // ---- A throwaway account, made at the demo: the site's own storage, as the old Try it page had it.
+        await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
+        const demo = page.locator("#bitlogin-widget");
+        await demo.locator('[data-action="goto-create"]').click({ timeout: 60_000 });
+        await demo.locator('form[data-form="create-name"] input[name="loginName"]').fill(`own-${Date.now().toString(36)}`);
+        await demo.locator('form[data-form="create-name"] button[type="submit"]').click();
+        await demo.locator("#credential-box").waitFor({ timeout: 60_000 });
+        await demo.locator("#saved-check").check();
+        await demo.locator('form[data-form="create-credential"] button[type="submit"]').click();
+        await demo.locator(".phrase-word").first().waitFor({ timeout: 120_000 }).catch(async (error) => {
+          throw new Error(`No recovery phrase came. The demo said: ${((await demo.evaluate((e) => e.shadowRoot?.textContent ?? "").catch(() => "")) as string).replace(/\s+/gu, " ").slice(0, 600)}`, { cause: error });
+        });
+        const words = (await demo.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+        await demo.locator('[data-action="goto-verify-phrase"]').click();
+        const inputs = demo.locator('form[data-form="verify-phrase"] input');
+        for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number((await inputs.nth(i).getAttribute("name"))!.replace("confirm-", ""))]!);
+        await demo.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+        const npub = ((await demo.locator(".pubkey").first().textContent({ timeout: 120_000 })) ?? "").trim();
+        expect(npub).toMatch(/npub1/u);
+
+        // ---- At its own address: signed in at once, as the same account, with no second sign-in.
+        await page.goto(`${site.origin}/connect/`, { waitUntil: "domcontentloaded" });
+        await own.locator(".pubkey").first().waitFor({ timeout: 60_000 });
+        expect(((await own.locator(".pubkey").first().textContent()) ?? "").trim()).toBe(npub);
+        // Taken up from what the browser kept is no proof: the key is not shown (§SW19.7, the same as the panel).
+        await own.locator('[data-action="goto-export"]').first().click();
+        await own.locator('[data-action="reveal-nsec"]').click();
+        await own.locator("[data-reveal-needs-proof]").waitFor({ timeout: 30_000 });
+        expect(await own.locator("#credential-box").count()).toBe(0);
+
+        // ---- The wallet's door, from the address: the wallet, signed in.
+        await page.goto(`${site.origin}/connect/#wallet`, { waitUntil: "domcontentloaded" });
+        await page.locator('[data-ecash="setup"], [data-ecash="home"]').filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+        expect(await page.locator("#account").isVisible()).toBe(false);
+
+        // ---- With the lock on, the PIN comes first, then the wallet.
+        await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
+        // The demo, an integrator's page, stays as it was: no fresh proof asked there.
+        expect(await demo.getAttribute("fresh-secrets", { timeout: 60_000 })).toBeNull();
+        await demo.locator('[data-action="goto-lock-settings"]').click({ timeout: 60_000 });
+        await demo.locator('form[data-form="lock-enable"] input[name="newLockPin"]').fill("246810");
+        await demo.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
+        await demo.locator('form[data-form="lock-enable"] button[type="submit"]').click();
+        await demo.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+        await page.goto(`${site.origin}/connect/#wallet`, { waitUntil: "domcontentloaded" });
+        await page.locator("#unlock").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await page.locator('[data-ecash="setup"], [data-ecash="home"]').filter({ visible: true }).count()).toBe(0);
+        await page.locator("#unlock-pin").fill("246810");
+        await page.locator("#unlock-go").click();
+        await page.locator('[data-ecash="setup"], [data-ecash="home"]').filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+
+        expect(errors).toEqual([]);
+        await context.close();
+      } finally {
+        await browser.close();
+      }
+    },
+    300_000
+  );
+
+  it(
+    "is unchanged as a window a site opened, and as the panel opened on its own",
+    async () => {
+      const browser = await playwright!.chromium.launch();
+      try {
+        const context = await browser.newContext({ serviceWorkers: "block" });
+        const page = await context.newPage();
+        // A page opens it, as a site would: it looks for a signer there and finds none. (A blank page, with no
+        // opener policy of its own: BitLogin's own pages cut the link to any window they open.)
+        const [popup] = await Promise.all([context.waitForEvent("page"), page.evaluate((url) => void window.open(url, "bitlogin"), `${site.origin}/connect/`)]);
+        await popup.locator("#status", { hasText: "No BitLogin signer was found" }).waitFor({ timeout: 60_000 });
+        expect(await popup.locator("#account").isVisible()).toBe(false);
+        expect(await popup.locator("nav .links").isVisible()).toBe(false);
+        expect(await popup.title()).not.toBe("BitLogin — your account");
+
+        // The panel's own address, with no client: still says where it is shown, and is not the account page.
+        await page.goto(`${site.origin}/connect/panel/`, { waitUntil: "domcontentloaded" });
+        await page.locator("#status", { hasText: "There is nothing to do here on its own." }).waitFor({ timeout: 60_000 });
+        expect(await page.locator("#account").isVisible()).toBe(false);
+        await context.close();
+      } finally {
+        await browser.close();
+      }
+    },
+    120_000
+  );
+});
