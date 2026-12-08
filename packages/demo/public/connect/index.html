@@ -19,6 +19,12 @@
   <!-- The panel only (docs/sign-in-window.md §SW19): whose page this is, and the way out. -->
   <span class="panel-where" data-panel-only hidden><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span id="panel-me"></span></span>
   <button id="close" class="panel-close" type="button" aria-label="Close" data-panel-only hidden>&times;</button>
+  <!-- At its own address only (docs/account-at-its-own-address.md): the site's own menu. -->
+  <div class="links" data-own-only hidden>
+    <a href="../index.html">Overview</a>
+    <a href="../docs.html">Integrate</a>
+    <a class="active" href="./">Your account</a>
+  </div>
 </nav>
 
 <main class="connect-main">
@@ -505,6 +511,7 @@
     <button id="open-files" class="ecash-door" type="button"><span class="ecash-door-name">Files <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Your files and folders, public or private, kept on servers you choose</span></button>
     <button id="open-library" class="ecash-door" type="button"><span class="ecash-door-name">Purchases <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Receipts for what you've bought in a world</span></button>
     <button id="open-ecash" class="ecash-door" type="button"><span class="ecash-door-name">Ecash wallet <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Sats you can spend in a world with one press</span></button>
+    <p class="connect-small" data-own-only hidden>Your browser keeps this page and a world's BitLogin menu apart, so you may need to sign in to each. Your wallet, files and purchases are the same in both. <a href="../sites/">Sites you allowed</a></p>
     <div id="account-slot"></div>
     <div class="cta-row"><button id="account-back" class="btn secondary" type="button">Back</button></div>
   </section>

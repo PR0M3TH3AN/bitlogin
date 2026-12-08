@@ -6,6 +6,13 @@
   },
   "buildCommand": "npm run build -w @bitlogin/core && npm run build -w @bitlogin/widget && npm run build -w @bitlogin/demo",
   "outputDirectory": "packages/demo/dist",
+  "redirects": [
+    {
+      "source": "/account.html",
+      "destination": "/connect/",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/((?!signer/|connect/|headset/).*)",

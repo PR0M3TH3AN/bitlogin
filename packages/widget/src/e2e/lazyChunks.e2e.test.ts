@@ -46,7 +46,7 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
         const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
         if (!existsSync(file)) return void res.writeHead(404).end();
         let body: Buffer | string = await readFile(file);
-        if (relative === "/account.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${list}" discovery-relays="${list}">`);
+        if (relative === "/demo.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${list}" discovery-relays="${list}">`);
         // As bitlogin.network serves them: revalidated every time, so only the service worker keeps anything.
         res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "public, max-age=0, must-revalidate" }).end(body);
       });
@@ -74,7 +74,7 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       const page = await (await browser.newContext({ serviceWorkers: "block" })).newPage();
       const asked: string[] = [];
       page.on("request", (r) => asked.push(new URL(r.url()).pathname.split("/").pop()!));
-      await page.goto(`${site.origin}/account.html`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
       await page.locator("bitlogin-auth").locator('[data-action="goto-create"]').waitFor({ timeout: 30_000 });
       // Nothing pressed: both arrive on their own once the browser is idle.
       await expect.poll(() => asked.includes(wordlist!) && asked.includes(qr!), { timeout: 10_000 }).toBe(true);
@@ -89,7 +89,7 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       const times: number[] = [];
       for (let run = 0; run < 3; run++) {
         const page = await (await browser.newContext({ serviceWorkers: "block" })).newPage();
-        await page.goto(`${site.origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').waitFor({ timeout: 30_000 });
         // A person reads the screen first: by then the browser has been idle.
@@ -124,7 +124,7 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       await context.route((url) => url.pathname.endsWith(`/${maker}`), (route) => (blocked ? (refused++, route.abort("internetdisconnected")) : route.continue()));
       const open = async () => {
         const page = await context.newPage();
-        await page.goto(`${site.origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         return { page, widget };
@@ -191,7 +191,7 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
-      await page.goto(`${site.origin}/account.html`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
       // The service worker has kept the whole release once it is active (it keeps everything at install).
       await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
 

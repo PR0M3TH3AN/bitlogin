@@ -1307,8 +1307,10 @@ private key" works only within five minutes of a proof of who is there (a
 sign-in, or the lock opened with its PIN or the device). A session taken up
 from what the browser kept, or a switch between kept accounts, is not
 proof. Otherwise the widget says so and offers to sign out, so someone who
-finds the panel open cannot read the key off it. The account page at the
-sign-in address is unchanged. The recovery phrase is shown only while an
+finds the panel open cannot read the key off it. `/connect/` opened by its
+own address is the same account page, and asks the same
+(`docs/account-at-its-own-address.md`). The integrators' demo, `demo.html`,
+is unchanged. The recovery phrase is shown only while an
 account is being made, as everywhere.
 
 ## SW19.8 A panel kept between openings: `show` and `hide` (built on `beta`, 2026-11-23)

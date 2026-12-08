@@ -18,8 +18,9 @@ const vercel = JSON.parse(
     source: string;
     headers: Array<{ key: string; value: string }>;
   }>;
+  redirects?: Array<{ source: string; destination: string; permanent: boolean }>;
 };
-const demoPages = ["index.html", "docs.html", "account.html", "signer/index.html", "connect/index.html"].map((name) =>
+const demoPages = ["index.html", "docs.html", "demo.html", "signer/index.html", "connect/index.html"].map((name) =>
   readFileSync(new URL(`../../demo/public/${name}`, import.meta.url), "utf8"),
 );
 
@@ -365,7 +366,7 @@ describe("widget security policy", () => {
     expect(underSource(general, "/headset/")).toBe(false);
     expect(underSource(general, "/headset/index.html")).toBe(false);
     expect(underSource(general, "/pair/")).toBe(true);
-    expect(underSource(general, "/account.html")).toBe(true);
+    expect(underSource(general, "/demo.html")).toBe(true);
     expect(underSource("/connect/((?!panel/).*)", "/connect/panel/")).toBe(false);
     expect(underSource("/connect/((?!panel/).*)", "/connect/")).toBe(true);
     expect(() => underSource("/:path*", "/")).toThrow();
@@ -375,7 +376,7 @@ describe("widget security policy", () => {
     expect(liveHeaders("/headset/")).not.toHaveProperty("cross-origin-opener-policy");
     expect(liveHeaders("/connect/")).not.toHaveProperty("cross-origin-opener-policy");
     expect(liveHeaders("/pair/")).toMatchObject({ "cross-origin-opener-policy": "same-origin", "x-frame-options": "DENY" });
-    expect(liveHeaders("/account.html")).toMatchObject({ "cross-origin-opener-policy": "same-origin" });
+    expect(liveHeaders("/demo.html")).toMatchObject({ "cross-origin-opener-policy": "same-origin" });
     expect(liveHeaders("/signer/index.html")).not.toHaveProperty("x-frame-options");
     expect(liveHeaders("/signer/index.html")).toMatchObject({ "cross-origin-resource-policy": "same-origin" });
     for (const path of ["/headset/", "/pair/", "/signer/", "/connect/panel/"]) expect(liveHeaders(path)).not.toHaveProperty("content-security-policy");
@@ -401,6 +402,14 @@ describe("widget security policy", () => {
     rest.set("Content-Security-Policy", (rest.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", `frame-ancestors ${PANEL_CLIENTS.join(" ")}`));
     rest.set("Permissions-Policy", `${rest.get("Permissions-Policy")}, publickey-credentials-get=(self), publickey-credentials-create=(self)`);
     expect([...panel].sort()).toEqual([...rest].sort());
+  });
+
+  it("sends the old Try it page to the account page, and nothing else anywhere (docs/account-at-its-own-address.md)", () => {
+    // Not permanent, so a browser doesn't keep it for ever, and it can be taken back. To BitLogin's own page only.
+    expect(vercel.redirects).toEqual([{ source: "/account.html", destination: "/connect/", permanent: false }]);
+    // The account page is still never framed: its own address changes nothing about who may frame it.
+    expect(ruleFor("/connect/((?!panel/).*)").get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(ruleFor("/connect/((?!panel/).*)").get("X-Frame-Options")).toBe("DENY");
   });
 
   it("keeps demo pages free of inline scripts and remote font dependencies", () => {

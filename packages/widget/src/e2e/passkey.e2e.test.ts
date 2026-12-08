@@ -90,7 +90,7 @@ function startServer(relayUrls: string[]): Promise<{ server: Server; origin: str
         return;
       }
       let body: string | Buffer = await readFile(filePath);
-      if (relative === "/account.html") {
+      if (relative === "/demo.html") {
         body = body
           .toString("utf8")
           .replace(
@@ -224,7 +224,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           };
         });
         const page = await context.newPage();
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `quick-${Date.now().toString(36)}`);
@@ -271,7 +271,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const page = context.pages()[0]!;
         const errors: string[] = [];
         page.on("pageerror", (err) => errors.push(String(err)));
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
 
         const widget = page.locator("bitlogin-auth");
         // The disclosure state survives re-renders by design, so open it only
@@ -392,7 +392,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const page = context.pages()[0]!;
         const errors: string[] = [];
         page.on("pageerror", (err) => errors.push(String(err)));
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         // A throwaway account, made the ordinary way, against the mock relays.
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
@@ -521,7 +521,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         });
         // A throwaway account at the sign-in address, made the ordinary way, against the mock relays.
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -2149,7 +2149,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = second.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -2227,7 +2227,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -2370,7 +2370,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -2491,7 +2491,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -2700,7 +2700,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -3055,7 +3055,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -3182,7 +3182,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await cdp.send("WebAuthn.addVirtualAuthenticator", {
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         const signedInAs = async () => (await account.evaluate(() => window.bitlogin?.activeSession()))?.publicKey ?? null;
         /** A new account, with a new passkey, from the welcome screen. */
@@ -3397,7 +3397,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await cdp.send("WebAuthn.addVirtualAuthenticator", {
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         await widget.locator('[data-action="toggle-more"]').click();
@@ -3473,7 +3473,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const device = async () => {
         const context = await browser.newContext({ acceptDownloads: true });
         const page = await context.newPage();
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         const more = async (action: string) => {
@@ -3864,7 +3864,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -3983,7 +3983,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
               automaticPresenceSimulation: true
             }
           });
-          await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+          await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
           const widget = page.locator("bitlogin-auth");
           await widget.locator('[data-action="toggle-more"]').click();
           await widget.locator('[data-action="goto-passkey"]').click();
@@ -4014,7 +4014,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const page = await (await browser.newContext()).newPage();
         const errors: string[] = [];
         page.on("pageerror", (err) => errors.push(String(err)));
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
 
         await widget.locator('[data-action="goto-create"]').click();
@@ -4066,7 +4066,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const browser = await playwright!.chromium.launch();
       try {
         const page = await (await browser.newContext()).newPage();
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
 
         await widget.locator('[data-action="toggle-more"]').click();
@@ -4157,7 +4157,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
         });
         const account = context.pages()[0]!;
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
         if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
@@ -4354,7 +4354,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         });
         const errors: string[] = [];
         page.on("pageerror", (err) => errors.push(String(err)));
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         const active = () => page.evaluate(() => window.bitlogin?.activeSession()?.publicKey ?? null);
         const setPin = async (pin: string) => {
@@ -4591,7 +4591,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const browser = await playwright!.chromium.launch();
       try {
         const page = await (await browser.newContext()).newPage();
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill("slow-read-out");
@@ -4651,7 +4651,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const page = await (await browser.newContext()).newPage();
           const errors: string[] = [];
           page.on("pageerror", (err) => errors.push(String(err)));
-          await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+          await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
           const widget = page.locator("bitlogin-auth");
           const loginName = `saver-${engine}`;
 
@@ -4760,7 +4760,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       await registerAccount({ loginName, password, vaultRelayUrls: [relays[0]!.url, relays[1]!.url] });
       try {
         const page = await (await browser.newContext()).newPage();
-        await page.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = page.locator("bitlogin-auth");
         for (const i of [0, 1]) relays[i]!.refuseConnections = true;
         await widget.locator('[data-action="goto-login"]').click();
@@ -4811,7 +4811,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The phone: an account, signed in on BitLogin's own page.
         const phone = await browser.newContext();
         const account = await phone.newPage();
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `phone-${Date.now().toString(36)}`);
@@ -4960,7 +4960,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The phone: signed in, and opening a code from a link. Only the words, and no question.
         const phone = await browser.newContext();
         const account = await phone.newPage();
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `paused-${Date.now().toString(36)}`);
@@ -5033,7 +5033,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The phone, signed in.
         const phone = await browser.newContext();
         const account = await phone.newPage();
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `way1-${Date.now().toString(36)}`);
@@ -5138,7 +5138,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       try {
         const phone = await browser.newContext();
         const account = await phone.newPage();
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `way2-${Date.now().toString(36)}`);
@@ -5237,7 +5237,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       try {
         const phone = await browser.newContext();
         const account = await phone.newPage();
-        await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `vrway-${Date.now().toString(36)}`);
@@ -5524,7 +5524,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const phone = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
         await served(phone);
         const account = await phone.newPage();
-        await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         await startPasswordSignUp(widget, `kit-${Date.now().toString(36)}`);
@@ -5682,7 +5682,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const phone = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: "block" });
         await served(phone);
         const account = await phone.newPage();
-        await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+        await account.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded" });
         const widget = account.locator("bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').click();
         const loginName = `room-${Date.now().toString(36)}`;
@@ -5743,7 +5743,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
         // "Sign in here": the headset's own BitLogin, signed in, and the application's set allowed in the window.
         const own = await headset.newPage();
-        await own.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+        await own.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded" });
         const there = own.locator("bitlogin-auth");
         await there.locator('[data-action="goto-login"]').click();
         await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
@@ -5851,7 +5851,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       try {
         const signUp = async (context: any, name: string): Promise<{ password: string }> => {
           const account = await context.newPage();
-          await account.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded" });
+          await account.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded" });
           const widget = account.locator("bitlogin-auth");
           await widget.locator('[data-action="goto-create"]').click();
           await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(name);
@@ -5956,7 +5956,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await step("2 Sign in here, and Allow", async () => {
           // (The room draws in software here and leaves little of the machine: BitLogin's own page is given time.)
           const own = await headset.newPage();
-          await own.goto(`${SIGNIN}/account.html`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          await own.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded", timeout: 120_000 });
           const there = own.locator("bitlogin-auth");
           await there.locator('[data-action="goto-login"]').click({ timeout: 120_000 });
           await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
