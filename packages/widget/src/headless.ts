@@ -321,8 +321,10 @@ export interface HeadlessSigner {
    * Way 1, on BitLogin's own /headset/ page: offer a code for the world's signer (`to`, its one-time hand-off key, from
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
-  headsetBegin(site: string, device: string, to: string, /** The headset's guest is to be secured on the phone. */ create?: boolean): Promise<{ code: string; expires: number }>;
+  headsetBegin(site: string, device: string, to: string, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown): Promise<{ code: string; expires: number }>;
   headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; phone?: string }>;
+  /** Way 1, once paired: tell the phone whether the world took it, once. */
+  headsetTell(signedIn: boolean): Promise<void>;
   /** The guest's phrase, as the world's signer sealed it, to the phone that typed this headset's number. */
   headsetSend(sealed: { senderPublicKey: string; payload: string }): Promise<void>;
   /** In a signer frame signed in as a guest: its phrase, sealed to a phone's throwaway key. */
@@ -334,6 +336,8 @@ export interface HeadlessSigner {
   pairFound(offer: string): Promise<number>;
   pairEnd(offer: string): Promise<void>;
   pairAnswer(offer: string, number: number, family?: string, /** VR way, chosen on the phone. */ vr?: boolean): Promise<{ device: string; /** Way 2: the headset's own key, public half. */ deviceKey?: string }>;
+  /** Way 1, on the phone after the answer: what the headset said. true: signed in there; false: the world didn't take it; null: no word. */
+  pairOutcome(): Promise<boolean | null>;
   /** Way 2, on the phone: sign a headset's own key out, on the account's list of devices signed out. */
   signOutDevice(deviceKey: string): Promise<{ ok: boolean; accepted: number; of: number }>;
   /** In the embedded signer: keep, and read back, the receipts BitLogin's own page handed it for this site (docs/paying.md). */
@@ -723,8 +727,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairCancel() {
       await client.pairCancel();
     },
-    async headsetBegin(site, device, to, create) {
-      return client.headsetBegin(site, device, to, create);
+    async headsetBegin(site, device, to, create, wants) {
+      return client.headsetBegin(site, device, to, create, wants);
     },
     async headsetSend(sealed) {
       await client.headsetSend(sealed);
@@ -737,6 +741,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async headsetPoll() {
       return client.headsetPoll();
+    },
+    async headsetTell(signedIn) {
+      await client.headsetTell(signedIn === true);
     },
     async headsetCancel() {
       await client.headsetCancel();
@@ -778,6 +785,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairAnswer(offer, number, family, vr) {
       await requirePubkey();
       return client.pairAnswer(offer, number, family, vr);
+    },
+    async pairOutcome() {
+      return (await client.pairOutcome()).signedIn;
     },
     async logout() {
       await client.logout();

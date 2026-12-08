@@ -10,6 +10,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { RelayPool, type NostrEvent } from "@bitlogin/core/nostr";
 import { makePairSalt, PAIR_KIND, PAIR_TRIED_MOST, pairHint } from "../embedded/pair.js";
 import { pairTag } from "../worker/pairing.js";
+import { readPermissions } from "../embedded/permissions.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
 import { phonePairing, startHeadsetPairing } from "../worker/pairing.js";
 
@@ -87,6 +88,30 @@ describe("pairing a headset from a phone", () => {
     }
   }, 40_000);
 
+  it("carries the world's application set to the phone, read again there, and only a set the site may hold (2026-12-07)", async () => {
+    const to = getPublicKeyHex(generatePrivateKey());
+    const wants = { name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] };
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to, wants: readPermissions(wants)! });
+    try {
+      const offers = await phonePairing({ relayUrls: urls }).find(headset.code, { waitMs: 2500, settleMs: 600 });
+      expect(offers).toHaveLength(1);
+      expect(offers[0]!.wants).toMatchObject({ name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] });
+    } finally {
+      headset.cancel();
+    }
+    // A set this site may not hold (a kind kept for another address) is no set at all on the phone: the offer is read
+    // as a plain one, and nothing beyond a note is allowed from it.
+    // (BitPortal's own address may hold its reserved kinds: an address BitLogin doesn't name may not.)
+    const reserved = await startHeadsetPairing({ relayUrls: urls, site: "https://other.example.org", device: "Meta Quest Browser", republishMs: 300, to, wants: { ...readPermissions(wants)!, sign: [1, 27300] } });
+    try {
+      const offers = await phonePairing({ relayUrls: urls }).find(reserved.code, { waitMs: 2500, settleMs: 600 });
+      expect(offers).toHaveLength(1);
+      expect(offers[0]!.wants).toBeUndefined();
+    } finally {
+      reserved.cancel();
+    }
+  }, 40_000);
+
   it("on BitLogin's own page (Way 1): the offer names the world's signer, and the hand-off is kept sealed for it, unopened", async () => {
     // The world's signer's one-time hand-off key, as its "frame" gives it to the page.
     const signerKey = generatePrivateKey();
@@ -109,6 +134,45 @@ describe("pairing a headset from a phone", () => {
       // Only the signer's key opens it.
       expect(getPublicKeyHex(openAppHandoff(state.sealed!, signerKey).key)).toBe(getPublicKeyHex(everyday));
     } finally {
+      headset.cancel();
+    }
+  }, 30_000);
+
+  it("tells the phone, once paired, whether the world took it, and the phone says so (2026-12-07)", async () => {
+    for (const took of [true, false]) {
+      const to = getPublicKeyHex(generatePrivateKey());
+      const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to });
+      const phone = phonePairing({ relayUrls: urls });
+      try {
+        const [offer] = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+        await phone.found(offer!);
+        expect(await until(() => headset.state().status === "found")).toBe(true);
+        await phone.answer(offer!, sealHandoff(generatePrivateKey(), to, generatePrivateKey(), undefined, { site: SITE, remember: true, device: "0123456789abcdef0123456789abcdef" }));
+        expect(await until(() => headset.state().status === "paired")).toBe(true);
+        const heard = phone.outcome(offer!, { waitMs: 8000 });
+        await headset.tell(took);
+        expect(await heard).toBe(took);
+      } finally {
+        phone.stop();
+        headset.cancel();
+      }
+    }
+  }, 40_000);
+
+  it("leaves the phone with no word where the headset never tells it", async () => {
+    const to = getPublicKeyHex(generatePrivateKey());
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to });
+    const phone = phonePairing({ relayUrls: urls });
+    try {
+      const [offer] = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+      await phone.found(offer!);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      await phone.answer(offer!, sealHandoff(generatePrivateKey(), to, generatePrivateKey(), undefined, { site: SITE, remember: true, device: "0123456789abcdef0123456789abcdef" }));
+      expect(await until(() => headset.state().status === "paired")).toBe(true);
+      headset.cancel();
+      expect(await phone.outcome(offer!, { waitMs: 1500 })).toBeNull();
+    } finally {
+      phone.stop();
       headset.cancel();
     }
   }, 30_000);

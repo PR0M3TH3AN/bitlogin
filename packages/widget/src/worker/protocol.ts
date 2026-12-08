@@ -655,8 +655,9 @@ export type WorkerActionMap = {
   pairPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; everydayPublicKey?: string; site?: string; profile?: Profile; remember?: boolean; family?: string }];
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
-  headsetBegin: [{ site: string; device: string; to: string; create?: boolean }, { code: string; expires: number }];
+  headsetBegin: [{ site: string; device: string; to: string; create?: boolean; wants?: unknown }, { code: string; expires: number }];
   headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; phone?: string }];
+  headsetTell: [{ signedIn: boolean }, Record<string, never>];
   headsetSend: [{ sealed: { senderPublicKey: string; payload: string } }, Record<string, never>];
   guestSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } }];
   pairPick: [{ offer: string; number: number }, Record<string, never>];
@@ -676,6 +677,7 @@ export type WorkerActionMap = {
   pairFound: [{ offer: string }, { number: number }];
   pairEnd: [{ offer: string }, Record<string, never>];
   pairAnswer: [{ offer: string; number: number; family?: string; vr?: boolean }, { device: string; deviceKey?: string }];
+  pairOutcome: [Record<string, never>, { signedIn: boolean | null }];
   /** Whether a guest account is kept here for a family, by its public key alone (docs/guest-accounts.md G3). */
   guestStatus: [{ family: string }, { pubkey?: string }];
   signerTouch: [SignerTouchPayload, Record<string, never>];

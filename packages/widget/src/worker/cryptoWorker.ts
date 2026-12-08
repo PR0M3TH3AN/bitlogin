@@ -65,7 +65,7 @@ import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayLis
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
-import { isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, MESSAGE_KINDS, prepareForApp, readPeersFor } from "../embedded/permissions.js";
+import { isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
 import { createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
@@ -275,6 +275,10 @@ let deviceKeysHere = DEVICE_KEYS;
 /** VR way's switch: off, as `VR_WAY`; a test may turn it on where BitLogin runs at a local address. */
 let vrWayHere = VR_WAY;
 let pageOffer: HeadsetPairing | null = null;
+/** Way 1: the headset's pairing once paired, kept only to tell the phone how it ended (pairing.ts TELL_WITHIN_MS). */
+let pairedOffer: HeadsetPairing | null = null;
+/** Way 1 on the phone: the offer just answered, to hear how the headset ended (pairOutcome). */
+let answered: { phone: PhonePairing; offer: PairOffer } | null = null;
 let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers: Map<string, number>; /** A guest's offer whose number was typed right, and the account its phrase makes. */ picked?: { offer: string; pubkey: string } } | null = null;
 
 
@@ -1386,20 +1390,35 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown };
       if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
       const site = grantSite(p.site);
       if (!site) throw new Error("That is not a site.");
       if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("That is not a signer's key.");
       pageOffer?.cancel();
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to, ...(p.create === true ? { create: true } : {}) });
+      // What the world's application asks for, read again here, and only a set this site may hold: the phone shows it
+      // and allows it in its one Allow (2026-12-07).
+      const asked = p.wants === undefined || p.create === true ? null : readPermissions(p.wants);
+      const wants = asked && mayHold(site, asked) ? asked : undefined;
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to, ...(p.create === true ? { create: true } : {}), ...(wants ? { wants } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {
       if (!pageOffer) return { status: "ended" };
       const state = pageOffer.state();
-      if (state.status === "paired") pageOffer = null;
+      if (state.status === "paired") {
+        pairedOffer = pageOffer;
+        pageOffer = null;
+      }
       return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+    }
+    // Way 1, after the hand-off: whether the world took the grant, told to the phone that sent it, so the phone says
+    // "Signed in on the headset" rather than "Sent." (2026-12-07). Once; the key is wiped after.
+    case "headsetTell": {
+      const told = pairedOffer;
+      pairedOffer = null;
+      if (told) await told.tell((payload as { signedIn?: unknown }).signedIn === true);
+      return {};
     }
     // The guest's phrase, sealed by the world's signer to the phone that typed this page's number: passed on, unread.
     case "headsetSend": {
@@ -1567,7 +1586,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         deviceGrant = session.signer!.signEvent(deviceGrantTemplate({ device: getPublicKeyHex(own), origin: family ?? offer.site, expires: Math.floor(Date.now() / 1000) + lasts, label: offer.device }));
       }
       try {
-        const sealed = sealHandoff(own ?? everydayPrivateKey, offer.to ?? offer.key, sender, undefined, {
+        // The application's set, where the offer carried one and the phone showed it before this Allow: the world is
+        // then signed in for all it asked, with nothing more to allow in the headset. Never with a headset's own key.
+        const app = offer.wants && offer.to && !own ? { site: offer.site, permissions: offer.wants } : undefined;
+        const sealed = sealHandoff(own ?? everydayPrivateKey, offer.to ?? offer.key, sender, app, {
           site: offer.site,
           ...(session.profile ? { profile: session.profile } : {}),
           remember: true,
@@ -1583,10 +1605,21 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       } finally {
         wipe(sender);
       }
+      answered = { phone: phonePaired.phone, offer };
       phonePaired = null;
       const deviceKey = own ? getPublicKeyHex(own) : null;
       if (own) wipe(own);
       return { device, ...(deviceKey ? { deviceKey } : {}) };
+    }
+
+    // Way 1 on the phone, after "Sent.": what the headset said of it. true: the world took it; false: it didn't; null:
+    // no word within the wait (the headset page closed, or its relays went quiet).
+    case "pairOutcome": {
+      const a = answered;
+      if (!a) return { signedIn: null };
+      const said = await a.phone.outcome(a.offer);
+      if (answered === a) answered = null;
+      return { signedIn: said };
     }
 
     // VR way's notice on the phone: the account tells itself, sealed and wrapped, on its own DM relays, that a payment
@@ -3381,7 +3414,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "headsetSend", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "signerWatch", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
