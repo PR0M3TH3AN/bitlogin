@@ -10,9 +10,12 @@
   "exports": {
     ".": "./dist/index.js",
     "./crypto": "./dist/crypto/index.js",
+    "./crypto/random": "./dist/crypto/random.js",
     "./nostr": "./dist/nostr/index.js",
     "./capsules": "./dist/capsules/index.js",
     "./account": "./dist/account/index.js",
+    "./account/light": "./dist/account/light.js",
+    "./account/passphrase": "./dist/account/passphrase.js",
     "./storage": "./dist/storage/index.js",
     "./vault": "./dist/vault/index.js"
   },
