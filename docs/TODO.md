@@ -1006,7 +1006,7 @@ is now here. Each item names where it came from. Held items say what they wait f
 ### Next to build
 
 - [ ] **The account page at bitlogin.network's own `/connect/`:** signed in there, a way to your own page, wallet,
-  files and receipts. A plan document first, then the build. The owner's ask is NSWP's
+  files and receipts. The plan is `docs/account-at-its-own-address.md` (2026-12-08); its AO7 questions go to the orchestrator before the build. The owner's ask is NSWP's
   `docs/backlog/bitlogin-account-at-its-own-site.md` (state: asked, briefed).
 - [ ] **`client.show`,** the application side of `show` (needs the branch above).
 - [ ] **The rule for several platforms** selling one maker's thing: written down on `feat/maker-listing`, not built.
