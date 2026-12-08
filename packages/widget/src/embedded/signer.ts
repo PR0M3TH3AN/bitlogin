@@ -149,6 +149,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   /** The hand-off in flight: the window that asked, and the word it gave. */
   let asking: { nonce: string; from: MessageEventSource } | null = null;
+  /**
+   * The one-time key begun for a window's hello, by its word (2026-12-07). A window says hello every 350 ms until it
+   * hears back, and keeps the first answer. Each hello used to begin a new key, letting the one before go: where a
+   * second hello came before the first answer (a slow frame, a headset's slower processor), the grant was sealed to a
+   * key no longer held, and refused. Every hello with one word now gets the one key.
+   */
+  let begun: { nonce: string; from: MessageEventSource; recipient: Promise<string> } | null = null;
   /** The last window or panel of BitLogin's that said hello: the one that may hand over the person's receipts. */
   let lastWindow: { nonce: string; from: MessageEventSource } | null = null;
 
@@ -787,7 +794,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!site) return;
       await remember();
       try {
-        const recipient = await (await load()).beginHandoff();
+        if (!begun || begun.nonce !== msg.nonce || begun.from !== e.source) {
+          const recipient = load().then((signer) => signer.beginHandoff());
+          begun = { nonce: msg.nonce, from: e.source, recipient };
+          // A key that couldn't be begun is begun again at the next hello.
+          recipient.catch(() => {
+            if (begun?.recipient === recipient) begun = null;
+          });
+        }
+        const recipient = await begun.recipient;
         asking = { nonce: msg.nonce, from: e.source };
       lastWindow = asking;
         back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });

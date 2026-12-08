@@ -96,6 +96,11 @@ interface Scenario {
   freezePhoneMs?: number;
   /** The code typed on the phone, in lower case with a space, rather than the QR's link. */
   typed?: boolean;
+  /**
+   * The world's signer frame slow to answer, as on a headset's slower processor: each message it is sent is handled
+   * this much later. Two of the headset page's hellos (one each 350 ms) then reach it before it answers.
+   */
+  slowFrameMs?: number;
 }
 const SCENARIOS: Record<string, Scenario> = {
   base: {},
@@ -107,7 +112,8 @@ const SCENARIOS: Record<string, Scenario> = {
   blip: { blipAtCode: true },
   doublePress: { doublePress: true },
   closeBeforeYes: { closeBeforeYes: true },
-  phoneBackground: { freezePhoneMs: 15_000 }
+  phoneBackground: { freezePhoneMs: 15_000 },
+  slowFrame: { slowFrameMs: 500 }
 };
 
 interface Run {
@@ -206,6 +212,14 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       }
     };
     try {
+      if (o.slowFrameMs) {
+        await headset.addInitScript((ms: number) => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          const add = window.addEventListener.bind(window);
+          (window as any).addEventListener = (type: string, listener: any, options?: any) =>
+            add(type, type === "message" ? (e: Event) => void setTimeout(() => listener(e), ms) : listener, options);
+        }, o.slowFrameMs);
+      }
       await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, async (route) => {
         const url = new URL(route.request().url());
         // The world serves BitLogin's client from its own address, as a world vendors it.
@@ -285,6 +299,8 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
       if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
         notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
+        await said(hs, "headset");
+        notes.push(`headset code step shown: ${await hs!.locator("#step-code").isVisible().catch(() => "?")}, number line: ${await hs!.locator("#number-line").isVisible().catch(() => "?")}`);
         throw 0;
       }
       if (!t.windowClosed) {
@@ -327,8 +343,12 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         // In about the time a person takes, with a second's pause before each tap: well under half a minute.
         expect(r.ms.windowClosed).toBeLessThan(30_000);
       }
+      // And with the world's signer slow to answer, as on a headset: two hellos reach it before it does. Each began a
+      // key of its own, the page kept the first, and the grant was refused: 0 of 10 before 2026-12-07.
+      const slow = await run("slowFrame");
+      expect(slow, JSON.stringify(slow)).toMatchObject({ ok: true });
     },
-    300_000
+    360_000
   );
 
   for (const scen of named) {
