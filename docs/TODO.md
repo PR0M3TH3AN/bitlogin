@@ -1017,6 +1017,28 @@ is now here. Each item names where it came from. Held items say what they wait f
 - [ ] **Drop the record-not-found trace from the main checkout.** "Trace v3" is still uncommitted in
   `~/Documents/GitHub/bitlogin` (`pool.ts`, `mockRelay.ts` and four account e2e tests). It is backed up on
   `wip/relay-trace-2026-11-26`; the fault it traced was found and mended (`docs/relays-slow.md`).
+- [ ] **The sign-in panel framed in a world on phones and headsets too,** so that all of BitLogin is an in-game
+  panel with no separate window mid-game (the owner's standing rule: stay in the 3D world). First a design for
+  framing it there safely: which origins may frame it, and how the clickjacking risk is met
+  (`docs/sign-in-window.md:1297`). Until it is built, the window stays as the fallback. If the design finds the
+  risk can't be met, that goes back to the orchestrator with what it costs the visitor. Decided by the orchestrator on the owner's word, 2026-12-08.
+- [ ] **A take-back reaches the widget embedded in an app,** as it already reaches the sign-in window (it may
+  publish an emptier record; `docs/take-back.md` §TB9 Q5; `element.ts` never calls `signerCheck`). Decided by the orchestrator on the owner's word, 2026-12-08.
+
+### Decided 2026-12-08
+
+Decided by the orchestrator on the owner's word, 2026-12-08, each. Two more became build items above (the panel framed on phones and headsets; a take-back reaching the
+embedded widget), and the user-chosen archival relay joined the relays page item below.
+
+- [x] **All or nothing for an app's declared permissions:** kept as built (`docs/sign-in-window.md:328`).
+- [x] **One unlock for all profiles:** kept as built (`docs/sign-in-window.md:764`).
+- [x] **An optional OPAQUE layer:** closed, not planned (`docs/spec.md` decision #11).
+- [x] **Portable entitlements:** left as a design, unscheduled (`docs/portable-entitlements.md:487`).
+- [x] **The instant press that meets the idle prefetch:** left as it is (since #118 a press in the panel's first
+  instant opens the login form 11 to 28 ms later, still sooner from page start than before).
+- [x] **The owner's browser checks** of Brave and his phone are on his desk visit in NSWP's
+  `docs/owner-quest-checks.md` (NSWP #1341). Safari only if he has an iPhone or a Mac; Chrome and Firefox are left
+  off.
 
 ### On hold: the owner's decisions
 
@@ -1028,24 +1050,17 @@ is now here. Each item names where it came from. Held items say what they wait f
 - [ ] **On hold: time the pairing hash on the owner's Quest and phone.** The constant stays as it is until then (`docs/pair-a-headset.md`).
 - [ ] **On hold: the owner's own account key for the reserved-records check.** On 2026-12-08 a read-only check of BitLogin's built-in relays found no record under a reserved name (and no deletion naming one) for the owner's official key. His bitlogin.network account may sign as another key; it waits for him to give it.
 - [ ] **On hold: the password hash's memory (argon2id, 64 MiB).** Raised by the whole-stack performance review; any change to its parameters is a security decision for the orchestrator and the owner. Left as it is.
-- [ ] **On hold: pick some of an app's declared permissions and not others;** today it is all or nothing (`docs/sign-in-window.md:328`).
-- [ ] **On hold: one lock per profile, or one unlock for all?** (`docs/sign-in-window.md:764`).
-- [ ] **On hold: let a world frame the sign-in panel itself on phones and headsets;** needs world origins listed and a clickjacking decision (`docs/sign-in-window.md:1297`).
-- [ ] **On hold: a take-back reaching the widget embedded in an app,** which may publish an emptier record (`docs/take-back.md` §TB9 Q5; `element.ts` never calls `signerCheck`).
 - [ ] **On hold: rotate the identity after a suspected compromise:** a new key, a signed move notice, contacts told; also covers a lost headset. Must be designed before a public launch; does it ship before the public beta? (`docs/spec.md:1286`, open decision #12).
-- [ ] **On hold: a user-chosen archival relay, and whether BitLogin runs its own vault relay** (`docs/spec.md` decision #10).
-- [ ] **On hold: an optional OPAQUE layer** for hosted deployments that want revocable passwords (`docs/spec.md` decision #11).
+- [ ] **On hold: whether BitLogin runs its own vault relay** (`docs/spec.md` decision #10). The owner's; the user-chosen archival relay half is decided (see the relays page item).
 - [ ] **On hold: propose the protocol as a public NIP, and which parts get independent audits** (`docs/spec.md` decisions #13 and #14).
 - [ ] **On hold: turn shared prices on,** at beta or at main; built and off (`SHARES_OPEN_AT` is empty; `docs/paying.md:380`).
 - [ ] **On hold: a restore asks each mint about some 3,300 outputs per keyset** (about 20 s each): accept it or narrow it (`docs/ecash-seed-counter.md:337`).
 - [ ] **On hold: other NIP-60 wallets see the same sats but can't restore them from BitLogin's seed:** accept or align (`docs/ecash-seed-counter.md:341`).
-- [ ] **On hold: portable entitlements** (any issuer, a restorable library, revocation, BitRoad and BitVid) are not built; receipts cover BitUnlock only. Pursue or retire? (`docs/portable-entitlements.md:487`).
 - [ ] **On hold: phone-approval sign-in (§SF5 to §SF7) and backup codes (§SF8):** pursue them or not; and whether approval returns the capsule key or a blinded share (§SF12.1) (`docs/second-factor.md`).
 - [ ] **On hold: a passkey as a second factor, a full recovery path, or a limited one:** nothing chosen (`docs/future-recovery-options.md`).
 - [ ] **On hold: portable app state's first step,** the key root and the opaque record ids (`docs/portable-app-state.md:459`).
 - [ ] **On hold: cut the careful read's wait from 2.5 s to 1.5 s** (`READ_ANSWER_MS`, about 1 s saved per silent relay) (`docs/panel-speed-2026-11-23.md:385`).
 - [ ] **On hold: a daily spending cap in VR,** held for the owner (`docs/vr-way.md:269`).
-- [ ] **On hold: the instant press that meets the idle prefetch.** Since #118 the wordlist and QR code are fetched at idle after the panel's first paint; a press in that first instant opens the login form 11 to 28 ms later, though still sooner from page start than before. Putting the prefetch off a second, or yielding to the first press, is the orchestrator's call.
 
 ### On hold: waits on others
 
@@ -1092,6 +1107,7 @@ is now here. Each item names where it came from. Held items say what they wait f
 
 **Relays and messages**
 - [ ] **A relays page in the account:** each relay's role, status, last read and write, Add and Test; including which relays refuse wallet records (`docs/relay-and-messaging-portability.md:89`; `docs/wallet-robustness.md:41`).
+  With it, a user-chosen archival relay (`docs/spec.md` decision #10). Decided by the orchestrator on the owner's word, 2026-12-08.
 - [ ] **An account-wide message inbox:** sync, sent messages recovered, conversations rebuilt, an encrypted local index; only world-scoped messages exist (`docs/relay-and-messaging-portability.md:414`).
 - [ ] **A second relay probe** of the five candidates (nostr.hanshan.io, relay.nearhood.co.uk, relay.jmoose.rocks, relay-fra.zombi.cloudrodion.com, relay.solomonstr.com), and the probe's `--discover` half, never run (session notes, 2026-11-20 and 2026-11-21).
 
