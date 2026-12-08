@@ -1,14 +1,14 @@
 /** <bitlogin-auth> — the embeddable BitLogin login/create/recover widget (§3, §27). */
+// The narrow entry (2026-12-08): checking a name and reading an export, with no key derivation behind them.
 import {
-  generatePassphrase,
   isValidLoginName,
   parseRecoveryExport,
   RecoveryExportParseError,
   type RecoveryExportFile,
   type ReplicaHealthResult
-} from "@bitlogin/core/account";
+} from "@bitlogin/core/account/light";
 import { encodeNpub } from "@bitlogin/core/nostr";
-import { randomUniformInt } from "@bitlogin/core/crypto";
+import { randomUniformInt } from "@bitlogin/core/crypto/random";
 import { WorkerClient } from "./worker/workerClient.js";
 import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
 import { readConfigFromElement } from "./config.js";
@@ -20,7 +20,7 @@ import { buildKeyBackupText, relayProblemNotes, replicaStatusLabel, summarizeRep
 import { detectForeignNip07Provider, Nip07Signer } from "./signers/nip07.js";
 import { Nip46Signer } from "./signers/nip46.js";
 import type { Signer, SignerCapabilities, SignerMethod } from "./signers/types.js";
-import { renderQrSvg } from "./qr.js";
+import { generatedPassphrase, prefetchWhenIdle, qrSvgIfReady } from "./lazy.js";
 import { setActiveSession, clearActiveSession } from "./globalSession.js";
 import type { BitLoginEventMap } from "./events.js";
 import {
@@ -314,6 +314,8 @@ export class BitLoginAuthElement extends HTMLElement {
     // With the lock on, a session left unused locks itself in the worker. This is how the screen finds out.
     this.lockWatch = setInterval(() => void this.noticeLocked(), 30_000);
     this.render();
+    // The wordlist and the QR code, fetched while the browser is idle after this first paint (lazy.ts).
+    prefetchWhenIdle();
 
     // Routed through this element, not bound to the worker directly, so the
     // provider follows the ACTIVE signer -- worker for BitLogin accounts,
@@ -1206,16 +1208,20 @@ export class BitLoginAuthElement extends HTMLElement {
         this.goto("confirm-phrase");
         return;
       case "goto-change-password":
-        this.changePasswordNewCredential = generatePassphrase().secret;
-        this.goto("change-password");
+        void generatedPassphrase().then((secret) => {
+          this.changePasswordNewCredential = secret;
+          this.goto("change-password");
+        }, (err: unknown) => this.fail(err));
         return;
       case "goto-export":
         this.goto("export");
         return;
       case "regenerate-credential":
-        this.generatedCredential = generatePassphrase().secret;
-        this.savedCheckbox = false;
-        this.render();
+        void generatedPassphrase().then((secret) => {
+          this.generatedCredential = secret;
+          this.savedCheckbox = false;
+          this.render();
+        }, (err: unknown) => this.fail(err));
         return;
       case "copy-credential": {
         const box = this.root.querySelector<HTMLElement>("#credential-box");
@@ -1308,7 +1314,7 @@ export class BitLoginAuthElement extends HTMLElement {
         case "import-key":
           return await this.handlePreviewImport();
         case "create-name":
-          return this.handleCreateNameSubmit();
+          return await this.handleCreateNameSubmit();
         case "create-credential":
           return await this.handleCreateCredentialSubmit();
         case "verify-phrase":
@@ -1645,7 +1651,7 @@ export class BitLoginAuthElement extends HTMLElement {
     await this.attemptLogin(parts.loginName, parts.password);
   }
 
-  private handleCreateNameSubmit(): void {
+  private async handleCreateNameSubmit(): Promise<void> {
     const name = this.field("loginName").trim().toLowerCase();
     if (!isValidLoginName(name)) {
       this.errorMessage = "Login name must be 3-32 characters: a-z, 0-9, '.', '_', '-', and not start/end with punctuation.";
@@ -1653,7 +1659,11 @@ export class BitLoginAuthElement extends HTMLElement {
       return;
     }
     this.loginName = name;
-    this.generatedCredential = generatePassphrase().secret;
+    try {
+      this.generatedCredential = await generatedPassphrase();
+    } catch (err) {
+      return this.fail(err);
+    }
     this.savedCheckbox = false;
     this.goto("create-credential");
   }
@@ -2132,7 +2142,7 @@ export class BitLoginAuthElement extends HTMLElement {
       return this.offerRebuild(phrase, err);
     }
     this.recoveredByRebuild = false;
-    this.adoptRecoverResult(result);
+    await this.adoptRecoverResult(result);
   }
 
   /** The rebuild from the phrase, previewed first (spec §17.6). */
@@ -2165,13 +2175,15 @@ export class BitLoginAuthElement extends HTMLElement {
     try {
       const result = await this.worker.rebuildFromPhrase({ phrase: this.recoverPhraseInput });
       this.recoveredByRebuild = true;
-      this.adoptRecoverResult(result);
+      await this.adoptRecoverResult(result);
     } catch (err) {
       this.fail(err);
     }
   }
 
-  private adoptRecoverResult(result: RecoverResult): void {
+  private async adoptRecoverResult(result: RecoverResult): Promise<void> {
+    // First, so the screen's state changes all at once after it (the wordlist is normally here already: lazy.ts).
+    const newCredential = await generatedPassphrase();
     this.rebuildPreview = null;
     this.recoverPhraseInput = "";
     this.recoveredPreview = {
@@ -2181,7 +2193,7 @@ export class BitLoginAuthElement extends HTMLElement {
     };
     this.session = { publicKey: result.everydayPublicKey, npub: encodeNpub(result.everydayPublicKey), accountId: result.accountId, method: "bitlogin" };
     this.phraseRebuildsIdentity = result.everydayKeyDerived;
-    this.newCredentialAfterRecovery = generatePassphrase().secret;
+    this.newCredentialAfterRecovery = newCredential;
     this.busy = false;
     this.goto("recover-new-credentials");
   }
@@ -2671,7 +2683,7 @@ export class BitLoginAuthElement extends HTMLElement {
           }
         }
         const qrBlock = this.bunkerConnectUri
-          ? `<div class="qr-wrap" aria-live="polite">${renderQrSvg(this.bunkerConnectUri, "Nostr Connect QR code")}</div>
+          ? `<div class="qr-wrap" aria-live="polite">${qrSvgIfReady(this.bunkerConnectUri, "Nostr Connect QR code", () => this.render()) ?? '<span class="spinner"></span>'}</div>
              <button class="secondary" type="button" data-action="copy-bunker-uri">Copy connection code</button>
              <p class="small">Waiting for your signer to connect…</p>`
           : this.errorMessage
