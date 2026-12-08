@@ -1,7 +1,7 @@
 /** Whether a held session is still kept here, after the browser closed the store under it (2026-12-03). */
 import { describe, expect, it } from "vitest";
 import { InMemoryKeyValueStore, type KeyValueStore } from "@bitlogin/core/storage";
-import { hereKey, stillHere } from "./stillHere.js";
+import { hereKey, stillHere, stillHereOnceKnown, UNREADABLE_FIRST_GAP_MS, UNREADABLE_MOST_GAP_MS } from "./stillHere.js";
 
 const ME = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -53,5 +53,59 @@ describe("stillHere", () => {
     };
     expect(await stillHere(broken, full)).toBeNull();
     expect(await stillHere(broken, signer)).toBeNull();
+  });
+});
+
+describe("stillHereOnceKnown: after a clear, asked until the store answers (2026-12-07)", () => {
+  /** A store that can't be read for its first `failing` reads, then reads as the site's data cleared. */
+  const slowCleared = (failing: number) => {
+    const store = new InMemoryKeyValueStore();
+    let reads = 0;
+    const unreadable: KeyValueStore = {
+      get: async (key) => {
+        reads += 1;
+        if (reads <= failing) throw new DOMException("The store is opening again.", "InvalidStateError");
+        return store.get(key);
+      },
+      set: (key, value) => store.set(key, value),
+      delete: (key) => store.delete(key)
+    };
+    return { unreadable, reads: () => reads };
+  };
+
+  it("a store unreadable for longer than the old 2.4 s, then answering: the session is found gone, and signed out", async () => {
+    const { unreadable, reads } = slowCleared(6);
+    const waited: number[] = [];
+    const here = await stillHereOnceKnown(() => stillHere(unreadable, signer), () => true, async (ms) => void waited.push(ms));
+    expect(here).toBe(false);
+    expect(reads()).toBe(7);
+    // Past the old four reads over 2.4 s, each wait twice the last, up to the most.
+    expect(waited.reduce((a, b) => a + b, 0)).toBeGreaterThan(2400);
+    expect(waited).toEqual([400, 800, 1600, 3200, 6400, 10_000]);
+    expect(waited[0]).toBe(UNREADABLE_FIRST_GAP_MS);
+    expect(Math.max(...waited)).toBe(UNREADABLE_MOST_GAP_MS);
+  });
+
+  it("a failed read is never taken as gone: still kept, once readable, carries on", async () => {
+    const store = new InMemoryKeyValueStore();
+    await store.set(hereKey(signer.site), "1");
+    let reads = 0;
+    const read = async () => (++reads <= 3 ? null : stillHere(store, signer));
+    expect(await stillHereOnceKnown(read, () => true, async () => {})).toBe(true);
+    expect(reads).toBe(4);
+  });
+
+  it("stops asking once the session is no longer the one asked about", async () => {
+    let held = true;
+    let reads = 0;
+    const read = async () => {
+      reads += 1;
+      return null;
+    };
+    const asked = stillHereOnceKnown(read, () => held, async () => {
+      if (reads === 3) held = false;
+    });
+    expect(await asked).toBeNull();
+    expect(reads).toBe(3);
   });
 });

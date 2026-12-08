@@ -52,7 +52,7 @@ import {
 } from "@bitlogin/core/vault";
 import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
-import { hereKey, stillHere } from "./stillHere.js";
+import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
 import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
@@ -386,12 +386,14 @@ async function afterClosedUnder(): Promise<void> {
   const held = session.signer;
   const pubkey = held.getPublicKey();
   // Read at once, beside whatever is under way: a read changes nothing. Just after a store was taken away, opening it
-  // again can fail for a moment: asked a few times before "not known" is the answer.
-  let here: boolean | null = null;
-  for (let tries = 0; tries < 4 && here === null; tries++) {
-    if (tries) await new Promise((done) => setTimeout(done, 400 * tries));
-    here = await stillHere(store, { pubkey, signerOnly: session.signerOnly, site: session.site, keptSlot: keptSlot(pubkey) });
-  }
+  // again can fail for a while, longer on a slow device: asked again, with a growing gap, until it answers. A read that
+  // fails is never taken as "gone" (stillHere.ts).
+  const signerOnly = session.signerOnly;
+  const site = session.site;
+  const here = await stillHereOnceKnown(
+    () => stillHere(store, { pubkey, signerOnly, site, keptSlot: keptSlot(pubkey) }),
+    () => session.signer === held
+  );
   if (here !== false || session.signer !== held || !session.everydayPrivateKey) return;
   // From now on nothing uses this session, and the pages are told at once. Sats the page already holds from a mint,
   // in the moment between the mint's answer and their keeping, are still kept: sealed to the account, on its relays,
