@@ -3,7 +3,18 @@
 These are the open questions that are yours: keys, money, pairing, and the protocol's public life.
 - Each is a few plain lines: what it is, what we recommend, and what a visitor gains or loses either way.
 - The details are in `docs/TODO.md`, under "On hold: the owner's decisions", and in the documents named there.
-- Nothing here changes until you say.
+
+## Decided 2026-12-09: yes to all eighteen, as recommended
+
+Your words, on 2026-12-09, after the list of what waited on you, which included "BitLogin's 18 decisions… Each has
+one recommendation, and 'yes to all' is fine": "and also yes to all your recommendations".
+
+So each of the eighteen below is decided as its **Recommend** line says. Three of them still leave a part to you:
+- **4, the daily cap in VR:** the default figure is yours.
+- **7 and 13, the two hash costs:** kept as they are. Each is decided again once you time it on your Quest and phone
+  at `/speed/`.
+
+Anything that would change main still waits on your word for that release. The npub at the end is still asked.
 
 ## Money and the wallet
 

@@ -1044,6 +1044,23 @@ embedded widget), and the user-chosen archival relay joined the relays page item
 
 The owner's one-page summary of these, each with a recommendation and its cost to a visitor, is `docs/owner-decisions.md`.
 
+**Decided 2026-12-09:** the owner said yes to all eighteen recommendations there ("and also yes to all your
+recommendations"). The items below stay as written until each is taken up. What that unblocks, in order, after the
+opt-in passkey reruns:
+- [ ] Build the wallet's quicker opening (decision 1; `docs/locked-tokens.md` LT9 step 1), on beta.
+- [ ] Offer the restorable-sats test at a mint that charges a fee, at a button naming the cost (decision 2).
+- [ ] Open shared prices on beta (decision 3). Main only once a real split has paid out, and on the owner's word.
+- [ ] A daily spending cap in VR that the visitor can change (decision 4). The default figure is asked of the owner
+  before it ships.
+- [ ] Design identity rotation, before the public beta (decision 8). Phone approval waits on it (decision 10).
+- [ ] A passkey as a second factor, design first (decision 11).
+- [ ] BitLogin's own vault relay, one among several, design and hosting first (decision 15).
+- [ ] Portable app state's first step: hidden record names keyed by the account, a root apart from the connection
+  vault's (decision 17), design first.
+- Settled with nothing to build: 5, 6 and 14 (accepted or kept); 9 (no new phrase); backup codes (10); 18 (the AI
+  key vault waits). 7 and 13 are kept until timed at `/speed/`. 12 waits on BitPortal's kit checking grants. 16, the
+  outside audit and then the NIP, is the owner's to arrange.
+
 - [ ] **On hold: open the wallet's quicker opening** (`docs/locked-tokens.md` LT0, LT9 step 1): waits for the owner's word, as the plan says.
 - [ ] **On hold: make a new recovery phrase,** behind the password: a new capsule wrapping the same key, the old one retired, at the cost of the derivation road. The orchestrator is to put it to the owner.
 - [ ] **On hold: the key vault design** waits for the owner's word.
