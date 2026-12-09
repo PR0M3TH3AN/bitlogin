@@ -420,6 +420,10 @@ export class WorkerClient {
   vrDelete(ids: string[], reason: string, dry: boolean) {
     return this.call("vrDelete", { ids, reason, ...(dry ? { dry: true } : {}) });
   }
+  signedInList() {
+    return this.call("signedInList", {});
+  }
+
   vrPayments() {
     return this.call("vrPayments", {});
   }

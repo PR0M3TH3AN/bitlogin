@@ -33,7 +33,7 @@ import {
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
 import type { Profile } from "./embedded/profile.js";
-import { isLocalAddress } from "./embedded/permissions.js";
+import { isOwnBitLoginPage } from "./ownPage.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 
 /** The screens that show a password BitLogin made: each gets it from the lazily loaded wordlist (lazy.ts). */
@@ -89,19 +89,6 @@ const OPTION_ICONS = {
 const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
 
 const CHEVRON_LEFT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
-
-/**
- * BitLogin's own pages, at a local address while it is being built (at its published addresses the worker knows them
- * itself): their widget is not checked against the take-back record, which is pressed there.
- */
-const OWN_PAGES = ["/connect/", "/sites/", "/pair/", "/signer/", "/headset/", "/speed/"];
-function isOwnBitLoginPage(): boolean {
-  try {
-    return isLocalAddress(location.origin) && OWN_PAGES.some((path) => location.pathname.startsWith(path));
-  } catch {
-    return false;
-  }
-}
 
 export class BitLoginAuthElement extends HTMLElement {
   private root: ShadowRoot;
@@ -328,7 +315,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.vaultRelayUrls = config.vaultRelayUrls ?? [];
     this.discoveryRelayUrls = config.discoveryRelayUrls ?? [];
     void this.worker
-      .configure({ vaultRelayUrls: this.vaultRelayUrls, discoveryRelayUrls: this.discoveryRelayUrls })
+      .configure({ vaultRelayUrls: this.vaultRelayUrls, discoveryRelayUrls: this.discoveryRelayUrls, ...(isOwnBitLoginPage() ? { ownPage: true } : {}) })
       .then(() => this.tryRestoreSession());
 
     this.root.addEventListener("click", (e) => this.onClick(e));

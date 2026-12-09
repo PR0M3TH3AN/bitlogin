@@ -382,10 +382,19 @@ application's address, so BitLogin's pages never see it, and can't list it. Thre
 2. **Recommended, new: "Take back another address"** on `/sites/`: the person types the application's address (as
    their browser shows it), and it is written into `sites` like any other entry. Nothing is published that wasn't
    before: the record is encrypted to the person's own key.
-3. **Not now:** the widget could write each application it signs in at into the person's own encrypted record, so that
-   `/sites/` lists it on every device. The cost, for the owner to weigh: a record change on the relays at every sign-in
-   in an application (relays see when, not where), and a longer record. Ask again if typing the address proves too
-   hard.
+3. **Built (2026-12-09, D-T2):** the widget writes each application it signs in at into the person's own sealed record,
+   so `/sites/` lists it on every device, under "Apps you signed in to", each with "Take it back":
+   - its own record, kind 30078, `d` `bitlogin:signed-in-at:v1`, NIP-44 to the person's own key:
+     `{v: 1, apps: [{site, at}]}`, each app at the time it was first signed in at, at most 200 (the most recent kept).
+     Apart from the take-back record, so an older BitLogin writing that one can't drop it;
+   - written only when the app is new to it: this browser keeps what it last knew of the record, so returning to an app
+     asks nothing and writes nothing. The first sign-in or load of an app in a browser reads the record once;
+   - never written blind: it is read first, from two relays at least, and joined; one that can't be read is not
+     replaced;
+   - not for BitLogin's own pages, nor a signer frame's session;
+   - what relays see: that the record changed, and when; not which app.
+   A take-back shown there is the latest that covers the app (its entry, or "everything before"). Signed in there again
+   since, the app is signed in again: the line says so.
 
 ## TB11.3 A newer record with less in it
 
@@ -415,7 +424,7 @@ Answered 2026-12-09 (the orchestrator, for the owner):
   `widget`).
 - **D-T3. Yes:** readers keep the entries they have seen and join them. Built for every reader: the signer's check and
   the widget's keep the join per account, `bitlogin:take-back-seen:v1:<pubkey>`, in their own address's storage.
-- **D-T2. Yes** to "Take back another address" on `/sites/` (next). **And yes** to the widget writing each
+- **D-T2. Yes** to "Take back another address" on `/sites/` (built). **And yes** to the widget writing each
   application it signs in at into the person's encrypted record, as a later PR after it: written on change only (an
-  application not yet in the record), so returning to an application writes nothing.
+  application not yet in the record), so returning to an application writes nothing. Built (TB11.2, 3).
 - **Order:** TB11.1 and D-T3 first, then the typed address, then the list.

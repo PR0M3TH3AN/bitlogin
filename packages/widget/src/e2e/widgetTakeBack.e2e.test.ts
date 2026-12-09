@@ -6,7 +6,9 @@
  *   another's at its next load; each application hears its usual signed-out event, and nothing more;
  * - signed in again afterwards, it stays signed in;
  * - a session kept from before sign-in times were kept is ended by "everything before";
- * - an address typed on /sites/ is refused where it isn't one, and otherwise ends that application, and only it.
+ * - an address typed on /sites/ is refused where it isn't one, and otherwise ends that application, and only it;
+ * - each app signed in to is put in the person's own record once, listed on /sites/ (not BitLogin's own address), and
+ *   taken back from there.
  * Runs where Playwright's Chromium is installed.
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
@@ -218,6 +220,28 @@ describe.skipIf(!playwright)("the widget inside an application, taken back from 
       await signedIn(b);
       await sleep(5000);
       expect((await heard(b)).filter((h) => h.t === "bitlogin-logout")).toEqual([]);
+
+      // The record of apps signed in to (TB11.2, D-T2): A and B are in it, and BitLogin's own address is not.
+      const appsRecord = () => relaySet.flatMap((r) => r.storedEvents()).filter((e) => e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === "bitlogin:signed-in-at:v1")).sort((x, y) => y.created_at - x.created_at)[0];
+      await expect.poll(() => appsRecord()?.id ?? "", { timeout: 30_000 }).not.toBe("");
+      // Returning to an app writes nothing.
+      const written = appsRecord()!.id;
+      await b.reload();
+      await signedIn(b);
+      await sleep(5000);
+      expect(appsRecord()!.id).toBe(written);
+      await sites.reload();
+      const apps = sites.locator("#apps li[data-app]");
+      await apps.first().waitFor({ timeout: 30_000 });
+      expect((await apps.evaluateAll((items) => items.map((i) => (i as HTMLElement).dataset.app))).sort()).toEqual([appA, appB].sort());
+      // A was taken back by its typed address: said so, with its button to take it back again.
+      expect(await sites.locator(`#apps li[data-app="${appA}"]`).textContent()).toContain("Taken back");
+      expect(await sites.locator(`#apps li[data-app="${appA}"] button`).textContent()).toBe("Take it back again");
+      // Taken back from the list: B, open and visible, signs out.
+      await sites.locator(`#apps li[data-app="${appB}"] button`).click();
+      await sites.locator("#said", { hasText: `Taken back: ${appB}` }).waitFor({ timeout: 30_000 });
+      await b.bringToFront();
+      await expect.poll(async () => (await heard(b)).filter((h) => h.t === "bitlogin-logout").length, { timeout: 30_000 }).toBe(1);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

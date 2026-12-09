@@ -122,6 +122,14 @@ import {
   widgetCheckKey,
   widgetCheckOutcome,
   writeWidgetCheck,
+  mergeSignedInAt,
+  newestOwnRecord,
+  NOTHING_SIGNED_IN,
+  readSignedInAt,
+  signedInChanges,
+  SIGNED_IN_D,
+  writeSignedInAt,
+  type SignedInAt,
   type TakenBack
 } from "../embedded/takeBack.js";
 import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSION_KEY } from "../publicSession.js";
@@ -702,6 +710,8 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   // encrypted entry but no cleartext one. Writing it here means the very
   // next lightweight read sees the identity, no re-login required.
   await persistPublicSession();
+  // An app this browser hasn't put in the person's record yet (TB11.2): once, in the background.
+  void rememberSignedIn();
   return {
     restored: true,
     everydayPublicKey: session.signer.getPublicKey(),
@@ -994,6 +1004,63 @@ async function markSignedIn(): Promise<void> {
   if (!session.everydayPrivateKey || session.signerOnly) return;
   const now = Math.floor(Date.now() / 1000);
   await store.set(widgetCheckKey(getPublicKeyHex(session.everydayPrivateKey)), writeWidgetCheck({ at: now, checkedAt: now, seenAt: 0 })).catch(() => {});
+  void rememberSignedIn();
+}
+
+/**
+ * The app this widget is in, put in the person's own sealed record of where they signed in (2026-12-09, docs/take-back.md
+ * TB11.2, D-T2), so /sites/ lists it on every device. Only where the app is new to the record: this browser keeps what
+ * it last knew of it, so returning to an app asks nothing and writes nothing. Never written blind: with no relay
+ * answering, an app named only on another device would be dropped, so nothing is written till one does.
+ */
+async function rememberSignedIn(): Promise<void> {
+  if (!session.signer || !widgetChecked()) return;
+  const signer = session.signer;
+  const site = selfOrigin();
+  const me = signer.getPublicKey();
+  const localKey = `${SIGNED_IN_D}:${me}`;
+  const read = (raw: unknown) => {
+    try {
+      return typeof raw === "string" ? readSignedInAt(JSON.parse(raw)) : null;
+    } catch {
+      return null;
+    }
+  };
+  const local = read(await store.get(localKey).catch(() => undefined)) ?? NOTHING_SIGNED_IN;
+  if (!signedInChanges(local, site)) return;
+  const relayUrls = [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12);
+  const pool = readPool(relayUrls);
+  try {
+    const found = await pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [SIGNED_IN_D], limit: 2 }, 5000);
+    if (found.respondedCount < Math.min(2, relayUrls.length) || session.signer !== signer) return;
+    const now = Date.now() / 1000;
+    const newest = newestOwnRecord(found.outcomes.flatMap((o) => o.events), me, SIGNED_IN_D, now);
+    let onRelays: SignedInAt | null = null;
+    if (newest) {
+      try {
+        onRelays = readSignedInAt(JSON.parse(signer.nip44Decrypt(me, newest.content)));
+      } catch {
+        onRelays = null;
+      }
+      // A record that can't be read is not replaced by one built without it.
+      if (!onRelays) return;
+    }
+    const known = mergeSignedInAt(onRelays ?? NOTHING_SIGNED_IN, local);
+    if (!signedInChanges(known, site)) return void (await store.set(localKey, writeSignedInAt(known)).catch(() => {}));
+    const next = mergeSignedInAt(known, { apps: [{ site, at: Math.floor(now) }] });
+    const event = signer.signEvent({
+      kind: TAKE_BACK_KIND,
+      created_at: Math.max(Math.floor(now), (newest?.created_at ?? 0) + 1),
+      tags: [["d", SIGNED_IN_D]],
+      content: signer.nip44Encrypt(me, writeSignedInAt(next))
+    });
+    const accepted = countAcknowledgements(await pool.publishAll(event, 6000));
+    if (accepted >= Math.min(2, relayUrls.length)) await store.set(localKey, writeSignedInAt(next)).catch(() => {});
+  } catch {
+    // Relays gone: the next sign-in or load here tries again.
+  } finally {
+    pool.closeAll();
+  }
 }
 
 /**
@@ -1049,7 +1116,8 @@ async function seenTakenBack(me: string, record: TakenBack | null, nowSeconds: n
  * "sign out of every site" is pressed and must not sign the person out of BitLogin itself. (BitLogin's own pages at a
  * local address say so themselves: their widget never asks.)
  */
-const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant && !!selfOrigin() && !SIGN_IN_ADDRESSES.includes(selfOrigin());
+let ownPageHere = false;
+const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant && !ownPageHere && !!selfOrigin() && !SIGN_IN_ADDRESSES.includes(selfOrigin());
 
 /** A carry step refused, with its reason (embedded/carry.ts): said to BitPortal's page as `why`. */
 const carryRefused = (why: CarryRefusal): Error => Object.assign(new Error(`carry: ${why}`), { code: `carry-${why}` });
@@ -1735,6 +1803,38 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // "Payments made in VR", on BitLogin's own pages: read from the wallet's own history, where a payment made in VR
     // names its site inside the encrypted line. Not the notice: that may never have arrived.
+    // The apps the person signed in to with the widget inside them (TB11.2): for /sites/, on BitLogin's own page. Each
+    // with when it was first signed in at, and when it was last taken back, if it was.
+    case "signedInList": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("This is listed on BitLogin's own page.");
+      const me = signer.getPublicKey();
+      const now = Date.now() / 1000;
+      const pool = readPool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12));
+      let events: unknown[];
+      try {
+        events = (await pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [SIGNED_IN_D, TAKE_BACK_D], limit: 4 }, 5000)).outcomes.flatMap((o) => o.events);
+      } finally {
+        pool.closeAll();
+      }
+      const listed = newestOwnRecord(events, me, SIGNED_IN_D, now);
+      let record: SignedInAt | null = null;
+      try {
+        record = listed ? readSignedInAt(JSON.parse(signer.nip44Decrypt(me, listed.content))) : null;
+      } catch {
+        record = null;
+      }
+      const taken = newestTakeBackEvent(events, me, now);
+      const takenBack = await seenTakenBack(me, taken ? openTakenBack(signer, taken.content) : null, now);
+      const local = await loadLocalTakenBack(me);
+      const known = takenBack ? mergeTakenBack(takenBack, local, now) : local;
+      const lastTaken = (site: string) => {
+        const entry = known.sites.find((e) => e.site === site)?.before ?? 0;
+        return Math.max(entry, known.allBefore);
+      };
+      return { apps: (record?.apps ?? []).map((app) => ({ ...app, ...(lastTaken(app.site) >= app.at ? { takenBackAt: lastTaken(app.site) } : {}) })) };
+    }
+
     case "vrPayments": {
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is listed on BitLogin's own page.");
@@ -2557,6 +2657,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Way 2's switch, off: a test turns it on only where BitLogin runs at a local address (never a live one).
       if (p.deviceKeys === true && isLocalAddress(selfOrigin())) deviceKeysHere = true;
       if (p.vrWay === true && isLocalAddress(selfOrigin())) vrWayHere = true;
+      if (p.ownPage === true && isLocalAddress(selfOrigin())) ownPageHere = true;
       if (typeof p.keepOnlyMs === "number" && p.keepOnlyMs > 0 && p.keepOnlyMs < KEEP_ONLY_MS && isLocalAddress(selfOrigin())) keepOnlyMsHere = p.keepOnlyMs;
       // The list this device already accepted applies at once; looking for a
       // newer one happens in the background and must never delay sign-in.
@@ -3510,7 +3611,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

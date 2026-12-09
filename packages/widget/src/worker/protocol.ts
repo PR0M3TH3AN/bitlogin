@@ -34,6 +34,8 @@ export interface ConfigurePayload {
   deviceKeys?: boolean;
   /** VR way's switch, for tests: taken only where BitLogin itself runs at a local address. */
   vrWay?: boolean;
+  /** One of BitLogin's own pages at a local address (ownPage.ts): not checked, and not put in the record of apps. Taken only at a local address. */
+  ownPage?: boolean;
   /** For tests: how long sats in hand are still kept after a sign-out by clearing. Taken only at a local address. */
   keepOnlyMs?: number;
 }
@@ -672,6 +674,8 @@ export type WorkerActionMap = {
   /** A deletion in VR: `dry` says what would be deleted, a line each, and signs nothing. */
   vrDelete: [{ ids: string[]; reason?: string; dry?: boolean }, { lines: string[]; event?: NostrEvent }];
   vrPayments: [Record<string, never>, { payments: { sats: number; site: string; at: number }[] }];
+  /** The apps signed in to with the widget inside them (docs/take-back.md TB11.2): for BitLogin's own /sites/. */
+  signedInList: [Record<string, never>, { apps: { site: string; at: number; takenBackAt?: number }[] }];
   /** And the phone's, at BitLogin's own /pair. */
   pairFind: [{ code: string }, { offers: PairOffer[] }];
   pairFound: [{ offer: string }, { number: number }];

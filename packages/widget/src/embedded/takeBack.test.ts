@@ -28,6 +28,14 @@ import {
   widgetCheckOutcome,
   type TakenBack,
   readTypedAddress,
+  mergeSignedInAt,
+  newestOwnRecord,
+  NOTHING_SIGNED_IN,
+  readSignedInAt,
+  signedInChanges,
+  SIGNED_IN_D,
+  SIGNED_IN_LIMIT,
+  writeSignedInAt,
   type WidgetCheck
 } from "./takeBack.js";
 import { NEVER_KINDS, readSignerRequest, signClass } from "./policy.js";
@@ -463,5 +471,40 @@ describe("an address typed to take back (TB11.2, D-T2)", () => {
     const record = takeBack(NOTHING_TAKEN_BACK, { site: site("app.example.com")! }, 1000);
     expect(isTakenBack(record, "https://app.example.com", 999)).toBe(true);
     expect(isTakenBack(record, "https://other.example.com", 999)).toBe(false);
+  });
+});
+
+describe("the record of apps signed in to (TB11.2, D-T2)", () => {
+  it("keeps exact origins with a time, each at its earliest", () => {
+    const read = readSignedInAt({ v: 1, apps: [{ site: "https://a.example", at: 20 }, { site: "https://a.example", at: 10 }, { site: "https://a.example/path", at: 5 }, { site: "javascript:alert(1)", at: 5 }, { site: "https://b.example", at: 0 }, "x"] });
+    expect(read).toEqual({ apps: [{ site: "https://a.example", at: 10 }] });
+    expect(readSignedInAt({ v: 2, apps: [] })).toBeNull();
+    expect(readSignedInAt(JSON.parse(writeSignedInAt({ apps: [{ site: "https://a.example", at: 10 }] })))).toEqual({ apps: [{ site: "https://a.example", at: 10 }] });
+  });
+  it("changes only for an app it doesn't name: returning writes nothing", () => {
+    const record = { apps: [{ site: "https://a.example", at: 10 }] };
+    expect(signedInChanges(record, "https://a.example")).toBe(false);
+    expect(signedInChanges(record, "https://b.example")).toBe(true);
+    expect(signedInChanges(NOTHING_SIGNED_IN, "not an address")).toBe(false);
+  });
+  it("joins two copies without losing an app, the most recent kept when full", () => {
+    const joined = mergeSignedInAt({ apps: [{ site: "https://a.example", at: 30 }] }, { apps: [{ site: "https://a.example", at: 10 }, { site: "https://b.example", at: 20 }] });
+    expect(joined.apps).toEqual([{ site: "https://b.example", at: 20 }, { site: "https://a.example", at: 10 }]);
+    const many = { apps: Array.from({ length: SIGNED_IN_LIMIT + 5 }, (_, i) => ({ site: `https://app${i}.example`, at: 100 + i })) };
+    const capped = mergeSignedInAt(many, NOTHING_SIGNED_IN);
+    expect(capped.apps.length).toBe(SIGNED_IN_LIMIT);
+    expect(capped.apps.some((a) => a.site === "https://app0.example")).toBe(false);
+    expect(capped.apps.some((a) => a.site === `https://app${SIGNED_IN_LIMIT + 4}.example`)).toBe(true);
+  });
+  it("picks the newest validly signed record of its own kind, and not the take-back record", () => {
+    const key = generatePrivateKey();
+    const me = getPublicKeyHex(key);
+    const make = (d: string, created_at: number) => signNostrEvent({ kind: TAKE_BACK_KIND, created_at, tags: [["d", d]], content: "sealed", pubkey: me }, key);
+    const older = make(SIGNED_IN_D, 100);
+    const newer = make(SIGNED_IN_D, 200);
+    const other = make(TAKE_BACK_D, 300);
+    const ahead = make(SIGNED_IN_D, 10_000);
+    expect(newestOwnRecord([older, other, newer, ahead], me, SIGNED_IN_D, 1000)!.id).toBe(newer.id);
+    expect(newestOwnRecord([{ ...newer, sig: "00".repeat(64) }], me, SIGNED_IN_D, 1000)).toBeNull();
   });
 });
