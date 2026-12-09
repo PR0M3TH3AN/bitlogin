@@ -22,6 +22,7 @@ import { framesOfClient } from "./panel.js";
 export { describePermissions, knownAppName, type AppPermissions, type PermissionWords };
 export { declineFamily, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
+export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
 export { SIGN_LIMITS, type Asked } from "./policy.js";
 export { deviceLabel, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAUSED_WORDS, type PairOffer } from "./pair.js";
 export { renderQrSvg } from "../qr.js";

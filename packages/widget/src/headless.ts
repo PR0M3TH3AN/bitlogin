@@ -34,6 +34,13 @@ import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
 
 export interface HeadlessSignerOptions {
+  /**
+   * False: this signer's worker runs on this frame's own store even where BitLogin's own storage was given to it. Only
+   * for carrying a world's own store into BitLogin's own (docs/storage-access.md SA6).
+   */
+  ownStorage?: false;
+  /** A storage-access handle just given at the person's press: this signer's worker runs on it (SA6). */
+  storageHandle?: import("./storageAccess.js").StorageHandle;
   /** Relays for the Connection Vault (only needed for wallet features). */
   vaultRelays?: string[];
   /** Relays for account discovery (only needed for interactive login, which
@@ -312,6 +319,19 @@ export interface HeadlessSigner {
   forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string): Promise<void>;
   /** Whether a guest account is kept here for a family: its public key, or null (docs/guest-accounts.md). */
   guestStatus(family: string): Promise<string | null>;
+  /** Who is signed in to BitLogin (public key and name only), where this frame runs on BitLogin's own storage. */
+  knownVisitor(): Promise<{ pubkey: string; name?: string; picture?: string } | null>;
+  /** Whether this signer's worker runs on BitLogin's own storage, in a frame (docs/storage-access.md). */
+  onOwnStorage(): Promise<boolean>;
+  /** Carrying a world's own store into BitLogin's own, once (SA6): each step as the worker has it. */
+  liftReady(site: string, family?: string): Promise<{ to: string | null; grant: boolean; familyGrant: boolean; guest: boolean }>;
+  liftSeal(payload: { site: string; family?: string; to: string; grant: boolean; familyGrant: boolean; guest: boolean }): Promise<{ senderPublicKey: string; payload: string } | null>;
+  liftOpen(payload: { site: string; family?: string; sealed: { senderPublicKey: string; payload: string } }): Promise<{ kept: string[]; guest: "kept" | "apart" | "same" | null }>;
+  liftDone(payload: { site: string; family?: string; kept: string[]; guest: boolean }): Promise<void>;
+  /** The panel's own sign-in, carried at the press (SA6). */
+  liftSessionReady(): Promise<{ to: string | null; why?: "locked" }>;
+  liftSessionSeal(to: string): Promise<{ senderPublicKey: string; payload: string } | null>;
+  liftSessionOpen(sealed: { senderPublicKey: string; payload: string }): Promise<"kept" | "beside" | "locked">;
   /**
    * A headset signed in from a phone (docs/pair-a-headset.md). In the embedded signer: begin (a code to show), and
    * ask how it stands; once paired, what arrived is as `acceptHandoff` gives it. On BitLogin's own /pair: find the
@@ -361,7 +381,7 @@ const NO_SESSION =
  * pick up an existing session.
  */
 export async function createHeadlessSigner(options: HeadlessSignerOptions = {}): Promise<HeadlessSigner> {
-  const client = new WorkerClient();
+  const client = new WorkerClient(options.storageHandle ? { handle: options.storageHandle } : options.ownStorage === false ? { ownStorage: false } : {});
   await client.configure({
     vaultRelayUrls: options.vaultRelays ?? [],
     discoveryRelayUrls: options.discoveryRelays ?? [],
@@ -715,6 +735,34 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async forgetSignerGrant(site, family) {
       await client.signerForget({ site, ...(family ? { family } : {}) });
+    },
+    onOwnStorage() {
+      return client.onOwnStorage;
+    },
+    liftReady(site, family) {
+      return client.liftReady(site, family);
+    },
+    async liftSeal(payload) {
+      return (await client.liftSeal(payload)).sealed;
+    },
+    liftOpen(payload) {
+      return client.liftOpen(payload);
+    },
+    async liftDone(payload) {
+      await client.liftDone(payload);
+    },
+    liftSessionReady() {
+      return client.liftSessionReady();
+    },
+    async liftSessionSeal(to) {
+      return (await client.liftSessionSeal(to)).sealed;
+    },
+    async liftSessionOpen(sealed) {
+      return (await client.liftSessionOpen(sealed)).session;
+    },
+    async knownVisitor() {
+      const who = await client.knownVisitor();
+      return who.pubkey ? { pubkey: who.pubkey, ...(who.name ? { name: who.name } : {}), ...(who.picture ? { picture: who.picture } : {}) } : null;
     },
     async guestStatus(family) {
       return (await client.guestStatus(family)).pubkey ?? null;

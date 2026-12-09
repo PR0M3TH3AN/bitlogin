@@ -315,3 +315,18 @@ export async function deleteSignerGrant(store: GrantStore, siteInput: string): P
     // ignore
   }
 }
+
+/** A grant as it is carried, sealed, from a world's own store into BitLogin's own (docs/storage-access.md SA6). */
+export function grantToCarry(grant: SignerGrant): Record<string, unknown> {
+  return { ...grant, everydayPrivateKey: toHex(grant.everydayPrivateKey) };
+}
+
+/** A carried grant read back: only its shape here; `saveSignerGrant` holds it to every rule a grant is kept by. */
+export function grantFromCarry(input: unknown): SignerGrant | null {
+  const g = input as Record<string, unknown> | null;
+  if (!g || typeof g !== "object" || typeof g.site !== "string" || !grantKey(g.site)) return null;
+  if (typeof g.everydayPrivateKey !== "string" || !/^[0-9a-f]{64}$/u.test(g.everydayPrivateKey)) return null;
+  if (typeof g.until !== "number" || !Number.isFinite(g.until)) return null;
+  const signed = Array.isArray(g.signed) ? g.signed.filter((t): t is number => typeof t === "number" && Number.isFinite(t)) : [];
+  return { ...(g as unknown as SignerGrant), site: g.site, until: g.until, signed, everydayPrivateKey: Uint8Array.from(g.everydayPrivateKey.match(/.{2}/gu)!, (pair) => Number.parseInt(pair, 16)) };
+}

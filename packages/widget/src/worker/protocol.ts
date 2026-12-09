@@ -624,6 +624,13 @@ export type { KeptReceipt, ReceiptsState };
 import type { DriveSave, DriveState, RankedServer } from "./driveStore.js";
 export type { DriveSave, DriveState, RankedServer };
 
+/** What BitLogin's own storage lacks, and so takes from a world's own store (SA6). */
+export interface LiftWants {
+  grant: boolean;
+  familyGrant: boolean;
+  guest: boolean;
+}
+
 export type WorkerActionMap = {
   configure: [ConfigurePayload, Record<string, never>];
   register: [RegisterPayload, RegisterResult];
@@ -684,6 +691,17 @@ export type WorkerActionMap = {
   pairOutcome: [Record<string, never>, { signedIn: boolean | null }];
   /** Whether a guest account is kept here for a family, by its public key alone (docs/guest-accounts.md G3). */
   guestStatus: [{ family: string }, { pubkey?: string }];
+  /** Who is signed in to BitLogin, by public key and name, for a frame on BitLogin's own storage only (docs/storage-access.md SA8). */
+  knownVisitor: [Record<string, never>, { pubkey?: string; name?: string; picture?: string }];
+  /** Carrying a world's own store into BitLogin's own, once (docs/storage-access.md SA6). */
+  liftReady: [{ site: string; family?: string }, LiftWants & { to: string | null }];
+  liftSeal: [{ site: string; family?: string; to: string } & LiftWants, { sealed: { senderPublicKey: string; payload: string } | null }];
+  liftOpen: [{ site: string; family?: string; sealed: { senderPublicKey: string; payload: string } }, { kept: string[]; guest: "kept" | "apart" | "same" | null }];
+  liftDone: [{ site: string; family?: string; kept: string[]; guest: boolean }, { done: true }];
+  /** The panel's own sign-in, carried at the press (SA6). */
+  liftSessionReady: [Record<string, never>, { to: string | null; why?: "locked" }];
+  liftSessionSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } | null }];
+  liftSessionOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "locked" }];
   signerTouch: [SignerTouchPayload, Record<string, never>];
   signerForget: [SignerSitePayload, Record<string, never>];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */

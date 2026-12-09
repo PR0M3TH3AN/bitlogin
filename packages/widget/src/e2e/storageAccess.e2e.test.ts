@@ -1,0 +1,446 @@
+/**
+ * BitLogin's own storage inside other sites, by the person's choice (2026-12-09, docs/storage-access.md, step 1).
+ * BitLogin's own address, a world on another site, and a client showing the panel on a third, with stand-in relays
+ * and one throwaway account:
+ * - where the browser allows it (Chrome as it ships), with no press (the owner, 2026-12-09: "No press"), a world's
+ *   frame tells the world who the visitor is, by key and name, and lets it do nothing as them (SA8);
+ * - where it blocks it, the panel's "Stay signed in across worlds" is the one press, and nothing is told before it;
+ * - a world allowed while blocked is still allowed after: its grant carried into BitLogin's own storage, once (SA6);
+ * - the panel's own sign-in is carried too, at the press or once the browser allows it;
+ * - where nothing can be kept, the panel asks for BitLogin's own storage first; given it, the panel goes on; refused,
+ *   the next press opens BitLogin's window (SA-D3).
+ * Runs where Playwright's full Chromium is installed (the headless shell gives a frame no storage handle).
+ */
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { BrowserContext, Page } from "playwright";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { liveHeaders } from "./liveHeaders.js";
+
+const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
+
+let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** BitLogin's own widget at its own address, with the stand-in relays. */
+const ownPage = (relays: string) => `<!doctype html><meta charset="utf-8"><title>BitLogin's own widget</title>
+<bitlogin-auth vault-relays="${relays}" discovery-relays="${relays}"></bitlogin-auth>
+<script type="module" src="/vendor/bitlogin/bitlogin.js"></script>`;
+
+/** A world: BitLogin's signer frame, and a way to ask it for its state. */
+const worldPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${signIn}/signer/" style="width:1px;height:1px;border:0"></iframe>
+<script type="module">
+  const SIGNIN = "${signIn}";
+  window.replies = [];
+  addEventListener("message", (e) => { if (e.origin === SIGNIN && e.data && e.data.nswp === "nswp-signer") window.replies.push(e.data); });
+  let n = 0;
+  window.ask = (m) => {
+    const id = "q" + ++n;
+    document.getElementById("signer").contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...m }, SIGNIN);
+    return id;
+  };
+  // BitLogin's window, from a press, as a world's kit opens it.
+  window.openBitLogin = () => !!window.open(SIGNIN + "/connect/", "nswp-connect", "popup,width=460,height=660");
+</script>`;
+
+/** A client as BitPortal's shell: the panel, and what it says. */
+const shellPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><title>a shell</title><div id="slot"></div>
+<script type="module">
+  const SIGNIN = "${signIn}";
+  window.said = [];
+  addEventListener("message", (e) => { if (e.origin === SIGNIN && e.data && e.data.bitlogin === "bitlogin-panel") window.said.push({ t: e.data.t, at: Date.now() }); });
+  window.say = (m) => document.getElementById("panel").contentWindow.postMessage({ bitlogin: "bitlogin-panel", v: 1, ...m }, SIGNIN);
+  window.show = (mode) => {
+    window.said = [];
+    const panel = document.createElement("iframe");
+    panel.id = "panel";
+    panel.allow = "publickey-credentials-get " + SIGNIN + "; publickey-credentials-create " + SIGNIN;
+    panel.src = SIGNIN + "/connect/panel/";
+    panel.style.cssText = "width:420px;height:700px;border:0";
+    document.getElementById("slot").replaceChildren(panel);
+    const again = setInterval(() => {
+      if (window.said.some((m) => m.t === "ready")) return clearInterval(again);
+      window.say({ t: "hello", mode });
+    }, 50);
+  };
+</script>`;
+
+describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the person's choice", () => {
+  let relaySet: MockRelay[];
+  let relays = "";
+  const servers: Server[] = [];
+  let signIn = "";
+  let world = "";
+  let shell = "";
+
+  const serve = async (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const html = (body: string) => void res.writeHead(200, { "content-type": MIME[".html"]!, "cache-control": "no-store" }).end(body);
+    if (url.pathname === "/world.html") return html(worldPage(signIn));
+    if (url.pathname === "/shell.html") return html(shellPage(signIn));
+    if (url.pathname === "/connect/widget-test.html") return html(ownPage(relays));
+    const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+    const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+    if (!existsSync(file)) return void res.writeHead(404).end();
+    let body: Buffer | string = await readFile(file);
+    if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+    res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
+  };
+  /** Each its own site: BitLogin at localhost, the world and the shell at two loopback addresses. */
+  const listen = (host: string) =>
+    new Promise<string>((done) => {
+      const server = createServer((req, res) => void serve(req, res));
+      servers.push(server);
+      server.listen(0, host === "localhost" ? "127.0.0.1" : host, () => done(`http://${host}:${(server.address() as { port: number }).port}`));
+    });
+
+  beforeAll(async () => {
+    relaySet = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+    relays = relaySet.map((r) => r.url).join(",");
+    signIn = await listen("localhost");
+    world = await listen("127.0.0.1");
+    shell = await listen("127.0.0.2");
+  }, 60_000);
+
+  afterAll(async () => {
+    for (const s of servers) s.close();
+    await Promise.all((relaySet ?? []).map((r) => r.close()));
+  });
+
+  /**
+   * Chromium as it ships: Playwright turns storage partitioning off by default (its ThirdPartyStoragePartitioning in
+   * the one --disable-features it passes), which would let every frame share BitLogin's own storage and test nothing.
+   * The same switch is passed without it, read from Playwright's own launch so nothing else differs.
+   */
+  let partitioned: { ignoreDefaultArgs: string[]; args: string[] } | null = null;
+  const launch = async () => {
+    if (!partitioned) {
+      const probe = await playwright!.chromium.launchServer({ channel: "chromium" });
+      const cmdline = readFileSync(`/proc/${probe.process().pid}/cmdline`, "utf8").split(/[\0 ]/u);
+      await probe.close();
+      const off = cmdline.find((a) => a.startsWith("--disable-features="));
+      if (!off || !off.includes("ThirdPartyStoragePartitioning")) throw new Error(`Playwright's switches changed: ${off}`);
+      const kept = off.slice("--disable-features=".length).split(",").filter((f) => f !== "ThirdPartyStoragePartitioning");
+      partitioned = { ignoreDefaultArgs: [off], args: [`--disable-features=${kept.join(",")}`] };
+    }
+    return playwright!.chromium.launch({ channel: "chromium", ...partitioned });
+  };
+
+  /** The world's signer frame's state, asked once it is ready. */
+  const worldState = async (page: Page) => {
+    await page.goto(`${world}/world.html`);
+    await page.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
+    const id = await page.evaluate(() => (window as any).ask({ t: "state" }) as string);
+    await page.waitForFunction((i) => (window as any).replies.some((r: { id?: string }) => r.id === i), id, { timeout: 30_000 });
+    return page.evaluate((i) => (window as any).replies.find((r: { id?: string }) => r.id === i), id) as Promise<Record<string, unknown>>;
+  };
+
+  /** A throwaway account, made in the widget given. */
+  const create = async (w: import("playwright").Locator) => {
+    await w.locator('[data-action="goto-create"]').first().click({ timeout: 60_000 });
+    await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`across-${Date.now().toString(36)}`);
+    await w.locator('form[data-form="create-name"] button[type="submit"]').click();
+    await expect.poll(() => w.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
+    await w.locator("#saved-check").check();
+    await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
+    await w.locator(".phrase-word").first().waitFor({ timeout: 120_000 });
+    const words = (await w.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+    await w.locator('[data-action="goto-verify-phrase"]').click();
+    const inputs = w.locator('form[data-form="verify-phrase"] input');
+    await inputs.first().waitFor({ timeout: 30_000 });
+    for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number((await inputs.nth(i).getAttribute("name"))!.replace("confirm-", ""))]!);
+    await w.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+    await w.locator(".pubkey").waitFor({ timeout: 120_000 });
+    return (await w.locator(".pubkey").innerText()).trim();
+  };
+  const makeAccount = async (context: BrowserContext) => {
+    const own = await context.newPage();
+    await own.goto(`${signIn}/connect/widget-test.html`);
+    await create(own.locator("bitlogin-auth"));
+    const me = await own.evaluate(() => (window as any).bitlogin.activeSession().publicKey as string);
+    await own.close();
+    return me;
+  };
+
+  const showPanel = async (page: Page, mode: string) => {
+    await page.goto(`${shell}/shell.html`);
+    await page.evaluate((m) => (window as any).show(m), mode);
+    await page.waitForFunction(() => (window as any).said.some((m: { t: string }) => m.t === "ready"), undefined, { timeout: 60_000 });
+    return page.frameLocator("#panel");
+  };
+
+  /**
+   * A browser that blocks third-party storage (Brave, Chrome so set), stood in: BitLogin's frames are told they have
+   * no access, and given it, for their top-level site, only at a press inside them, or where the test grants it for
+   * that site (the browser's own grant, or BitBrowser carrying one). This Chromium can't be set to block it itself.
+   */
+  const blocking = async (context: BrowserContext) => {
+    const granted = new Set<string>();
+    await context.exposeBinding("__saGranted", ({ page }) => granted.has(new URL(page.url()).origin));
+    await context.exposeBinding("__saGrant", ({ page }) => void granted.add(new URL(page.url()).origin));
+    await context.addInitScript((bitlogin) => {
+      if (location.origin !== bitlogin || window.top === window) return;
+      const w = window as any;
+      const real = Document.prototype.requestStorageAccess;
+      Document.prototype.hasStorageAccess = async () => (await w.__saGranted()) === true;
+      const query = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = (async (d: PermissionDescriptor) => (d && d.name === ("storage-access" as PermissionName) ? { state: (await w.__saGranted()) ? "granted" : "prompt" } : query(d))) as never;
+      Document.prototype.requestStorageAccess = async function (this: Document, types?: unknown) {
+        if (!(await w.__saGranted())) {
+          if (!navigator.userActivation.isActive) throw new DOMException("Not allowed.", "NotAllowedError");
+          await w.__saGrant();
+        }
+        return (real as any).call(this, types);
+      } as never;
+    }, signIn);
+    return { grant: (origin: string) => void granted.add(origin) };
+  };
+
+  const signRefused = async (page: Page) => {
+    const id = await page.evaluate(() => (window as any).ask({ t: "sign", event: { kind: 1, content: "hello", tags: [], created_at: Math.floor(Date.now() / 1000) } }) as string);
+    await page.waitForFunction((i) => (window as any).replies.some((r: { id?: string }) => r.id === i), id, { timeout: 30_000 });
+    return (await page.evaluate((i) => (window as any).replies.find((r: { id?: string }) => r.id === i), id)).t === "refused";
+  };
+
+  it("runs in a browser that keeps a framed site's storage apart, as Chrome does", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/widget-test.html`);
+      await own.evaluate(() => localStorage.setItem("sa-partition-check", "own"));
+      const page = await context.newPage();
+      await page.goto(`${world}/world.html`);
+      const sf = page.frames().find((f) => f.url().startsWith(`${signIn}/signer/`))!;
+      await sf.waitForLoadState();
+      expect(await sf.evaluate(() => localStorage.getItem("sa-partition-check"))).toBeNull();
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
+  it("with no press where the browser allows it, tells a world who the visitor is, and lets it do nothing as them", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const me = await makeAccount(context);
+      const page = await context.newPage();
+      const state = await worldState(page);
+      expect(state.unlocked).toBe(false);
+      expect(state.pubkey).toBeUndefined();
+      expect((state.known as { pubkey: string }).pubkey).toBe(me);
+      expect(await signRefused(page)).toBe(true);
+      // Nothing to press: the panel is on BitLogin's own storage already, signed in, and offers no button.
+      const panel = await showPanel(page, "account");
+      await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
+      expect(await panel.locator("#across").isVisible()).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  it("where the browser blocks it, the panel's button is the one press, and nothing is told before it", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const { grant } = await blocking(context);
+      const me = await makeAccount(context);
+      const page = await context.newPage();
+      const before = await worldState(page);
+      expect(before.known).toBeUndefined();
+      expect(before.unlocked).toBe(false);
+
+      let panel = await showPanel(page, "account");
+      await panel.locator("#across").waitFor({ state: "visible", timeout: 30_000 });
+      expect(await panel.locator("#across").innerText()).toContain("You'll be signed in as you in every world");
+      await sleep(1200);
+      await panel.locator("#across-go").click();
+      panel = page.frameLocator("#panel");
+      await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
+      await expect.poll(() => panel.locator("#across").isVisible(), { timeout: 10_000 }).toBe(false);
+
+      // Granted for the world's site too (as BitBrowser carries it through a door): the world is told who it is.
+      grant(world);
+      const after = await worldState(page);
+      expect((after.known as { pubkey: string }).pubkey).toBe(me);
+      expect(after.unlocked).toBe(false);
+      expect(await signRefused(page)).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  it("carries a world allowed while blocked into BitLogin's own storage, once", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const { grant } = await blocking(context);
+      const me = await makeAccount(context);
+      const page = await context.newPage();
+
+      // Allowed in BitLogin's window: the grant is kept in the world's own store.
+      await worldState(page);
+      const popup = context.waitForEvent("page", { timeout: 60_000 });
+      await page.mouse.click(5, 5);
+      expect(await page.evaluate(() => (window as any).openBitLogin())).toBe(true);
+      const win = await popup;
+      await win.locator("#allow").waitFor({ state: "visible", timeout: 120_000 });
+      await win.waitForTimeout(1200);
+      await win.locator("#allow").click();
+      // The frame says so itself once it has kept the grant; only then is the world loaded again.
+      await page.waitForFunction(() => (window as any).replies.some((r: { t: string; unlocked?: boolean; id?: string }) => r.t === "state" && r.unlocked === true && !r.id), undefined, { timeout: 60_000 });
+      expect((await worldState(page)).unlocked).toBe(true);
+
+      // Then BitLogin's own storage is given for the world's site: still allowed, as the same account, asked nothing.
+      grant(world);
+      const after = await worldState(page);
+      expect(after.unlocked).toBe(true);
+      expect(after.pubkey).toBe(me);
+      const sf = page.frames().find((f) => f.url().startsWith(`${signIn}/signer/`))!;
+      // Carried once: the world's own store (the frame page's, still split by site) no longer holds its grant.
+      const worldKeeps = await sf.evaluate(async () => {
+        const db: IDBDatabase | null = await new Promise((ok) => { const r = indexedDB.open("bitlogin"); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); });
+        if (!db || !db.objectStoreNames.contains("kv")) return [];
+        return new Promise<string[]>((ok) => { const q = db.transaction("kv").objectStore("kv").getAllKeys(); q.onsuccess = () => ok(q.result.map(String)); q.onerror = () => ok([]); });
+      });
+      expect(worldKeeps).not.toContain(`bitlogin:signer-grant:v1:${world}`);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  /** Until it has held still for a second: what loads around it can move it, and a press would land beside it. */
+  const settled = async (target: import("playwright").Locator) => {
+    let last = "";
+    for (let still = 0; still < 4; ) {
+      const now = JSON.stringify(await target.boundingBox({ timeout: 30_000 }));
+      still = now === last ? still + 1 : 0;
+      last = now;
+      await sleep(250);
+    }
+  };
+
+  /** A throwaway account made only inside the panel, on its own store. */
+  const accountInPanel = async (page: Page) => {
+    const panel = await showPanel(page, "account");
+    // The button shows once the browser has answered, above the account: the page settles before it is pressed.
+    await panel.locator("#across").waitFor({ state: "visible", timeout: 30_000 });
+    await settled(panel.locator('#account-slot bitlogin-auth [data-action="goto-create"]').first());
+    return { panel, shown: await create(panel.locator("#account-slot bitlogin-auth")) };
+  };
+  const ownShows = async (context: BrowserContext) => {
+    const own = await context.newPage();
+    await own.goto(`${signIn}/connect/widget-test.html`);
+    await own.locator("bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
+    return (await own.locator("bitlogin-auth .pubkey").innerText()).trim();
+  };
+
+  it("carries the panel's own sign-in at the press: still signed in, as the same account", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      await blocking(context);
+      const page = await context.newPage();
+      const { panel, shown } = await accountInPanel(page);
+      await panel.locator("#across").waitFor({ state: "visible", timeout: 30_000 });
+      await sleep(1200);
+      await panel.locator("#across-go").click();
+      const again = page.frameLocator("#panel");
+      // Carried, and the panel back on BitLogin's own storage: the button is gone. Only then is anything looked at,
+      // as the panel was signed in (on its own store) before the press too.
+      await expect.poll(() => again.locator("#across").isVisible(), { timeout: 60_000 }).toBe(false);
+      await again.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
+      expect((await again.locator("#account-slot bitlogin-auth .pubkey").innerText()).trim()).toBe(shown);
+      expect(await ownShows(context)).toBe(shown);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  it("carries the panel's own sign-in once the browser allows it, with no press", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const { grant } = await blocking(context);
+      const page = await context.newPage();
+      const { shown } = await accountInPanel(page);
+      // The browser now gives it (the person allowed it in its settings, say): the panel, opened again, is signed in.
+      grant(shell);
+      const panel = await showPanel(page, "account");
+      await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
+      expect((await panel.locator("#account-slot bitlogin-auth .pubkey").innerText()).trim()).toBe(shown);
+      expect(await ownShows(context)).toBe(shown);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  /** The panel's own storage blocked, as a browser set to block third-party site data has it. */
+  const blocked = async (context: BrowserContext, refuse: boolean) => {
+    await blocking(context);
+    await context.addInitScript((no) => {
+      if (!location.pathname.startsWith("/connect/panel/")) return;
+      const insecure = () => {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      };
+      Object.defineProperty(window, "localStorage", { get: insecure });
+      indexedDB.open = insecure as never;
+      // The person says no to the browser's question.
+      if (no) Document.prototype.requestStorageAccess = () => Promise.reject(new DOMException("Refused.", "NotAllowedError"));
+    }, refuse);
+  };
+
+  it("where nothing can be kept, asks for BitLogin's own storage first, and given it goes on in the panel", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      await blocked(context, false);
+      const page = await context.newPage();
+      const panel = await showPanel(page, "account");
+      await panel.locator("#no-storage-keep").waitFor({ state: "visible", timeout: 30_000 });
+      expect(await panel.locator("#no-storage-open").isVisible()).toBe(false);
+      await sleep(1200);
+      await panel.locator("#no-storage-keep").click();
+      // Loaded again on BitLogin's own storage: the panel itself, nobody signed in yet, and no window opened.
+      await page.frameLocator("#panel").locator('#account-slot bitlogin-auth [data-action="goto-create"]').waitFor({ timeout: 60_000 });
+      expect(await page.frameLocator("#panel").locator("#no-storage").isVisible()).toBe(false);
+      expect(context.pages().length).toBe(1);
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
+
+  it("refused, the next press opens BitLogin's window", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      await blocked(context, true);
+      const page = await context.newPage();
+      const panel = await showPanel(page, "account");
+      await panel.locator("#no-storage-keep").waitFor({ state: "visible", timeout: 30_000 });
+      await sleep(1200);
+      await panel.locator("#no-storage-keep").click();
+      await panel.locator("#no-storage-refused").waitFor({ state: "visible", timeout: 10_000 });
+      expect(await panel.locator("#no-storage-keep").isVisible()).toBe(false);
+      const popup = context.waitForEvent("page");
+      await panel.locator("#no-storage-open").click();
+      const win = await popup;
+      await win.waitForLoadState("domcontentloaded");
+      expect(new URL(win.url()).pathname).toBe("/connect/");
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
+});

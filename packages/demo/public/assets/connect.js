@@ -36,10 +36,16 @@ import {
   SIGN_LIMITS,
   LOOK_WORDS,
   lookLines,
-  readLookNote
+  readLookNote,
+  askStorageAccess,
+  askStorageHandle,
+  grantedStorageHandle,
+  storageAccessState
 } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
+/** Who is signed in: on BitLogin's own storage where this frame was given it (docs/storage-access.md), else this page's. */
+const readWho = async () => readCachedSession({ indexedDB: (await grantedStorageHandle().catch(() => null))?.indexedDB });
 
 const $ = (id) => document.getElementById(id);
 /** Whether this is the panel, by its own address. /connect/ itself may never be framed. */
@@ -774,7 +780,7 @@ const unlock = (lock, then, words) => {
       $("unlock").hidden = true;
       if (then) return then();
       // Open. Someone is signed in, or nobody is and one of the accounts kept here is to be chosen.
-      who = await readCachedSession();
+      who = await readWho();
       return who ? ask() : choose();
     }
     if (result.removed) {
@@ -809,7 +815,7 @@ const signIn = () => {
   // The ordinary widget, on BitLogin's own page: the one place a password is typed.
   const widget = makeWidget();
   widget.addEventListener("bitlogin-login", async () => {
-    who = await readCachedSession();
+    who = await readWho();
     if (!who) return;
     widget.remove();
     ask();
@@ -832,8 +838,74 @@ const makeWidget = () => {
  * Everything else BitLogin does, in the panel (§SW19.4): the whole widget, as the account page has it, so nothing
  * needs a window of its own. Opened from "Account and more", or by a client that asked for it.
  */
+/**
+ * Carry the sign-in kept on this panel's own store onto BitLogin's own storage (SA6), sealed from one of BitLogin's
+ * workers to the other: `own` runs on BitLogin's own storage, `theirs` on the panel's own store.
+ */
+const carrySignIn = async (own, theirs) => {
+  const ready = await own.liftSessionReady();
+  if (!ready.to) return;
+  const sealed = await theirs.liftSessionSeal(ready.to);
+  if (sealed) await own.liftSessionOpen(sealed);
+};
+/** The panel's own store carried once: at the press, or at the first load on BitLogin's own storage. */
+const PANEL_LIFTED = "bitlogin:panel-lifted:v1";
+const markLifted = () => {
+  try {
+    localStorage.setItem(PANEL_LIFTED, String(Math.floor(Date.now() / 1000)));
+  } catch {
+    /* tried again at the next load */
+  }
+};
+/** At the press: the handle just given; this page's worker is still on the panel's own store. */
+const carryAtPress = async (handle) => {
+  const own = await createHeadlessSigner({ ...relays, storageHandle: handle });
+  try {
+    await carrySignIn(own, await theWorker());
+    markLifted();
+  } finally {
+    own.destroy();
+  }
+};
+/**
+ * Where the browser gave BitLogin's own storage with no press (Chrome as it ships; the owner, 2026-12-09: "No press"),
+ * this page's worker is on it from the start: what the panel's own store kept from before is carried, once.
+ */
+const carryAtLoad = async () => {
+  if (!inPanel || !(await grantedStorageHandle().catch(() => null))) return;
+  try {
+    if (localStorage.getItem(PANEL_LIFTED)) return;
+  } catch {
+    // No store of the panel's own: nothing kept in it to carry.
+    return;
+  }
+  let theirs = null;
+  try {
+    theirs = await createHeadlessSigner({ ...relays, ownStorage: false });
+    await carrySignIn(await theWorker(), theirs);
+  } finally {
+    theirs?.destroy();
+    markLifted();
+  }
+};
+/** "Stay signed in across worlds", on the panel's account screen, where the browser can be asked (SA4). */
+const offerAcross = async () => {
+  $("across").hidden = true;
+  if (!inPanel || (await storageAccessState()) !== "ask") return;
+  $("across-no").hidden = true;
+  $("across").hidden = false;
+  $("across-go").onclick = async () => {
+    const handle = await askStorageHandle();
+    if (!handle) return void ($("across-no").hidden = false);
+    // The account signed in here is carried onto BitLogin's own storage first, sealed between BitLogin's own workers:
+    // so the panel, loaded again, is signed in as it was (SA6). Where it can't be, the person signs in once there.
+    await carryAtPress(handle).catch(() => {});
+    bringUpToDate("account");
+  };
+};
 const showAccount = () => {
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests"]) $(id).hidden = true;
+  void offerAcross();
   // One widget at a time.
   $("widget-slot").replaceChildren();
   if (!$("account-slot").firstChild) {
@@ -855,7 +927,7 @@ const showAccount = () => {
       }
     });
     widget.addEventListener("bitlogin-login", async () => {
-      who = await readCachedSession();
+      who = await readWho();
       // Signed in, or the guest secured: no longer a guest here.
       securingGuest = false;
       $("guest").hidden = true;
@@ -905,7 +977,7 @@ const leaveAccount = async () => {
   $("account").hidden = true;
   $("account-slot").replaceChildren();
   if (!found) return leave(false);
-  who = await readCachedSession();
+  who = await readWho();
   startOver();
   who ? ask() : signIn();
 };
@@ -990,7 +1062,7 @@ const switchTo = async (pubkey) => {
     status("That account is no longer kept on this device. Choose another, or sign in to it.");
     return choose();
   }
-  who = await readCachedSession();
+  who = await readWho();
   startOver();
   if (!who) return signIn();
   ask();
@@ -1086,7 +1158,7 @@ const OWN_PAGES = {
 const openOwnPage = async (mode) => {
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
-  who = await readCachedSession();
+  who = await readWho();
   // A panel shown again, for the account its worker already took up, needn't take it up again: that would wait
   // behind whatever the worker is still reading (§SW19.8).
   let why = "";
@@ -1111,7 +1183,7 @@ const openOwnPage = async (mode) => {
       lock,
       async () => {
         const opened = await (await theWorker()).restore().catch(() => null);
-        who = await readCachedSession();
+        who = await readWho();
         if (opened && who) {
           restoredFor = who.pubkey;
           return void page.open();
@@ -1145,7 +1217,7 @@ $("close").addEventListener("click", () => leave(false));
 
 /** What the person is asked first, once the signer is found: as the window has always done it. */
 const begin = async (wantsSwitch) => {
-  who = await readCachedSession();
+  who = await readWho();
   const lock = await (await theWorker()).lockStatus().catch(() => null);
   lockOn = lock?.on === true;
   // Asked for the chooser (a site's "switch account"), or more than one account is kept here and this site has
@@ -1213,7 +1285,23 @@ const noStorage = (mode, world) => {
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
   status("");
   $("no-storage-blocked").hidden = true;
+  $("no-storage-refused").hidden = true;
   $("no-storage").hidden = false;
+  // Where the browser can give BitLogin's frame its own storage (not Safari), that is asked first (SA-D3). Asking uses
+  // up the press, and a window must open inside one: refused, the next press opens the window.
+  $("no-storage-keep").hidden = true;
+  $("no-storage-open").hidden = false;
+  void storageAccessState().then((can) => {
+    if (can !== "ask") return;
+    $("no-storage-keep").hidden = false;
+    $("no-storage-open").hidden = true;
+    $("no-storage-keep").onclick = async () => {
+      if (await askStorageAccess()) return void bringUpToDate(mode, world);
+      $("no-storage-keep").hidden = true;
+      $("no-storage-refused").hidden = false;
+      $("no-storage-open").hidden = false;
+    };
+  });
   $("no-storage-open").onclick = () => {
     const { url, own } = windowFor(mode, world);
     const opened = window.open(url, "bitlogin", "popup,width=480,height=760");
@@ -1234,7 +1322,7 @@ const route = async (mode, world) => {
     wantedOwn = "";
     securingGuest = true;
     showAccount();
-    who = await readCachedSession();
+    who = await readWho();
     const family = inPanel && client ? familyOf(client) : "";
     const kept = !who && family && knownFamily(family) ? await (await theWorker()).guestStatus(family).catch(() => null) : null;
     const widget = $("account-slot").firstChild;
@@ -1405,7 +1493,9 @@ if (inPanel) {
     holdingSizes = true;
     shown();
     const until = performance.now() + READY_WAIT_MS;
-    keepsNothing = !(await storageKept());
+    // BitLogin's own storage, where the browser gives this frame it, keeps what this page's own store can't.
+    keepsNothing = !(await grantedStorageHandle().catch(() => null)) && !(await storageKept());
+    await carryAtLoad().catch(() => {});
     const first = route(hello.mode, hello.world).catch(() => {});
     await Promise.race([first, new Promise((done) => setTimeout(done, READY_WAIT_MS))]);
     await heightStill(until);
