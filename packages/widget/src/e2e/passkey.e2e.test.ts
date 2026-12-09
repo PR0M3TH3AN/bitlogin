@@ -5688,6 +5688,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const loginName = `room-${Date.now().toString(36)}`;
         await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(loginName);
         await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+        // The password is made just after its screen is drawn (#118): read once it is here, not before.
+        await expect.poll(() => widget.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
         const password: string = await widget.locator("#generatedPassword").inputValue();
         await widget.locator("#saved-check").check();
         await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
@@ -5856,6 +5858,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await widget.locator('[data-action="goto-create"]').click();
           await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(name);
           await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+          // The password is made just after its screen is drawn (#118): read once it is here, not before.
+          await expect.poll(() => widget.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
           const password: string = await widget.locator("#generatedPassword").inputValue();
           await widget.locator("#saved-check").check();
           await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();

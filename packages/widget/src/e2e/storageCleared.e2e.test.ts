@@ -440,6 +440,8 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         await pressable();
         await pressUntil(widget().locator('[data-action="goto-change-password"]'), widget().locator("#oldPassword"));
         await widget().locator("#oldPassword").fill(first.password);
+        // The new password is made just after its screen is drawn (#118): read once it is here, not before.
+        await expect.poll(() => widget().locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
         const newPassword = await widget().locator("#generatedPassword").inputValue();
         await widget().locator('form[data-form="change-password"] button[type="submit"]').click();
         await clearPanelStorage();
