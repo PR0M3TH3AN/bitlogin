@@ -1122,9 +1122,9 @@ async function seenTakenBack(me: string, record: TakenBack | null, nowSeconds: n
 let ownPageHere = false;
 const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant && !ownPageHere && !!selfOrigin() && !SIGN_IN_ADDRESSES.includes(selfOrigin());
 
-/** The site and family a carry-over is for (SA6): an origin, and only the family it belongs to. */
 /** Where BitLogin's own storage notes that a world's store was carried from, once (docs/storage-access.md SA6). */
 const LIFTED_PREFIX = "bitlogin:lifted:v1:";
+/** The site and family a carry-over is for (SA6): an origin, and only the family it belongs to. */
 function liftPlace(payload: unknown): { site: string; family: string | null } {
   const p = payload as { site?: unknown; family?: unknown };
   const site = cleanOrigin(p.site);
