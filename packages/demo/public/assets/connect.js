@@ -49,6 +49,14 @@ const inPanel = location.pathname.includes("/connect/panel/");
  * is "Your BitLogin account", the panel's own account page, at bitlogin.network itself.
  */
 const atOwnAddress = !inPanel && window.parent === window && !window.opener;
+/** Whether the page that opened this window is BitLogin's own panel: only this origin's own page can be read so. */
+const openedByOwnPanel = () => {
+  try {
+    return !inPanel && window.opener?.location.origin === location.origin && window.opener.location.pathname.includes("/connect/panel/");
+  } catch {
+    return false;
+  }
+};
 /** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
 const DOORS = { wallet: "wallet", files: "files", purchases: "library" };
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
@@ -1156,8 +1164,69 @@ const begin = async (wantsSwitch) => {
  * listened to only if BitLogin lists it. Until then nothing is said to anyone. A client sends it again until it
  * hears "ready", so a hello sent before this page was listening is not lost.
  */
+/**
+ * Whether this browser lets the panel keep anything (2026-12-09, D3 of docs/panel-on-phones-and-headsets.md). The
+ * panel is a frame under the client's site: a browser set to block third-party cookies or site data, or some private
+ * windows, give it no storage at all. The panel's worker is under the same rule as its page, so the page's answer is
+ * its too. A browser too slow to answer in a moment is taken to keep things: only a refusal turns the panel away.
+ */
+const storageKept = () =>
+  Promise.race([
+    new Promise((done) => {
+      let request;
+      try {
+        request = indexedDB.open("bitlogin-kept-check", 1);
+      } catch {
+        return done(false);
+      }
+      request.onupgradeneeded = () => request.result.createObjectStore("s");
+      request.onerror = () => done(false);
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          const tx = db.transaction("s", "readwrite");
+          tx.objectStore("s").put(1, "k");
+          tx.oncomplete = () => (db.close(), done(true));
+          tx.onerror = tx.onabort = () => (db.close(), done(false));
+        } catch {
+          db.close();
+          done(false);
+        }
+      };
+    }),
+    new Promise((done) => setTimeout(() => done(true), 3000))
+  ]);
+let keepsNothing = false;
+/** What BitLogin's own window is opened at, for what the panel was shown for. */
+const windowFor = (mode, world) => {
+  // A world's question: the window answers that world's signer, found beside this panel (window.ts, `viaPanel`).
+  if ((mode === "ask" || mode === "switch") && world) return { url: new URL(`../#${mode === "switch" ? "panel-switch" : "panel"}=${encodeURIComponent(world)}`, location.href).href, own: false };
+  // Anything else is the person's own: their account, files, wallet or purchases, at BitLogin's own address.
+  const door = mode === "files" ? "#files" : mode === "wallet" ? "#wallet" : mode === "library" ? "#purchases" : "";
+  return { url: new URL(`../${door}`, location.href).href, own: true };
+};
+/**
+ * Where nothing can be kept: one plain screen, and one press that opens BitLogin's own window. The client is told
+ * only once the window is open, so that a client closing the panel on it never takes the button away first.
+ */
+const noStorage = (mode, world) => {
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
+  status("");
+  $("no-storage-blocked").hidden = true;
+  $("no-storage").hidden = false;
+  $("no-storage-open").onclick = () => {
+    const { url, own } = windowFor(mode, world);
+    const opened = window.open(url, "bitlogin", "popup,width=480,height=760");
+    if (!opened) return void ($("no-storage-blocked").hidden = false);
+    // At its own address, the window is the person's own page: it is opened by nobody.
+    if (own) opened.opener = null;
+    toClient({ t: "no-storage", opened: true });
+  };
+};
+
 /** Open the panel for what it is shown for: the account, a file browser, a wallet, purchases, or a world's question. */
 const route = async (mode, world) => {
+  if (inPanel && keepsNothing) return noStorage(mode, world);
   if (mode === "account") return showAccount();
   // From a press at the client: straight to "Secure this account" where this browser keeps a guest for its family;
   // otherwise the account page, with nothing to secure (docs/guest-accounts.md G6).
@@ -1218,7 +1287,7 @@ const hide = () => {
   if (found?.ask && !finished) void found.answer(null).catch(() => false);
   finished = true;
   found = null;
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account", "no-storage"]) $(id).hidden = true;
   status("");
   clearTimeout(release);
   release = setTimeout(letWorkerGo, HIDDEN_RELEASE_MS);
@@ -1336,6 +1405,7 @@ if (inPanel) {
     holdingSizes = true;
     shown();
     const until = performance.now() + READY_WAIT_MS;
+    keepsNothing = !(await storageKept());
     const first = route(hello.mode, hello.world).catch(() => {});
     await Promise.race([first, new Promise((done) => setTimeout(done, READY_WAIT_MS))]);
     await heightStill(until);
@@ -1404,6 +1474,13 @@ if (inPanel) {
   else showAccount();
 } else if (!window.opener) {
   status("This window is opened by a site, when you ask it to sign in with BitLogin. There is nothing to do here on its own.");
+} else if (/^#panel(-switch)?=/u.test(location.hash) && openedByOwnPanel()) {
+  // Opened by BitLogin's own panel, where its browser keeps nothing (D3): the world's signer is beside that panel,
+  // in its client's page, and only the world the panel was shown for is answered.
+  const world = decodeURIComponent(location.hash.slice(location.hash.indexOf("=") + 1));
+  found = await findEmbeddedSigner({ viaPanel: true, world });
+  if (!found) status("BitLogin's signer wasn't found in that world, so there is nothing to allow. The world may not support it yet.");
+  else await begin(location.hash.startsWith("#panel-switch="));
 } else {
   found = await findEmbeddedSigner();
   if (!found) {

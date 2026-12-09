@@ -1247,6 +1247,17 @@ password. The panel's own headers allow passkeys
   client delegates it: tested in Chromium with a virtual authenticator
   (creating a passkey account in the panel's frame; signing in again with it there is not yet tested). Not yet tried: Brave, Firefox,
   Safari, and real platform passkeys.
+- **A browser that keeps nothing for a framed page** (third-party cookies
+  or site data blocked, some private windows; 2026-12-09, D3 of
+  `docs/panel-on-phones-and-headsets.md`): the panel checks, as it opens,
+  that it can write to IndexedDB. Where it can't, it shows one plain
+  screen, "Sign in in BitLogin's own window", and its one button opens that
+  window in the same press: at BitLogin's own address for the person's own
+  pages, and for a world's question a window that answers that world's
+  signer, found beside the panel (`findEmbeddedSigner` `viaPanel`, taken
+  only where its opener is BitLogin's own panel). Only then is the client
+  told, `{ t: "no-storage", opened: true }`, and it closes the panel. A
+  client that never hears it leaves the plain screen up, which still works.
 - **A browser that clears a framed page's storage when the client's last
   tab closes** (Brave does this for third-party storage) signs the visitor
   out of the panel each time. With a passkey that is one press. Not yet

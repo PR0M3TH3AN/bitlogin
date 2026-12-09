@@ -31,6 +31,15 @@
   <p id="status" class="connect-status" role="status">Looking for the site that asked.</p>
   <button id="reload-updated" class="btn primary" type="button" hidden>Reload BitLogin</button>
 
+  <!-- The panel where this browser keeps nothing for it (docs/panel-on-phones-and-headsets.md, D3). -->
+  <section id="no-storage" class="connect-card" hidden>
+    <h1>Sign in in BitLogin's own window</h1>
+    <p>This browser doesn't let BitLogin keep anything inside other sites, so here you would be signed out at once.</p>
+    <p class="connect-small">Usually a setting: blocked third-party cookies or site data, or a private window.</p>
+    <button id="no-storage-open" class="btn primary" type="button">Open BitLogin</button>
+    <p id="no-storage-blocked" class="connect-warning" hidden>Your browser stopped the window. Allow pop-ups from this site, then press Open BitLogin again.</p>
+  </section>
+
   <section id="unlock" class="connect-card" hidden>
     <h1>Unlock BitLogin</h1>
     <p id="unlock-why">This browser is locked. Open it to answer the site that is asking.</p>

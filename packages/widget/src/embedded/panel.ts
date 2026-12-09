@@ -99,7 +99,13 @@ export type PanelToClient =
    * The account here is signed out, or locked: a client keeping this panel between openings should let it go now
    * (sign-in-window.md §SW19.8). Sent whether the panel is shown or hidden. It says nothing about the account.
    */
-  | { t: "gone"; why: "signed-out" | "locked" };
+  | { t: "gone"; why: "signed-out" | "locked" }
+  /**
+   * This browser keeps nothing for the panel, and BitLogin's own window has been opened, at the person's press, in
+   * its place (2026-12-09, D3 of docs/panel-on-phones-and-headsets.md). The client closes the panel now. Said only
+   * once the window is open: a client that never hears it leaves the panel's plain screen up, which still works.
+   */
+  | { t: "no-storage"; opened: true };
 
 export function panelMessage(message: PanelToClient | PanelHello): Record<string, unknown> {
   return { bitlogin: PANEL_PROTOCOL, v: PANEL_VERSION, ...message };
@@ -133,6 +139,7 @@ export function readPanelReply(data: unknown): PanelToClient | null {
   }
   if (d.t === "close") return { t: "close", allowed: d.allowed === true };
   if (d.t === "gone" && (d.why === "signed-out" || d.why === "locked")) return { t: "gone", why: d.why };
+  if (d.t === "no-storage" && d.opened === true) return { t: "no-storage", opened: true };
   return null;
 }
 
