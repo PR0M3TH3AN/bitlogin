@@ -65,8 +65,8 @@ import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayLis
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
-import { isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
-import { createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
+import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
+import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
@@ -86,8 +86,8 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
+import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
+import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -114,6 +114,22 @@ import {
   takeBack,
   writeRelaysFrom,
   writeTakenBack,
+  readSeenTakenBack,
+  readWidgetCheck,
+  SIGNED_IN_BEFORE_THIS,
+  takeBackSeenKey,
+  widgetCheckDue,
+  widgetCheckKey,
+  widgetCheckOutcome,
+  writeWidgetCheck,
+  mergeSignedInAt,
+  newestOwnRecord,
+  NOTHING_SIGNED_IN,
+  readSignedInAt,
+  signedInChanges,
+  SIGNED_IN_D,
+  writeSignedInAt,
+  type SignedInAt,
   type TakenBack
 } from "../embedded/takeBack.js";
 import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSION_KEY } from "../publicSession.js";
@@ -122,6 +138,7 @@ import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
+import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
 import type {
   WorkerRequest,
   WorldSavePayload,
@@ -339,6 +356,8 @@ function lockNow(): void {
   if (lockKey) wipe(lockKey);
   lockKey = null;
 }
+// A worker on BitLogin's own storage, closed at its frame's word: its keys go first, as a dedicated one's go with it.
+beforeClose(lockNow);
 
 /**
  * The site's data cleared under an open tab (2026-12-03, the owner: "Yes, sign it out for bitlogin clear data"). When
@@ -385,7 +404,7 @@ async function afterClosedUnder(): Promise<void> {
   leavingFrom = held;
   clearedFrom = pubkey;
   keepOnlyFor(session.everydayPrivateKey.slice(), [...session.relays]);
-  (self as unknown as Worker).postMessage({ notify: "signed-out", why: "storage-cleared" } satisfies WorkerNotification);
+  toPage({ notify: "signed-out", why: "storage-cleared" } satisfies WorkerNotification);
   // The key itself goes once what was already under way has finished: alone, as signing out does.
   void requestQueue
     .run(null, async () => {
@@ -574,6 +593,8 @@ function adoptRecoveredIdentity(recovered: RecoveredIdentity): RecoverResult {
       ? base64urlToBytes(recovered.currentRecoveryPayload.connection_vault_root)
       : undefined
   );
+  // A sign-in, by the recovery phrase: when it was, for the take-back check of the widget inside an application (TB11).
+  void markSignedIn();
   return {
     everydayPublicKey: recovered.everydayPublicKey,
     accountId: recovered.accountId,
@@ -692,6 +713,8 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   // encrypted entry but no cleartext one. Writing it here means the very
   // next lightweight read sees the identity, no re-login required.
   await persistPublicSession();
+  // An app this browser hasn't put in the person's record yet (TB11.2): once, in the background.
+  void rememberSignedIn();
   return {
     restored: true,
     everydayPublicKey: session.signer.getPublicKey(),
@@ -870,7 +893,7 @@ let nostrconnectPending: {
 } | null = null;
 
 function postAuthUrlNotification(url: string): void {
-  (self as unknown as Worker).postMessage({ notify: "nip46-auth-url", url });
+  toPage({ notify: "nip46-auth-url", url });
 }
 
 function requireNip46(): { client: Nip46Client; userPubkey: string } {
@@ -976,6 +999,146 @@ const stopTakeBackWatch = (): void => {
   }
 };
 
+/**
+ * A sign-in here, now: when it was, kept for the take-back check of the widget inside an application (TB11). A
+ * take-back made before it ends nothing of it. Never for a signer frame's session, which keeps its own grant's time.
+ */
+async function markSignedIn(): Promise<void> {
+  if (!session.everydayPrivateKey || session.signerOnly) return;
+  const now = Math.floor(Date.now() / 1000);
+  await store.set(widgetCheckKey(getPublicKeyHex(session.everydayPrivateKey)), writeWidgetCheck({ at: now, checkedAt: now, seenAt: 0 })).catch(() => {});
+  void rememberSignedIn();
+}
+
+/**
+ * The app this widget is in, put in the person's own sealed record of where they signed in (2026-12-09, docs/take-back.md
+ * TB11.2, D-T2), so /sites/ lists it on every device. Only where the app is new to the record: this browser keeps what
+ * it last knew of it, so returning to an app asks nothing and writes nothing. Never written blind: with no relay
+ * answering, an app named only on another device would be dropped, so nothing is written till one does.
+ */
+async function rememberSignedIn(): Promise<void> {
+  if (!session.signer || !widgetChecked()) return;
+  const signer = session.signer;
+  const site = selfOrigin();
+  const me = signer.getPublicKey();
+  const localKey = `${SIGNED_IN_D}:${me}`;
+  const read = (raw: unknown) => {
+    try {
+      return typeof raw === "string" ? readSignedInAt(JSON.parse(raw)) : null;
+    } catch {
+      return null;
+    }
+  };
+  const local = read(await store.get(localKey).catch(() => undefined)) ?? NOTHING_SIGNED_IN;
+  if (!signedInChanges(local, site)) return;
+  const relayUrls = [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12);
+  const pool = readPool(relayUrls);
+  try {
+    const found = await pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [SIGNED_IN_D], limit: 2 }, 5000);
+    if (found.respondedCount < Math.min(2, relayUrls.length) || session.signer !== signer) return;
+    const now = Date.now() / 1000;
+    const newest = newestOwnRecord(found.outcomes.flatMap((o) => o.events), me, SIGNED_IN_D, now);
+    let onRelays: SignedInAt | null = null;
+    if (newest) {
+      try {
+        onRelays = readSignedInAt(JSON.parse(signer.nip44Decrypt(me, newest.content)));
+      } catch {
+        onRelays = null;
+      }
+      // A record that can't be read is not replaced by one built without it.
+      if (!onRelays) return;
+    }
+    const known = mergeSignedInAt(onRelays ?? NOTHING_SIGNED_IN, local);
+    if (!signedInChanges(known, site)) return void (await store.set(localKey, writeSignedInAt(known)).catch(() => {}));
+    const next = mergeSignedInAt(known, { apps: [{ site, at: Math.floor(now) }] });
+    const event = signer.signEvent({
+      kind: TAKE_BACK_KIND,
+      created_at: Math.max(Math.floor(now), (newest?.created_at ?? 0) + 1),
+      tags: [["d", SIGNED_IN_D]],
+      content: signer.nip44Encrypt(me, writeSignedInAt(next))
+    });
+    const accepted = countAcknowledgements(await pool.publishAll(event, 6000));
+    if (accepted >= Math.min(2, relayUrls.length)) await store.set(localKey, writeSignedInAt(next)).catch(() => {});
+  } catch {
+    // Relays gone: the next sign-in or load here tries again.
+  } finally {
+    pool.closeAll();
+  }
+}
+
+/**
+ * One round of asking the relays for the account's take-back record and relay list: shared for ten seconds by
+ * everything checking for this account here (frames that load together, a page and its signer frames), as TB5 has it.
+ * Null where another is asking now and didn't finish in a few seconds: nothing was learned this time.
+ */
+async function takeBackRound(me: string, relayUrls: string[], fresh: boolean): Promise<NonNullable<ReturnType<typeof readTakeBackRound>> | null> {
+  const roundKey = takeBackRoundKey(me);
+  const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
+  let round = fresh ? null : await readRound();
+  for (let waited = 0; round?.pending && waited < 6000; waited += 300) {
+    await new Promise((done) => setTimeout(done, 300));
+    round = await readRound();
+  }
+  if (round?.pending) return null;
+  if (round) return round;
+  const now = Date.now() / 1000;
+  await store.set(roundKey, JSON.stringify({ at: Math.floor(now), pending: true })).catch(() => {});
+  const pool = readPool(relayUrls);
+  let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+  let lists: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+  try {
+    [records, lists] = await Promise.all([
+      pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000),
+      pool.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 5000)
+    ]);
+  } catch (err) {
+    await store.delete(roundKey).catch(() => {});
+    throw err;
+  } finally {
+    pool.closeAll();
+  }
+  const made = { at: Math.floor(now), asked: relayUrls.length, answered: records.respondedCount, records: records.outcomes.flatMap((o) => o.events).slice(0, 24), lists: lists.outcomes.flatMap((o) => o.events).slice(0, 24) };
+  await store.set(roundKey, JSON.stringify(made)).catch(() => {});
+  return made;
+}
+
+/**
+ * What this browser has seen taken back for the account, joined with a record just read, and kept (docs/take-back.md
+ * TB11.3). The rule is applied to the join, so a newer record with an entry left out can't undo one seen here.
+ */
+async function seenTakenBack(me: string, record: TakenBack | null, nowSeconds: number): Promise<TakenBack | null> {
+  const seen = readSeenTakenBack(await store.get(takeBackSeenKey(me)).catch(() => undefined));
+  if (!record) return seen;
+  const joined = seen ? mergeTakenBack(seen, record, nowSeconds) : record;
+  await store.set(takeBackSeenKey(me), writeTakenBack(joined)).catch(() => {});
+  return joined;
+}
+
+/**
+ * The widget inside an application, at an address of its own (TB11): not one of BitLogin's own addresses, where
+ * "sign out of every site" is pressed and must not sign the person out of BitLogin itself. (BitLogin's own pages at a
+ * local address say so themselves: their widget never asks.)
+ */
+let ownPageHere = false;
+const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant && !ownPageHere && !!selfOrigin() && !SIGN_IN_ADDRESSES.includes(selfOrigin());
+
+/** Where BitLogin's own storage notes that a world's store was carried from, once (docs/storage-access.md SA6). */
+const LIFTED_PREFIX = "bitlogin:lifted:v1:";
+/** The site and family a carry-over is for (SA6): an origin, and only the family it belongs to. */
+function liftPlace(payload: unknown): { site: string; family: string | null } {
+  const p = payload as { site?: unknown; family?: unknown };
+  const site = cleanOrigin(p.site);
+  if (!site) throw new Error("Not a site.");
+  const family = typeof p.family === "string" && readFamily(p.family) && inFamily(site, p.family) ? p.family : null;
+  return { site, family };
+}
+/** A sealed box carried between this frame's two workers: from a throwaway sender, and nothing else. */
+function readLifted(input: unknown): { senderPublicKey: string; payload: string } | null {
+  const s = input as { senderPublicKey?: unknown; payload?: unknown } | null;
+  if (!s || typeof s !== "object" || typeof s.senderPublicKey !== "string" || !/^[0-9a-f]{64}$/u.test(s.senderPublicKey)) return null;
+  if (typeof s.payload !== "string" || s.payload.length === 0 || s.payload.length > 200_000) return null;
+  return { senderPublicKey: s.senderPublicKey, payload: s.payload };
+}
 /** A carry step refused, with its reason (embedded/carry.ts): said to BitPortal's page as `why`. */
 const carryRefused = (why: CarryRefusal): Error => Object.assign(new Error(`carry: ${why}`), { code: `carry-${why}` });
 
@@ -1191,6 +1354,234 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const family = (payload as { family?: unknown }).family;
       const guest = typeof family === "string" && readFamily(family) ? await loadGuest(store, family) : null;
       return guest ? { pubkey: getPublicKeyHex(guest.key) } : {};
+    }
+
+    // Who is signed in to BitLogin, for a world's frame on BitLogin's own storage (docs/storage-access.md SA8, decided
+    // 2026-12-09: being known needs no ask, acting does). Only the public key, name and picture.
+    // A frame on its own store (a world's partition) is told nothing, as before.
+    case "knownVisitor": {
+      if (!onOwnStorage) return {};
+      const who = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined));
+      if (!who) return {};
+      // The name and picture from their own signed profile, as this device's list of accounts last read it.
+      const listed = (await loadKept(store).catch(() => [])).find((entry) => entry.pubkey === who.pubkey);
+      const name = listed?.name || who.name;
+      return { pubkey: who.pubkey, ...(name ? { name } : {}), ...(listed?.picture ? { picture: listed.picture } : {}) };
+    }
+
+    // ---- Carrying a world's own store into BitLogin's own, once (docs/storage-access.md SA6) ----
+    // Asked by BitLogin's own signer frame in a world, the first time it runs on BitLogin's own storage, of two workers
+    // of its own: this one on BitLogin's own storage, and one on the world's own store, started for this alone. Only
+    // that world's site and its family, as the browser reported them. Sealed from one to the other: the page that
+    // passes it sees nothing but the sealed box. Nothing is ever written the other way.
+    case "liftReady": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes what a world's store kept.");
+      const { site, family } = liftPlace(payload);
+      const now = Date.now() / 1000;
+      // Tried once per world, kept here, in BitLogin's own storage: the world's page reaches storage only through this
+      // worker. Marked before anything is carried, so a carry that stops part way is not tried again: nothing is lost
+      // by that, as what the world's store kept stays there.
+      const mark = `${LIFTED_PREFIX}${site}`;
+      if (await store.get(mark)) return { to: null, grant: false, familyGrant: false, guest: false };
+      await store.set(mark, String(Math.floor(now)));
+      const grant = !(await loadSignerGrant(store, site, now));
+      const familyGrant = !!family && !(await loadSignerGrant(store, family, now));
+      const guest = !!family && knownFamily(family);
+      if (!grant && !familyGrant && !guest) return { to: null, grant, familyGrant, guest };
+      return { to: await keepCarryKey(store, now), grant, familyGrant, guest };
+    }
+    case "liftSeal": {
+      if (onOwnStorage) throw new Error("Only a world's own store gives what it kept.");
+      const { site, family } = liftPlace(payload);
+      const p = payload as { to?: unknown; grant?: unknown; familyGrant?: unknown; guest?: unknown };
+      if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("No box to seal to.");
+      const now = Date.now() / 1000;
+      const grants = [p.grant === true ? await loadSignerGrant(store, site, now) : null, p.familyGrant === true && family ? await loadSignerGrant(store, family, now) : null].filter((g): g is NonNullable<typeof g> => g !== null);
+      const guest = p.guest === true && family && knownFamily(family) ? await loadGuest(store, family) : null;
+      try {
+        if (!grants.length && !guest) return { sealed: null };
+        const sender = generatePrivateKey();
+        try {
+          const sealer = new NostrSigner(sender.slice());
+          const plain = JSON.stringify({ grants: grants.map(grantToCarry), ...(guest ? { guest: guest.phrase } : {}) });
+          return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(p.to, plain) } };
+        } finally {
+          wipe(sender);
+        }
+      } finally {
+        for (const g of grants) wipe(g.everydayPrivateKey);
+        if (guest) wipe(guest.key);
+      }
+    }
+    case "liftOpen": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes what a world's store kept.");
+      const { site, family } = liftPlace(payload);
+      const sealed = readLifted((payload as { sealed?: unknown }).sealed);
+      // The one-time key is taken here, once, whatever follows.
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key || !sealed) {
+        if (key) wipe(key);
+        throw new Error("Nothing to open.");
+      }
+      let opened: { grants?: unknown; guest?: unknown };
+      try {
+        opened = JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as typeof opened;
+      } finally {
+        wipe(key);
+      }
+      const now = Date.now() / 1000;
+      const kept: string[] = [];
+      for (const raw of Array.isArray(opened.grants) ? opened.grants.slice(0, 2) : []) {
+        const g = grantFromCarry(raw);
+        if (!g) continue;
+        try {
+          // Only this world's own grant, or its family's; never over one BitLogin's own storage has.
+          if ((g.site !== site && g.site !== family) || (await loadSignerGrant(store, g.site, now))) continue;
+          if (await saveSignerGrant(store, g, now)) kept.push(g.site);
+        } finally {
+          wipe(g.everydayPrivateKey);
+        }
+      }
+      let guest: "kept" | "apart" | "same" | null = null;
+      if (typeof opened.guest === "string" && family && knownFamily(family)) {
+        const mine = await loadGuest(store, family);
+        if (!mine) guest = (await keepCarriedGuest(store, family, opened.guest).then(() => "kept" as const).catch(() => null));
+        else {
+          // Two guests for one family are two identities: the one here stays the guest, the other is kept apart.
+          const same = (await keepGuestApart(store, family, opened.guest).catch(() => null)) === getPublicKeyHex(mine.key);
+          guest = same ? "same" : "apart";
+          wipe(mine.key);
+        }
+      }
+      return { kept, guest };
+    }
+    // The panel's own sign-in, carried at the press of "Stay signed in across worlds" (SA6): the panel's worker, on its
+    // own store, seals the account it is signed in as to a one-time key on BitLogin's own storage. The same account,
+    // signed in there once, and from then on in every world. Never where BitLogin's own storage has its lock on: a
+    // sign-in there turns the lock off, and that is the person's to do.
+    case "liftSessionReady": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes a sign-in.");
+      if (await readLock(store)) return { to: null, why: "locked" };
+      return { to: await keepCarryKey(store, Date.now() / 1000) };
+    }
+    case "liftSessionSeal": {
+      if (onOwnStorage) throw new Error("Only a world's own store gives its sign-in.");
+      const to = (payload as { to?: unknown }).to;
+      if (typeof to !== "string" || !/^[0-9a-f]{64}$/u.test(to)) throw new Error("No box to seal to.");
+      // The session in hand, or the one kept here where it is open: a locked one can't be read without its PIN.
+      const held = session.signer && !session.signerOnly && session.everydayPrivateKey && session.accountId && session.recoveryPublicKey && session.activeCredentialEvent && session.activeRecoveryEvent;
+      const data = held
+        ? {
+            everydayPrivateKey: session.everydayPrivateKey!.slice(),
+            accountId: session.accountId!,
+            recoveryPublicKey: session.recoveryPublicKey!,
+            activeCredentialEvent: session.activeCredentialEvent!,
+            activeRecoveryEvent: session.activeRecoveryEvent!,
+            ...(session.connectionVaultRoot ? { connectionVaultRoot: session.connectionVaultRoot.slice() } : {}),
+            ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
+            everydayKeyDerived: session.everydayKeyDerived
+          }
+        : await loadCachedSession(store, lockKey).catch(() => null);
+      if (!data) return { sealed: null };
+      const sender = generatePrivateKey();
+      try {
+        const sealer = new NostrSigner(sender.slice());
+        const plain = JSON.stringify({
+          key: Array.from(data.everydayPrivateKey, (b) => b.toString(16).padStart(2, "0")).join(""),
+          accountId: data.accountId,
+          recoveryPublicKey: data.recoveryPublicKey,
+          activeCredentialEvent: data.activeCredentialEvent,
+          activeRecoveryEvent: data.activeRecoveryEvent,
+          ...(data.connectionVaultRoot ? { vaultRoot: Array.from(data.connectionVaultRoot, (b) => b.toString(16).padStart(2, "0")).join("") } : {}),
+          ...(typeof data.vaultEnabled === "boolean" ? { vaultEnabled: data.vaultEnabled } : {}),
+          ...(typeof data.everydayKeyDerived === "boolean" ? { everydayKeyDerived: data.everydayKeyDerived } : {})
+        });
+        return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(to, plain) } };
+      } finally {
+        wipe(sender);
+        wipe(data.everydayPrivateKey);
+        if (data.connectionVaultRoot) wipe(data.connectionVaultRoot);
+      }
+    }
+    case "liftSessionOpen": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes a sign-in.");
+      const sealed = readLifted((payload as { sealed?: unknown }).sealed);
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key || !sealed) {
+        if (key) wipe(key);
+        throw new Error("Nothing to open.");
+      }
+      let p: Record<string, unknown>;
+      try {
+        p = JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as Record<string, unknown>;
+      } finally {
+        wipe(key);
+      }
+      const hex = (v: unknown): Uint8Array | null => (typeof v === "string" && /^[0-9a-f]{64}$/u.test(v) ? Uint8Array.from(v.match(/.{2}/gu)!, (pair) => Number.parseInt(pair, 16)) : null);
+      const everyday = hex(p.key);
+      const isEvent = (e: unknown) => !!e && typeof e === "object" && typeof (e as { id?: unknown }).id === "string";
+      if (!everyday || typeof p.accountId !== "string" || typeof p.recoveryPublicKey !== "string" || !isEvent(p.activeCredentialEvent) || !isEvent(p.activeRecoveryEvent)) {
+        if (everyday) wipe(everyday);
+        throw new Error("That isn't a sign-in.");
+      }
+      if (await readLock(store)) {
+        wipe(everyday);
+        return { session: "locked" };
+      }
+      // Someone signed in here already stays the one signed in: the carried account is kept beside them, as another
+      // account on this device (docs/account-switching.md), never in their place.
+      if ((await cachedSessionState(store)) !== "none") {
+        const pubkey = getPublicKeyHex(everyday);
+        const data = {
+          everydayPrivateKey: everyday,
+          accountId: p.accountId,
+          recoveryPublicKey: p.recoveryPublicKey,
+          activeCredentialEvent: p.activeCredentialEvent as NostrEvent,
+          activeRecoveryEvent: p.activeRecoveryEvent as NostrEvent,
+          ...(hex(p.vaultRoot) ? { connectionVaultRoot: hex(p.vaultRoot)! } : {}),
+          ...(typeof p.vaultEnabled === "boolean" ? { vaultEnabled: p.vaultEnabled } : {}),
+          everydayKeyDerived: p.everydayKeyDerived === true
+        };
+        try {
+          await saveCachedSession(store, data, null, keptSlot(pubkey));
+          const kept = keepKept(await loadKept(store), pubkey, Date.now() / 1000);
+          for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
+          await saveKept(store, kept.list);
+        } finally {
+          wipe(everyday);
+          if (data.connectionVaultRoot) wipe(data.connectionVaultRoot);
+        }
+        return { session: "beside" };
+      }
+      // Nobody signed in here: signed in as that account, exactly as a sign-in here is kept, then let go from this
+      // worker: the panel, loaded again, takes it up from BitLogin's own storage.
+      clearSession();
+      session.signer = new NostrSigner(everyday.slice());
+      session.everydayPrivateKey = everyday;
+      session.accountId = p.accountId;
+      session.recoveryPublicKey = p.recoveryPublicKey;
+      session.activeCredentialEvent = p.activeCredentialEvent as NostrEvent;
+      session.activeRecoveryEvent = p.activeRecoveryEvent as NostrEvent;
+      session.connectionVaultRoot = hex(p.vaultRoot);
+      session.vaultKnown = typeof p.vaultEnabled === "boolean";
+      session.everydayKeyDerived = p.everydayKeyDerived === true;
+      session.signerOnly = false;
+      try {
+        await persistSession();
+      } finally {
+        lockNow();
+      }
+      return { session: "kept" };
+    }
+
+    case "liftDone": {
+      if (onOwnStorage) throw new Error("Only a world's own store lets go what it kept.");
+      const { site, family } = liftPlace(payload);
+      const p = payload as { kept?: unknown; guest?: unknown };
+      // Only what BitLogin's own storage said it keeps now: nothing else of the world's store is touched.
+      for (const s of Array.isArray(p.kept) ? p.kept : []) if (s === site || (family && s === family)) await deleteSignerGrant(store, s);
+      if (p.guest === true && family) await forgetGuest(store, family).catch(() => {});
+      return { done: true };
     }
 
     case "signerRestore": {
@@ -1660,6 +2051,38 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // "Payments made in VR", on BitLogin's own pages: read from the wallet's own history, where a payment made in VR
     // names its site inside the encrypted line. Not the notice: that may never have arrived.
+    // The apps the person signed in to with the widget inside them (TB11.2): for /sites/, on BitLogin's own page. Each
+    // with when it was first signed in at, and when it was last taken back, if it was.
+    case "signedInList": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("This is listed on BitLogin's own page.");
+      const me = signer.getPublicKey();
+      const now = Date.now() / 1000;
+      const pool = readPool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12));
+      let events: unknown[];
+      try {
+        events = (await pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [SIGNED_IN_D, TAKE_BACK_D], limit: 4 }, 5000)).outcomes.flatMap((o) => o.events);
+      } finally {
+        pool.closeAll();
+      }
+      const listed = newestOwnRecord(events, me, SIGNED_IN_D, now);
+      let record: SignedInAt | null = null;
+      try {
+        record = listed ? readSignedInAt(JSON.parse(signer.nip44Decrypt(me, listed.content))) : null;
+      } catch {
+        record = null;
+      }
+      const taken = newestTakeBackEvent(events, me, now);
+      const takenBack = await seenTakenBack(me, taken ? openTakenBack(signer, taken.content) : null, now);
+      const local = await loadLocalTakenBack(me);
+      const known = takenBack ? mergeTakenBack(takenBack, local, now) : local;
+      const lastTaken = (site: string) => {
+        const entry = known.sites.find((e) => e.site === site)?.before ?? 0;
+        return Math.max(entry, known.allBefore);
+      };
+      return { apps: (record?.apps ?? []).map((app) => ({ ...app, ...(lastTaken(app.site) >= app.at ? { takenBackAt: lastTaken(app.site) } : {}) })) };
+    }
+
     case "vrPayments": {
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is listed on BitLogin's own page.");
@@ -1872,13 +2295,26 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "signerWatch": {
       stopTakeBackWatch();
       const on = (payload as { on?: unknown }).on === true;
+      const widget = (payload as { widget?: unknown }).widget === true;
       const { signer } = requireUnlocked();
-      if (!on || !session.signerOnly || !session.site || session.deviceGrant) return {};
-      const site = session.family ?? session.site;
-      const grant = await loadSignerGrant(store, site, Date.now() / 1000);
-      if (!grant) return {};
+      if (!on) return {};
+      let site = "";
+      let check: "signerCheck" | "widgetCheck" = "signerCheck";
+      let relays: string[];
+      if (widget) {
+        // The widget inside an application (TB11): the account's own write relays, or BitLogin's where none are known.
+        if (!widgetChecked()) return {};
+        site = selfOrigin();
+        check = "widgetCheck";
+        relays = (cleanRelays(session.relays).length ? cleanRelays(session.relays) : vaultRelayUrls).slice(0, TAKE_BACK_LIMITS.relays);
+      } else {
+        if (!session.signerOnly || !session.site || session.deviceGrant) return {};
+        site = session.family ?? session.site;
+        const grant = await loadSignerGrant(store, site, Date.now() / 1000);
+        if (!grant) return {};
+        relays = (cleanRelays(grant.relays).length ? cleanRelays(grant.relays) : vaultRelayUrls).slice(0, TAKE_BACK_LIMITS.relays);
+      }
       const me = signer.getPublicKey();
-      const relays = (cleanRelays(grant.relays).length ? cleanRelays(grant.relays) : vaultRelayUrls).slice(0, TAKE_BACK_LIMITS.relays);
       const held = session.signer;
       let last = 0;
       let wait: ReturnType<typeof setTimeout> | undefined;
@@ -1887,10 +2323,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         wait = setTimeout(async () => {
           last = Date.now();
           if (session.signer !== held) return stopTakeBackWatch();
-          const found = (await handle("signerCheck", { site, fresh: true }).catch(() => ({ state: "ok" }))) as { state?: string };
+          const found = (await handle(check, { site, fresh: true }).catch(() => ({ state: "ok" }))) as { state?: string };
           if (found.state === "ended") {
             stopTakeBackWatch();
-            (self as unknown as Worker).postMessage({ notify: "taken-back" } satisfies WorkerNotification);
+            toPage({ notify: "taken-back" } satisfies WorkerNotification);
           }
         }, Math.max(500, last + TAKE_BACK_LIMITS.checkEverySec * 1000 - Date.now()));
       };
@@ -1952,35 +2388,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // One round for frames that load together (within ten seconds of its start), shared by every frame keeping grants
       // here (takeBack.ts): asked by the first frame to need it, used by the rest. One being asked now is waited for,
       // a few seconds, never asked beside. A load past the ten seconds asks afresh.
-      const roundKey = takeBackRoundKey(me);
-      const readRound = async () => readTakeBackRound(await store.get(roundKey).catch(() => undefined), Date.now() / 1000);
-      let round = fresh ? null : await readRound();
-      for (let waited = 0; round?.pending && waited < 6000; waited += 300) {
-        await new Promise((done) => setTimeout(done, 300));
-        round = await readRound();
-      }
+      const round = await takeBackRound(me, [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12), fresh);
       // Still being asked elsewhere: nothing learned here this time. Overdue stays locked until something is.
-      if (round?.pending) return { state: due === "overdue" ? "stale" : "ok" };
-      if (!round) {
-        const relayUrls = [...new Set([...cleanRelays(grant.relays), ...vaultRelayUrls])].slice(0, 12);
-        await store.set(roundKey, JSON.stringify({ at: Math.floor(now), pending: true })).catch(() => {});
-        const pool = readPool(relayUrls);
-        let records: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
-        let lists: Awaited<ReturnType<RelayPool["queryQuorum"]>>;
-        try {
-          [records, lists] = await Promise.all([
-            pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000),
-            pool.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 5000)
-          ]);
-        } catch (err) {
-          await store.delete(roundKey).catch(() => {});
-          throw err;
-        } finally {
-          pool.closeAll();
-        }
-        round = { at: Math.floor(now), asked: relayUrls.length, answered: records.respondedCount, records: records.outcomes.flatMap((o) => o.events).slice(0, 24), lists: lists.outcomes.flatMap((o) => o.events).slice(0, 24) };
-        await store.set(roundKey, JSON.stringify(round)).catch(() => {});
-      }
+      if (!round) return { state: due === "overdue" ? "stale" : "ok" };
       // The page was closed, or the site signed out of, while relays were answering.
       if (session.signer !== signer) return { state: "ok" };
       // The newest valid record across every relay that answered: never the first to arrive. A shared round's answer
@@ -1988,14 +2398,16 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // an answer older than it looks.
       const newest = newestTakeBackEvent(round.records, me, now);
       const record = newest ? openTakenBack(signer, newest.content) : null;
+      // Joined with what this browser has seen taken back (TB11.3): a record with an entry left out undoes nothing.
+      const known = await seenTakenBack(me, record, now);
       // Whatever else is true of this round, a record that ends the grant ends it.
-      if (record && isTakenBack(record, site, at, grant.device)) {
+      if (known && isTakenBack(known, site, at, grant.device)) {
         await deleteSignerGrant(store, site);
         clearSession();
         return { state: "ended" };
       }
       // VR way turned off on BitLogin's page: the grant stays, and its VR way goes, here and kept.
-      if (record && grant.vr && isVrTakenBack(record, site, at)) {
+      if (known && grant.vr && isVrTakenBack(known, site, at)) {
         session.vr = false;
         const { vr: _off, ...rest } = grant;
         await saveSignerGrant(store, { ...rest, checkedAt: round.at }, now);
@@ -2024,6 +2436,43 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         now
       );
       if (theirs.length) session.relays = theirs;
+      return { state: "ok" };
+    }
+
+    // The widget inside an application (2026-12-09, docs/take-back.md TB11): its own full session, at the address it is
+    // on, checked against the take-back record as a signer's grant is, by TB3's rule and TB5's clocks. Ended, the
+    // session is signed out here, as its own Sign out does. Stale (three days with no check that learned anything):
+    // said, and the widget asks the person to sign in again.
+    case "widgetCheck": {
+      const { signer } = requireUnlocked();
+      if (!widgetChecked()) return { state: "ok" };
+      const site = selfOrigin();
+      const me = signer.getPublicKey();
+      const now = Date.now() / 1000;
+      let mark = readWidgetCheck(await store.get(widgetCheckKey(me)).catch(() => undefined));
+      if (!mark) {
+        // Kept from before sessions knew when they signed in: as made at the start of time (TB11.1), checked now, and
+        // its three days counted from now (as if last checked just past the time a check is good for).
+        mark = { at: SIGNED_IN_BEFORE_THIS, checkedAt: Math.floor(now) - TAKE_BACK_LIMITS.checkEverySec, seenAt: 0 };
+        await store.set(widgetCheckKey(me), writeWidgetCheck(mark)).catch(() => {});
+      }
+      const due = widgetCheckDue(now, mark);
+      const fresh = (payload as { fresh?: unknown }).fresh === true;
+      if (due === "fresh" && !fresh) return { state: "ok" };
+      const round = await takeBackRound(me, [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12), fresh);
+      // Being asked by another frame now: nothing learned here, and nothing counted against the session for it.
+      if (session.signer !== signer || !round) return { state: "ok" };
+      const newest = newestTakeBackEvent(round.records, me, now);
+      const record = newest ? openTakenBack(signer, newest.content) : null;
+      const known = await seenTakenBack(me, record, now);
+      const outcome = widgetCheckOutcome({ site, check: mark, due, round, known, newestAt: newest ? newest.created_at : null, readable: record !== null });
+      // Taken back, or three days without a check that learned anything: signed out here, as its own Sign out does.
+      if (outcome.state !== "ok") {
+        await store.delete(widgetCheckKey(me)).catch(() => {});
+        await handle("logout", {});
+        return { state: outcome.state };
+      }
+      if (outcome.check) await store.set(widgetCheckKey(me), writeWidgetCheck(outcome.check)).catch(() => {});
       return { state: "ok" };
     }
 
@@ -2456,6 +2905,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Way 2's switch, off: a test turns it on only where BitLogin runs at a local address (never a live one).
       if (p.deviceKeys === true && isLocalAddress(selfOrigin())) deviceKeysHere = true;
       if (p.vrWay === true && isLocalAddress(selfOrigin())) vrWayHere = true;
+      if (p.ownPage === true && isLocalAddress(selfOrigin())) ownPageHere = true;
       if (typeof p.keepOnlyMs === "number" && p.keepOnlyMs > 0 && p.keepOnlyMs < KEEP_ONLY_MS && isLocalAddress(selfOrigin())) keepOnlyMsHere = p.keepOnlyMs;
       // The list this device already accepted applies at once; looking for a
       // newer one happens in the background and must never delay sign-in.
@@ -2497,6 +2947,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
       await persistSession();
+      await markSignedIn();
       return {
         recoveryPhrase: result.recoveryPhrase,
         everydayPublicKey: result.everydayPublicKey,
@@ -2539,6 +2990,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
       await persistSession();
+      await markSignedIn();
       // Replica repair after sign-in (spec §24.4): top up any relay that has
       // dropped a capsule, so relays losing the account one at a time never
       // add up to losing it everywhere. Not awaited, and never an error the
@@ -3240,7 +3692,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // no site, whatever the page passed.
         const roll = payload as EcashRoll;
         if (roll.history) roll.history = { direction: roll.history.direction, amount: roll.history.amount, ...(session.signerOnly && session.vr && session.site && roll.history.direction === "out" ? { vr: session.site } : {}) };
-        return await rollEcash(deps, roll, () => (self as unknown as Worker).postMessage({ notify: "ecash-sealed", id } satisfies WorkerNotification));
+        return await rollEcash(deps, roll, () => toPage({ notify: "ecash-sealed", id } satisfies WorkerNotification));
       } finally {
         pool.closeAll();
       }
@@ -3407,10 +3859,10 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
-  "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
-  "takeBack", "signerCheck", "signerWatch", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
+  "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
@@ -3422,7 +3874,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "nip46Disconnect"
 ]);
 
-self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
+fromPage((event: MessageEvent<WorkerRequest>) => {
   // Validate the envelope BEFORE destructuring. A malformed frame (or a
   // stray postMessage from anything else on the page) used to throw straight
   // out of this listener, which posts no response at all and leaves the
@@ -3436,7 +3888,7 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
       error: `Unknown worker action: ${String(frame.action)}`,
       errorName: "Error"
     };
-    (self as unknown as Worker).postMessage(response);
+    toPage(response);
     return;
   }
   const { id, action, payload } = event.data;
@@ -3447,10 +3899,10 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
   run(() => handle(action, payload, id)).then(
     (result) => {
       const response: WorkerResponse = { id, ok: true, result };
-      (self as unknown as Worker).postMessage(response);
+      toPage(response);
     },
     (err: unknown) => {
-      (self as unknown as Worker).postMessage(errorResponse(id, err));
+      toPage(errorResponse(id, err));
     }
   );
 });

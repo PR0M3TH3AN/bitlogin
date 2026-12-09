@@ -34,6 +34,8 @@ export interface ConfigurePayload {
   deviceKeys?: boolean;
   /** VR way's switch, for tests: taken only where BitLogin itself runs at a local address. */
   vrWay?: boolean;
+  /** One of BitLogin's own pages at a local address (ownPage.ts): not checked, and not put in the record of apps. Taken only at a local address. */
+  ownPage?: boolean;
   /** For tests: how long sats in hand are still kept after a sign-out by clearing. Taken only at a local address. */
   keepOnlyMs?: number;
 }
@@ -622,6 +624,13 @@ export type { KeptReceipt, ReceiptsState };
 import type { DriveSave, DriveState, RankedServer } from "./driveStore.js";
 export type { DriveSave, DriveState, RankedServer };
 
+/** What BitLogin's own storage lacks, and so takes from a world's own store (SA6). */
+export interface LiftWants {
+  grant: boolean;
+  familyGrant: boolean;
+  guest: boolean;
+}
+
 export type WorkerActionMap = {
   configure: [ConfigurePayload, Record<string, never>];
   register: [RegisterPayload, RegisterResult];
@@ -672,6 +681,8 @@ export type WorkerActionMap = {
   /** A deletion in VR: `dry` says what would be deleted, a line each, and signs nothing. */
   vrDelete: [{ ids: string[]; reason?: string; dry?: boolean }, { lines: string[]; event?: NostrEvent }];
   vrPayments: [Record<string, never>, { payments: { sats: number; site: string; at: number }[] }];
+  /** The apps signed in to with the widget inside them (docs/take-back.md TB11.2): for BitLogin's own /sites/. */
+  signedInList: [Record<string, never>, { apps: { site: string; at: number; takenBackAt?: number }[] }];
   /** And the phone's, at BitLogin's own /pair. */
   pairFind: [{ code: string }, { offers: PairOffer[] }];
   pairFound: [{ offer: string }, { number: number }];
@@ -680,6 +691,17 @@ export type WorkerActionMap = {
   pairOutcome: [Record<string, never>, { signedIn: boolean | null }];
   /** Whether a guest account is kept here for a family, by its public key alone (docs/guest-accounts.md G3). */
   guestStatus: [{ family: string }, { pubkey?: string }];
+  /** Who is signed in to BitLogin, by public key and name, for a frame on BitLogin's own storage only (docs/storage-access.md SA8). */
+  knownVisitor: [Record<string, never>, { pubkey?: string; name?: string; picture?: string }];
+  /** Carrying a world's own store into BitLogin's own, once (docs/storage-access.md SA6). */
+  liftReady: [{ site: string; family?: string }, LiftWants & { to: string | null }];
+  liftSeal: [{ site: string; family?: string; to: string } & LiftWants, { sealed: { senderPublicKey: string; payload: string } | null }];
+  liftOpen: [{ site: string; family?: string; sealed: { senderPublicKey: string; payload: string } }, { kept: string[]; guest: "kept" | "apart" | "same" | null }];
+  liftDone: [{ site: string; family?: string; kept: string[]; guest: boolean }, { done: true }];
+  /** The panel's own sign-in, carried at the press (SA6). */
+  liftSessionReady: [Record<string, never>, { to: string | null; why?: "locked" }];
+  liftSessionSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } | null }];
+  liftSessionOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "locked" }];
   signerTouch: [SignerTouchPayload, Record<string, never>];
   signerForget: [SignerSitePayload, Record<string, never>];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */
@@ -697,7 +719,10 @@ export type WorkerActionMap = {
   /** The account's newest look note (kind 37301, `d` `default`), as relays hold it: to show what a new one would change. */
   lookCurrent: [Record<string, never>, { event: NostrEvent | null; answered: boolean }];
   /** A visible signer frame listens for a take-back made elsewhere (on), or stops (off): its own grant's relays only. */
-  signerWatch: [{ on: boolean }, Record<string, never>];
+  /** `widget`: for the widget inside an application (docs/take-back.md TB11), its own full session, not a grant. */
+  signerWatch: [{ on: boolean; widget?: boolean }, Record<string, never>];
+  /** The widget inside an application: whether its session was taken back (docs/take-back.md TB11). */
+  widgetCheck: [{ fresh?: boolean }, SignerCheckResult];
   /**
    * A look (docs/look-signed-once.md), signed by BitLogin's own page session and published to the account's write
    * relays and BitLogin's: only a note that is exactly a look BitLogin builds. Never a signer's session.

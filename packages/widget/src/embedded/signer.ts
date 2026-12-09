@@ -66,6 +66,7 @@ import {
 } from "./policy.js";
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
+import { grantedStorageHandle } from "../storageAccess.js";
 
 export interface EmbeddedSignerHandle {
   /** Whether it is running embedded. False when the page was opened on its own: then it does nothing. */
@@ -319,6 +320,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let declares = false;
   /** This signer is a guest account (docs/guest-accounts.md): its bag with no press, nothing more than a site's else. */
   let guest = false;
+  /**
+   * Who is signed in to BitLogin, where this frame runs on BitLogin's own storage and nothing is allowed here
+   * (docs/storage-access.md SA8): said to the world by public key and name, and nothing done as them.
+   */
+  let known: { pubkey: string; name?: string; picture?: string } | null = null;
   /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
   const takeUp = async (makeGuest = false): Promise<void> => {
     if (!site) return;
@@ -346,10 +352,39 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Visible now: listen for a take-back made elsewhere.
     startWatching();
   };
+  /**
+   * The first time this frame runs on BitLogin's own storage in this world (docs/storage-access.md SA6): what the
+   * world's own store kept for it (its grant, its family's, the family's guest) is carried into BitLogin's own, sealed
+   * between two workers of BitLogin's own, and let go from the world's store once it is kept. Never over anything
+   * BitLogin's own storage has: a second guest is kept apart. Tried once per world, as BitLogin's own storage notes;
+   * nothing is lost if it stops.
+   */
+  const lift = async (): Promise<void> => {
+    if (!site) return;
+    const own = await load();
+    if (!(await own.onOwnStorage())) return;
+    const family = familyOf(site) || undefined;
+    let theirs: HeadlessSigner | null = null;
+    try {
+      const wants = await own.liftReady(site, family);
+      if (!wants.to) return;
+      theirs = await createHeadlessSigner({ ...options, ownStorage: false });
+      const sealed = await theirs.liftSeal({ site, ...(family ? { family } : {}), to: wants.to, grant: wants.grant, familyGrant: wants.familyGrant, guest: wants.guest });
+      if (!sealed) return;
+      const opened = await own.liftOpen({ site, ...(family ? { family } : {}), sealed });
+      await theirs.liftDone({ site, ...(family ? { family } : {}), kept: opened.kept, guest: opened.guest !== null });
+    } catch {
+      /* what the world's store kept stays there: nothing is lost */
+    } finally {
+      theirs?.destroy();
+    }
+  };
   const remember = (): Promise<void> =>
     (remembering ??= (async () => {
       try {
+        await lift().catch(() => {});
         await takeUp();
+        known = pubkey ? null : await (await load()).knownVisitor().catch(() => null);
       } catch {
         /* nothing kept, or no storage here: the user is asked, as before */
       }
@@ -370,18 +405,27 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     remembering = null;
     await remember();
   };
-  /** The other signer frames of this address, in this browser and under this site: told when what is kept changes. */
-  const beside = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("bitlogin-signer:v1");
+  /**
+   * The other signer frames of this address, in this browser and under this site: told when what is kept changes. On
+   * BitLogin's own storage (docs/storage-access.md), the handle's channel, so frames sharing that storage hear it.
+   */
+  let beside: BroadcastChannel | null = null;
   const tellBeside = () => {
     if (site) beside?.postMessage({ site });
   };
-  if (beside) {
-    beside.onmessage = (e: MessageEvent) => {
-      // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
-      if (!site || (e.data as { site?: unknown } | null)?.site !== site || !remembering) return;
-      void again().then(() => say(state()));
-    };
-  }
+  void grantedStorageHandle()
+    .catch(() => null)
+    .then((handle) => {
+      // The handle's channel is a method of it, called on it; this page's own a constructor.
+      const made = handle?.BroadcastChannel ? handle.BroadcastChannel("bitlogin-signer:v1") : typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("bitlogin-signer:v1");
+      if (!made) return;
+      beside = made;
+      beside.onmessage = (e: MessageEvent) => {
+        // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
+        if (!site || (e.data as { site?: unknown } | null)?.site !== site || !remembering) return;
+        void again().then(() => say(state()));
+      };
+    });
   const state = (id?: string): SignerReply => {
     if (pubkey && Date.now() / 1000 >= until) void lock();
     return {
@@ -402,6 +446,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       ...(pubkey && !app && more.length ? { more } : {}),
       // What can be asked for here at all, said locked or unlocked. Not to an application: it is held to its set.
       ...(!app ? { offers: [...WORLD_MORE] } : {}),
+      // Who the visitor is, where nothing is allowed here yet and they let BitLogin's frame keep its own storage.
+      ...(!pubkey && known ? { known } : {}),
       ...(pubkey && deviceGrant ? { device: true as const } : {}),
       ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => (part !== "buy" || buyingOpenAt(me)) && (part !== "lists" || VR_LISTS)) } : {})
     };
@@ -447,7 +493,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Only its own family, as the browser's address for it says, and one BitLogin knows. It approves nothing.
       familyAsked = !!ask.family && ask.family === familyOf(site) && knownFamily(ask.family);
       // And its guest account, where nobody is signed in here: made at once, with nothing pressed. An account wins.
-      if (ask.guest && familyAsked && !pubkey) await takeUp(true).catch(() => {});
+      // Not where the person signed in to BitLogin is known here (docs/storage-access.md SA8): they are one account in
+      // every world, never a guest beside it.
+      if (ask.guest && familyAsked && !pubkey && !known) await takeUp(true).catch(() => {});
       return say({ ...(state(ask.id) as Extract<SignerReply, { t: "state" }>), familyTaken: familyAsked, ...(ask.guest ? { guestTaken: familyAsked && guest && !!pubkey } : {}) });
     }
     if (ask.t === "wantMore") {

@@ -19,7 +19,24 @@ import {
   TAKE_BACK_LIMITS,
   takeBack,
   writeRelaysFrom,
-  writeTakenBack
+  writeTakenBack,
+  readSeenTakenBack,
+  readWidgetCheck,
+  SIGNED_IN_BEFORE_THIS,
+  writeWidgetCheck,
+  widgetCheckDue,
+  widgetCheckOutcome,
+  type TakenBack,
+  readTypedAddress,
+  mergeSignedInAt,
+  newestOwnRecord,
+  NOTHING_SIGNED_IN,
+  readSignedInAt,
+  signedInChanges,
+  SIGNED_IN_D,
+  SIGNED_IN_LIMIT,
+  writeSignedInAt,
+  type WidgetCheck
 } from "./takeBack.js";
 import { NEVER_KINDS, readSignerRequest, signClass } from "./policy.js";
 import { prepareForApp, readPermissions } from "./permissions.js";
@@ -325,5 +342,169 @@ describe("when a kept grant is checked", () => {
   it("is something a handed-over key may ask, and publishing a take-back is not", () => {
     expect(SIGNER_ONLY_ACTIONS.has("signerCheck")).toBe(true);
     expect(SIGNER_ONLY_ACTIONS.has("takeBack")).toBe(false);
+  });
+});
+
+describe("the widget inside an application (TB11)", () => {
+  const app = "https://app.example.com";
+  it("keeps when the session signed in, and reads nothing else as that", () => {
+    expect(readWidgetCheck(writeWidgetCheck({ at: 100, checkedAt: 200, seenAt: 50 }))).toEqual({ at: 100, checkedAt: 200, seenAt: 50 });
+    expect(readWidgetCheck("not json")).toBeNull();
+    expect(readWidgetCheck(JSON.stringify({ checkedAt: 5 }))).toBeNull();
+    expect(readWidgetCheck({ at: -3 })).toBeNull();
+  });
+  it("ends a session from before sign-in times were kept by any entry naming its address, and keeps it where none does", () => {
+    const named = takeBack({ allBefore: 0, sites: [] }, { site: app }, 1000);
+    expect(isTakenBack(named, app, SIGNED_IN_BEFORE_THIS)).toBe(true);
+    const other = takeBack({ allBefore: 0, sites: [] }, { site: "https://other.example.com" }, 1000);
+    expect(isTakenBack(other, app, SIGNED_IN_BEFORE_THIS)).toBe(false);
+    expect(isTakenBack({ allBefore: 0, sites: [] }, app, SIGNED_IN_BEFORE_THIS)).toBe(false);
+    expect(isTakenBack(takeBack({ allBefore: 0, sites: [] }, { all: true }, 1000), app, SIGNED_IN_BEFORE_THIS)).toBe(true);
+  });
+  it("keeps a session signed in again after the take-back", () => {
+    const named = takeBack({ allBefore: 0, sites: [] }, { site: app }, 1000);
+    expect(isTakenBack(named, app, 1001)).toBe(false);
+  });
+  it("joins a newer record with an entry left out to what was seen, so the take-back stands (TB11.3)", () => {
+    const seen = takeBack({ allBefore: 0, sites: [] }, { site: app }, 1000);
+    const emptier = { allBefore: 0, sites: [{ site: "https://other.example.com", before: 1100 }] };
+    expect(isTakenBack(emptier, app, 500)).toBe(false);
+    const joined = mergeTakenBack(readSeenTakenBack(writeTakenBack(seen))!, emptier, 1200);
+    expect(isTakenBack(joined, app, 500)).toBe(true);
+    expect(readSeenTakenBack(42)).toBeNull();
+    expect(readSeenTakenBack("{")).toBeNull();
+  });
+});
+
+describe("the widget's three days (TB11.1)", () => {
+  const app = "https://app.example.com";
+  const DAY = 24 * 3600;
+  const t0 = 1_800_000_000;
+  type Round = { answered: number; record: TakenBack | null; newestAt: number | null; asked?: number };
+  /** A session signed in at t0, checked hourly (and on each load) from `from` to `to`, as the worker does. */
+  const live = (rounds: (now: number) => Round, to: number, start: WidgetCheck = { at: t0, checkedAt: t0, seenAt: 0 }, from = t0) => {
+    let check = start;
+    for (let now = from + 3600; now <= to; now += 3600) {
+      const due = widgetCheckDue(now, check);
+      if (due === "fresh") continue;
+      const r = rounds(now);
+      const outcome = widgetCheckOutcome({ site: app, check, due, round: { at: now, asked: r.asked ?? 3, answered: r.answered }, known: r.record, newestAt: r.newestAt, readable: r.record !== null });
+      if (outcome.state !== "ok") return { state: outcome.state, at: now, check };
+      if (outcome.check) check = outcome.check;
+    }
+    return { state: "ok" as const, at: to, check };
+  };
+
+  it("(a) relays reached and no record at all, as for nearly everyone: it lives past three days", () => {
+    expect(live(() => ({ answered: 3, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+    // Two of three answering is enough to learn from.
+    expect(live(() => ({ answered: 2, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+  });
+
+  it("someone with one write relay of their own is asked on BitLogin's relays too, and lives past three days", () => {
+    // Their relay and BitLogin's eight: nine asked. Theirs is down; two of BitLogin's answer.
+    expect(live(() => ({ asked: 9, answered: 2, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+    // Where only one relay was asked at all, its answer is enough.
+    expect(live(() => ({ asked: 1, answered: 1, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+    // One alive among everything asked is not believed alone (TB9): three days, then signed in again.
+    expect(live(() => ({ asked: 9, answered: 1, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("stale");
+  });
+
+  it("(b) relays reached and a record that doesn't name this site: it lives", () => {
+    const other = takeBack(NOTHING_TAKEN_BACK, { site: "https://other.example.com" }, t0 + 100);
+    expect(live(() => ({ answered: 3, record: other, newestAt: t0 + 100 }), t0 + 5 * DAY).state).toBe("ok");
+  });
+
+  it("(c) no relay reached for three days: signed out, with the ask to sign in again, and not before", () => {
+    const out = live(() => ({ answered: 0, record: null, newestAt: null }), t0 + 5 * DAY);
+    expect(out.state).toBe("stale");
+    expect(out.at).toBe(t0 + 3 * DAY);
+    // One relay alone saying "nothing" is not a check either.
+    expect(live(() => ({ answered: 1, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("stale");
+    // Reached again on the last day, the clock starts over.
+    const back = live((now) => ({ answered: now < t0 + 2.5 * DAY ? 0 : 3, record: null, newestAt: null }), t0 + 5 * DAY);
+    expect(back.state).toBe("ok");
+  });
+
+  it("(d) a clock moved backwards doesn't end it, and still lets a take-back be found", () => {
+    // Checked lately by the right clock; this clock is now thirty days behind it.
+    const checked: WidgetCheck = { at: t0, checkedAt: t0 + 2 * DAY, seenAt: 0 };
+    const behind = t0 + 2 * DAY - 30 * DAY;
+    expect(widgetCheckDue(behind, checked)).toBe("due");
+    expect(live(() => ({ answered: 0, record: null, newestAt: null }), behind + 2 * DAY, checked, behind).state).toBe("ok");
+    expect(live(() => ({ answered: 3, record: null, newestAt: null }), behind + 5 * DAY, checked, behind).state).toBe("ok");
+    // Taken back meanwhile, by the right clock: found, though this clock is behind.
+    const taken = takeBack(NOTHING_TAKEN_BACK, { site: app }, t0 + 2 * DAY + 60);
+    expect(live(() => ({ answered: 3, record: taken, newestAt: t0 + 2 * DAY + 60 }), behind + 2 * DAY, checked, behind).state).toBe("ended");
+  });
+
+  it("is taken back by a record naming it, at once", () => {
+    const taken = takeBack(NOTHING_TAKEN_BACK, { site: app }, t0 + 7200);
+    const out = live((now) => (now >= t0 + 7200 ? { answered: 3, record: taken, newestAt: t0 + 7200 } : { answered: 3, record: null, newestAt: null }), t0 + DAY);
+    expect(out).toMatchObject({ state: "ended", at: t0 + 7200 });
+  });
+});
+
+describe("an address typed to take back (TB11.2, D-T2)", () => {
+  const site = (input: string) => {
+    const read = readTypedAddress(input);
+    return "site" in read ? read.site : null;
+  };
+  it("is cleaned to an origin, as the browser shows it or written out", () => {
+    expect(site("app.example.com")).toBe("https://app.example.com");
+    expect(site("  App.Example.com/some/page?x=1#y ")).toBe("https://app.example.com");
+    expect(site("https://app.example.com:8443/")).toBe("https://app.example.com:8443");
+    expect(site("http://localhost:3000/game")).toBe("http://localhost:3000");
+    expect(site("localhost:3000/game")).toBe("http://localhost:3000");
+    expect(site("127.0.0.1:5173")).toBe("http://127.0.0.1:5173");
+    expect(site("localhost.example.com")).toBe("https://localhost.example.com");
+    expect(site("*.example.com")).toBe("https://*.example.com");
+  });
+  it("is refused, in plain words, where it is not one", () => {
+    for (const bad of ["", "   ", "not an address", "intranet", "javascript:alert(1)", "ftp://files.example.com", "file:///etc/passwd", "*.com", "x".repeat(301)]) {
+      const read = readTypedAddress(bad);
+      expect("refused" in read, bad).toBe(true);
+      expect((read as { refused: string }).refused.length).toBeGreaterThan(10);
+    }
+  });
+  it("is taken back like any listed site", () => {
+    const record = takeBack(NOTHING_TAKEN_BACK, { site: site("app.example.com")! }, 1000);
+    expect(isTakenBack(record, "https://app.example.com", 999)).toBe(true);
+    expect(isTakenBack(record, "https://other.example.com", 999)).toBe(false);
+  });
+});
+
+describe("the record of apps signed in to (TB11.2, D-T2)", () => {
+  it("keeps exact origins with a time, each at its earliest", () => {
+    const read = readSignedInAt({ v: 1, apps: [{ site: "https://a.example", at: 20 }, { site: "https://a.example", at: 10 }, { site: "https://a.example/path", at: 5 }, { site: "javascript:alert(1)", at: 5 }, { site: "https://b.example", at: 0 }, "x"] });
+    expect(read).toEqual({ apps: [{ site: "https://a.example", at: 10 }] });
+    expect(readSignedInAt({ v: 2, apps: [] })).toBeNull();
+    expect(readSignedInAt(JSON.parse(writeSignedInAt({ apps: [{ site: "https://a.example", at: 10 }] })))).toEqual({ apps: [{ site: "https://a.example", at: 10 }] });
+  });
+  it("changes only for an app it doesn't name: returning writes nothing", () => {
+    const record = { apps: [{ site: "https://a.example", at: 10 }] };
+    expect(signedInChanges(record, "https://a.example")).toBe(false);
+    expect(signedInChanges(record, "https://b.example")).toBe(true);
+    expect(signedInChanges(NOTHING_SIGNED_IN, "not an address")).toBe(false);
+  });
+  it("joins two copies without losing an app, the most recent kept when full", () => {
+    const joined = mergeSignedInAt({ apps: [{ site: "https://a.example", at: 30 }] }, { apps: [{ site: "https://a.example", at: 10 }, { site: "https://b.example", at: 20 }] });
+    expect(joined.apps).toEqual([{ site: "https://b.example", at: 20 }, { site: "https://a.example", at: 10 }]);
+    const many = { apps: Array.from({ length: SIGNED_IN_LIMIT + 5 }, (_, i) => ({ site: `https://app${i}.example`, at: 100 + i })) };
+    const capped = mergeSignedInAt(many, NOTHING_SIGNED_IN);
+    expect(capped.apps.length).toBe(SIGNED_IN_LIMIT);
+    expect(capped.apps.some((a) => a.site === "https://app0.example")).toBe(false);
+    expect(capped.apps.some((a) => a.site === `https://app${SIGNED_IN_LIMIT + 4}.example`)).toBe(true);
+  });
+  it("picks the newest validly signed record of its own kind, and not the take-back record", () => {
+    const key = generatePrivateKey();
+    const me = getPublicKeyHex(key);
+    const make = (d: string, created_at: number) => signNostrEvent({ kind: TAKE_BACK_KIND, created_at, tags: [["d", d]], content: "sealed", pubkey: me }, key);
+    const older = make(SIGNED_IN_D, 100);
+    const newer = make(SIGNED_IN_D, 200);
+    const other = make(TAKE_BACK_D, 300);
+    const ahead = make(SIGNED_IN_D, 10_000);
+    expect(newestOwnRecord([older, other, newer, ahead], me, SIGNED_IN_D, 1000)!.id).toBe(newer.id);
+    expect(newestOwnRecord([{ ...newer, sig: "00".repeat(64) }], me, SIGNED_IN_D, 1000)).toBeNull();
   });
 });

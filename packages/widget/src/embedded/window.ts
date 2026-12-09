@@ -22,11 +22,13 @@ import { framesOfClient } from "./panel.js";
 export { describePermissions, knownAppName, type AppPermissions, type PermissionWords };
 export { declineFamily, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
+export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
 export { SIGN_LIMITS, type Asked } from "./policy.js";
 export { deviceLabel, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAUSED_WORDS, type PairOffer } from "./pair.js";
 export { renderQrSvg } from "../qr.js";
 export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, type AskedWords } from "./careful.js";
+export { readTypedAddress } from "./takeBack.js";
 export { LOOK_PARTS, LOOK_WORDS, lookLines, readLookNote, type LookModel, type LookParts } from "./look.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";
 export { askLockDevice } from "../lockDevice.js";
@@ -136,6 +138,11 @@ export interface FindSignerOptions {
    * §SW19), not in the page that opened it (the window).
    */
   inClient?: boolean;
+  /**
+   * Opened by BitLogin's own panel, where its browser keeps nothing (2026-12-09, D3): look where the panel looks, in
+   * the frames of the page that shows the panel, not in the panel. The caller checks the opener is that panel.
+   */
+  viaPanel?: boolean;
   /** Take only a signer that reports this site. The panel is told which world it is for, and shows no other. */
   world?: string;
   /**
@@ -158,7 +165,8 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
   const opener = opts.inClient ? null : (window.opener as Window | null);
   if (opts.inClient ? window.parent === window : !opener) return Promise.resolve(null);
   /** Where a signer may be: the opener's frames, or the client's and theirs. Read again on each try: a world may still be loading. */
-  const candidates = (): Window[] => (opts.inClient ? framesOfClient(window) : Array.from({ length: opener!.frames.length }, (_, i) => opener!.frames[i]!));
+  const candidates = (): Window[] =>
+    opts.inClient ? framesOfClient(window) : opts.viaPanel ? framesOfClient(opener!) : Array.from({ length: opener!.frames.length }, (_, i) => opener!.frames[i]!);
   const me = location.origin;
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");

@@ -317,3 +317,167 @@ export function checkDue(nowSeconds: number, grantedAt: number, checkedAt: numbe
 export function takeBackWatchFilter(pubkey: string, sinceSeconds: number): { kinds: number[]; authors: string[]; "#d": string[]; since: number } {
   return { kinds: [TAKE_BACK_KIND], authors: [pubkey], "#d": [TAKE_BACK_D], since: Math.floor(sinceSeconds) };
 }
+
+/**
+ * The widget inside an application (2026-12-09, docs/take-back.md TB11): a full session at the application's own
+ * address, checked against the take-back record as a signer's grant is. Kept per account in that address's storage:
+ * when the session signed in (`at`), when it was last checked, and the newest record's time seen.
+ */
+export const widgetCheckKey = (pubkey: string): string => `bitlogin:widget-take-back:v1:${pubkey}`;
+export interface WidgetCheck {
+  /** When this session signed in here, in seconds. A session kept from before this was built is taken as made at 1. */
+  at: number;
+  /** When it was last checked, in seconds. */
+  checkedAt: number;
+  /** The newest record's time seen in a check, in seconds. */
+  seenAt: number;
+}
+/**
+ * A session kept from before its sign-in time was: taken as made at the start of time, so any entry naming its address,
+ * or any "sign out of every site", ends it (TB11.1). At 1, not 0: an empty record says "everything before 0".
+ */
+export const SIGNED_IN_BEFORE_THIS = 1;
+export function readWidgetCheck(raw: unknown): WidgetCheck | null {
+  let r: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!r || typeof r !== "object") return null;
+  const o = r as Record<string, unknown>;
+  const at = time(o.at);
+  if (!at) return null;
+  return { at, checkedAt: time(o.checkedAt), seenAt: time(o.seenAt) };
+}
+export const writeWidgetCheck = (check: WidgetCheck): string => JSON.stringify(check);
+
+/**
+ * What this browser has seen taken back, per account (TB11.3): every record a check reads is joined with it, and the
+ * rule is applied to the join. So a newer record with an entry left out (one an application holding the key could
+ * publish) can't undo a take-back this browser has already seen.
+ */
+export const takeBackSeenKey = (pubkey: string): string => `bitlogin:take-back-seen:v1:${pubkey}`;
+export function readSeenTakenBack(raw: unknown): TakenBack | null {
+  if (typeof raw !== "string") return null;
+  try {
+    return readTakenBack(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When the widget's session is checked (TB11.1): TB5's clocks, with one guard. A last check dated after now means this
+ * clock was moved back: checked now, as due, and nothing is counted against the session for it. (Left to `checkDue`,
+ * it would count as just checked until the clock caught up, and no take-back would be looked for till then.)
+ */
+export function widgetCheckDue(nowSeconds: number, check: WidgetCheck): "fresh" | "due" | "overdue" {
+  if (check.checkedAt > nowSeconds + TAKE_BACK_LIMITS.skewSec || check.at > nowSeconds + TAKE_BACK_LIMITS.skewSec) return "due";
+  return checkDue(nowSeconds, check.at, check.checkedAt);
+}
+
+/**
+ * What one check of the widget's session comes to (TB11.1), from a round of asking the relays: ended (taken back),
+ * stale (three days with no check that learned anything: signed out, and asked to sign in again), or kept, with what
+ * to store when the round learned something. `known` is the record read, joined with what this browser has seen
+ * (TB11.3). A round that reached its relays and found no record at all, for someone who has never taken anything
+ * back, learned that nothing was: the session lives on.
+ */
+export function widgetCheckOutcome(o: {
+  site: string;
+  check: WidgetCheck;
+  due: "fresh" | "due" | "overdue";
+  round: { at: number; asked: number; answered: number };
+  known: TakenBack | null;
+  newestAt: number | null;
+  readable: boolean;
+}): { state: "ended" } | { state: "stale" } | { state: "ok"; check?: WidgetCheck } {
+  if (o.known && isTakenBack(o.known, o.site, o.check.at)) return { state: "ended" };
+  const learned = checkLearned({ asked: o.round.asked, answered: o.round.answered, seenAt: o.check.seenAt, newestAt: o.newestAt, readable: o.readable });
+  if (!learned) return o.due === "overdue" ? { state: "stale" } : { state: "ok" };
+  return { state: "ok", check: { ...o.check, checkedAt: o.round.at, seenAt: Math.max(o.check.seenAt, o.readable && o.newestAt !== null ? o.newestAt : 0) } };
+}
+
+/**
+ * An address the person typed on /sites/, to take back an application BitLogin's own pages never saw (2026-12-09,
+ * docs/take-back.md TB11.2, D-T2): as their browser shows it, which often leaves out "https://" and keeps a path.
+ * Cleaned to an origin ("https://app.example.com"), or a family where it starts "*." ("https://*.example.com"). Refused,
+ * with a reason in plain words, where it is neither.
+ */
+export function readTypedAddress(input: unknown): { site: string } | { refused: string } {
+  const typed = typeof input === "string" ? input.trim() : "";
+  if (!typed) return { refused: "Type the address of the app, as your browser shows it." };
+  if (typed.length > 300 || /\s/u.test(typed)) return { refused: "That isn't an address. Type it as your browser shows it, such as app.example.com." };
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(typed);
+  if (scheme && !/^https?:\/\//iu.test(typed)) return { refused: "Only a web address can be taken back: one that starts https:// or http://." };
+  // Left out, the scheme is https, as every published address is; a local one (an app being built) is http, as its
+  // browser shows it without saying so.
+  const local = /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d+)?(\/|$)/iu.test(typed);
+  const whole = scheme ? typed : `${local ? "http" : "https"}://${typed}`;
+  if (/^https:\/\/\*\./iu.test(whole)) {
+    const family = readFamily(whole.toLowerCase().replace(/\/+$/u, ""));
+    return family ? { site: family } : { refused: "That isn't an address BitLogin can take back. A whole domain is written *.example.com." };
+  }
+  const site = cleanOrigin(whole);
+  if (!site) return { refused: "That isn't an address. Type it as your browser shows it, such as app.example.com." };
+  const host = new URL(site).hostname;
+  if (!host.includes(".") && host !== "localhost" && !host.startsWith("[")) return { refused: "That isn't a full address. Type it as your browser shows it, such as app.example.com." };
+  return { site };
+}
+
+/**
+ * Where the person signed in with the widget inside an application (2026-12-09, docs/take-back.md TB11.2, D-T2): a
+ * record of their own, sealed to their own key, so /sites/ lists those apps on every device. Apart from the take-back
+ * record, so an older BitLogin writing that one can't drop it. Written only when an app is new to it: returning to an
+ * app writes nothing. Relays see when it changes, not what it says.
+ */
+export const SIGNED_IN_D = "bitlogin:signed-in-at:v1";
+export const SIGNED_IN_LIMIT = 200;
+export interface SignedInAt {
+  /** Each app's address, and when it was first signed in at, in seconds. */
+  apps: { site: string; at: number }[];
+}
+export const NOTHING_SIGNED_IN: SignedInAt = { apps: [] };
+
+/** A record's content, read again: only exact origins with a time are kept. Null when it is not a record at all. */
+export function readSignedInAt(input: unknown): SignedInAt | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const r = input as Record<string, unknown>;
+  if (r.v !== 1 || !Array.isArray(r.apps)) return null;
+  const first = new Map<string, number>();
+  for (const entry of r.apps.slice(0, SIGNED_IN_LIMIT * 2)) {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    const site = cleanOrigin(e.site);
+    const at = time(e.at);
+    if (!site || site !== e.site || !at) continue;
+    first.set(site, Math.min(first.get(site) ?? at, at));
+  }
+  return { apps: [...first].map(([site, at]) => ({ site, at })) };
+}
+export const writeSignedInAt = (record: SignedInAt): string => JSON.stringify({ v: 1, apps: record.apps });
+
+/** Two records as one: every app either names, at its earliest time; the most recent kept where there are too many. */
+export function mergeSignedInAt(a: SignedInAt, b: SignedInAt): SignedInAt {
+  const first = new Map<string, number>();
+  for (const { site, at } of [...a.apps, ...b.apps]) first.set(site, Math.min(first.get(site) ?? at, at));
+  const apps = [...first].map(([site, at]) => ({ site, at })).sort((x, y) => y.at - x.at || (x.site < y.site ? -1 : 1));
+  return { apps: apps.slice(0, SIGNED_IN_LIMIT) };
+}
+
+/** Whether signing in at `site` changes the record: only an app it doesn't name yet. */
+export const signedInChanges = (record: SignedInAt, site: string): boolean => !!cleanOrigin(site) && !record.apps.some((app) => app.site === site);
+
+/** The newest validly signed record of one `d` by `pubkey` among what relays returned, or null. Its content is still sealed. */
+export function newestOwnRecord(events: readonly unknown[], pubkey: string, d: string, nowSeconds: number): NostrEvent | null {
+  let best: NostrEvent | null = null;
+  for (const event of events) {
+    if (!verifyNostrEvent(event) || event.kind !== TAKE_BACK_KIND || event.pubkey !== pubkey) continue;
+    if (!event.tags.some((tag) => tag[0] === "d" && tag[1] === d)) continue;
+    if (event.created_at > nowSeconds + TAKE_BACK_LIMITS.skewSec) continue;
+    if (!best || event.created_at > best.created_at) best = event;
+  }
+  return best;
+}

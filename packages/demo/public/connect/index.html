@@ -31,6 +31,17 @@
   <p id="status" class="connect-status" role="status">Looking for the site that asked.</p>
   <button id="reload-updated" class="btn primary" type="button" hidden>Reload BitLogin</button>
 
+  <!-- The panel where this browser keeps nothing for it (docs/panel-on-phones-and-headsets.md, D3). -->
+  <section id="no-storage" class="connect-card" hidden>
+    <h1>Sign in in BitLogin's own window</h1>
+    <p>This browser doesn't let BitLogin keep anything inside other sites, so here you would be signed out at once.</p>
+    <p class="connect-small">Usually a setting: blocked third-party cookies or site data, or a private window.</p>
+    <button id="no-storage-keep" class="btn primary" type="button" hidden>Keep me signed in here</button>
+    <p id="no-storage-refused" class="connect-small" hidden>Your browser didn't allow it. BitLogin's own window works instead.</p>
+    <button id="no-storage-open" class="btn primary" type="button">Open BitLogin</button>
+    <p id="no-storage-blocked" class="connect-warning" hidden>Your browser stopped the window. Allow pop-ups from this site, then press Open BitLogin again.</p>
+  </section>
+
   <section id="unlock" class="connect-card" hidden>
     <h1>Unlock BitLogin</h1>
     <p id="unlock-why">This browser is locked. Open it to answer the site that is asking.</p>
@@ -503,6 +514,13 @@
       <p id="guest-keep" class="connect-small"></p>
       <p id="guest-first" class="connect-small" hidden>Secure this account first.</p>
       <button id="guest-secure" class="btn primary" type="button">Secure this account</button>
+    </div>
+    <!-- BitLogin's own storage in every world (docs/storage-access.md, SA4 and SA8): asked only here, from a press. -->
+    <div id="across" class="connect-known" data-panel-only hidden>
+      <p>Stay signed in across worlds</p>
+      <p class="connect-small">You'll be signed in as you in every world. Worlds still ask before doing anything as you.</p>
+      <button id="across-go" class="btn" type="button">Stay signed in across worlds</button>
+      <p id="across-no" class="connect-small" hidden>Your browser didn't allow it. Nothing changed.</p>
     </div>
     <p class="connect-small">Everything BitLogin does is here: your accounts, your password, your recovery phrase, your key, your connections and your lock.</p>
     <div class="connect-warning">

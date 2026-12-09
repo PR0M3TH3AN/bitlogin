@@ -349,6 +349,12 @@ export type SignerReply =
       taken?: boolean;
       /** In answer to a `want` for a family only: whether the window will offer it. Approves nothing. */
       familyTaken?: boolean;
+      /**
+       * Who the visitor is, where nothing is allowed here yet: the person signed in to BitLogin, by public key and name
+       * (docs/storage-access.md SA8). Only where they let BitLogin's frame have its own storage ("Stay signed in across
+       * worlds"). It lets the world do nothing as them: acting is asked for (Allow).
+       */
+      known?: { pubkey: string; name?: string; picture?: string };
       /** In answer to a `want` for a guest: whether this signer is, or will be, a guest here (docs/guest-accounts.md). */
       guestTaken?: boolean;
       /** This signer is a guest account: made by BitLogin for a visitor who arrived signed out, not yet secured. */

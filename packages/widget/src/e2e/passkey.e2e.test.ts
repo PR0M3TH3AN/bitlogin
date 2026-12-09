@@ -45,6 +45,18 @@ import { startMockBlossom } from "../drive/mockBlossom.js";
 import { RelayPool } from "../../../core/src/nostr/pool.js";
 import { liveHeaders } from "./liveHeaders.js";
 
+/**
+ * "Back into VR" pressed on the headset page, which then closes: the close is what is checked. Playwright can report
+ * the click itself as failed when the page closes before the click returns, so that failure is let pass only once
+ * the page is closed.
+ */
+const pressBackIntoVr = async (p: { waitForEvent(e: "close", o: { timeout: number }): Promise<unknown>; isClosed(): boolean; locator(s: string): { click(o: { timeout: number }): Promise<void> } }, timeout = 60_000) => {
+  const closed = p.waitForEvent("close", { timeout });
+  await p.locator("#back-button").click({ timeout }).catch((error: unknown) => {
+    if (!p.isClosed()) throw error;
+  });
+  await closed;
+};
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -5084,10 +5096,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#ask-site-only").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
 
-        // BitLogin's page passes it to the world's signer, says so, and closes; the world is signed in as the phone's
-        // account. Stepping out each time is what a paired headset has always been: the account's own key in the
-        // headset's BitLogin, with the careful things on BitLogin's own page, one press out. No VR way, no device key.
-        await page.waitForEvent("close", { timeout: 60_000 });
+        // BitLogin's page passes it to the world's signer, says so in large type, and closes at "Back into VR"; the world
+        // is signed in as the phone's account. Stepping out each time is what a paired headset has always been: the
+        // account's own key in the headset's BitLogin, with the careful things on BitLogin's own page, one press out.
+        // No VR way, no device key.
+        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await page.locator("#title").textContent()).toBe("You're signed in");
+        await pressBackIntoVr(page, 30_000);
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         const state = await world.evaluate(() => (window as any).ask({ t: "state" }));
         expect(state).toMatchObject({ unlocked: true, remembered: true });
@@ -5169,7 +5184,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#vr-out").click();
         await pair.locator("#ask-site-only").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await pressBackIntoVr(page, 60_000);
 
         // Signed in as the account, holding a key of its own.
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
@@ -5277,7 +5292,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await pair.locator("#ask-family").isDisabled()).toBe(false);
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await pressBackIntoVr(page, 60_000);
 
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         expect(await world.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, vr: ["wallet", "files", "buy", "post", "lists"] });
@@ -5430,7 +5445,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(guest).toMatchObject({ unlocked: true, guest: true });
         const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#create").click()]);
         await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 }).catch(async () => { throw new Error(`no code: ${await page.locator("#said").textContent()}`); });
-        expect(await page.locator("#title").textContent()).toBe("Create an account from your phone");
+        expect(await page.locator("#title").textContent()).toBe("Finish on your phone");
+        expect(await page.locator("#lead").textContent()).toContain("back into VR");
         const code = ((await page.locator("#code").textContent()) ?? "").trim();
 
         // The phone: nobody signed in. The address-bar question, then the number, which only the headset's page shows.
@@ -5464,7 +5480,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#vr-out").click();
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        await pressBackIntoVr(page, 30_000);
 
         // The world: the same key, an account now, and no longer a guest. Loaded again, the same.
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked && !m.guest), null, { timeout: 30_000 });
@@ -5578,7 +5595,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#vr-inside").click();
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await pressBackIntoVr(page, 60_000);
         // The kit's own answer to its press: signed in, and the parts BitLogin said it may draw.
         expect(await world.evaluate(() => (window as any).phoned.done)).toBe(true);
         // (`guest` is null, not false: BitLogin's state says `guest` only where it is one, and the kit reads silence as "doesn't say".)
@@ -5707,7 +5724,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         });
         const room = await headset.newPage();
         await room.goto(`${PORTAL}/`);
-        await room.waitForFunction(() => (window as any).kit?.state === "locked" && (window as any).blState !== null, null, { timeout: 30_000 });
+        // Either start is right, once BitLogin's state is in: the kit still locked, or already unlocked as the family's
+        // guest. Which comes first is a race (2026-12-09: under load the kit took up the guest before BitLogin's state
+        // arrived in 6 of 38 runs, and waiting for "locked" alone then timed out).
+        await room.waitForFunction(() => {
+          const kit = (window as any).kit;
+          return (window as any).blState !== null && (kit?.state === "locked" || (kit?.state === "unlocked" && (kit?.guest ?? kit?.account?.guest) === true));
+        }, null, { timeout: 30_000 });
+        const guestFirst: string | null = await room.evaluate(() => ((window as any).blState?.guest === true ? (window as any).blState.pubkey ?? null : null));
+        const mine: string = await account.evaluate(() => (window as any).bitlogin.activeSession().publicKey);
         const both = (message: Record<string, unknown>) => room.evaluate((m) => (window as any).frames2(m), message) as Promise<Record<string, any>[]>;
         expect(await room.evaluate(() => document.querySelectorAll("iframe").length)).toBe(2);
 
@@ -5733,15 +5758,19 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await pair.locator("#vr-apps").textContent()).toBe(VR_WITH_SET.pairing(["BitPortal", "Tessera"]));
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await pressBackIntoVr(page, 60_000);
         expect(await room.evaluate(() => (window as any).phoned.done)).toBe(true);
         expect(await room.evaluate(() => [...(window as any).kit.vr])).toEqual(["wallet", "files", "buy", "post", "lists"]);
         // The application's client hears of it too. Its frame is a site of the family, like the other: it has no set
         // yet, and says so (`needsMore`: "Sign in here").
-        await room.waitForFunction(() => (window as any).blState?.needsMore === true, null, { timeout: 30_000 });
+        // As the person's own account, not the guest's (kit 0.141.0's fix), whichever start it had. A guest start already
+        // said needsMore, as the guest: what is waited for is that said no longer as the guest.
+        await room.waitForFunction(() => (window as any).blState?.needsMore === true && (window as any).blState?.guest !== true, null, { timeout: 30_000 });
         expect(await room.evaluate(() => (window as any).blState.signedIn)).toBe(false);
         let states = await both({ t: "state" });
-        expect(states.every((state) => state.unlocked && !state.permissions)).toBe(true);
+        expect(states.every((state) => state.unlocked && !state.permissions && state.pubkey === mine)).toBe(true);
+        expect(await room.evaluate(() => { const kit = (window as any).kit; return kit?.pubkey ?? kit?.account?.pubkey; })).toBe(mine);
+        if (guestFirst) expect(guestFirst).not.toBe(mine);
 
         // "Sign in here": the headset's own BitLogin, signed in, and the application's set allowed in the window.
         const own = await headset.newPage();
@@ -5950,7 +5979,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await pair.waitForTimeout(1000);
           await pair.locator("#numbers button", { hasText: number }).click();
           const apps = await finishPair(pair, "inside");
-          await headsetPage.waitForEvent("close", { timeout: 60_000 });
+          // Signed in: the page says so in large type, and goes back to the world at the person's press.
+          await headsetPage.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+          expect(await headsetPage.locator("#title").textContent()).toBe("You're signed in");
+          await pressBackIntoVr(headsetPage, 30_000);
           await page.waitForTimeout(4000);
           return { inVr, phoneRowsInVr: menuInVr.phoneRows, opened, phoneNamed: apps, ...(await checks.pairedBy(page, SIGNIN)) };
         });
@@ -6079,7 +6111,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await startPasswordSignUp(widget, `made-${Date.now().toString(36)}`);
           await completeRecoveryCeremony(widget);
           await finishPair(pair, "inside");
-          await headsetPage.waitForEvent("close", { timeout: 60_000 });
+          // Signed in: the page says so in large type, and goes back to the world at the person's press.
+          await headsetPage.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+          expect(await headsetPage.locator("#title").textContent()).toBe("You're signed in");
+          await pressBackIntoVr(headsetPage, 30_000);
           await page.waitForTimeout(5000);
           await checks.roomReady(page);
           return { guestBefore: before, inVr, phoneRowsInVr: menuInVr.phoneRows, opened, ...(await checks.pairedBy(page, SIGNIN)) };

@@ -37,6 +37,22 @@
     <ul id="vr-payments-list" class="sites-list"></ul>
   </section>
 
+  <section id="apps-card" class="connect-card" style="margin-top:1rem" hidden>
+    <h1>Apps you signed in to</h1>
+    <p class="connect-small">Apps with BitLogin built into their own page, from every device you use. Taking one back signs it out everywhere.</p>
+    <ul id="apps" class="sites-list"></ul>
+  </section>
+
+  <section class="connect-card" style="margin-top:1rem">
+    <h1>Take back another address</h1>
+    <p>An app with BitLogin built into its own page isn't listed here. To sign it out on every device, type its address as your browser shows it.</p>
+    <form id="other-form" class="sites-other" novalidate>
+      <label for="other" class="connect-small">The app's address</label>
+      <input id="other" class="connect-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="app.example.com" />
+      <button id="other-go" class="btn secondary" type="submit">Take it back</button>
+    </form>
+  </section>
+
   <section class="connect-card" style="margin-top:1rem">
     <h1>Sign out of every site</h1>
     <p>Takes back every site you have allowed, on every browser and device, including any this list does not show. Use it for a device you no longer have.</p>

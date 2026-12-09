@@ -194,6 +194,11 @@ export class MockRelay {
     return [...this.events.values(), ...this.plainEvents].map((event) => event.kind);
   }
 
+  /** Every event this relay holds now: lets a test see whether a replaceable record was written again. */
+  storedEvents(): NostrEvent[] {
+    return [...this.events.values(), ...this.plainEvents];
+  }
+
   /** Whether this relay holds the event with this id now: lets a test wait for a write to land before reading it back. */
   has(id: string): boolean {
     return [...this.events.values(), ...this.plainEvents].some((event) => event.id === id);

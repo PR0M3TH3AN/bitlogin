@@ -52,11 +52,11 @@ function parsePublicSession(raw: string | null | undefined): PublicSessionInfo |
  *  IndexedDB blocked — because "can't tell" is indistinguishable from "not
  *  signed in" for this reader's purpose. Opened without a version so it never
  *  triggers an upgrade against whatever version the widget is on. */
-function readRaw(key: string): Promise<string | undefined> {
+function readRaw(key: string, factory: IDBFactory): Promise<string | undefined> {
   return new Promise((resolve) => {
     let request: IDBOpenDBRequest;
     try {
-      request = indexedDB.open(DB_NAME);
+      request = factory.open(DB_NAME);
     } catch {
       resolve(undefined);
       return;
@@ -92,9 +92,11 @@ function readRaw(key: string): Promise<string | undefined> {
 
 /** The current signed-in identity for this origin, or null. Public data only —
  *  never key material, and it cannot sign. */
-export async function readCachedSession(): Promise<PublicSessionInfo | null> {
-  if (typeof indexedDB === "undefined") return null;
-  return parsePublicSession(await readRaw(PUBLIC_SESSION_KEY));
+export async function readCachedSession(options: { indexedDB?: IDBFactory } = {}): Promise<PublicSessionInfo | null> {
+  // A frame given BitLogin's own storage (docs/storage-access.md) reads it through the handle's `indexedDB`.
+  const factory = options.indexedDB ?? (typeof indexedDB === "undefined" ? undefined : indexedDB);
+  if (!factory) return null;
+  return parsePublicSession(await readRaw(PUBLIC_SESSION_KEY, factory));
 }
 
 // No-build convenience: expose on window.bitlogin for the <script> path without
