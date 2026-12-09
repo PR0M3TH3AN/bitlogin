@@ -60,6 +60,12 @@ export interface BitLoginClientOptions {
    * Read `guest` in the state.
    */
   guest?: boolean;
+  /**
+   * Who the visitor is where nothing is allowed here yet: the person signed in to BitLogin, by public key and name
+   * (docs/storage-access.md SA8). Only where they let BitLogin's frame keep its own storage ("Stay signed in across
+   * worlds"). It lets this page do nothing as them: signing waits for an Allow. Absent once `signedIn`.
+   */
+  known?: { pubkey: string; name?: string; picture?: string };
 }
 
 export interface BitLoginClientState {
@@ -288,6 +294,11 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   frame.style.cssText = "position:absolute;width:1px;height:1px;left:-9999px;top:0;border:0;opacity:0;pointer-events:none";
 
   let current: BitLoginClientState = { signedIn: false };
+  const readKnown = (known: unknown): { known?: { pubkey: string; name?: string; picture?: string } } => {
+    const k = known as { pubkey?: unknown; name?: unknown; picture?: unknown } | null;
+    if (!k || typeof k !== "object" || typeof k.pubkey !== "string" || !/^[0-9a-f]{64}$/.test(k.pubkey)) return {};
+    return { known: { pubkey: k.pubkey, ...(typeof k.name === "string" && k.name ? { name: k.name.slice(0, 100) } : {}), ...(typeof k.picture === "string" && k.picture ? { picture: k.picture.slice(0, 2000) } : {}) } };
+  };
   let raw: { unlocked: boolean; pubkey?: string } = { unlocked: false };
   /** Whether the signer said this set may be shown here. Undefined until it has, or where it is too old to. */
   let canAsk: boolean | undefined;
@@ -321,7 +332,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       ...(canAsk !== undefined ? { canAsk } : {}),
       ...(familyTaken !== undefined ? { familyTaken } : {}),
       // A guest is who they are here, for what a guest may do: not this application's set.
-      ...(unlocked && d.guest === true ? { guest: true, pubkey: d.pubkey as string } : {})
+      ...(unlocked && d.guest === true ? { guest: true, pubkey: d.pubkey as string } : {}),
+      ...(!enough ? readKnown(d.known) : {})
     };
     const changed = JSON.stringify(next) !== JSON.stringify(current);
     current = next;

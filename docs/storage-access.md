@@ -72,6 +72,31 @@ read again from the store. A worker on the handle is one more such tab.
   say no, nothing changes from today.
 - **Safari:** not asked (the owner, 2026-12-09: not now). It keeps the window.
 
+### SA4a. As built (step 1, 2026-12-09)
+
+- **No press where the browser allows it** (the owner, 2026-12-09, word for word: "No press"). Where the browser
+  gives the frame BitLogin's own storage without a prompt (Chrome as it ships, which allows third-party storage), a
+  signed-in visitor or their family guest is known in every world by key, name and picture with no press; acting
+  for them still asks at first use. Where it doesn't (Brave, Chrome with third-party storage blocked), the panel's
+  button is the one press. (A mark written by the press, as a gate, was built first and dropped at his word.)
+- **Which browsers are asked:** a framed page in a browser with `navigator.userAgentData`, which only Chromium-based
+  browsers have (Chrome, Edge, BitBrowser). Not Safari (the owner's word), nor Firefox, whose API gives no handle.
+- **The handle's `SharedWorker` and `BroadcastChannel` are methods of it,** called on it, not constructors.
+- **Every BitLogin frame decides it alike:** the worker client starts on the handle where the mark is set, else as
+  before. The panel, every world's signer frame and BitLogin's own widget in a frame need nothing of their own.
+- **One frame, one worker (step 1):** the SharedWorker's name is random per document, and the worker answers only
+  its first connection (`workerPort.ts`). Asked to close by its frame, it lets the keys go first.
+- **The panel's own sign-in is carried at the press** (the orchestrator, 2026-12-09: signing in again is the
+  opposite of what the button promises). The panel's worker, on the panel's own store, seals the account it is
+  signed in as (in hand, or kept there where its lock isn't on) to a one-time key on BitLogin's own storage. That
+  storage keeps it as a sign-in there is kept (any other account it has stays, kept beside it). Then the panel loads
+  again, signed in as before, and BitLogin's own address is signed in as that account too. Where no press is
+  needed, the same is done once when the panel first finds itself on BitLogin's own storage. Where someone else is
+  signed in there already, they stay signed in, and the carried account is kept beside them as another account. Not where BitLogin's own
+  storage has its lock on, since a sign-in there turns the lock off: then the person unlocks there once.
+- **An account known wins over a guest:** where the person signed in to BitLogin is known in a world, no family guest
+  is made beside them (they are one account in every world).
+
 ## SA5. The no-storage screen (D3)
 
 Where the browser offers the API (not Safari), the screen first offers "Keep me signed in here", which asks for
@@ -112,30 +137,44 @@ The person or the browser can revoke it (site settings, clearing data, BitBrowse
   on its own domain with no grant is told "not signed in", key and name withheld until the window's Allow. The owner's
   word is "one account and known as the same user across all worlds", with no per-world identity prompts. So with
   storage access, a signed-in visitor (or their family guest) is known in every world by their public key, name and
-  picture, with no Allow: `state` says `unlocked: false` for acting, with `pubkey`, `name` and `picture` (and `known:
-  true`). Allow is for acting at first use: signing, paying, follows, messages, and VS2 asks for it in VR.
+  picture, with no Allow: `state` says `unlocked: false` for acting, with `known: { pubkey, name?, picture? }` (the name and
+  picture as the device's list of accounts last read them from the person's own profile). Allow is for acting at first use: signing, paying, follows, messages, and VS2 asks for it in VR.
   - What it costs, said plainly: any page that embeds BitLogin's frame, in a browser holding the storage grant, learns
     the visitor's key and name, so pages can tell the same visitor apart across sites. In BitBrowser, which carries
     the grant to every world, that is every site with BitLogin's frame, not only BitPortal's worlds.
-  - What holds it: it starts only from the person's own press on the panel's "Stay signed in across worlds", whose
-    words say it: "Worlds you visit will know you by your name and key. They still ask before doing anything as
-    you." Without that press, nothing changes from today. Taking the storage grant away ends it (SA7).
+  - Where it starts (the owner, 2026-12-09: "No press"): wherever the browser gives the frame BitLogin's own storage
+    without a prompt; where it doesn't, from the person's own press on the panel's "Stay signed in across worlds", whose
+    words are (the orchestrator, 2026-12-09: what happens, not how): "You'll be signed in as you in every world.
+    Worlds still ask before doing anything as you." Taking the storage grant away ends it (SA7).
   - Never told without an Allow: what other sites were allowed, anything kept for another site, the account's other
     accounts, or whether the lock is set.
 - **The press itself:** a world can't press inside BitLogin's frame (another origin), so it can't ask for storage
   access on the person's behalf. The panel's 0.9 s guard and visibility rules hold as for every press there.
+- **Known is not leave to act in VR** (the orchestrator, 2026-12-09, after the NSWP builder found it): the world's
+  own page draws VS2's card and sends `confirmed`, so a page that skips the kit could answer its own Allow with no
+  press. `allowInVr: true` therefore goes only to worlds whose code is ours, the bitblocks family (later
+  bitportal.network's); every other site's Allow goes to BitLogin's window, as before. See docs/vr-way.md.
 
-## SA9. Tests, when built
+## SA9. Tests (step 1 as built: storageAccess.e2e.test.ts)
 
-- Step 1, with a stand-in that grants access: world A allowed; world B on another domain is told the visitor's key,
-  name and picture with no Allow, and may sign nothing until allowed; allowed in VR (VS2) without the window. Without
-  the panel's press, world B is told nothing, as today.
-- Revoked: the frame falls back to the world's store; nothing in BitLogin's own store is lost.
-- A grant and a guest from the world's store carried over once, then gone from it; two guests kept apart, not merged.
-- The no-storage screen: access granted, the panel goes on; refused, "Open BitLogin" opens the window.
-- Step 2: two worlds' frames at once on one worker, neither answered with the other's grant, set, VR way or
-  counts; through a door within five minutes, still unlocked; past them, locked as today.
-- Safari: no storage-access call at all.
+- Run in full Chromium with storage partitioning on, as Chrome ships. Playwright turns it off by default (its
+  `--disable-features` names ThirdPartyStoragePartitioning), which lets every frame share BitLogin's own storage and
+  tests nothing; the suite passes the same switch without it, and its first test fails if a framed site's storage
+  isn't kept apart.
+- A browser that blocks third-party storage (Brave, Chrome so set) is stood in for: this Chromium can't be set to
+  block it, so BitLogin's frames are told they have no access until a press inside them, or until the test grants
+  it for a site.
+- No press where the browser allows it: a world is told the visitor's key and name with no Allow, and may sign
+  nothing. A control run with the browser's grant never taken up fails this test.
+- Where it's blocked: nothing is told before the panel's press; after it (and the grant for the world's site), the
+  world is told who the visitor is, and still may sign nothing.
+- A world allowed while blocked is still allowed, as the same account, once BitLogin's own storage is given, and
+  carried once.
+- The panel's own sign-in, made only in the panel, is carried at the press, and once the browser allows it with no
+  press: the panel and BitLogin's own address are signed in as that account.
+- The no-storage screen: access granted, the panel goes on; refused, the next press opens the window.
+- Still to build: revoked (SA7), two guests kept apart in a browser test, Safari never asked in a browser test, and
+  step 2's tests.
 
 ## SA10. Decisions
 
@@ -148,4 +187,5 @@ best for the visitor.
   world A's grant, counts and one-visit grants never answer world B. No idle lock shorter than today's.
 - **SA-D3. Yes:** ask first; a refused visitor presses twice.
 - **SA-D4. Changed:** being known needs no ask, acting does (SA8). A visitor is known by key, name and picture in every
-  world once they pressed the panel's "Stay signed in across worlds"; Allow is for acting.
+  world, with no press where the browser allows it (the owner, 2026-12-09: "No press"), and after the panel's one
+  press where it doesn't; Allow is for acting.

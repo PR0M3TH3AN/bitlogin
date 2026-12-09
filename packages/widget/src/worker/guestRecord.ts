@@ -217,3 +217,26 @@ export async function keepCarriedGuest(store: GuestStore, familyInput: string, p
   wipe(kept.key);
   return pubkey;
 }
+
+/** Where a second guest for a family is kept apart, named by its key, so nothing is lost (docs/storage-access.md SA6). */
+const APART_PREFIX = "bitlogin:signer-guest-apart:v1:";
+
+/**
+ * Keep a guest apart: a family's guest carried from a world's own store into BitLogin's own, where BitLogin's own
+ * storage has another guest for that family already. The two are two identities; neither is merged or deleted.
+ * Returns its public key.
+ */
+export async function keepGuestApart(store: GuestStore, familyInput: string, phrase: string): Promise<string> {
+  const family = readFamily(familyInput);
+  if (!family || typeof store.getOrCreateDeviceKey !== "function") throw new Error("A guest is kept only for a family.");
+  if (typeof phrase !== "string" || !isValidRecoveryPhrase(phrase)) throw new Error("That isn't a guest's phrase.");
+  const key = await fromPhrase(phrase);
+  let pubkey: string;
+  try {
+    pubkey = getPublicKeyHex(key);
+  } finally {
+    wipe(key);
+  }
+  await store.set(`${APART_PREFIX}${family}:${pubkey}`, await sealHere(store, { family, phrase }));
+  return pubkey;
+}

@@ -1,4 +1,5 @@
 /** Main-thread proxy for the crypto Web Worker. Every method returns a Promise resolving to public data only. */
+import { grantedStorageHandle, storageAccessOffered, type StorageHandle } from "../storageAccess.js";
 import type {
   WorkerActionMap,
   WorkerAction,
@@ -78,8 +79,66 @@ const SHARED_LOADS = new Set<WorkerAction>(["ecashLoad", "driveLoad", "receiptsL
 /** Actions that change nothing at all, so a load already on its way is still the right answer after them. */
 const LOOKS_ONLY = new Set<WorkerAction>(["ecashPeek", "drivePeek", "receiptsPeek", "lockStatus"]);
 
+/**
+ * What the client talks to: a dedicated worker, or, in a frame the browser gave BitLogin's own storage
+ * (docs/storage-access.md, SA2), a SharedWorker started from that handle, by a name no other frame uses, so it is this
+ * frame's alone, exactly as a dedicated one is (SA3, step 1).
+ */
+interface Channel {
+  post(message: unknown): void;
+  listen(on: (event: MessageEvent) => void): void;
+  failed(on: () => void, unreadable: () => void): void;
+  end(): void;
+}
+
+/** The frame that asks a worker on BitLogin's own storage to let its session go and close (cryptoWorker.ts). */
+export { CLOSE_WORKER } from "./workerPort.js";
+import { CLOSE_WORKER } from "./workerPort.js";
+
+function dedicated(url: URL): Channel {
+  const worker = new Worker(url, { type: "module" });
+  return {
+    post: (message) => worker.postMessage(message),
+    listen: (on) => worker.addEventListener("message", on),
+    failed: (on, unreadable) => {
+      worker.addEventListener("error", on);
+      worker.addEventListener("messageerror", unreadable);
+    },
+    end: () => worker.terminate()
+  };
+}
+
+function onHandle(handle: StorageHandle, url: URL): Channel {
+  const name = `bitlogin-frame-${crypto.randomUUID()}`;
+  const shared = handle.SharedWorker(url, { type: "module", name });
+  const port = shared.port;
+  return {
+    post: (message) => port.postMessage(message),
+    listen: (on) => {
+      port.addEventListener("message", on);
+      port.start();
+    },
+    failed: (on, unreadable) => {
+      shared.addEventListener("error", on);
+      port.addEventListener("messageerror", unreadable);
+    },
+    // A SharedWorker can't be ended from outside: it is asked to let its session go and close, and the port closed.
+    end: () => {
+      port.postMessage(CLOSE_WORKER);
+      port.close();
+    }
+  };
+}
+
 export class WorkerClient {
-  private readonly worker: Worker;
+  /**
+   * The worker, once it is known whether this frame has BitLogin's own storage: at once where that can't apply (not
+   * framed, or not a browser that gives a handle); otherwise after the browser has said. Messages wait for it, in order.
+   */
+  private channel: Channel | null = null;
+  private readonly early: unknown[] = [];
+  /** Whether this client's worker runs on BitLogin's own storage, in a frame (docs/storage-access.md). */
+  readonly onOwnStorage: Promise<boolean>;
   private readonly pending = new Map<
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
@@ -97,7 +156,8 @@ export class WorkerClient {
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
 
-  constructor() {
+  /** `ownStorage: false`: on this frame's own store whatever it was given (the world's side of a carry-over, SA6). */
+  constructor(options: { ownStorage?: false; handle?: StorageHandle } = {}) {
     // Deliberately NOT the literal `new Worker(new URL("./x.js", import.meta.url))` shape: Vite
     // statically pattern-matches that exact expression (string-literal first argument) and
     // rewrites/inlines it at build time, which breaks when this widget is served from a
@@ -106,8 +166,38 @@ export class WorkerClient {
     // URL, exactly like any other web platform relative import -- untouched by the bundler.
     const workerFileName = ["cryptoWorker", ".js"].join("");
     const workerUrl = new URL(workerFileName, import.meta.url);
-    this.worker = new Worker(workerUrl, { type: "module" });
-    this.worker.addEventListener("message", (event: MessageEvent<WorkerResponse>) => {
+    // Only a frame takes up a handle, and only where the browser granted it already: never a prompt here.
+    // A handle just given at the person's press (the panel carrying its sign-in, SA6): on it at once.
+    if (options.handle) {
+      this.onOwnStorage = Promise.resolve(true);
+      this.attach(onHandle(options.handle, workerUrl));
+      return;
+    }
+    if (options.ownStorage === false || !storageAccessOffered()) {
+      this.onOwnStorage = Promise.resolve(false);
+      this.attach(dedicated(workerUrl));
+      return;
+    }
+    const handled = grantedStorageHandle().catch(() => null);
+    this.onOwnStorage = handled.then((handle) => handle !== null);
+    void handled.then((handle) => {
+      let channel: Channel | null = null;
+      if (handle) {
+        try {
+          channel = onHandle(handle, workerUrl);
+        } catch {
+          /* a dedicated worker, as before */
+        }
+      }
+      this.attach(channel ?? dedicated(workerUrl));
+    });
+  }
+
+  private attach(channel: Channel): void {
+    if (this.dead) return channel.end();
+    this.channel = channel;
+    for (const message of this.early.splice(0)) channel.post(message);
+    channel.listen((event: MessageEvent<WorkerResponse>) => {
       const msg = event.data;
       // Shape-check before trusting: a malformed frame used to throw inside
       // this listener, which posts no response and hangs the caller forever.
@@ -153,11 +243,7 @@ export class WorkerClient {
     // strand them. Every hang reported against this widget traced back to a
     // promise with nobody left to settle it.
     const fail = (reason: string) => () => this.failAll(reason);
-    this.worker.addEventListener("error", fail("The BitLogin crypto worker stopped unexpectedly."));
-    this.worker.addEventListener(
-      "messageerror",
-      fail("The BitLogin crypto worker sent an unreadable message.")
-    );
+    channel.failed(fail("The BitLogin crypto worker stopped unexpectedly."), fail("The BitLogin crypto worker sent an unreadable message."));
   }
 
   /** Settles every outstanding call with an error. Idempotent. */
@@ -214,7 +300,8 @@ export class WorkerClient {
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       const request: WorkerRequest = { id, action, payload };
-      this.worker.postMessage(request);
+      if (this.channel) this.channel.post(request);
+      else this.early.push(request);
     });
     if (!sealed) return sent;
     const done = () => this.sealed.delete(id);
@@ -377,6 +464,30 @@ export class WorkerClient {
   }
   signerRestore(payload: SignerSitePayload) {
     return this.call("signerRestore", payload);
+  }
+  liftReady(site: string, family?: string) {
+    return this.call("liftReady", { site, ...(family ? { family } : {}) });
+  }
+  liftSeal(payload: WorkerActionMap["liftSeal"][0]) {
+    return this.call("liftSeal", payload);
+  }
+  liftOpen(payload: WorkerActionMap["liftOpen"][0]) {
+    return this.call("liftOpen", payload);
+  }
+  liftDone(payload: WorkerActionMap["liftDone"][0]) {
+    return this.call("liftDone", payload);
+  }
+  liftSessionReady() {
+    return this.call("liftSessionReady", {});
+  }
+  liftSessionSeal(to: string) {
+    return this.call("liftSessionSeal", { to });
+  }
+  liftSessionOpen(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("liftSessionOpen", { sealed });
+  }
+  knownVisitor() {
+    return this.call("knownVisitor", {});
   }
   guestStatus(family: string) {
     return this.call("guestStatus", { family });
@@ -653,7 +764,8 @@ export class WorkerClient {
   terminate(reason?: string): void {
     this.dead = true;
     if (reason) this.deadReason = reason;
-    this.worker.terminate();
+    this.channel?.end();
+    this.early.length = 0;
     // terminate() silently kills in-flight work; without this every caller
     // waits forever on a worker that no longer exists. Reject with the same
     // reason later calls get, so an in-flight signEvent and a subsequent one

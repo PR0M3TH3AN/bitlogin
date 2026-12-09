@@ -104,6 +104,9 @@ describe.skipIf(!playwright)("the panel where its browser keeps nothing", () => 
       };
       Object.defineProperty(window, "localStorage", { get: no });
       indexedDB.open = no as never;
+      // A browser that offers BitLogin's frame no storage of its own to ask for (Safari, Firefox): one press opens the
+      // window. Where it is offered, it is asked first (storageAccess.e2e.test.ts).
+      Object.defineProperty(Document.prototype, "requestStorageAccess", { value: undefined, configurable: true });
     });
   const opening = async (mode: string, worldAsked: boolean, block: boolean) => {
     const browser = await playwright!.chromium.launch();

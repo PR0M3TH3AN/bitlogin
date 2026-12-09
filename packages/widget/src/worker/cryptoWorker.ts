@@ -66,7 +66,7 @@ import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
 import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
-import { createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
+import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
@@ -86,8 +86,8 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantSite, grantsToKeep, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
+import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
+import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -138,6 +138,7 @@ import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
+import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
 import type {
   WorkerRequest,
   WorldSavePayload,
@@ -355,6 +356,8 @@ function lockNow(): void {
   if (lockKey) wipe(lockKey);
   lockKey = null;
 }
+// A worker on BitLogin's own storage, closed at its frame's word: its keys go first, as a dedicated one's go with it.
+beforeClose(lockNow);
 
 /**
  * The site's data cleared under an open tab (2026-12-03, the owner: "Yes, sign it out for bitlogin clear data"). When
@@ -401,7 +404,7 @@ async function afterClosedUnder(): Promise<void> {
   leavingFrom = held;
   clearedFrom = pubkey;
   keepOnlyFor(session.everydayPrivateKey.slice(), [...session.relays]);
-  (self as unknown as Worker).postMessage({ notify: "signed-out", why: "storage-cleared" } satisfies WorkerNotification);
+  toPage({ notify: "signed-out", why: "storage-cleared" } satisfies WorkerNotification);
   // The key itself goes once what was already under way has finished: alone, as signing out does.
   void requestQueue
     .run(null, async () => {
@@ -890,7 +893,7 @@ let nostrconnectPending: {
 } | null = null;
 
 function postAuthUrlNotification(url: string): void {
-  (self as unknown as Worker).postMessage({ notify: "nip46-auth-url", url });
+  toPage({ notify: "nip46-auth-url", url });
 }
 
 function requireNip46(): { client: Nip46Client; userPubkey: string } {
@@ -1119,6 +1122,23 @@ async function seenTakenBack(me: string, record: TakenBack | null, nowSeconds: n
 let ownPageHere = false;
 const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant && !ownPageHere && !!selfOrigin() && !SIGN_IN_ADDRESSES.includes(selfOrigin());
 
+/** The site and family a carry-over is for (SA6): an origin, and only the family it belongs to. */
+/** Where BitLogin's own storage notes that a world's store was carried from, once (docs/storage-access.md SA6). */
+const LIFTED_PREFIX = "bitlogin:lifted:v1:";
+function liftPlace(payload: unknown): { site: string; family: string | null } {
+  const p = payload as { site?: unknown; family?: unknown };
+  const site = cleanOrigin(p.site);
+  if (!site) throw new Error("Not a site.");
+  const family = typeof p.family === "string" && readFamily(p.family) && inFamily(site, p.family) ? p.family : null;
+  return { site, family };
+}
+/** A sealed box carried between this frame's two workers: from a throwaway sender, and nothing else. */
+function readLifted(input: unknown): { senderPublicKey: string; payload: string } | null {
+  const s = input as { senderPublicKey?: unknown; payload?: unknown } | null;
+  if (!s || typeof s !== "object" || typeof s.senderPublicKey !== "string" || !/^[0-9a-f]{64}$/u.test(s.senderPublicKey)) return null;
+  if (typeof s.payload !== "string" || s.payload.length === 0 || s.payload.length > 200_000) return null;
+  return { senderPublicKey: s.senderPublicKey, payload: s.payload };
+}
 /** A carry step refused, with its reason (embedded/carry.ts): said to BitPortal's page as `why`. */
 const carryRefused = (why: CarryRefusal): Error => Object.assign(new Error(`carry: ${why}`), { code: `carry-${why}` });
 
@@ -1334,6 +1354,234 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const family = (payload as { family?: unknown }).family;
       const guest = typeof family === "string" && readFamily(family) ? await loadGuest(store, family) : null;
       return guest ? { pubkey: getPublicKeyHex(guest.key) } : {};
+    }
+
+    // Who is signed in to BitLogin, for a world's frame on BitLogin's own storage (docs/storage-access.md SA8, decided
+    // 2026-12-09: being known needs no ask, acting does). Only the public key, name and picture.
+    // A frame on its own store (a world's partition) is told nothing, as before.
+    case "knownVisitor": {
+      if (!onOwnStorage) return {};
+      const who = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined));
+      if (!who) return {};
+      // The name and picture from their own signed profile, as this device's list of accounts last read it.
+      const listed = (await loadKept(store).catch(() => [])).find((entry) => entry.pubkey === who.pubkey);
+      const name = listed?.name || who.name;
+      return { pubkey: who.pubkey, ...(name ? { name } : {}), ...(listed?.picture ? { picture: listed.picture } : {}) };
+    }
+
+    // ---- Carrying a world's own store into BitLogin's own, once (docs/storage-access.md SA6) ----
+    // Asked by BitLogin's own signer frame in a world, the first time it runs on BitLogin's own storage, of two workers
+    // of its own: this one on BitLogin's own storage, and one on the world's own store, started for this alone. Only
+    // that world's site and its family, as the browser reported them. Sealed from one to the other: the page that
+    // passes it sees nothing but the sealed box. Nothing is ever written the other way.
+    case "liftReady": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes what a world's store kept.");
+      const { site, family } = liftPlace(payload);
+      const now = Date.now() / 1000;
+      // Tried once per world, kept here, in BitLogin's own storage: the world's page reaches storage only through this
+      // worker. Marked before anything is carried, so a carry that stops part way is not tried again: nothing is lost
+      // by that, as what the world's store kept stays there.
+      const mark = `${LIFTED_PREFIX}${site}`;
+      if (await store.get(mark)) return { to: null, grant: false, familyGrant: false, guest: false };
+      await store.set(mark, String(Math.floor(now)));
+      const grant = !(await loadSignerGrant(store, site, now));
+      const familyGrant = !!family && !(await loadSignerGrant(store, family, now));
+      const guest = !!family && knownFamily(family);
+      if (!grant && !familyGrant && !guest) return { to: null, grant, familyGrant, guest };
+      return { to: await keepCarryKey(store, now), grant, familyGrant, guest };
+    }
+    case "liftSeal": {
+      if (onOwnStorage) throw new Error("Only a world's own store gives what it kept.");
+      const { site, family } = liftPlace(payload);
+      const p = payload as { to?: unknown; grant?: unknown; familyGrant?: unknown; guest?: unknown };
+      if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("No box to seal to.");
+      const now = Date.now() / 1000;
+      const grants = [p.grant === true ? await loadSignerGrant(store, site, now) : null, p.familyGrant === true && family ? await loadSignerGrant(store, family, now) : null].filter((g): g is NonNullable<typeof g> => g !== null);
+      const guest = p.guest === true && family && knownFamily(family) ? await loadGuest(store, family) : null;
+      try {
+        if (!grants.length && !guest) return { sealed: null };
+        const sender = generatePrivateKey();
+        try {
+          const sealer = new NostrSigner(sender.slice());
+          const plain = JSON.stringify({ grants: grants.map(grantToCarry), ...(guest ? { guest: guest.phrase } : {}) });
+          return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(p.to, plain) } };
+        } finally {
+          wipe(sender);
+        }
+      } finally {
+        for (const g of grants) wipe(g.everydayPrivateKey);
+        if (guest) wipe(guest.key);
+      }
+    }
+    case "liftOpen": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes what a world's store kept.");
+      const { site, family } = liftPlace(payload);
+      const sealed = readLifted((payload as { sealed?: unknown }).sealed);
+      // The one-time key is taken here, once, whatever follows.
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key || !sealed) {
+        if (key) wipe(key);
+        throw new Error("Nothing to open.");
+      }
+      let opened: { grants?: unknown; guest?: unknown };
+      try {
+        opened = JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as typeof opened;
+      } finally {
+        wipe(key);
+      }
+      const now = Date.now() / 1000;
+      const kept: string[] = [];
+      for (const raw of Array.isArray(opened.grants) ? opened.grants.slice(0, 2) : []) {
+        const g = grantFromCarry(raw);
+        if (!g) continue;
+        try {
+          // Only this world's own grant, or its family's; never over one BitLogin's own storage has.
+          if ((g.site !== site && g.site !== family) || (await loadSignerGrant(store, g.site, now))) continue;
+          if (await saveSignerGrant(store, g, now)) kept.push(g.site);
+        } finally {
+          wipe(g.everydayPrivateKey);
+        }
+      }
+      let guest: "kept" | "apart" | "same" | null = null;
+      if (typeof opened.guest === "string" && family && knownFamily(family)) {
+        const mine = await loadGuest(store, family);
+        if (!mine) guest = (await keepCarriedGuest(store, family, opened.guest).then(() => "kept" as const).catch(() => null));
+        else {
+          // Two guests for one family are two identities: the one here stays the guest, the other is kept apart.
+          const same = (await keepGuestApart(store, family, opened.guest).catch(() => null)) === getPublicKeyHex(mine.key);
+          guest = same ? "same" : "apart";
+          wipe(mine.key);
+        }
+      }
+      return { kept, guest };
+    }
+    // The panel's own sign-in, carried at the press of "Stay signed in across worlds" (SA6): the panel's worker, on its
+    // own store, seals the account it is signed in as to a one-time key on BitLogin's own storage. The same account,
+    // signed in there once, and from then on in every world. Never where BitLogin's own storage has its lock on: a
+    // sign-in there turns the lock off, and that is the person's to do.
+    case "liftSessionReady": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes a sign-in.");
+      if (await readLock(store)) return { to: null, why: "locked" };
+      return { to: await keepCarryKey(store, Date.now() / 1000) };
+    }
+    case "liftSessionSeal": {
+      if (onOwnStorage) throw new Error("Only a world's own store gives its sign-in.");
+      const to = (payload as { to?: unknown }).to;
+      if (typeof to !== "string" || !/^[0-9a-f]{64}$/u.test(to)) throw new Error("No box to seal to.");
+      // The session in hand, or the one kept here where it is open: a locked one can't be read without its PIN.
+      const held = session.signer && !session.signerOnly && session.everydayPrivateKey && session.accountId && session.recoveryPublicKey && session.activeCredentialEvent && session.activeRecoveryEvent;
+      const data = held
+        ? {
+            everydayPrivateKey: session.everydayPrivateKey!.slice(),
+            accountId: session.accountId!,
+            recoveryPublicKey: session.recoveryPublicKey!,
+            activeCredentialEvent: session.activeCredentialEvent!,
+            activeRecoveryEvent: session.activeRecoveryEvent!,
+            ...(session.connectionVaultRoot ? { connectionVaultRoot: session.connectionVaultRoot.slice() } : {}),
+            ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
+            everydayKeyDerived: session.everydayKeyDerived
+          }
+        : await loadCachedSession(store, lockKey).catch(() => null);
+      if (!data) return { sealed: null };
+      const sender = generatePrivateKey();
+      try {
+        const sealer = new NostrSigner(sender.slice());
+        const plain = JSON.stringify({
+          key: Array.from(data.everydayPrivateKey, (b) => b.toString(16).padStart(2, "0")).join(""),
+          accountId: data.accountId,
+          recoveryPublicKey: data.recoveryPublicKey,
+          activeCredentialEvent: data.activeCredentialEvent,
+          activeRecoveryEvent: data.activeRecoveryEvent,
+          ...(data.connectionVaultRoot ? { vaultRoot: Array.from(data.connectionVaultRoot, (b) => b.toString(16).padStart(2, "0")).join("") } : {}),
+          ...(typeof data.vaultEnabled === "boolean" ? { vaultEnabled: data.vaultEnabled } : {}),
+          ...(typeof data.everydayKeyDerived === "boolean" ? { everydayKeyDerived: data.everydayKeyDerived } : {})
+        });
+        return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(to, plain) } };
+      } finally {
+        wipe(sender);
+        wipe(data.everydayPrivateKey);
+        if (data.connectionVaultRoot) wipe(data.connectionVaultRoot);
+      }
+    }
+    case "liftSessionOpen": {
+      if (!onOwnStorage) throw new Error("Only BitLogin's own storage takes a sign-in.");
+      const sealed = readLifted((payload as { sealed?: unknown }).sealed);
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key || !sealed) {
+        if (key) wipe(key);
+        throw new Error("Nothing to open.");
+      }
+      let p: Record<string, unknown>;
+      try {
+        p = JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as Record<string, unknown>;
+      } finally {
+        wipe(key);
+      }
+      const hex = (v: unknown): Uint8Array | null => (typeof v === "string" && /^[0-9a-f]{64}$/u.test(v) ? Uint8Array.from(v.match(/.{2}/gu)!, (pair) => Number.parseInt(pair, 16)) : null);
+      const everyday = hex(p.key);
+      const isEvent = (e: unknown) => !!e && typeof e === "object" && typeof (e as { id?: unknown }).id === "string";
+      if (!everyday || typeof p.accountId !== "string" || typeof p.recoveryPublicKey !== "string" || !isEvent(p.activeCredentialEvent) || !isEvent(p.activeRecoveryEvent)) {
+        if (everyday) wipe(everyday);
+        throw new Error("That isn't a sign-in.");
+      }
+      if (await readLock(store)) {
+        wipe(everyday);
+        return { session: "locked" };
+      }
+      // Someone signed in here already stays the one signed in: the carried account is kept beside them, as another
+      // account on this device (docs/account-switching.md), never in their place.
+      if ((await cachedSessionState(store)) !== "none") {
+        const pubkey = getPublicKeyHex(everyday);
+        const data = {
+          everydayPrivateKey: everyday,
+          accountId: p.accountId,
+          recoveryPublicKey: p.recoveryPublicKey,
+          activeCredentialEvent: p.activeCredentialEvent as NostrEvent,
+          activeRecoveryEvent: p.activeRecoveryEvent as NostrEvent,
+          ...(hex(p.vaultRoot) ? { connectionVaultRoot: hex(p.vaultRoot)! } : {}),
+          ...(typeof p.vaultEnabled === "boolean" ? { vaultEnabled: p.vaultEnabled } : {}),
+          everydayKeyDerived: p.everydayKeyDerived === true
+        };
+        try {
+          await saveCachedSession(store, data, null, keptSlot(pubkey));
+          const kept = keepKept(await loadKept(store), pubkey, Date.now() / 1000);
+          for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
+          await saveKept(store, kept.list);
+        } finally {
+          wipe(everyday);
+          if (data.connectionVaultRoot) wipe(data.connectionVaultRoot);
+        }
+        return { session: "beside" };
+      }
+      // Nobody signed in here: signed in as that account, exactly as a sign-in here is kept, then let go from this
+      // worker: the panel, loaded again, takes it up from BitLogin's own storage.
+      clearSession();
+      session.signer = new NostrSigner(everyday.slice());
+      session.everydayPrivateKey = everyday;
+      session.accountId = p.accountId;
+      session.recoveryPublicKey = p.recoveryPublicKey;
+      session.activeCredentialEvent = p.activeCredentialEvent as NostrEvent;
+      session.activeRecoveryEvent = p.activeRecoveryEvent as NostrEvent;
+      session.connectionVaultRoot = hex(p.vaultRoot);
+      session.vaultKnown = typeof p.vaultEnabled === "boolean";
+      session.everydayKeyDerived = p.everydayKeyDerived === true;
+      session.signerOnly = false;
+      try {
+        await persistSession();
+      } finally {
+        lockNow();
+      }
+      return { session: "kept" };
+    }
+
+    case "liftDone": {
+      if (onOwnStorage) throw new Error("Only a world's own store lets go what it kept.");
+      const { site, family } = liftPlace(payload);
+      const p = payload as { kept?: unknown; guest?: unknown };
+      // Only what BitLogin's own storage said it keeps now: nothing else of the world's store is touched.
+      for (const s of Array.isArray(p.kept) ? p.kept : []) if (s === site || (family && s === family)) await deleteSignerGrant(store, s);
+      if (p.guest === true && family) await forgetGuest(store, family).catch(() => {});
+      return { done: true };
     }
 
     case "signerRestore": {
@@ -2078,7 +2326,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           const found = (await handle(check, { site, fresh: true }).catch(() => ({ state: "ok" }))) as { state?: string };
           if (found.state === "ended") {
             stopTakeBackWatch();
-            (self as unknown as Worker).postMessage({ notify: "taken-back" } satisfies WorkerNotification);
+            toPage({ notify: "taken-back" } satisfies WorkerNotification);
           }
         }, Math.max(500, last + TAKE_BACK_LIMITS.checkEverySec * 1000 - Date.now()));
       };
@@ -3444,7 +3692,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // no site, whatever the page passed.
         const roll = payload as EcashRoll;
         if (roll.history) roll.history = { direction: roll.history.direction, amount: roll.history.amount, ...(session.signerOnly && session.vr && session.site && roll.history.direction === "out" ? { vr: session.site } : {}) };
-        return await rollEcash(deps, roll, () => (self as unknown as Worker).postMessage({ notify: "ecash-sealed", id } satisfies WorkerNotification));
+        return await rollEcash(deps, roll, () => toPage({ notify: "ecash-sealed", id } satisfies WorkerNotification));
       } finally {
         pool.closeAll();
       }
@@ -3612,7 +3860,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
-  "signerKeep", "signerRestore", "guestStatus", "signerTouch", "signerForget", "signerHold", "signerHeld",
+  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
@@ -3626,7 +3874,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "nip46Disconnect"
 ]);
 
-self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
+fromPage((event: MessageEvent<WorkerRequest>) => {
   // Validate the envelope BEFORE destructuring. A malformed frame (or a
   // stray postMessage from anything else on the page) used to throw straight
   // out of this listener, which posts no response at all and leaves the
@@ -3640,7 +3888,7 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
       error: `Unknown worker action: ${String(frame.action)}`,
       errorName: "Error"
     };
-    (self as unknown as Worker).postMessage(response);
+    toPage(response);
     return;
   }
   const { id, action, payload } = event.data;
@@ -3651,10 +3899,10 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
   run(() => handle(action, payload, id)).then(
     (result) => {
       const response: WorkerResponse = { id, ok: true, result };
-      (self as unknown as Worker).postMessage(response);
+      toPage(response);
     },
     (err: unknown) => {
-      (self as unknown as Worker).postMessage(errorResponse(id, err));
+      toPage(errorResponse(id, err));
     }
   );
 });
