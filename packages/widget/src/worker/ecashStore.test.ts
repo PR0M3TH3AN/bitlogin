@@ -103,12 +103,15 @@ describe("where an ecash wallet is kept (docs/ecash.md)", () => {
       await rollEcash(at(), { destroy: now.tokens.map((t) => t.event), keep: [{ mint: MINT, proofs: [proof(`s${i}`, 8)] }] });
     }
     const deletionsAsked = () => asked.filter((f) => (f.kinds ?? []).includes(5));
-    // Read two days on, then three days after that: deletions are asked for since a day before that read, so the six
-    // made before it aren't returned again, and their records stay gone.
+    // Read two days on, which reads every deletion (the last full read is over a day old); then three hours after:
+    // deletions are asked for since a day before that read, so the six made before it aren't returned again, and
+    // their records stay gone.
     clock += 2 * 86_400;
+    asked.length = 0;
     await loadEcash(at());
+    expect(deletionsAsked()[0]?.since).toBeUndefined();
     const readAt = clock;
-    clock += 3 * 86_400;
+    clock += 3 * 3_600;
     asked.length = 0;
     const state = await loadEcash(at());
     expect(balances(state.tokens)).toEqual({ [MINT]: 8 });
@@ -123,10 +126,29 @@ describe("where an ecash wallet is kept (docs/ecash.md)", () => {
     deps.relays.events.set(deletion.id, deletion);
     clock += 60;
     expect(balances((await loadEcash(at())).tokens)).toEqual({ [MINT]: 8 });
+
+    // A deletion dated far back (another device's clock), outside that window: missed now, and read at the next full
+    // read, once the last is a day old. Until then its record is counted, its proofs left to the mint's word.
+    clock += 60;
+    const late = await rollEcash(at(), { destroy: [], keep: [{ mint: MINT, proofs: [proof("skewed", 3)] }] });
+    const skewedRecord = late.tokens.find((t) => t.proofs.some((p) => p.secret === "skewed"))!;
+    const skewed = deps.signer.signEvent({ kind: 5, created_at: readAt - 10 * 86_400, tags: [["e", skewedRecord.event], ["k", String(TOKEN_KIND)]], content: "" });
+    deps.relays.events.set(skewed.id, skewed);
+    clock += 60;
+    expect(balances((await loadEcash(at())).tokens)).toEqual({ [MINT]: 11 });
+    clock = readAt + 86_400;
+    asked.length = 0;
+    expect(balances((await loadEcash(at())).tokens)).toEqual({ [MINT]: 8 });
+    expect(deletionsAsked()[0]?.since).toBeUndefined();
   });
 
-  it("reads every deletion again where this browser's copy was lost", async () => {
+  it("opens right without its list of deleted records: lost or cleared, it reads every deletion again", async () => {
     const deps = setup();
+    // Relays that keep every record and deletion: without the list, each deletion has to be read and checked again.
+    deps.relays.publishAll = async (event: NostrEvent) => {
+      deps.relays.events.set(event.id, event);
+      return deps.relays.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: true, message: "" } })) as RelayPublishOutcome[];
+    };
     const asked: NostrFilter[] = [];
     const query = deps.relays.queryQuorum.bind(deps.relays);
     deps.relays.queryQuorum = async (filter: NostrFilter) => {
@@ -135,10 +157,17 @@ describe("where an ecash wallet is kept (docs/ecash.md)", () => {
     };
     await setEcashMints(deps, [MINT]);
     await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("a", 8)] }] });
-    await loadEcash(deps);
+    for (const secret of ["b", "c", "d"]) {
+      const now = await loadEcash(deps);
+      await rollEcash(deps, { destroy: now.tokens.map((t) => t.event), keep: [{ mint: MINT, proofs: [proof(secret, 8)] }] });
+    }
+    expect([...deps.relays.events.values()].filter((e) => e.kind === TOKEN_KIND).length).toBe(4);
+    // This browser's copy lost (storage cleared): the same balance, from relays alone, with every deletion read.
     const fresh = { ...deps, store: new InMemoryKeyValueStore() };
     asked.length = 0;
-    expect(balances((await loadEcash(fresh)).tokens)).toEqual({ [MINT]: 8 });
+    const state = await loadEcash(fresh);
+    expect(balances(state.tokens)).toEqual({ [MINT]: 8 });
+    expect(state.tokens.flatMap((t) => t.proofs.map((p) => p.secret))).toEqual(["d"]);
     expect(asked.find((f) => (f.kinds ?? []).includes(5))?.since).toBeUndefined();
   });
 

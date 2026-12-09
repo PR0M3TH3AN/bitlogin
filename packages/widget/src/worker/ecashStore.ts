@@ -96,7 +96,10 @@ interface LocalCopy {
    * Losing this list costs only time.
    */
   gone?: string[];
-  /** When the relays were last read in full: deletions are then asked for since a day before it. */
+  /**
+   * When deletions were last read in full. Within a day of it, only those since a day before it are asked for; after
+   * that, all of them again, so one whose date is off (another device's clock) isn't missed for long.
+   */
   readAt?: number;
 }
 
@@ -280,12 +283,15 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
   const { signer, store, relays } = deps;
   const me = signer.getPublicKey();
   const local = await readLocal(store, signer);
+  const nowSec = Math.floor(deps.now ?? Date.now() / 1000);
+  const fullRead = !local.readAt || nowSec - local.readAt >= DAY || nowSec < local.readAt;
   const [wallets, tokens, deletions] = await Promise.all([
     relays.queryQuorum({ kinds: [WALLET_KIND], authors: [me], limit: 2 }, 5000),
     relays.queryQuorum({ kinds: [TOKEN_KIND], authors: [me], limit: ECASH_LIMITS.tokens }, 6000),
-    // Deletions since a day before the last full read: older ones were seen then, and their records are in `gone`. One
-    // missed (made elsewhere, and slow to reach a relay) leaves its record's proofs to the mint's word at the check.
-    relays.queryQuorum({ kinds: [5], authors: [me], "#k": [String(TOKEN_KIND)], limit: ECASH_LIMITS.tokens, ...(local.readAt ? { since: Math.max(0, local.readAt - DAY) } : {}) }, 6000)
+    // Deletions since a day before the last full read, which is at most a day old: older ones were seen then, and their
+    // records are in `gone`. One missed (another device's clock off) is read at the next full read, and until then its
+    // record's proofs are left to the mint's word at the check.
+    relays.queryQuorum({ kinds: [5], authors: [me], "#k": [String(TOKEN_KIND)], limit: ECASH_LIMITS.tokens, ...(fullRead ? {} : { since: Math.max(0, local.readAt! - DAY) }) }, 6000)
   ]).catch(() => [null, null, null] as const);
   if (!tokens || !wallets || !deletions || tokens.respondedCount === 0) return state(local, true);
 
@@ -367,7 +373,7 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
     ...(walletAt ? { walletAt } : {}),
     ...(walletUnsent ? { walletUnsent } : {}),
     ...(goneNow.length ? { gone: goneNow } : {}),
-    readAt: Math.floor(deps.now ?? Date.now() / 1000)
+    ...(fullRead ? { readAt: nowSec } : local.readAt ? { readAt: local.readAt } : {})
   };
   // A saved record the relays that answered didn't return, and didn't delete or replace, is kept here as it was
   // (2026-11-24): the relays holding it may have been slow, or gone. Dropped, its sats would then be on nothing but
