@@ -44,7 +44,7 @@ read again from the store. A worker on the handle is one more such tab.
 - What doesn't carry: what is held only in memory. With the lock on, each world's frame is locked until unlocked
   again. A site allowed for one visit ends with its page, as it does now.
 
-### Step 2 (for the owner to weigh): one worker across worlds, carried through doors
+### Step 2 as first designed (replaced by SA-D5, the lock-keeper): one worker across worlds
 
 - One `SharedWorker` with a fixed name and `extendedLifetime: true` (the same on every constructor call, or Chromium
   refuses the connection). It lives five minutes past the last BitLogin frame, so the next world's frame connects to it
@@ -190,3 +190,32 @@ best for the visitor.
 - **SA-D4. Changed:** being known needs no ask, acting does (SA8). A visitor is known by key, name and picture in every
   world, with no press where the browser allows it (the owner, 2026-12-09: "No press"), and after the panel's one
   press where it doesn't; Allow is for acting.
+- **SA-D5. Changed, against SA-D2 (2026-12-10; the owner: "i want zero friction moving from world to world"):**
+  step 2 is built as a lock-keeper, not as one worker across worlds.
+  - Why: the worker keeps one world's state as module state (about 480 reads of its session, and some 25 other
+    variables), and it runs requests at once in lanes, so it can't swap world A's session out for world B's around a
+    request. One worker for both meant rewriting all of that, and a mistake in it is exactly the leak between worlds
+    the tests are there to catch. What step 2 adds over step 1 is the lock: a signer frame is already restored from
+    BitLogin's own storage in every world.
+  - As built (worker/lockKeeper.ts, worker/keeperLink.ts): one SharedWorker under a fixed name, with
+    `extendedLifetime: true`, started only where BitLogin's own storage is (a frame's handle, or BitLogin's own page at
+    the top). It is `cryptoWorker.js` itself under that name, so no new file is shipped. It holds only the lock's opened
+    key, in memory, while any BitLogin frame is open and five minutes after the last stops answering. Each world's
+    frame keeps its own worker and session, exactly as in step 1; nothing else crosses. The frame page hands the
+    keeper's port straight to its worker.
+  - The PIN once: opened (or turned on) in one frame, every other frame's worker is given the key, and a frame opened
+    later takes it at its first request. A key from the keeper is not proof (the PIN just typed is).
+  - Lock now, a removal for wrong tries, or the lock turned off, in any frame, reaches every frame at once (locked:
+    the panel shows the lock; turned off: the session stays).
+  - The idle rule is today's, kept across every world: the key goes when nothing anywhere has used a session for it.
+    No shorter idle lock is added.
+  - Wrong tries are one count: every try, in any frame or tab, is made one at a time under `navigator.locks`, on the
+    one record in BitLogin's storage, so a try in world B can't reset or write over world A's.
+  - The risk, accepted: a script running on BitLogin's own origin can ask the keeper for the key inside that window.
+    Such a script can already read the PIN as it is typed (it is typed into BitLogin's own page, which passes it to the
+    worker), so the keeper adds timing only: a script that would get in at the next unlock gets in sooner. The line
+    that holds is the origin's own integrity (its content rules and what it is built from), with or without the keeper.
+  - Tests: lockKeeper.test.ts (copies only; Lock now and off told to every frame; the five minutes; the idle rule
+    across worlds; only a 32-byte key), and storageAccess.e2e "the lock's PIN once" (two sites' panels: the PIN once;
+    Lock now in B locks A; one count of wrong tries; a world told who the visitor is and still may sign nothing; every
+    frame closed and one opened within the five minutes, no PIN; past them, the PIN).

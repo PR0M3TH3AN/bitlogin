@@ -21,6 +21,7 @@ import {
   NostrSigner,
   type RecoveredIdentity
 } from "@bitlogin/core/account";
+import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import {
   countAcknowledgements,
   RelayConnection,
@@ -358,6 +359,18 @@ function lockNow(): void {
 }
 // A worker on BitLogin's own storage, closed at its frame's word: its keys go first, as a dedicated one's go with it.
 beforeClose(lockNow);
+// Locked, removed or turned off in another frame (the lock-keeper, lockKeeper.ts): here too, at once. Turned off, the
+// session stays, as it does in the frame that turned it off; locked, this frame's page is told.
+whenKeeperClears((why) => {
+  if (!lockKey) return;
+  if (why === "off") {
+    wipe(lockKey);
+    lockKey = null;
+    return;
+  }
+  lockNow();
+  toPage({ notify: "locked" } satisfies WorkerNotification);
+});
 
 /**
  * The site's data cleared under an open tab (2026-12-03, the owner: "Yes, sign it out for bitlogin clear data"). When
@@ -1167,9 +1180,19 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
   }
   // Way 2: a headset holding its own key makes passes, keeps and checks its grant, and nothing else.
   if (session.deviceGrant && !DEVICE_ACTIONS.has(action)) throw Object.assign(new Error(FROM_PHONE), { code: "from-phone" });
-  // With the lock on, a session nobody has used for a while locks itself before anything more is done with it.
-  if (lockKey && action !== "configure" && Date.now() - lastUsed > LOCK_LIMITS.idleSec * 1000) lockNow();
-  if (!NOT_USE.has(action)) lastUsed = Date.now();
+  // Opened in another world, and still kept by the lock-keeper (lockKeeper.ts): open here too, with no PIN.
+  if (!lockKey) {
+    const offered = keeperOffers();
+    if (offered && (await readLock(store))) lockKey = offered;
+    else if (offered) wipe(offered);
+  }
+  // With the lock on, a session nobody has used for a while locks itself before anything more is done with it. While
+  // the keeper holds the key it keeps that rule across every world, and tells each when the time is up.
+  if (lockKey && action !== "configure" && !keeperHolds() && Date.now() - lastUsed > LOCK_LIMITS.idleSec * 1000) lockNow();
+  if (!NOT_USE.has(action)) {
+    lastUsed = Date.now();
+    keeperUsed();
+  }
   switch (action) {
     // ---- The optional lock (lock.ts) ----
 
@@ -1185,6 +1208,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (lockKey) wipe(lockKey);
       lockKey = fresh;
       await persistSession();
+      keeperHold(fresh);
       return lockStatus();
     }
 
@@ -1216,12 +1240,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (lockKey) wipe(lockKey);
       lockKey = null;
       await persistSession();
+      keeperClear("off");
       return lockStatus();
     }
 
     case "lockNow": {
       if (!lockKey) throw new Error("The lock is not on.");
       lockNow();
+      keeperClear("locked");
       return lockStatus();
     }
 
@@ -1245,9 +1271,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         lockKey = result.lockKey;
         lastUsed = Date.now();
         const restored = await restoreFromCache();
+        if (restored.restored && lockKey) keeperHold(lockKey);
         if (restored.restored) return { ok: true, left: LOCK_LIMITS.tries, removed: false, ...restored };
         // Nobody is signed in, and other accounts are kept under this lock: it is open, for one to be chosen.
-        if ((await cachedSessionState(store)) === "none" && (await loadKept(store)).length > 0) return { ok: true, left: LOCK_LIMITS.tries, removed: false, restored: false };
+        if ((await cachedSessionState(store)) === "none" && (await loadKept(store)).length > 0) {
+          if (lockKey) keeperHold(lockKey);
+          return { ok: true, left: LOCK_LIMITS.tries, removed: false, restored: false };
+        }
         // The lock opened and there was nothing behind it that could be read: there is no lock to keep.
         await removeLock(store);
         lockNow();
@@ -1255,6 +1285,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
       if (result.removed) {
         lockNow();
+        keeperClear("locked");
         await forgetEveryKeptAccount();
         await clearCachedSession(store);
         await clearPublicSession(store);

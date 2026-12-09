@@ -594,6 +594,8 @@ export interface Nip46NostrconnectAwaitResult {
  */
 export type WorkerNotification =
   | { notify: "nip46-auth-url"; url: string }
+  /** Locked in another frame, through the lock-keeper (lockKeeper.ts): locked here too. */
+  | { notify: "locked" }
   /**
    * The ecash of the call `id` is sealed in this browser, before any relay is asked: from here it can't be lost
    * (docs/panel-speed-2026-11-23.md). Says nothing else.

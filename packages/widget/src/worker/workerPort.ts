@@ -7,6 +7,10 @@
  * one frame's session can never answer another's.
  */
 
+import { KEEPER_PORT, LOCK_KEEPER_NAME, runKeeper } from "./lockKeeper.js";
+import { takeKeeperPort } from "./keeperLink.js";
+import { LOCK_LIMITS } from "./lock.js";
+
 /** The frame a frame's client sends to let the session go and close (workerClient.ts CLOSE_WORKER). */
 export const CLOSE_WORKER = "bitlogin:close-worker";
 
@@ -20,13 +24,27 @@ interface SharedScope {
 /** Whether this worker is a SharedWorker: it runs on BitLogin's own storage, started from a frame's handle. */
 export const shared = typeof (globalThis as { SharedWorkerGlobalScope?: unknown }).SharedWorkerGlobalScope === "function" && self instanceof (globalThis as unknown as { SharedWorkerGlobalScope: new () => object }).SharedWorkerGlobalScope;
 
+/** Started under the keeper's fixed name: this SharedWorker is the lock-keeper (lockKeeper.ts), and nothing else. */
+export const keeper = shared && (self as unknown as { name?: string }).name === LOCK_KEEPER_NAME;
+
+/** The frame page handing over the keeper's port: taken, and not passed on as a request. */
+const keeperPortIn = (event: MessageEvent): boolean => {
+  const data = event.data as { t?: unknown } | null;
+  if (!data || typeof data !== "object" || data.t !== KEEPER_PORT) return false;
+  const given = event.ports[0];
+  if (given) takeKeeperPort(given);
+  return true;
+};
+
 let port: MessagePort | null = null;
 const listeners: Listener[] = [];
 /** What is said before the frame has connected waits for it (nothing should be, but nothing is lost). */
 const waiting: unknown[] = [];
 let onClose: (() => void) | null = null;
 
-if (shared) {
+if (keeper) {
+  runKeeper(self as unknown as SharedScope, LOCK_LIMITS.idleSec * 1000);
+} else if (shared) {
   (self as unknown as SharedScope).addEventListener("connect", (event: MessageEvent) => {
     const offered = event.ports[0];
     if (!offered) return;
@@ -42,6 +60,7 @@ if (shared) {
         (self as unknown as SharedScope).close();
         return;
       }
+      if (keeperPortIn(e)) return;
       for (const on of listeners) on(e);
     });
     port.start();
@@ -58,7 +77,8 @@ export function toPage(message: unknown): void {
 
 /** Listen to the page. */
 export function fromPage(on: Listener): void {
-  if (!shared) return self.addEventListener("message", on as EventListener);
+  if (keeper) return;
+  if (!shared) return self.addEventListener("message", ((e: MessageEvent) => keeperPortIn(e) || on(e)) as EventListener);
   listeners.push(on);
 }
 

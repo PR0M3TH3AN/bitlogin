@@ -161,7 +161,20 @@ export async function removeLockDevice(store: KeyValueStore): Promise<void> {
   if (record?.device) await write(store, { v: 1, tries: record.tries, pin: record.pin });
 }
 
-async function open(store: KeyValueStore, attempt: (record: LockRecord) => Promise<Uint8Array | null>): Promise<OpenResult> {
+/**
+ * One try at a time across every frame and tab on this storage (the lock-keeper, docs/storage-access.md SA-D5): a try
+ * in one world is counted on the record another world reads, and a success can't write over a wrong try made at once.
+ */
+function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : (navigator as { locks?: { request(name: string, run: () => Promise<T>): Promise<T> } }).locks;
+  return locks ? locks.request("bitlogin:lock-open", run) : run();
+}
+
+function open(store: KeyValueStore, attempt: (record: LockRecord) => Promise<Uint8Array | null>): Promise<OpenResult> {
+  return oneAtATime(() => openOnce(store, attempt));
+}
+
+async function openOnce(store: KeyValueStore, attempt: (record: LockRecord) => Promise<Uint8Array | null>): Promise<OpenResult> {
   const record = await readLock(store);
   if (!record) return { ok: false, left: 0, removed: true };
   // Counted before the try is made, and written: a try that is cut short (the page closed while the PIN was
