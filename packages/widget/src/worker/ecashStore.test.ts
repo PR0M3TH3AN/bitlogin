@@ -80,6 +80,97 @@ describe("where an ecash wallet is kept (docs/ecash.md)", () => {
     expect(once).toBeLessThan(8);
   });
 
+  it("checks each deletion once: copies from every relay are one, and a record seen deleted is not asked about again", async () => {
+    const deps = setup();
+    // Relays that keep every record and deletion, each returning its own copy, and that honour `since`.
+    const asked: NostrFilter[] = [];
+    deps.relays.publishAll = async (event: NostrEvent) => {
+      deps.relays.events.set(event.id, event);
+      return deps.relays.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: true, message: "" } })) as RelayPublishOutcome[];
+    };
+    deps.relays.queryQuorum = async (filter: NostrFilter) => {
+      asked.push(filter);
+      const found = [...deps.relays.events.values()].filter((e) => (filter.kinds ?? []).includes(e.kind) && (filter.authors ?? []).includes(e.pubkey) && (filter.since === undefined || e.created_at >= filter.since));
+      return { outcomes: deps.relays.relayUrls.map(() => ({ events: found.map((e) => ({ ...e })) })), respondedCount: 3 } as never;
+    };
+    let clock = 1_800_000_000;
+    const at = () => ({ ...deps, now: clock });
+    await setEcashMints(at(), [MINT]);
+    await rollEcash(at(), { destroy: [], keep: [{ mint: MINT, proofs: [proof("s0", 8)] }] });
+    for (let i = 1; i <= 6; i++) {
+      clock += 60;
+      const now = await loadEcash(at());
+      await rollEcash(at(), { destroy: now.tokens.map((t) => t.event), keep: [{ mint: MINT, proofs: [proof(`s${i}`, 8)] }] });
+    }
+    const deletionsAsked = () => asked.filter((f) => (f.kinds ?? []).includes(5));
+    // Read two days on, which reads every deletion (the last full read is over a day old); then three hours after:
+    // deletions are asked for since a day before that read, so the six made before it aren't returned again, and
+    // their records stay gone.
+    clock += 2 * 86_400;
+    asked.length = 0;
+    await loadEcash(at());
+    expect(deletionsAsked()[0]?.since).toBeUndefined();
+    const readAt = clock;
+    clock += 3 * 3_600;
+    asked.length = 0;
+    const state = await loadEcash(at());
+    expect(balances(state.tokens)).toEqual({ [MINT]: 8 });
+    expect(state.tokens.map((t) => t.proofs.map((p) => p.secret))).toEqual([["s6"]]);
+    expect(deletionsAsked()[0]?.since).toBe(readAt - 86_400);
+    expect([...deps.relays.events.values()].filter((e) => e.kind === 5).every((e) => e.created_at < deletionsAsked()[0]!.since!)).toBe(true);
+    // A deletion from another device, inside that window, still lands: its record is no longer counted.
+    clock += 60;
+    const other = await rollEcash(at(), { destroy: [], keep: [{ mint: MINT, proofs: [proof("elsewhere", 5)] }] });
+    const theirs = other.tokens.find((t) => t.proofs.some((p) => p.secret === "elsewhere"))!;
+    const deletion = deps.signer.signEvent({ kind: 5, created_at: clock + 30, tags: [["e", theirs.event], ["k", String(TOKEN_KIND)]], content: "" });
+    deps.relays.events.set(deletion.id, deletion);
+    clock += 60;
+    expect(balances((await loadEcash(at())).tokens)).toEqual({ [MINT]: 8 });
+
+    // A deletion dated far back (another device's clock), outside that window: missed now, and read at the next full
+    // read, once the last is a day old. Until then its record is counted, its proofs left to the mint's word.
+    clock += 60;
+    const late = await rollEcash(at(), { destroy: [], keep: [{ mint: MINT, proofs: [proof("skewed", 3)] }] });
+    const skewedRecord = late.tokens.find((t) => t.proofs.some((p) => p.secret === "skewed"))!;
+    const skewed = deps.signer.signEvent({ kind: 5, created_at: readAt - 10 * 86_400, tags: [["e", skewedRecord.event], ["k", String(TOKEN_KIND)]], content: "" });
+    deps.relays.events.set(skewed.id, skewed);
+    clock += 60;
+    expect(balances((await loadEcash(at())).tokens)).toEqual({ [MINT]: 11 });
+    clock = readAt + 86_400;
+    asked.length = 0;
+    expect(balances((await loadEcash(at())).tokens)).toEqual({ [MINT]: 8 });
+    expect(deletionsAsked()[0]?.since).toBeUndefined();
+  });
+
+  it("opens right without its list of deleted records: lost or cleared, it reads every deletion again", async () => {
+    const deps = setup();
+    // Relays that keep every record and deletion: without the list, each deletion has to be read and checked again.
+    deps.relays.publishAll = async (event: NostrEvent) => {
+      deps.relays.events.set(event.id, event);
+      return deps.relays.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: true, message: "" } })) as RelayPublishOutcome[];
+    };
+    const asked: NostrFilter[] = [];
+    const query = deps.relays.queryQuorum.bind(deps.relays);
+    deps.relays.queryQuorum = async (filter: NostrFilter) => {
+      asked.push(filter);
+      return query(filter);
+    };
+    await setEcashMints(deps, [MINT]);
+    await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("a", 8)] }] });
+    for (const secret of ["b", "c", "d"]) {
+      const now = await loadEcash(deps);
+      await rollEcash(deps, { destroy: now.tokens.map((t) => t.event), keep: [{ mint: MINT, proofs: [proof(secret, 8)] }] });
+    }
+    expect([...deps.relays.events.values()].filter((e) => e.kind === TOKEN_KIND).length).toBe(4);
+    // This browser's copy lost (storage cleared): the same balance, from relays alone, with every deletion read.
+    const fresh = { ...deps, store: new InMemoryKeyValueStore() };
+    asked.length = 0;
+    const state = await loadEcash(fresh);
+    expect(balances(state.tokens)).toEqual({ [MINT]: 8 });
+    expect(state.tokens.flatMap((t) => t.proofs.map((p) => p.secret))).toEqual(["d"]);
+    expect(asked.find((f) => (f.kinds ?? []).includes(5))?.since).toBeUndefined();
+  });
+
   it("is not told a record is gone by a deletion someone else signed", async () => {
     const deps = setup();
     await setEcashMints(deps, [MINT]);
