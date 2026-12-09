@@ -9,11 +9,15 @@ Sign in on the headset with the sign-in window instead."), and a headset's `pair
 
 **Way 1 (the owner's "Can we do Way 1 for now and explore Way 2 as a possibility?"):** the code, its QR and the number
 are shown only on BitLogin's own top-level page, `/headset/`, in the headset's 2D browser, whose address bar a world
-can't draw over. Its first line: "Check that the address bar says bitlogin.network." A world opens it from a press,
+can't draw over. It opens with what is happening, in large type and its own colours before anything else loads:
+"Finish on your phone", and that the person goes back into VR signed in (the owner's Quest, 2026-12-09: a white wall
+was taken for a crash). Then: "Check that the address bar says bitlogin.network." A world opens it from a press,
 as a window with its link back (`window.open("<signIn>/headset/", "bitlogin-headset", "popup")`, or
 `client.signInFromPhone()`, which returns `{ opened, done }`: `opened` false where the browser refused the window, and `done` settling once it closes, true if signed in); the page finds the world's signer through its opener, as the sign-in window does, so the
 site is the browser's word and the phone seals the hand-off to that signer's one-time key (the offer's `to`). The page
-passes it on sealed (`grant`), says "Signed in. Go back to the world." and closes; the world hears `state`. The phone
+passes it on sealed (`grant`); the world hears `state`. The page says "You're signed in" and shows one large "Back
+into VR" button, which closes it and brings the world forward (2026-12-09: it used to close itself after 2 s, which
+read as a crash; `done` now settles at that press). The phone
 asks of every code, typed or scanned: "Is the code on a page whose address bar says bitlogin.network, on a headset
 you are holding?", and answers only an offer that names `to`. In-world `pair` stays paused. A hostile world gets what
 its own Allow would, for its own origin, in that browser; it can move the window it opened to a look-alike page,

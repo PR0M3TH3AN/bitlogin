@@ -66,8 +66,33 @@ const lookNow = () => {
 window.addEventListener("focus", lookNow);
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && lookNow());
 
+/**
+ * Back to the world, at the person's own press, once the phone has signed this headset in (2026-12-09: on a Quest,
+ * a page that only closed itself, or said "Go back to the world" in small type, read as a crash). The world, in front
+ * again, takes the person back into VR.
+ */
+const showBack = (told) => {
+  $("lead").textContent = "Press the button to go back into VR.";
+  $("back").hidden = false;
+  $("back-button").focus();
+  $("back-button").onclick = () => {
+    // The phone is told first, or 3 s more at most: the button doesn't wait on a slow relay.
+    void Promise.race([told, new Promise((r) => setTimeout(r, 3000))]).then(() => {
+      try {
+        window.opener?.focus();
+      } catch {
+        /* the world's tab is brought forward by closing this one */
+      }
+      window.close();
+      // A page this browser won't close: the person closes it, and the world is behind it.
+      setTimeout(() => say("Close this page to go back into VR."), 500);
+    });
+  };
+};
+
 const begin = async () => {
   $("again").hidden = true;
+  $("back").hidden = true;
   $("step-code").hidden = true;
   say("Finding the world you came from.");
   findingSince ||= Date.now();
@@ -89,8 +114,8 @@ const begin = async () => {
   $("site").textContent = found.site;
   $("site-line").hidden = false;
   if (creating) {
-    $("title").textContent = "Create an account from your phone";
-    document.title = "BitLogin — create an account from your phone";
+    $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back into VR, signed in.";
+    document.title = "BitLogin — finish on your phone";
     $("site-what").textContent = "Securing your guest account at";
     $("number-words").textContent = "Type this number on your phone:";
     if (!found.guest) return say("There is no guest account here to secure. Go back to the world and press Sign In using Phone, or make an account at bitlogin.network on your phone first.");
@@ -165,9 +190,9 @@ const look = async () => {
       say("The world didn't take it. Close this page, and sign in again from the world.");
       return;
     }
-    say(creating ? "Signed in as your new account. Go back to the world." : "Signed in. Go back to the world.");
-    // Closed once the phone is told, or 3 s more at most: the window doesn't wait on a slow relay.
-    setTimeout(() => void Promise.race([told, new Promise((r) => setTimeout(r, 3000))]).then(() => window.close()), 2000);
+    $("title").textContent = "You're signed in";
+    say(creating ? "Signed in as your new account." : "");
+    showBack(told);
     return;
   }
   if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
