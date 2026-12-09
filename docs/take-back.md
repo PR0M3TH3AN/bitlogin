@@ -333,3 +333,77 @@ newest record seen. Neither is secret.
     later. A record that every relay drops stops being found, and a signer
     that had seen it then locks within three days (TB9, answer 3), which is
     the safe way to fail and still a nuisance.
+
+# TB11. The widget inside an application (design, 2026-12-09)
+
+Decided to build by the orchestrator on the owner's word (2026-12-08, `docs/TODO.md`). This is the design, before code.
+
+**What it is for.** An application that embeds the widget (`<bitlogin-auth>`) holds a full session at its own address:
+the person typed their password into it there. A take-back today never reaches it. The owner's case is a lost or
+borrowed device: the person takes the app back from another device, and the app's widget on the lost one signs out.
+
+**What it can't be.** The widget runs in the application's own page, with the key, so the application's own code can
+ignore a take-back, or publish a newer record with less in it. Nothing BitLogin does in that page changes that: an
+application that embeds the widget is trusted with the account. So this is for an honest application on a device in
+the wrong hands, not a guard against a dishonest one. The window's way (an application that signs in through the
+window never holds the key, and BitLogin's own record names are refused to it) stays the one that is safe from the
+application itself, and the docs keep saying so.
+
+## TB11.1 How it works
+
+- **Who checks:** the widget's own worker, as the embedded signer's does (TB5): when it takes up a kept session at a page
+  load (one round shared by the frames of a page that load together, as there), hourly while the page stays open, and
+  within seconds while it is visible (the same watch on the account's write relays, at most 4).
+- **Which site:** the address the widget is on, as the browser gives it to the page (`location.origin`). A family's
+  entry (`https://*.domain`) covers its sites, as for grants.
+- **Since when:** the session's own sign-in time, `at`, kept with the session from now on. A session kept before this
+  has none: it is taken as made at 0, so any entry naming the site, or any "sign out of every site", ends it. That costs
+  such a person one sign-in, once, and never keeps alive anything a take-back meant to end.
+- **The rule** is TB3's, unchanged: ended where `all_before ≥ at`, or `sites` names this site with `before ≥ at`.
+- **When it ends:** the widget signs out at that address, exactly as its own "Sign out" does: the kept session and the
+  key are dropped there, and the application hears the widget's usual signed-out event. Nothing else is said to it.
+- **When the relays can't be reached:** TB5's rule, three days. A session checked within three days keeps working; one
+  that isn't is asked to sign in again once a check succeeds. (Stricter would sign people out of apps whenever relays
+  have a bad hour; looser would let whoever blocks the network keep a taken-back app alive.)
+
+## TB11.2 How the person names the application
+
+`/sites/` lists what was allowed at BitLogin's own address, in that browser. An application's widget runs at the
+application's address, so BitLogin's pages never see it, and can't list it. Three ways to reach it:
+
+1. **"Sign out of every site"** (`all_before`) reaches every application's widget too. Built already; nothing new.
+2. **Recommended, new: "Take back another address"** on `/sites/`: the person types the application's address (as
+   their browser shows it), and it is written into `sites` like any other entry. Nothing is published that wasn't
+   before: the record is encrypted to the person's own key.
+3. **Not now:** the widget could write each application it signs in at into the person's own encrypted record, so that
+   `/sites/` lists it on every device. The cost, for the owner to weigh: a record change on the relays at every sign-in
+   in an application (relays see when, not where), and a longer record. Ask again if typing the address proves too
+   hard.
+
+## TB11.3 A newer record with less in it
+
+An application holding the key can publish a take-back record that leaves an entry out. Readers today keep the newest
+record's time (TB5), not its entries. Recommended with this work: **every reader keeps the entries it has seen**, and
+joins each record it reads with them: per site the latest `before`, and the latest `all_before`, as the writer already
+joins its own copy (TB10). So a record with less in it can't undo a take-back that a reader had already seen: a signer
+frame, the window, or another application's widget. One reached only by the emptier record is not helped, which is the
+limit above.
+
+## TB11.4 Tests, when it is built
+
+- A widget signed in at an address; that address taken back from `/sites/` on another browser: on its next load the
+  widget is signed out, and the application heard signed-out; while open and visible, within seconds.
+- "Sign out of every site": the same, for two applications.
+- Allowed again after a take-back (signed in again): still signed in at the next load.
+- A session from before `at`: ended by an entry for its site, kept where none names it and no `all_before` is set.
+- Relays unreachable: kept within three days, asked to sign in again after.
+- A newer record with an entry left out: a reader that saw the entry still ends the session.
+- "Take back another address": a typed address is cleaned to an origin, refused where it isn't one, and published.
+
+## TB11.5 Decisions
+
+- **D-T1.** Build TB11.1, with the three-day rule. Recommended.
+- **D-T2.** "Take back another address" on `/sites/`. Recommended. And the widget writing where it signed in (TB11.2,
+  3): not now.
+- **D-T3.** Readers keep the entries they have seen (TB11.3). Recommended: it costs a few hundred bytes per browser and
+  closes the emptier-record path for every reader that saw the entry.
