@@ -107,33 +107,45 @@ The person or the browser can revoke it (site settings, clearing data, BitBrowse
 
 - **Nothing new from the frame.** The frame's storage is BitLogin's origin, which no world's page can read. A world
   still learns only what BitLogin answers, by the same rules, for its own site.
-- **That the person uses BitLogin elsewhere:** a world could tell whether its frame starts signed in, before anything
-  is allowed. Today it can't, inside its own store. Proposed: the frame says nothing to a world that hasn't been
-  allowed, beyond what it says today ("not signed in here"). It answers `state` as if nothing were kept, until the
-  world is allowed or asks for VS2's Allow, which the person answers. So a world can't use BitLogin to tell visitors
-  apart.
+- **Who the visitor is (decided 2026-12-09, SA-D4 changed).** Today a world's frame gives the visitor's key only to a
+  site or family with a kept grant (the pairing's family, in BitPortal's own worlds), or the family's guest; a world
+  on its own domain with no grant is told "not signed in", key and name withheld until the window's Allow. The owner's
+  word is "one account and known as the same user across all worlds", with no per-world identity prompts. So with
+  storage access, a signed-in visitor (or their family guest) is known in every world by their public key, name and
+  picture, with no Allow: `state` says `unlocked: false` for acting, with `pubkey`, `name` and `picture` (and `known:
+  true`). Allow is for acting at first use: signing, paying, follows, messages, and VS2 asks for it in VR.
+  - What it costs, said plainly: any page that embeds BitLogin's frame, in a browser holding the storage grant, learns
+    the visitor's key and name, so pages can tell the same visitor apart across sites. In BitBrowser, which carries
+    the grant to every world, that is every site with BitLogin's frame, not only BitPortal's worlds.
+  - What holds it: it starts only from the person's own press on the panel's "Stay signed in across worlds", whose
+    words say it: "Worlds you visit will know you by your name and key. They still ask before doing anything as
+    you." Without that press, nothing changes from today. Taking the storage grant away ends it (SA7).
+  - Never told without an Allow: what other sites were allowed, anything kept for another site, the account's other
+    accounts, or whether the lock is set.
 - **The press itself:** a world can't press inside BitLogin's frame (another origin), so it can't ask for storage
   access on the person's behalf. The panel's 0.9 s guard and visibility rules hold as for every press there.
 
 ## SA9. Tests, when built
 
-- Step 1, with a stand-in that grants access: world A allowed; world B on another domain finds the person signed in
-  to BitLogin, but answers world B "not signed in" until allowed; allowed in VR (VS2) without the window.
+- Step 1, with a stand-in that grants access: world A allowed; world B on another domain is told the visitor's key,
+  name and picture with no Allow, and may sign nothing until allowed; allowed in VR (VS2) without the window. Without
+  the panel's press, world B is told nothing, as today.
 - Revoked: the frame falls back to the world's store; nothing in BitLogin's own store is lost.
 - A grant and a guest from the world's store carried over once, then gone from it; two guests kept apart, not merged.
 - The no-storage screen: access granted, the panel goes on; refused, "Open BitLogin" opens the window.
-- Step 2, if chosen: two worlds' frames at once on one worker, neither answered with the other's grant, set, VR way or
+- Step 2: two worlds' frames at once on one worker, neither answered with the other's grant, set, VR way or
   counts; through a door within five minutes, still unlocked; past them, locked as today.
 - Safari: no storage-access call at all.
 
 ## SA10. Decisions
 
-- **SA-D1.** Build step 1 (unpartitioned storage, one worker per frame), the panel's button to ask for it, and the
-  carry-over of SA6. Recommended.
-- **SA-D2.** Step 2 (one worker across worlds, five minutes, one session per connection). For the owner. Its gain is
-  the lock's unlock carrying through doors; its cost is a rewrite of the worker's state. Recommended after step 1 has
-  been seen on the headset.
-- **SA-D3.** The no-storage screen asks for storage access first where offered, and a refused visitor presses twice
-  for the window. Recommended.
-- **SA-D4.** A world not yet allowed is answered as if nothing were kept (SA8). Recommended. The cost: none for the
-  visitor, since VS2's Allow is how a world asks.
+Decided 2026-12-09 by the orchestrator, under the owner's standing word to go with the recommendations where they are
+best for the visitor.
+
+- **SA-D1. Yes:** build step 1 as written. The panel's button is the only prompt, never one on arrival.
+- **SA-D2. Yes, without waiting for the headset:** step 1 rests on the same Chromium details, so one Quest check
+  covers both. Built right after step 1 merges, then VS2's frame side. Its tests prove the per-connection keying:
+  world A's grant, counts and one-visit grants never answer world B. No idle lock shorter than today's.
+- **SA-D3. Yes:** ask first; a refused visitor presses twice.
+- **SA-D4. Changed:** being known needs no ask, acting does (SA8). A visitor is known by key, name and picture in every
+  world once they pressed the panel's "Stay signed in across worlds"; Allow is for acting.
