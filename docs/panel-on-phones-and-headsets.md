@@ -69,6 +69,14 @@ in at bitlogin.network is not signed in in the panel (§SW19.3). Phones add thre
 None of these exposes anything. They cost presses. They are measured before the panel is turned on for each
 browser, and where a browser keeps nothing at all, that browser gets the window.
 
+**Corrected 2026-12-09, and D3 built:**
+- Safari does not refuse a framed page storage. It gives it storage of its own, apart for each site. Its Storage
+  Access API unlocks cookies, and BitLogin keeps nothing in cookies, so the panel doesn't ask for it.
+- Where a browser keeps nothing at all for the frame, the panel says so on one plain screen, and its one button opens
+  BitLogin's own window in the same press (`docs/sign-in-window.md` §SW19.3). Then the client is told
+  `{ t: "no-storage", opened: true }`, and closes the panel.
+- Brave's clearing when the tabs close can't be seen from the frame: the panel stays there, with a sign-in each visit.
+
 ## PF5. If worlds were to frame the panel: what it would take
 
 Asked, so that the choice is plain. Not recommended now.
