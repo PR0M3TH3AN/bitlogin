@@ -1025,6 +1025,10 @@ is now here. Each item names where it came from. Held items say what they wait f
 - [ ] **Then (D2, not now): a question-only panel that any world may frame,** behind the visibility guard
   (`IntersectionObserver` `trackVisibility`). Its first gain is the Quest browser, Chromium, where the guard holds.
 - [ ] **Sign-in drawn in VR** (design: `docs/vr-sign-in.md`), so a new world's Allow doesn't take the person out of VR.
+  Decided 2026-12-09 (D-V1 to D-V3, with no money allowed from the card). Waits for NSWP's crossing card.
+- [ ] **Freeze the checked first copy** (`core/nostr/checkedOnce.ts`, orchestrator 2026-12-09): `Object.freeze` it,
+  tags included, when it is kept, so a caller that changes an event can't change what the next caller is handed. Run
+  the suite to find any caller that changes one.
 - [x] **The sign-in panel framed in a world on phones and headsets too,** designed 2026-12-09 (above); so that all of BitLogin is an in-game
   panel with no separate window mid-game (the owner's standing rule: stay in the 3D world). First a design for
   framing it there safely: which origins may frame it, and how the clickjacking risk is met

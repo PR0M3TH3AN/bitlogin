@@ -1,5 +1,9 @@
 # Signing in drawn in VR: a design note (2026-12-09)
 
+**Decided 2026-12-09 by the orchestrator:** D-V1 yes, with the money carve-out in VS3a; D-V2 no (the first allow of a
+site stays in VR); D-V3 yes (the orchestrator passes the `confirm`/`confirmed` shape to NSWP's builder of the crossing
+card).
+
 Asked for by the orchestrator on the owner's word: all of BitLogin as an in-world panel. Today one window is left in
 VR: while presenting, a world's sign-in (its Allow) takes the person out of VR for the press, then "Back into VR".
 This note is the design, no code. NSWP's kit is building a chamber-style "crossing" card. This uses it.
@@ -51,6 +55,14 @@ Nothing the world sends is taken as words to sign in with: the frame reads only 
 number. A world can draw any keyboard it likes, and it sees every key pressed on it. So nothing is ever typed into
 BitLogin in VR.
 
+## VS3a. Money is never allowed from the card
+
+Decided with D-V1: the world can press its own card, and money is the owner's line. So no permission that lets a
+world spend or move money is granted from the VR card: the wallet's spend, zaps, payments, or anything a take-back
+can't undo. Where an ask includes one, the card allows the rest and says plainly that this part waits for the phone;
+or, where the rest means nothing without it, the whole ask goes the phone's way, as today. This narrows nothing: today
+that path is the window, out of VR. Each payment the VR way already makes is still asked one by one (`docs/vr-way.md`).
+
 ## VS4. What stays the phone's way
 
 - The first sign-in on a headset: pairing, Way 1.
@@ -86,9 +98,10 @@ holds it:
 
 ## VS7. Decisions
 
-- **D-V1.** Draw a world's Allow in VR where the person chose the VR way, as above. Recommended.
-- **D-V2.** Whether the first allow of a site never seen on this headset goes to the phone instead. Recommended:
+- **D-V1.** Draw a world's Allow in VR where the person chose the VR way, as above. **Decided: yes,** with VS3a.
+- **D-V2.** Whether the first allow of a site never seen on this headset goes to the phone instead. **Decided: no,
+  it stays in VR.** Recommended was:
   in VR, like the rest. The phone is told at once and the grant is one take-back away; sending it to the phone
   costs a press out of the world on every new world, which is the thing being removed.
-- **D-V3.** The kit's card: NSWP's to build, to the shape above (VS2). BitLogin builds the frame's side once the
+- **D-V3.** **Decided: yes.** The kit's card: NSWP's to build, to the shape above (VS2). BitLogin builds the frame's side once the
   card's shape is agreed with NSWP.
