@@ -171,6 +171,35 @@ describe.skipIf(!playwright)("the panel where its browser keeps nothing", () => 
     }
   }, 120_000);
 
+  it("the window answers only the world named in its address: another world's signer in the page can't answer", async () => {
+    // The panel is shown for a world that isn't in the page; the page holds another world, with its own signer.
+    const elsewhere = "https://elsewhere.example";
+    const browser = await playwright!.chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await blocked(context);
+      const page = await context.newPage();
+      await page.goto(`${client.origin}/`);
+      await page.frameLocator("#world").frameLocator("#signer").locator("body").waitFor({ state: "attached", timeout: 30_000 });
+      await page.evaluate((w) => (window as any).open("ask", w, 420, 640), elsewhere);
+      await page.waitForFunction(() => (window as any).said.some((m: { t: string }) => m.t === "ready"), undefined, { timeout: 30_000 });
+      const panel = page.frameLocator("#panel");
+      await panel.locator("#no-storage-open").waitFor({ state: "visible", timeout: 10_000 });
+      await sleep(1000);
+      const popup = context.waitForEvent("page");
+      await panel.locator("#no-storage-open").click();
+      const win = await popup;
+      await win.waitForLoadState("domcontentloaded");
+      expect(new URL(win.url()).hash).toBe(`#panel=${encodeURIComponent(elsewhere)}`);
+      // The world in the page answers the window's hello (it is BitLogin's own signer), and is turned away: the window
+      // finds nothing to allow, and shows no sign-in for it.
+      await expect.poll(() => win.locator("#status").innerText(), { timeout: 30_000 }).toContain("wasn't found");
+      expect(await win.locator('#widget-slot bitlogin-auth [data-action="goto-create"]').isVisible().catch(() => false)).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
   it("a press too soon after the screen shows opens nothing", async () => {
     const { browser, context, page, panel } = await opening("account", false, true);
     try {
