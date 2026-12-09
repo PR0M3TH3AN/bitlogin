@@ -152,8 +152,9 @@ The person or the browser can revoke it (site settings, clearing data, BitBrowse
   access on the person's behalf. The panel's 0.9 s guard and visibility rules hold as for every press there.
 - **Known is not leave to act in VR** (the orchestrator, 2026-12-09, after the NSWP builder found it): the world's
   own page draws VS2's card and sends `confirmed`, so a page that skips the kit could answer its own Allow with no
-  press. `allowInVr: true` therefore goes only to worlds whose code is ours, the bitblocks family (later
-  bitportal.network's); every other site's Allow goes to BitLogin's window, as before. See docs/vr-way.md.
+  press. `allowInVr: true` therefore goes only to worlds whose code is ours: the bitblocks.network and
+  bitportal.network families (the orchestrator, 2026-12-09: "Family means both"). Every other site's Allow goes to
+  BitLogin's window, as before. See docs/vr-way.md, "Allow in VR".
 
 ## SA9. Tests (step 1 as built: storageAccess.e2e.test.ts)
 

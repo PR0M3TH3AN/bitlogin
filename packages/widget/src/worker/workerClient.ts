@@ -1,5 +1,6 @@
 /** Main-thread proxy for the crypto Web Worker. Every method returns a Promise resolving to public data only. */
 import { grantedStorageHandle, storageAccessOffered, type StorageHandle } from "../storageAccess.js";
+import type { WorldMore } from "../embedded/follows.js";
 import type {
   WorkerActionMap,
   WorkerAction,
@@ -540,6 +541,9 @@ export class WorkerClient {
   }
   vrOff() {
     return this.call("vrOff", {});
+  }
+  vrAllowMore(more: WorldMore[]) {
+    return this.call("vrAllowMore", { more });
   }
   devicesOut(deviceKey: string) {
     return this.call("devicesOut", { deviceKey });

@@ -416,6 +416,8 @@ export interface SignerRestoreResult {
   check?: "fresh" | "due" | "overdue";
   /** The family whose grant it was, where it was not the site's own. */
   family?: string;
+  /** The family a site's own grant was made within (Allow in VR, docs/vr-way.md): its family's grant stays beside it. */
+  memberOf?: string;
   permissions?: AppPermissions;
   signedSensitive?: number[];
   /** What this world was let do beyond a note and a reaction, by name. */
@@ -675,6 +677,8 @@ export type WorkerActionMap = {
   devicesOut: [{ deviceKey: string }, { ok: boolean; accepted: number; of: number }];
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff: [Record<string, never>, Record<string, never>];
+  /** Allow in VR (docs/vr-way.md): this family site let do more, at the press on BitLogin's card. */
+  vrAllowMore: [{ more: WorldMore[] }, { more: WorldMore[] }];
   vrNotice: [{ paid: number } | { shown: string }, { sent: number }];
   /** Whether a profile or relay list a world proposes would be signed in VR. Throws, in words, where it wouldn't. */
   vrProposeCheck: [{ event: { kind: number; content: string; tags: string[][] } }, Record<string, never>];

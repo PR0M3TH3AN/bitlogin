@@ -64,14 +64,14 @@ import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
 import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_OWN_PAGE } from "../embedded/vrPost.js";
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
-import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
+import { allowsInVr, inFamily, knownFamily, readFamily } from "../embedded/family.js";
 import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
 import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
 import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
-import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList } from "../embedded/follows.js";
+import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, type WorldMore } from "../embedded/follows.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
@@ -1124,6 +1124,20 @@ const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant
 
 /** Where BitLogin's own storage notes that a world's store was carried from, once (docs/storage-access.md SA6). */
 const LIFTED_PREFIX = "bitlogin:lifted:v1:";
+/**
+ * What a family's guest was let do in a world beyond a note and a reaction, at its press on BitLogin's card in VR
+ * (docs/vr-way.md, "Allow in VR"): by site, for that guest's own key only. Not a secret: a list of names.
+ */
+const GUEST_MORE_PREFIX = "bitlogin:guest-more:v1:";
+async function loadGuestMore(site: string, pubkey: string, nowSeconds: number): Promise<WorldMore[]> {
+  try {
+    const kept = JSON.parse((await store.get(GUEST_MORE_PREFIX + site)) ?? "null") as { v?: unknown; pubkey?: unknown; more?: unknown; until?: unknown } | null;
+    if (!kept || kept.v !== 1 || kept.pubkey !== pubkey || typeof kept.until !== "number" || nowSeconds >= kept.until) return [];
+    return cleanMore(kept.more);
+  } catch {
+    return [];
+  }
+}
 /** The site and family a carry-over is for (SA6): an origin, and only the family it belongs to. */
 function liftPlace(payload: unknown): { site: string; family: string | null } {
   const p = payload as { site?: unknown; family?: unknown };
@@ -1609,8 +1623,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.remember = false;
         session.profile = null;
         session.relays = [];
-        session.more = [];
-        return { restored: true, everydayPublicKey: session.signer.getPublicKey(), until: Math.floor(Date.now() / 1000) + GUEST_SESSION_SEC, signed: [], guest: true };
+        // What this guest was let do here in VR, where it was (docs/vr-way.md, "Allow in VR").
+        session.more = await loadGuestMore(p.site, session.signer.getPublicKey(), Date.now() / 1000);
+        return { restored: true, everydayPublicKey: session.signer.getPublicKey(), until: Math.floor(Date.now() / 1000) + GUEST_SESSION_SEC, signed: [], guest: true, ...(session.more.length ? { more: session.more } : {}) };
       }
       clearSession();
       session.signer = new NostrSigner(grant.everydayPrivateKey);
@@ -1643,6 +1658,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         ...(grant.signedPass ? { signedPass: grant.signedPass } : {}),
         check: checkDue(Date.now() / 1000, grantedAt(grant), grant.checkedAt ?? 0),
         ...(family ? { family } : {}),
+        ...(session.memberOf ? { memberOf: session.memberOf } : {}),
         ...(session.more.length ? { more: cleanMore(session.more) } : {}),
         ...(grant.permissions ? { permissions: grant.permissions, signedSensitive: grant.signedSensitive ?? [] } : {})
       };
@@ -1681,6 +1697,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const family = session.family ?? session.memberOf ?? (same ? named! : null);
       if (family && inFamily(site, family)) await deleteSignerGrant(store, family);
       await store.delete(HELD_RECEIPTS + site).catch(() => {});
+      await store.delete(GUEST_MORE_PREFIX + site).catch(() => {});
       // Its counts go with it: nothing is left here that says the site was ever used.
       for (const what of ["save", "follow", "seal", "unwrap", "reach", "score", "achieve"]) {
         worldCounts.delete(`${WORLD_COUNTS}${what}:${site}`);
@@ -2121,6 +2138,69 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await saveSignerGrant(store, rest, Date.now() / 1000);
       }
       return {};
+    }
+
+    // Allow in VR (docs/vr-way.md): a world of a family whose code is ours, signed in by the family's grant the phone
+    // pairing made with the VR way chosen, let do more than the family's set at the person's press on BitLogin's card.
+    // No key is handed over: the site's own grant is written beside the family's, with the same key, exactly the parts
+    // the card showed added, as the window's "Allow, and let it…" writes it. Never money (VS3a): `more` names none.
+    case "vrAllowMore": {
+      const { everydayPrivateKey } = requireUnlocked();
+      // A family's own guest (the orchestrator, 2026-12-09: the one exception to "only on a pairing's grant"): made
+      // for these worlds so a visitor never meets a prompt, with no wallet and no identity of its own yet. Only its
+      // own parts are widened, for this site, and only in a family whose code is ours.
+      if (session.guest) {
+        const guestFamily = session.guest;
+        if (!session.signerOnly || !session.site || session.app || session.deviceGrant || !allowsInVr(guestFamily) || !inFamily(session.site, guestFamily)) throw new Error(VR_OWN_PAGE);
+        const asked = cleanMore((payload as { more?: unknown }).more);
+        const kept = await loadGuest(store, guestFamily);
+        const same = kept ? getPublicKeyHex(kept.key) === getPublicKeyHex(everydayPrivateKey) : false;
+        if (kept) wipe(kept.key);
+        if (!asked.length || !same) throw new Error(VR_OWN_PAGE);
+        const now = Date.now() / 1000;
+        const pubkey = getPublicKeyHex(everydayPrivateKey);
+        const more = cleanMore([...(await loadGuestMore(session.site, pubkey, now)), ...session.more, ...asked]);
+        await store.set(GUEST_MORE_PREFIX + session.site, JSON.stringify({ v: 1, pubkey, more, until: keptUntil(now, more) }));
+        session.more = more;
+        return { more };
+      }
+      const family = session.family ?? session.memberOf;
+      if (!session.signerOnly || !session.vr || !session.site || !family || session.app || session.deviceGrant) throw new Error(VR_OWN_PAGE);
+      if (!allowsInVr(family) || !inFamily(session.site, family)) throw new Error(VR_OWN_PAGE);
+      const asked = cleanMore((payload as { more?: unknown }).more);
+      if (!asked.length) throw new Error(VR_OWN_PAGE);
+      const now = Date.now() / 1000;
+      // Only on the family's grant the pairing made, VR way and all, for this same account.
+      const standing = await loadSignerGrant(store, family, now);
+      if (!standing || !standing.vr || getPublicKeyHex(standing.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey)) throw new Error(VR_OWN_PAGE);
+      // An application's set at this address is another frame's (the rule per frame): it is never written over here.
+      const own = await loadSignerGrant(store, session.site, now);
+      if (own?.permissions || (own && getPublicKeyHex(own.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey))) throw new Error(VR_OWN_PAGE);
+      const more = cleanMore([...(own?.more ?? []), ...session.more, ...asked]);
+      const kept = await saveSignerGrant(
+        store,
+        {
+          site: session.site,
+          everydayPrivateKey,
+          // Never past the family's, and a site let read private messages for seven days at most.
+          until: Math.min(standing.until, keptUntil(now, more)),
+          ...(standing.name ? { name: standing.name } : {}),
+          ...(session.profile ? { profile: session.profile } : {}),
+          at: Math.floor(now),
+          ...(session.relays.length ? { relays: session.relays } : {}),
+          signed: [],
+          more,
+          memberOf: family,
+          ...(session.device ? { device: session.device } : {}),
+          vr: true
+        },
+        now
+      );
+      if (!kept) throw new Error(VR_OWN_PAGE);
+      session.more = more;
+      // The phone is told, as for a payment made in VR, with where to take it back.
+      void tellPhoneInVr({ allowed: asked, as: standing.name ?? "" }).catch(() => 0);
+      return { more };
     }
 
     // Way 2, on the phone: sign a headset's own key out, on the account's public list of devices signed out (kind
@@ -3859,7 +3939,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

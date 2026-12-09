@@ -241,6 +241,14 @@ export function createConfirmGate<T>() {
       open.set(id, { what, at: now });
       return id;
     },
+    /** Take a confirm down unanswered: nothing is done for it. */
+    forget(id: string): void {
+      open.delete(id);
+    },
+    /** Whether this confirm is one this gate put and has not yet been answered. */
+    has(id: unknown): boolean {
+      return typeof id === "string" && open.has(id);
+    },
     answer(id: unknown, yes: unknown, now = Date.now()): T | null {
       if (typeof id !== "string") return null;
       const c = open.get(id);
