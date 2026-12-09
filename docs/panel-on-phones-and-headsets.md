@@ -96,6 +96,37 @@ Asked, so that the choice is plain. Not recommended now.
 - Not by e2e: a passkey and a password manager in the frame on a real Android phone, an iPhone and a Quest. Those
   are the owner's checks at the desk visit, added to `owner-quest-checks.md`.
 
+## PF6a. Measured, 2026-12-09 (D1's first part)
+
+`packages/widget/src/e2e/panelTouch.e2e.test.ts` frames the panel as BitPortal does (its width and its `allow`), with
+BitLogin's own headers and three stand-in relays, on five screens: Android Chrome (a Pixel 7, and a 360 px Galaxy S8),
+Safari (an iPhone 14, and the 320 px iPhone SE), and the Quest browser flat. By touch, it goes through the account
+page, making an account (name, password, phrase, its check), signed in, and a world's question.
+
+Before (beta 2a32c19), on all five:
+- Nothing pressed was under 44 px on a desktop's terms, but by a finger: "Account and more" 21 px tall, "Back to
+  phrase" and "Add another account" 15 px, "Use a different account" 26 px, the close button 32 px, the main buttons
+  and fields 33 to 41 px, and on the Quest the saved-password box's row 20 px.
+- Every field's text was 14 px, so Safari on an iPhone zooms the page into a field when it is touched.
+- On the iPhone SE the recovery phrase ran 54 px past the panel's edge.
+- Held already: a tap in the first 0.9 s after a showing is ignored, and one after it works. Signed in, the account is
+  kept across a reload. The frame keeps what it stores, and Chromium lets it use a passkey.
+
+After: wherever the screen can be touched (`any-pointer: coarse`), everything pressed is at least 44 px and every
+field's text is 16 px; the phrase is two words a row below 340 px. A desktop's mouse keeps the sizes it had (the
+panel's size tests pass unchanged). All five pass with nothing under 44 px, nothing wider than the panel, and no field
+under 16 px.
+
+What a stand-in can't tell, for the owner's checks on real devices (to go on NSWP's `docs/owner-quest-checks.md`,
+which BitLogin doesn't edit):
+1. **The Quest browser, flat, in BitPortal:** do the panel's buttons come up large (it tells pages it can be touched)?
+   Sign in with a passkey there, and with the password manager's fill.
+2. **An Android phone in Chrome, in BitPortal:** make an account in the panel; the password manager offers to save it;
+   close the tab, open it again: still signed in. Sign in with a passkey.
+3. **An iPhone in Safari, if he has one:** tapping a field doesn't zoom; a passkey works in the frame (Playwright's
+   WebKit has none); signed in after a day, and after a week away (Safari may clear a framed page's storage then: D3).
+4. **Brave on the phone:** signed in after the tab is closed and opened again? If not, D3 applies to Brave.
+
 ## PF7. Decisions
 
 - **D1.** PF3, the listed client on every device, with no new framer. **Decided: yes.** BitPortal already does its
