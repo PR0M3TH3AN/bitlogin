@@ -1,7 +1,7 @@
 /**
  * The lock-keeper (docs/storage-access.md SA10, SA-D5): one SharedWorker on BitLogin's own storage that keeps the
  * lock's opened key while any BitLogin frame is open, and five minutes after the last, so a person with the lock on
- * types the PIN once and then crosses from world to world without it (the owner, 2026-12-10: "zero friction moving
+ * types the PIN once and then crosses from world to world without it (the owner, 2026-12-09: "zero friction moving
  * from world to world").
  *
  * Each frame's own crypto worker stays its own, with its own session (step 1): nothing but the lock's key crosses.

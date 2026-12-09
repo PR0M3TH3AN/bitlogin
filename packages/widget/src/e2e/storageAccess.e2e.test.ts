@@ -85,18 +85,24 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
   let world = "";
   let shell = "";
   let shell2 = "";
+  /** BitLogin's second address, as login.bitportal.network is: the same build, bringing sign-ins from the first. */
+  let newIn = "";
 
   const serve = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
     const html = (body: string) => void res.writeHead(200, { "content-type": MIME[".html"]!, "cache-control": "no-store" }).end(body);
     if (url.pathname === "/world.html") return html(worldPage(signIn));
     if (url.pathname === "/shell.html") return html(shellPage(signIn));
+    if (url.pathname === "/shell-new.html") return html(shellPage(newIn));
     if (url.pathname === "/connect/widget-test.html") return html(ownPage(relays));
     const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
     const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
     if (!existsSync(file)) return void res.writeHead(404).end();
     let body: Buffer | string = await readFile(file);
-    if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+    if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) {
+      const bring = req.headers.host && newIn.endsWith(`//${req.headers.host}`) ? ` data-bring-from="${signIn}"` : "";
+      body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}"${bring}>`);
+    }
     res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
   };
   /** Each its own site: BitLogin at localhost, the world and the shell at two loopback addresses. */
@@ -114,6 +120,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     world = await listen("127.0.0.1");
     shell = await listen("127.0.0.2");
     shell2 = await listen("127.0.0.3");
+    newIn = await listen("127.0.0.4");
   }, 60_000);
 
   afterAll(async () => {
@@ -447,7 +454,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
   }, 300_000);
 
   /**
-   * The lock-keeper (docs/storage-access.md SA-D5; the owner, 2026-12-10: "zero friction moving from world to world").
+   * The lock-keeper (docs/storage-access.md SA-D5; the owner, 2026-12-09: "zero friction moving from world to world").
    * Two worlds' panels on BitLogin's own storage: the PIN once in world A, and world B is open with none; Lock now in
    * B locks A; wrong tries are one count across both; a world's own grant is still its own; and kept five minutes
    * after the last frame closes, then the PIN again.
@@ -533,4 +540,63 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await browser.close();
     }
   }, 1_200_000);
+
+  /**
+   * BitLogin's accounts brought to its second address (docs/one-site-login.md), as to login.bitportal.network: an
+   * account kept at the first address with its lock on, brought at the panel's one press, with the PIN typed once in
+   * the first address's window; then signed in at the second, with the lock as it was, and no PIN asked again.
+   */
+  it("brings an account and its lock from BitLogin's other address at one press, with no PIN twice", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/widget-test.html`);
+      const w = own.locator("bitlogin-auth");
+      const shown = await create(w);
+      for (let i = 0; i < 10 && !(await w.locator('input[name="newLockPin"]').isVisible()); i++) {
+        await w.locator('[data-action="goto-lock-settings"]').first().click({ timeout: 30_000 }).catch(() => {});
+        await w.locator('input[name="newLockPin"]').waitFor({ timeout: 10_000 }).catch(() => {});
+      }
+      await w.locator('input[name="newLockPin"]').fill("pin-428517");
+      await w.locator('input[name="newLockPinAgain"]').fill("pin-428517");
+      await w.locator('form[data-form="lock-enable"] button[type="submit"]').click();
+      await w.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+      await w.locator('[data-action="goto-dashboard"]').first().click();
+      await sleep(1200);
+      await w.locator('[data-action="lock-now"]').click();
+      await w.locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
+      await own.close();
+
+      // The second address's panel: nobody signed in, so it offers to bring the account.
+      const page = await context.newPage();
+      await page.goto(`${shell}/shell-new.html`);
+      await page.evaluate(() => (window as any).show("account"));
+      await page.waitForFunction(() => (window as any).said.some((m: { t: string }) => m.t === "ready"), undefined, { timeout: 60_000 });
+      const panel = page.frameLocator("#panel");
+      await panel.locator("#bring-go").waitFor({ state: "visible", timeout: 60_000 });
+      await sleep(1200);
+      const opened = context.waitForEvent("page");
+      await panel.locator("#bring-go").click();
+      const win = await opened;
+      expect(new URL(win.url()).origin).toBe(signIn);
+      // Locked there: the PIN, once, in the first address's own window.
+      const there = win.locator("bitlogin-auth");
+      await there.locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
+      await sleep(1200);
+      await there.locator('input[name="lockPin"]').fill("pin-428517");
+      await there.locator('form[data-form="lock-open"] button[type="submit"]').click();
+      await win.waitForEvent("close", { timeout: 120_000 });
+
+      // Brought: the panel, loaded again, is signed in as that account, with its lock on, and asks no PIN.
+      const acct = page.frameLocator("#panel").locator("#account-slot bitlogin-auth");
+      await acct.locator(".pubkey").waitFor({ timeout: 120_000 });
+      expect((await acct.locator(".pubkey").innerText()).trim()).toBe(shown);
+      expect(await acct.locator('form[data-form="lock-open"]').isVisible()).toBe(false);
+      await acct.locator('[data-action="lock-now"]').waitFor({ timeout: 30_000 });
+      expect(await page.frameLocator("#panel").locator("#bring").isVisible()).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }, 900_000);
 });

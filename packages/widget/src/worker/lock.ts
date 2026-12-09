@@ -101,7 +101,17 @@ export async function readLock(store: KeyValueStore): Promise<LockRecord | null>
   }
   if (!raw) return null;
   try {
-    const r = JSON.parse(raw) as Partial<LockRecord>;
+    return parseLockRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** A lock record read from what was kept or carried: only its shape. */
+export function parseLockRecord(input: unknown): LockRecord | null {
+  if (!input || typeof input !== "object") return null;
+  try {
+    const r = input as Partial<LockRecord>;
     if (r.v !== 1 || typeof r.tries !== "number" || !Number.isInteger(r.tries) || r.tries < 0) return null;
     if (!isWrapped(r.pin) || typeof r.pin.salt !== "string") return null;
     if (r.device !== undefined && (!isWrapped(r.device) || typeof r.device.credentialId !== "string")) return null;
@@ -112,6 +122,17 @@ export async function readLock(store: KeyValueStore): Promise<LockRecord | null>
 }
 
 const write = (store: KeyValueStore, record: LockRecord): Promise<void> => store.set(LOCK_RECORD, JSON.stringify(record));
+
+/**
+ * The lock as it was at BitLogin's other address, brought here with the sign-ins sealed under it
+ * (docs/one-site-login.md): the same PIN, the same device unlock, and its count of wrong tries, so nobody sets it twice.
+ */
+export async function keepCarriedLock(store: KeyValueStore, input: unknown): Promise<boolean> {
+  const record = parseLockRecord(input);
+  if (!record) return false;
+  await write(store, record);
+  return true;
+}
 
 export async function removeLock(store: KeyValueStore): Promise<void> {
   try {

@@ -100,8 +100,10 @@ import { KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
 import { isSignInAddress } from "../embedded/permissions.js";
 
 /**
- * The lock-keeper (lockKeeper.ts), started here only where BitLogin's own storage is: a frame's handle, or BitLogin's
- * own page at the top. Its port goes straight to this page's crypto worker; the page keeps nothing of it.
+ * The lock-keeper (lockKeeper.ts), started only by BitLogin's own pages: on a frame's handle, or at one of BitLogin's
+ * own addresses, at the top or framed. A SharedWorker is kept per storage, so a frame the browser keeps apart has a
+ * keeper of its own, for the lock kept there. Its port goes straight to this page's crypto worker; the page keeps
+ * nothing of it.
  */
 function keeperPort(start: (url: URL, options: WorkerOptions) => SharedWorker, url: URL): MessagePort | null {
   try {
@@ -110,11 +112,11 @@ function keeperPort(start: (url: URL, options: WorkerOptions) => SharedWorker, u
     return null;
   }
 }
-const ownTopPage = (): boolean => typeof SharedWorker === "function" && typeof window !== "undefined" && window.top === window && isSignInAddress(location.origin);
+const ownPage = (): boolean => typeof SharedWorker === "function" && typeof location !== "undefined" && isSignInAddress(location.origin);
 
 function dedicated(url: URL): Channel {
   const worker = new Worker(url, { type: "module" });
-  const keeper = ownTopPage() ? keeperPort((u, o) => new SharedWorker(u, o), url) : null;
+  const keeper = ownPage() ? keeperPort((u, o) => new SharedWorker(u, o), url) : null;
   if (keeper) worker.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => worker.postMessage(message),
@@ -512,6 +514,15 @@ export class WorkerClient {
   }
   liftSessionOpen(sealed: { senderPublicKey: string; payload: string }) {
     return this.call("liftSessionOpen", { sealed });
+  }
+  moveReady() {
+    return this.call("moveReady", {});
+  }
+  moveSeal(to: string, forAddress: string) {
+    return this.call("moveSeal", { to, for: forAddress });
+  }
+  moveOpen(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("moveOpen", { sealed });
   }
   knownVisitor() {
     return this.call("knownVisitor", {});
