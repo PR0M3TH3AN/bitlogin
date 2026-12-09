@@ -507,8 +507,13 @@ export class WorkerClient {
   profileContent() {
     return this.call("profileContent", {});
   }
-  signerWatch(on: boolean) {
-    return this.call("signerWatch", { on });
+  signerWatch(on: boolean, widget?: boolean) {
+    return this.call("signerWatch", widget ? { on, widget: true } : { on });
+  }
+
+  /** The widget inside an application: whether its own session was taken back (docs/take-back.md TB11). */
+  widgetCheck(fresh?: boolean) {
+    return this.call("widgetCheck", fresh ? { fresh: true } : {});
   }
   carryReady(site: string) {
     return this.call("carryReady", { site });
