@@ -360,6 +360,8 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         notes.push(`headset code step shown: ${await hs!.locator("#step-code").isVisible().catch(() => "?")}, number line: ${await hs!.locator("#number-line").isVisible().catch(() => "?")}`);
         throw 0;
       }
+      // Signed in: "Back into VR", pressed as a person does.
+      if (!t.windowClosed && (await hs!.locator("#back-button").waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false))) await hs!.locator("#back-button").click().catch(() => {});
       if (!t.windowClosed) {
         const gone = await hs!.waitForEvent("close", { timeout: 15_000 }).then(() => true, () => false);
         if (!gone) {

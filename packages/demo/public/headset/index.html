@@ -5,17 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="referrer" content="no-referrer" />
 <meta name="robots" content="noindex" />
-<title>BitLogin — sign in from your phone</title>
+<title>BitLogin — finish on your phone</title>
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml" />
-<link rel="stylesheet" href="../assets/site.css" />
-<link rel="stylesheet" href="../assets/connect.css" />
+<!-- The first paint (2026-12-09: on the owner's Quest a white wall was taken for a crash). What is happening, in large
+     type and the page's own colours, is painted before the stylesheets arrive: they are linked after it, in the body,
+     so they hold back only what comes after them. -->
+<style>
+  html { background: #0d0b12; color: #f4f1ea; color-scheme: dark; }
+  @media (prefers-color-scheme: light) { html { background: #f7f2e7; color: #1c1824; color-scheme: light; } }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .headset-hero { max-width: 34rem; margin: 0 auto; padding: 2rem 1.25rem .4rem; box-sizing: border-box; }
+  .headset-hero h1.headset-head { font-size: clamp(2.4rem, 6vw, 3.6rem); line-height: 1.05; letter-spacing: -.01em; margin: 0 0 .7rem; }
+  .headset-hero .headset-lead { font-size: clamp(1.25rem, 2.6vw, 1.6rem); line-height: 1.4; margin: 0; }
+</style>
 </head>
 <body class="connect">
+
+<header class="headset-hero">
+  <h1 id="title" class="headset-head">Finish on your phone</h1>
+  <p id="lead" class="headset-lead">Your phone signs this headset in. Then you go back into VR, signed in.</p>
+</header>
+<link rel="stylesheet" href="../assets/site.css" />
+<link rel="stylesheet" href="../assets/connect.css" />
 
 <main class="connect-main">
   <section class="connect-card">
     <p id="check" class="connect-warning headset-check"><strong>Check that the address bar says bitlogin.network.</strong> If it says anything else, close this page: it isn't BitLogin's.</p>
-    <h1 id="title">Sign in from your phone</h1>
     <p id="site-line" hidden><span id="site-what">Signing in</span> <span id="site" class="connect-site"></span></p>
 
     <div id="step-code" hidden>
@@ -31,6 +46,7 @@
     </div>
 
     <p id="said" class="connect-status" role="status" hidden></p>
+    <div id="back" class="cta-row headset-back-row" hidden><button id="back-button" class="btn primary headset-back" type="button">Back into VR</button></div>
     <div id="again" class="cta-row" hidden><button id="again-button" class="btn secondary" type="button">Show a new code</button></div>
   </section>
 </main>
