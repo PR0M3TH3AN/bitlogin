@@ -994,6 +994,8 @@ export class BitLoginAuthElement extends HTMLElement {
       return;
     }
     if (screen === "create-credential") {
+      // A password not yet shown can't have been saved: the box is disabled until it is (below), and starts unticked
+      // for each new one. Ticked before it arrived, it was unticked under the press (2026-12-08).
       this.generatedCredential = secret;
       this.savedCheckbox = false;
     } else if (screen === "change-password") this.changePasswordNewCredential = secret;
@@ -2850,9 +2852,10 @@ export class BitLoginAuthElement extends HTMLElement {
           <form data-form="create-credential" autocomplete="on">
             ${this.renderSavableLogin(this.loginName, this.generatedCredential)}
             <label class="checkbox-row">
-              <input type="checkbox" id="saved-check" ${this.savedCheckbox ? "checked" : ""} />
+              <input type="checkbox" id="saved-check" ${this.savedCheckbox ? "checked" : ""} ${this.generatedCredential ? "" : "disabled"} />
               I have saved this password somewhere safe.
             </label>
+            ${this.generatedCredential ? "" : `<p class="small" data-saved-wait>You can tick this once your password is shown above.</p>`}
             <button class="primary" type="submit" ${this.busy || !this.generatedCredential ? "disabled" : ""}>${submitLabel}</button>
           </form>
         `;

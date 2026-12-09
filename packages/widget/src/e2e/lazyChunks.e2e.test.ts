@@ -139,12 +139,19 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       await a.widget.locator("[data-credential-unmade]").waitFor({ timeout: 10_000 });
       expect(await a.widget.locator(".notice.error").count()).toBe(0);
       expect(await a.widget.locator('form[data-form="create-credential"] button[type="submit"]').isDisabled()).toBe(true);
+      // No password yet, so none can have been saved: the box can't be ticked (2026-12-08: ticked before the password
+      // arrived, it was unticked under the press, and "Please confirm you saved your password" refused the submit).
+      expect(await a.widget.locator("#saved-check").isDisabled()).toBe(true);
+      // And says so in words, not only a greyed box.
+      expect(await a.widget.locator("[data-saved-wait]").textContent()).toBe("You can tick this once your password is shown above.");
       await a.widget.locator('[data-action="retry-credential"]').click();
       await a.widget.locator("[data-credential-unmade]").waitFor({ timeout: 10_000 }); // still refused: still offered
       blocked = false;
       await a.widget.locator('[data-action="retry-credential"]').click();
       await expect.poll(async () => ((await a.widget.locator("#credential-box").textContent({ timeout: 10_000 })) ?? "").trim().split(" ").length, { timeout: 10_000 }).toBeGreaterThan(3);
       expect(await a.widget.locator('form[data-form="create-credential"] button[type="submit"]').isDisabled()).toBe(false);
+      expect(await a.widget.locator("#saved-check").isDisabled()).toBe(false);
+      expect(await a.widget.locator("[data-saved-wait]").count()).toBe(0);
       await a.page.close();
       blocked = true;
 
