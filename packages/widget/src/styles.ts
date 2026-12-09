@@ -182,6 +182,11 @@ input:focus { outline: 2px solid var(--bl-accent); outline-offset: 1px; }
   gap: 4px;
 }
 .phrase-word span { color: var(--bl-muted); }
+.phrase-word { min-width: 0; overflow-wrap: anywhere; }
+/* The narrowest phones (an iPhone SE's panel is under 300 px): three words a row ran 54 px past the panel's edge. */
+@media (max-width: 340px) {
+  .phrase-grid { grid-template-columns: repeat(2, 1fr); }
+}
 button {
   font-family: inherit;
   font-size: 14px;
@@ -209,6 +214,16 @@ button.link {
   font-size: 13px;
 }
 button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px; }
+/* A finger (2026-12-09, docs/panel-on-phones-and-headsets.md): wherever the screen can be touched, everything pressed
+   is at least 44 px, and a field's text is 16 px, under which Safari on an iPhone zooms the page into the field. A
+   desktop's mouse keeps the sizes above. */
+@media (any-pointer: coarse) {
+  button { min-height: 44px; min-width: 44px; }
+  button.link { display: flex; align-items: center; min-height: 44px; margin-top: 4px; }
+  input[type="text"], input[type="password"], input:not([type]), textarea, select { font-size: 16px; min-height: 44px; }
+  .checkbox-row { min-height: 44px; align-items: center; }
+  .checkbox-row input { margin-top: 0; width: 22px; height: 22px; flex: none; }
+}
 .screen-head {
   display: flex;
   align-items: center;
