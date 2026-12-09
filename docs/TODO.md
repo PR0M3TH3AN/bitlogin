@@ -1017,7 +1017,15 @@ is now here. Each item names where it came from. Held items say what they wait f
 - [ ] **Drop the record-not-found trace from the main checkout.** "Trace v3" is still uncommitted in
   `~/Documents/GitHub/bitlogin` (`pool.ts`, `mockRelay.ts` and four account e2e tests). It is backed up on
   `wip/relay-trace-2026-11-26`; the fault it traced was found and mended (`docs/relays-slow.md`).
-- [ ] **The sign-in panel framed in a world on phones and headsets too,** so that all of BitLogin is an in-game
+- [ ] **The panel on phones and headsets, BitLogin's part (D1, decided 2026-12-09; `docs/panel-on-phones-and-headsets.md`).**
+  BitPortal's shell already frames it on phones and in the Quest browser flat, so this is live for those visitors:
+  a narrow touch layout, the press guard with touch, passkeys and password managers in the frame, and storage per
+  browser, measured on Android Chrome, Safari and the Quest browser through a stand-in, with real-device checks on
+  the owner's list. Where a browser keeps nothing for the frame, the window (D3).
+- [ ] **Then (D2, not now): a question-only panel that any world may frame,** behind the visibility guard
+  (`IntersectionObserver` `trackVisibility`). Its first gain is the Quest browser, Chromium, where the guard holds.
+- [ ] **Sign-in drawn in VR** (design: `docs/vr-sign-in.md`), so a new world's Allow doesn't take the person out of VR.
+- [x] **The sign-in panel framed in a world on phones and headsets too,** designed 2026-12-09 (above); so that all of BitLogin is an in-game
   panel with no separate window mid-game (the owner's standing rule: stay in the 3D world). First a design for
   framing it there safely: which origins may frame it, and how the clickjacking risk is met
   (`docs/sign-in-window.md:1297`). Until it is built, the window stays as the fallback. If the design finds the

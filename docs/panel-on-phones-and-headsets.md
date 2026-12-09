@@ -1,5 +1,11 @@
 # The sign-in panel on phones and headsets: a design (2026-12-09)
 
+**Decided 2026-12-09 by the orchestrator:** D1 yes, D2 not now (in the backlog as the step after D1), D3 yes.
+**Corrected the same day,** from BitPortal's code on main: phones and the Quest browser, flat, already use BitPortal's
+shell, and sign-in there is already this framed panel (`usePanel`, with no device check). Only BitBrowser and a tab
+gone plain have no shell. So D1 needs nothing from BitPortal: BitLogin's part (PF3) is live for those visitors now,
+and comes first. Where PF1 to PF3 say otherwise below, this paragraph is right.
+
 Asked for on the owner's word, 2026-12-08 (`docs/TODO.md`): the sign-in panel framed in a world on phones and
 headsets too, so that all of BitLogin is in the game with no separate window, as the owner's standing rule says:
 stay in the 3D world. This is the design first. No code until the orchestrator has it. Until it is built, the
@@ -12,7 +18,7 @@ window stays as the fallback.
 | A desktop browser, in BitPortal's shell | Yes | The panel, framed by the shell (`docs/sign-in-window.md` §SW19) |
 | A phone's browser | Yes: a frame is a frame | The window, which on a phone is a new tab: the world is left |
 | A headset's browser, flat (not in VR) | Yes, as on a desktop | The window, a new browser window over the world |
-| A headset in VR (an immersive WebXR session) | **No.** The browser draws only the world; no page, frame or window shows until VR is left | The VR way: the world draws BitLogin's tabs itself, and anything that needs a person's word is asked on their phone (`docs/vr-way.md`, `docs/pair-a-headset.md`) |
+| A headset in VR (an immersive WebXR session) | **No.** The browser draws only the world; no page, frame or window shows until VR is left | The VR way: the world draws BitLogin's tabs itself, and anything that needs a person's word is asked on their phone (`docs/vr-way.md`, `docs/pair-a-headset.md`). Signing in to a new world still leaves VR for the press, then "Back into VR": the design for drawing it in VR is `docs/vr-sign-in.md` |
 
 So inside VR the answer already exists, and it is not a panel. No frame of any origin can show there, and nothing
 here changes that. Signing in, paying and allowing in VR stay the VR way, with the phone. The panel question is
@@ -25,8 +31,9 @@ The panel (`/connect/panel/`) may be framed only by a listed client: today BitPo
 that frames the panel can cover it, shrink it or slide it under a press (§SW19.5). The shell is a top-level page the
 world inside it can't script.
 
-On phones and headsets the panel isn't shown, only because BitPortal doesn't use its shell there yet. Nothing in
-BitLogin stops it.
+~~On phones and headsets the panel isn't shown, only because BitPortal doesn't use its shell there yet.~~ Corrected:
+BitPortal's shell already frames the panel on phones and in the Quest browser flat. Nothing in BitLogin stops it, and
+nothing in BitLogin has yet been made or tried for those screens.
 
 ## PF3. Recommendation: the listed client, on every device; no world frames the panel
 
@@ -91,9 +98,10 @@ Asked, so that the choice is plain. Not recommended now.
 
 ## PF7. Decisions
 
-- **D1.** PF3, the listed client on every device, with no new framer. Recommended. It needs BitPortal to use its
-  shell on phones and headsets, which is BitPortal's to build.
-- **D2.** Whether worlds outside a listed client may ever frame a question-only panel (PF5). Recommended: not now.
-  Ask again if a world outside BitPortal needs it.
+- **D1.** PF3, the listed client on every device, with no new framer. **Decided: yes.** BitPortal already does its
+  part; BitLogin's part is being built.
+- **D2.** Whether worlds outside a listed client may ever frame a question-only panel (PF5). **Decided: not now;** the
+  step after D1, in `docs/TODO.md`. Its first gain would be the Quest browser, which is Chromium, so the visibility
+  guard holds there.
 - **D3.** Where a phone's browser keeps nothing for the frame (PF4), the window, not a weekly sign-in in the panel.
-  Recommended.
+  **Decided: yes.**
