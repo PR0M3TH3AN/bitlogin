@@ -35,12 +35,15 @@ function chunkWith(marker: string): string | undefined {
 describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart (2026-12-08)", () => {
   let relays: MockRelay[] = [];
   let site: { server: Server; origin: string };
+  /** BitLogin's site gone, its relays not: every request to it is dropped, unanswered (the QR step below). */
+  let siteDown = false;
 
   beforeAll(async () => {
     relays = await Promise.all([MockRelay.start(), MockRelay.start()]);
     const list = relays.map((r) => r.url).join(",");
     site = await new Promise((done) => {
       const server = createServer(async (req, res) => {
+        if (siteDown) return void req.socket.destroy();
         const url = new URL(req.url ?? "/", "http://x");
         const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
         const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
@@ -214,6 +217,12 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       // the code's relays can't be reached, so the screen then says so and offers a new code: as before this change.)
       // The QR's code is fetched at idle, from the service worker's copy: waited for here, since the relays' failure
       // takes the code off the screen, and under load it could do so before a QR still loading was ever drawn.
+      // BitLogin's site is gone and its relays are not: offline, the code's relays failed at once and took the code off
+      // the screen, and under load that came before its QR was drawn, so the QR was never there to find (2026-12-09:
+      // a full run red; 2 in 5 with the CPU slowed sixfold). Every one of BitLogin's files must still come from the
+      // service worker's copy: the site answers nothing.
+      await context.setOffline(false);
+      siteDown = true;
       const qrServed = page.waitForResponse((response) => response.url().includes("/bitlogin-qr.js"), { timeout: 30_000 });
       await page.reload({ waitUntil: "domcontentloaded" });
       const qr = await qrServed;
@@ -222,6 +231,7 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
       await widget.locator('[data-action="goto-bunker"]').click();
       await widget.locator(".qr-wrap svg circle").nth(50).waitFor({ state: "attached", timeout: 10_000 });
     } finally {
+      siteDown = false;
       await browser.close();
     }
   }, 120_000);
