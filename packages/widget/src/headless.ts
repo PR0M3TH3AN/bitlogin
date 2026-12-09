@@ -222,6 +222,8 @@ export interface HeadlessSigner {
   checkTakenBack(site: string, fresh?: boolean): Promise<"ok" | "ended" | "stale" | "vr-off">;
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff(): Promise<void>;
+  /** Allow in VR (docs/vr-way.md): this family site let do more, at the press on BitLogin's card. What it may do now. */
+  vrAllowMore(more: WorldMore[]): Promise<WorldMore[]>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
   vrNotice(paid: number): Promise<{ sent: number }>;
   /** VR way: tell the phone that this world was shown a receipt for something bought elsewhere. */
@@ -312,7 +314,7 @@ export interface HeadlessSigner {
     guest?: boolean,
     /** The frame's page declared an application's set: only then is an own grant that carries one taken up. */
     asApplication?: boolean
-  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
   touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
   /** Forget a site. */
@@ -719,6 +721,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         ...(res.signedPass ? { signedPass: res.signedPass } : {}),
         ...(res.check ? { check: res.check } : {}),
         ...(res.family ? { family: res.family } : {}),
+        ...(res.memberOf ? { memberOf: res.memberOf } : {}),
         ...(res.more?.length ? { more: res.more } : {}),
         ...(res.permissions ? { permissions: res.permissions, signedSensitive: res.signedSensitive ?? [] } : {}),
         ...(res.guest ? { guest: true } : {})
@@ -833,6 +836,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async vrOff() {
       await client.vrOff();
+    },
+    async vrAllowMore(more) {
+      return (await client.vrAllowMore(more)).more;
     },
     async signOutDevice(deviceKey) {
       await requirePubkey();

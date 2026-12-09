@@ -261,12 +261,63 @@ The owner: "yes notification on phone is good". It is no limit and blocks nothin
 - **The link.** /sites/#vr-off brings the page to its "Turn off BitLogin inside VR" presses and focuses one. It
   presses nothing.
 
+## Allow in VR: a family world let do more, in VR (2026-12-09)
+
+VS2 of docs/vr-sign-in.md, as built. In a headset, a world's question "may it do more?" (follow people, messages,
+the bag) is drawn in the world on BitLogin's card, so the person stays in VR. NSWP's kit draws it (NSWP PR 1404).
+
+**Family only** (the orchestrator, 2026-12-09, after the NSWP builder found it). In VR the world's own page draws the
+card and delivers the press, so a page that skipped the kit could press Allow itself. So `allowInVr: true` goes only to
+worlds whose code is ours: the bitblocks.network and bitportal.network families (`ALLOW_IN_VR_FAMILIES`, kept apart
+from the families BitLogin knows for one Allow). Every other site's Allow goes to BitLogin's window, as before. No press
+BitLogin itself can verify inside a stranger's world has been found yet; one would be proposed before this widens.
+
+**Where it is offered.** `state` says `allowInVr: true` only where all of these hold:
+- the world is in one of those families, as the browser reported its address;
+- it is signed in here by that family's grant, made at a phone pairing with "Use BitLogin inside VR" chosen (or by a
+  site's own grant made within it, below). "Step out to BitLogin each time" never gets it;
+- never a headset's own key (Way 2), never an application's set.
+
+**The family's own guest: the one exception** (the orchestrator, 2026-12-09). A guest is made on the headset for a
+family's worlds, so a visitor never meets a prompt; it has no pairing and no VR-way choice. Sending it out of VR to a
+window would be the worst experience for the person with the least at stake, so a family guest gets the card too: in a
+family whose code is ours, naming the guest as its one account. Its press widens only the guest's own parts for that
+site (kept with the guest's key, `bitlogin:guest-more:v1:<site>`). A guest has no wallet at all (guest-accounts.md
+G5), so no money is in it either way. Secured as an account, the guest's key changes and that record no longer
+applies; signing the site out removes it.
+
+**How it goes.**
+1. The world says what it wants (`want` with `more`), then, at the visitor's press, `allow`.
+2. The frame answers at once with its card, worked out whole: `confirm` {what: "allow", site, lines: [{group, words,
+   sensitive?}], accounts: [{n: 1, name, short, picture?}], chosen: 1}. The lines are the window's own words, for
+   only what this site doesn't have yet. Nothing asked, or not offered here: `refused`, and the kit opens the window.
+3. The press comes back as `confirmed` {confirm, yes, answer: "allow" | "no", account}. Only the account offered, by
+   its number: nothing else it carries is read.
+4. On Allow, the worker writes the site's own grant beside the family's, with the same key and exactly the parts the
+   card showed added (`vrAllowMore`), as the window's "Allow, and let it…" writes it. No key is handed over. The frame
+   answers `state` under the press's id, with the new `more`. On Not now, late, or anything not offered: `state`,
+   nothing granted.
+
+**What holds it.**
+- The worker holds the same line again: the family's own grant from the pairing with the VR way and this same
+  account, or the family's own guest with its own key; the site in the family; no application's set at the address.
+- Never money (VS3a): `more` names follows, messages and the bag, none of which spends. An application's set isn't
+  allowed here at all yet.
+- A press sooner than 0.9 s after the card is not taken, and the card stays up; at most one card at a time; cards
+  are held to `ASK_LIMITS`.
+- A site let read private messages is kept seven days at most, as the window keeps it.
+- The phone is told (an account's; a guest has no phone to tell), as for a payment: "You allowed {site} in VR, as {name}, to {words}." with "To take it back:
+  https://bitlogin.network/sites/" and the off line. One take-back on Sites you allowed ends it.
+
 ## Not built yet
 
 - Listings sold with shares, and tips: they need an address the frame doesn't reach.
 - `walletToken`: this wallet has no "send as a token" yet, on any page, so it is refused.
 - Securing a guest ("Create an account using Phone") is built behind the same switch: docs/pair-a-headset.md.
 - The daily VR-way cap stays out until the owner says.
+- Allow in VR for an application's own set: next.
+- A guest's VR-allowed parts aren't carried by BitPortal's move between its two addresses (embedded/carry.ts): asked
+  again there.
 
 ## Tests
 
@@ -303,3 +354,14 @@ Stand-in relays only:
   - the frame's fetch to another https host refused;
   - "Turn off BitLogin inside VR" listed;
   - `vrOff`, then `walletState` refused, and still off after a reload.
+- Allow in VR (`allowInVr.test.ts`): the two families and no other; `allow` read, and a press's answer and account
+  read only as offered; the card's gate (open, taken down, too soon, once); the phone's note.
+- Allow in VR in Chromium (passkey.e2e, "Allow in VR"):
+  - a family world paired with the VR way is told `allowInVr`; `allow` with nothing asked is refused;
+  - the card: the window's words, one account, nothing secret in it;
+  - a press too soon refused; a confirm the frame never made refused; an account not offered allows nothing;
+  - the press allows exactly what was shown, with no window, and it is kept after a reload;
+  - the family's own guest on a headset nobody paired: told `allowInVr`, its card names the guest, its press widens
+    its own parts, kept after a reload;
+  - a known application outside the families, its VR way chosen: never told `allowInVr`, its `allow` refused, and a
+    forged press (another frame's real confirm) does nothing.

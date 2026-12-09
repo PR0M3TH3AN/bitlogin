@@ -53,3 +53,13 @@ export function inFamily(site: unknown, family: string): boolean {
 }
 
 export const knownFamily = (family: string): boolean => KNOWN_FAMILIES.includes(familyDomain(family));
+
+/**
+ * The families whose worlds may be told `allowInVr` (docs/vr-way.md, "Allow in VR"; the orchestrator, 2026-12-09):
+ * only worlds whose code is ours. In VR the world's own page draws BitLogin's Allow card and delivers the press, so a
+ * page that skipped the kit could press Allow itself. Both are the owner's own domains (bitportal.network is the
+ * planned home of all his worlds, his word 2026-12-05). Kept apart from KNOWN_FAMILIES on purpose: a family known for
+ * one Allow is not by that a family whose page may answer the Allow. Every other site's Allow goes to the window.
+ */
+export const ALLOW_IN_VR_FAMILIES: readonly string[] = ["bitblocks.network", "bitportal.network"];
+export const allowsInVr = (family: unknown): boolean => typeof family === "string" && ALLOW_IN_VR_FAMILIES.includes(familyDomain(family));
