@@ -2,7 +2,8 @@
  * A single relay WebSocket connection: NIP-01 EVENT/REQ/CLOSE, NIP-42 AUTH,
  * and NIP-11 relay information document fetches (§11.8, §16.1, §17.3, §19.2).
  */
-import { signNostrEvent, verifyNostrEvent, type NostrEvent } from "./event.js";
+import { signNostrEvent, type NostrEvent } from "./event.js";
+import { checkedOnce } from "./checkedOnce.js";
 import { KIND_AUTH } from "./kinds.js";
 import { getPublicKeyHex } from "../crypto/secp256k1.js";
 import { randomBytes } from "../crypto/random.js";
@@ -214,9 +215,10 @@ export class RelayConnection {
         }
         if (sub.liveVerifies >= LIVE_VERIFIES_PER_WINDOW) return;
         sub.liveVerifies++;
-        if (!verifyNostrEvent(event) || !matchesNostrFilter(event, sub.filter)) return;
-        rememberSeen(sub.seenIds, event.id);
-        sub.onEvent(event);
+        const live = checkedOnce.check(event);
+        if (!live || !matchesNostrFilter(live, sub.filter)) return;
+        rememberSeen(sub.seenIds, live.id);
+        sub.onEvent(live);
         return;
       }
       // Buffered query: replayed copies of an accepted id cost one Set
@@ -227,9 +229,11 @@ export class RelayConnection {
       if (sub.events.length >= cap) return;
       if (sub.verifyBudget <= 0) return;
       sub.verifyBudget--;
-      if (!verifyNostrEvent(event) || !matchesNostrFilter(event, sub.filter)) return;
-      sub.seenIds.add(event.id);
-      sub.events.push(event);
+      // Each id's signature is checked once in this page, and the copy that passed is what is kept (checkedOnce.ts).
+      const found = checkedOnce.check(event);
+      if (!found || !matchesNostrFilter(found, sub.filter)) return;
+      sub.seenIds.add(found.id);
+      sub.events.push(found);
       return;
     }
     if (type === "EOSE") {

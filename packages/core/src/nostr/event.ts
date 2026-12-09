@@ -40,6 +40,14 @@ export function signNostrEvent(unsigned: UnsignedNostrEvent, privateKey: Uint8Ar
  * default and lets successful verification narrow `unknown` to NostrEvent.
  */
 export function verifyNostrEvent(event: unknown): event is NostrEvent {
+  return nostrEventIdMatches(event) && nostrSignatureValid(event);
+}
+
+/**
+ * Everything `verifyNostrEvent` checks except the signature: the event's shape, and that its id is the hash of what it
+ * says. Cheap. Used where an id has already passed a signature check in this page (`checkedOnce.ts`).
+ */
+export function nostrEventIdMatches(event: unknown): event is NostrEvent {
   if (typeof event !== "object" || event === null || Array.isArray(event)) return false;
   const candidate = event as Record<string, unknown>;
   if (
@@ -61,10 +69,13 @@ export function verifyNostrEvent(event: unknown): event is NostrEvent {
     return false;
   }
   const typed = candidate as unknown as NostrEvent;
-  const expectedId = computeEventId(typed);
-  if (expectedId !== typed.id) return false;
+  return computeEventId(typed) === typed.id;
+}
+
+/** The signature check alone, for an event whose id already matches (`nostrEventIdMatches`). */
+export function nostrSignatureValid(event: NostrEvent): boolean {
   try {
-    return schnorrVerify(hexToBytes(typed.sig), hexToBytes(typed.id), hexToBytes(typed.pubkey));
+    return schnorrVerify(hexToBytes(event.sig), hexToBytes(event.id), hexToBytes(event.pubkey));
   } catch {
     return false;
   }
