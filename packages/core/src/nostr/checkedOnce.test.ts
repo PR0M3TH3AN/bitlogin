@@ -20,9 +20,9 @@ describe("each event's signature checked once in a page", () => {
     const copies = [{ ...event }, { ...event }, { ...event }];
     const out = copies.map((copy) => cache.check(copy));
     expect(checks()).toBe(1);
-    expect(out[0]).toBe(copies[0]);
-    expect(out[1]).toBe(copies[0]);
-    expect(out[2]).toBe(copies[0]);
+    expect(out[0]).toEqual(copies[0]);
+    expect(out[1]).toBe(out[0]);
+    expect(out[2]).toBe(out[0]);
   });
 
   it("refuses a forged signature on an id it hasn't seen", () => {
@@ -38,7 +38,7 @@ describe("each event's signature checked once in a page", () => {
   it("refuses a copy of a checked event with a field changed: its id no longer matches", () => {
     const { cache, checks } = counting();
     const event = signed("c");
-    expect(cache.check(event)).toBe(event);
+    expect(cache.check(event)).toEqual(event);
     for (const changed of [{ ...event, content: "c!" }, { ...event, created_at: event.created_at + 1 }, { ...event, tags: [["e", "x"]] }, { ...event, kind: 1 }]) {
       expect(cache.check(changed)).toBeNull();
     }
@@ -48,14 +48,15 @@ describe("each event's signature checked once in a page", () => {
   it("drops a checked id arriving with another signature, and keeps the first copy", () => {
     const { cache, checks } = counting();
     const event = signed("d");
-    expect(cache.check(event)).toBe(event);
+    const first = cache.check(event);
+    expect(first).toEqual(event);
     // A second valid signature over the same id (BIP-340 signatures differ with their randomness), and a broken one.
     const resigned = signNostrEvent({ pubkey, kind: event.kind, created_at: event.created_at, tags: event.tags, content: event.content }, key);
     expect(resigned.id).toBe(event.id);
     expect(resigned.sig).not.toBe(event.sig);
     expect(cache.check(resigned)).toBeNull();
     expect(cache.check({ ...event, sig: "0".repeat(128) })).toBeNull();
-    expect(cache.check({ ...event })).toBe(event);
+    expect(cache.check({ ...event })).toBe(first);
     expect(checks()).toBe(1);
   });
 
@@ -77,5 +78,21 @@ describe("each event's signature checked once in a page", () => {
     expect(checks()).toBe(4);
     cache.check({ ...events[0]! });
     expect(checks()).toBe(5);
+  });
+
+  it("hands on a frozen copy, tags too, so no caller can change what the next is handed", () => {
+    const { cache } = counting();
+
+    const resent = signNostrEvent({ pubkey, kind: 7375, created_at: 1_800_000_000, tags: [["t", "x"]], content: "e" }, key);
+    const first = cache.check(resent)!;
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(Object.isFrozen(first.tags)).toBe(true);
+    expect(Object.isFrozen(first.tags[0])).toBe(true);
+    expect(() => { (first as { content: string }).content = "changed"; }).toThrow();
+    expect(() => { (first.tags as string[][]).push(["p", "y"]); }).toThrow();
+    expect(() => { (first.tags[0] as string[])[1] = "y"; }).toThrow();
+    // What the relay sent is the caller's still: changing it changes nothing kept.
+    (resent.tags[0] as string[])[1] = "changed";
+    expect(cache.check({ ...resent, tags: [["t", "x"]] })!.tags[0]![1]).toBe("x");
   });
 });

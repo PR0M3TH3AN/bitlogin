@@ -8,6 +8,8 @@
  * - What is handed on is the first copy that passed, never a later copy. A later copy with another signature is
  *   dropped: nothing stored or sent on carries a signature that wasn't checked.
  * - Kept in memory only, per page (or worker), bounded, the oldest forgotten first.
+ * - Frozen when kept, its tags too (2026-12-09): every caller is handed the same object, so a caller that changed it
+ *   would change what the next is handed, unchecked.
  */
 import { nostrEventIdMatches, nostrSignatureValid, type NostrEvent } from "./event.js";
 
@@ -22,7 +24,7 @@ export interface CheckedOnce {
 }
 
 export function createCheckedOnce(opts: { kept?: number; signatureValid?: (event: NostrEvent) => boolean } = {}): CheckedOnce {
-  const kept = opts.kept ?? CHECKED_KEPT;
+  const most = opts.kept ?? CHECKED_KEPT;
   const signatureValid = opts.signatureValid ?? nostrSignatureValid;
   const checked = new Map<string, NostrEvent>();
   return {
@@ -31,10 +33,12 @@ export function createCheckedOnce(opts: { kept?: number; signatureValid?: (event
       const first = checked.get(event.id);
       if (first) return first.sig === event.sig ? first : null;
       if (!signatureValid(event)) return null;
-      checked.set(event.id, event);
+      // A copy of its own, frozen: what the relay sent may still be held, and changed, by whoever passed it here.
+      const kept = Object.freeze({ ...event, tags: Object.freeze(event.tags.map((tag) => Object.freeze([...tag]))) }) as NostrEvent;
+      checked.set(event.id, kept);
       // A Map keeps the order things were put in: the first is the oldest.
-      while (checked.size > kept) checked.delete(checked.keys().next().value!);
-      return event;
+      while (checked.size > most) checked.delete(checked.keys().next().value!);
+      return kept;
     },
     size: () => checked.size
   };
