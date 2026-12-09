@@ -212,7 +212,12 @@ describe.skipIf(!playwright)("what the first screen doesn't need, fetched apart 
 
       // Then, from a fresh page offline, the remote signer's connection code: its QR is drawn, dots and all. (Offline,
       // the code's relays can't be reached, so the screen then says so and offers a new code: as before this change.)
+      // The QR's code is fetched at idle, from the service worker's copy: waited for here, since the relays' failure
+      // takes the code off the screen, and under load it could do so before a QR still loading was ever drawn.
+      const qrServed = page.waitForResponse((response) => response.url().includes("/bitlogin-qr.js"), { timeout: 30_000 });
       await page.reload({ waitUntil: "domcontentloaded" });
+      const qr = await qrServed;
+      expect([qr.status(), qr.fromServiceWorker()]).toEqual([200, true]);
       await widget.locator('[data-action="toggle-more"]').click({ timeout: 30_000 });
       await widget.locator('[data-action="goto-bunker"]').click();
       await widget.locator(".qr-wrap svg circle").nth(50).waitFor({ state: "attached", timeout: 10_000 });
