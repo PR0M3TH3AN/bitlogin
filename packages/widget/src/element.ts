@@ -33,6 +33,7 @@ import {
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
 import type { Profile } from "./embedded/profile.js";
+import { isLocalAddress } from "./embedded/permissions.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 
 /** The screens that show a password BitLogin made: each gets it from the lazily loaded wordlist (lazy.ts). */
@@ -88,6 +89,19 @@ const OPTION_ICONS = {
 const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
 
 const CHEVRON_LEFT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
+
+/**
+ * BitLogin's own pages, at a local address while it is being built (at its published addresses the worker knows them
+ * itself): their widget is not checked against the take-back record, which is pressed there.
+ */
+const OWN_PAGES = ["/connect/", "/sites/", "/pair/", "/signer/", "/headset/", "/speed/"];
+function isOwnBitLoginPage(): boolean {
+  try {
+    return isLocalAddress(location.origin) && OWN_PAGES.some((path) => location.pathname.startsWith(path));
+  } catch {
+    return false;
+  }
+}
 
 export class BitLoginAuthElement extends HTMLElement {
   private root: ShadowRoot;
@@ -298,6 +312,8 @@ export class BitLoginAuthElement extends HTMLElement {
       if (this.busy) return void (this.clearedPending = true);
       this.applyCleared();
     };
+    // Taken back from the person's BitLogin page while this page was open and visible (docs/take-back.md TB11).
+    this.worker.onTakenBack = () => this.applyTakenBack("ended");
     this.worker.onNotification = (notification) => {
       if (notification.notify === "nip46-auth-url") {
         // Arrives mid-connect, while nip46Connect is still pending (§LM5.1).
@@ -343,6 +359,7 @@ export class BitLoginAuthElement extends HTMLElement {
   disconnectedCallback(): void {
     if (this.lockWatch !== null) clearInterval(this.lockWatch);
     this.lockWatch = null;
+    this.stopTakeBackChecks();
     if (this.successDismissTimer !== null) clearTimeout(this.successDismissTimer);
     // Captured before clearActiveSession() below wipes the signal.
     const hadActiveSession = Boolean(this.session || this.altSigner);
@@ -492,6 +509,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
   /** The account in hand is no longer the one signed in here: the host is told, and nothing of it is left. */
   private endSession(how?: { cleared: true }): void {
+    this.stopTakeBackChecks();
     const had = Boolean(this.session);
     this.session = null;
     this.passkeySession = false;
@@ -880,6 +898,7 @@ export class BitLoginAuthElement extends HTMLElement {
    * pre-existing `publicKey` field is unchanged for hosts written before `method`. */
   private dispatchLogin(): void {
     if (!this.takingUpKept) this.provedAt = Date.now();
+    this.startTakeBackChecks();
     void this.refreshAccounts();
     const capabilities: SignerCapabilities = this.altSigner?.capabilities ?? {
       nip44: true,
@@ -941,6 +960,64 @@ export class BitLoginAuthElement extends HTMLElement {
 
   /** Signed out because this browser's BitLogin data was cleared, while an action was under way: said once it ends. */
   private clearedPending = false;
+  // ---- Taken back from BitLogin's page (docs/take-back.md TB11) ----
+
+  private takeBackHourly: ReturnType<typeof setInterval> | null = null;
+  private takeBackVisible: (() => void) | null = null;
+
+  /**
+   * A session signed in or taken up here: checked against the person's take-back record now, hourly while the page
+   * stays open, and within seconds while it is visible. Not on BitLogin's own pages (where "sign out of every site" is
+   * pressed), and not for a session another signer holds.
+   */
+  private startTakeBackChecks(): void {
+    this.stopTakeBackChecks();
+    if (!this.session || this.altSigner || isOwnBitLoginPage()) return;
+    void this.checkTakenBack();
+    this.takeBackHourly = setInterval(() => void this.checkTakenBack(), 3600_000);
+    const visible = () => void this.worker.signerWatch(document.visibilityState === "visible", true).catch(() => {});
+    this.takeBackVisible = visible;
+    document.addEventListener("visibilitychange", visible);
+    visible();
+  }
+
+  private stopTakeBackChecks(): void {
+    if (this.takeBackHourly !== null) clearInterval(this.takeBackHourly);
+    this.takeBackHourly = null;
+    if (this.takeBackVisible) {
+      document.removeEventListener("visibilitychange", this.takeBackVisible);
+      this.takeBackVisible = null;
+      void this.worker.signerWatch(false, true).catch(() => {});
+    }
+  }
+
+  private async checkTakenBack(): Promise<void> {
+    if (!this.session || this.altSigner) return;
+    const held = this.session;
+    try {
+      const { state } = await this.worker.widgetCheck();
+      if (this.session !== held) return;
+      if (state === "ended" || state === "stale") this.applyTakenBack(state);
+    } catch {
+      // No relay, or the worker busy: the next check will tell.
+    }
+  }
+
+  /** The worker has signed out here already; the screen and the application follow, as for the widget's own Sign out. */
+  private applyTakenBack(why: "ended" | "stale"): void {
+    if (!this.session || this.altSigner) return;
+    this.stopTakeBackChecks();
+    this.busy = false;
+    this.endSession();
+    this.goto("welcome");
+    this.errorMessage =
+      why === "ended"
+        ? "You signed this app out from your BitLogin page. Sign in again to use it here."
+        : "Your sign-in here couldn't be checked for three days, so you're signed out. Sign in again.";
+    this.render();
+    void this.refreshAccounts();
+  }
+
   private applyCleared(): void {
     this.clearedPending = false;
     this.busy = false;

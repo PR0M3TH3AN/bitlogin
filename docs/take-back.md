@@ -357,13 +357,17 @@ application itself, and the docs keep saying so.
 - **Which site:** the address the widget is on, as the browser gives it to the page (`location.origin`). A family's
   entry (`https://*.domain`) covers its sites, as for grants.
 - **Since when:** the session's own sign-in time, `at`, kept with the session from now on. A session kept before this
-  has none: it is taken as made at 0, so any entry naming the site, or any "sign out of every site", ends it. That costs
-  such a person one sign-in, once, and never keeps alive anything a take-back meant to end.
+  has none: it is taken as made at the start of time (1, since a record's `all_before` of 0 means none), so any entry
+  naming the site, or any "sign out of every site", ends it. That costs such a person one sign-in, once, and never keeps
+  alive anything a take-back meant to end. Its three days are counted from the first load that finds it.
+- **Not on BitLogin's own pages:** at its own addresses (and its own pages under a local address while it is built)
+  the widget is not checked: "sign out of every site" is pressed there, and doesn't sign the person out of BitLogin.
 - **The rule** is TB3's, unchanged: ended where `all_before ≥ at`, or `sites` names this site with `before ≥ at`.
 - **When it ends:** the widget signs out at that address, exactly as its own "Sign out" does: the kept session and the
   key are dropped there, and the application hears the widget's usual signed-out event. Nothing else is said to it.
 - **When the relays can't be reached:** TB5's rule, three days. A session checked within three days keeps working; one
-  that isn't is asked to sign in again once a check succeeds. (Stricter would sign people out of apps whenever relays
+  that isn't is signed out there, and asked to sign in again. A check that is only waiting for another frame's round
+  counts against nothing. (Stricter would sign people out of apps whenever relays
   have a bad hour; looser would let whoever blocks the network keep a taken-back app alive.)
 
 ## TB11.2 How the person names the application
@@ -402,8 +406,13 @@ limit above.
 
 ## TB11.5 Decisions
 
-- **D-T1.** Build TB11.1, with the three-day rule. Recommended.
-- **D-T2.** "Take back another address" on `/sites/`. Recommended. And the widget writing where it signed in (TB11.2,
-  3): not now.
-- **D-T3.** Readers keep the entries they have seen (TB11.3). Recommended: it costs a few hundred bytes per browser and
-  closes the emptier-record path for every reader that saw the entry.
+Answered 2026-12-09 (the orchestrator, for the owner):
+
+- **D-T1. Yes:** TB11.1, with the three-day rule. Built (the widget's worker `widgetCheck`, and `signerWatch` with
+  `widget`).
+- **D-T3. Yes:** readers keep the entries they have seen and join them. Built for every reader: the signer's check and
+  the widget's keep the join per account, `bitlogin:take-back-seen:v1:<pubkey>`, in their own address's storage.
+- **D-T2. Yes** to "Take back another address" on `/sites/` (next). **And yes** to the widget writing each
+  application it signs in at into the person's encrypted record, as a later PR after it: written on change only (an
+  application not yet in the record), so returning to an application writes nothing.
+- **Order:** TB11.1 and D-T3 first, then the typed address, then the list.

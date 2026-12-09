@@ -697,7 +697,10 @@ export type WorkerActionMap = {
   /** The account's newest look note (kind 37301, `d` `default`), as relays hold it: to show what a new one would change. */
   lookCurrent: [Record<string, never>, { event: NostrEvent | null; answered: boolean }];
   /** A visible signer frame listens for a take-back made elsewhere (on), or stops (off): its own grant's relays only. */
-  signerWatch: [{ on: boolean }, Record<string, never>];
+  /** `widget`: for the widget inside an application (docs/take-back.md TB11), its own full session, not a grant. */
+  signerWatch: [{ on: boolean; widget?: boolean }, Record<string, never>];
+  /** The widget inside an application: whether its session was taken back (docs/take-back.md TB11). */
+  widgetCheck: [{ fresh?: boolean }, SignerCheckResult];
   /**
    * A look (docs/look-signed-once.md), signed by BitLogin's own page session and published to the account's write
    * relays and BitLogin's: only a note that is exactly a look BitLogin builds. Never a signer's session.

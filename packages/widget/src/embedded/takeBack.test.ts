@@ -19,7 +19,11 @@ import {
   TAKE_BACK_LIMITS,
   takeBack,
   writeRelaysFrom,
-  writeTakenBack
+  writeTakenBack,
+  readSeenTakenBack,
+  readWidgetCheck,
+  SIGNED_IN_BEFORE_THIS,
+  writeWidgetCheck
 } from "./takeBack.js";
 import { NEVER_KINDS, readSignerRequest, signClass } from "./policy.js";
 import { prepareForApp, readPermissions } from "./permissions.js";
@@ -325,5 +329,36 @@ describe("when a kept grant is checked", () => {
   it("is something a handed-over key may ask, and publishing a take-back is not", () => {
     expect(SIGNER_ONLY_ACTIONS.has("signerCheck")).toBe(true);
     expect(SIGNER_ONLY_ACTIONS.has("takeBack")).toBe(false);
+  });
+});
+
+describe("the widget inside an application (TB11)", () => {
+  const app = "https://app.example.com";
+  it("keeps when the session signed in, and reads nothing else as that", () => {
+    expect(readWidgetCheck(writeWidgetCheck({ at: 100, checkedAt: 200, seenAt: 50 }))).toEqual({ at: 100, checkedAt: 200, seenAt: 50 });
+    expect(readWidgetCheck("not json")).toBeNull();
+    expect(readWidgetCheck(JSON.stringify({ checkedAt: 5 }))).toBeNull();
+    expect(readWidgetCheck({ at: -3 })).toBeNull();
+  });
+  it("ends a session from before sign-in times were kept by any entry naming its address, and keeps it where none does", () => {
+    const named = takeBack({ allBefore: 0, sites: [] }, { site: app }, 1000);
+    expect(isTakenBack(named, app, SIGNED_IN_BEFORE_THIS)).toBe(true);
+    const other = takeBack({ allBefore: 0, sites: [] }, { site: "https://other.example.com" }, 1000);
+    expect(isTakenBack(other, app, SIGNED_IN_BEFORE_THIS)).toBe(false);
+    expect(isTakenBack({ allBefore: 0, sites: [] }, app, SIGNED_IN_BEFORE_THIS)).toBe(false);
+    expect(isTakenBack(takeBack({ allBefore: 0, sites: [] }, { all: true }, 1000), app, SIGNED_IN_BEFORE_THIS)).toBe(true);
+  });
+  it("keeps a session signed in again after the take-back", () => {
+    const named = takeBack({ allBefore: 0, sites: [] }, { site: app }, 1000);
+    expect(isTakenBack(named, app, 1001)).toBe(false);
+  });
+  it("joins a newer record with an entry left out to what was seen, so the take-back stands (TB11.3)", () => {
+    const seen = takeBack({ allBefore: 0, sites: [] }, { site: app }, 1000);
+    const emptier = { allBefore: 0, sites: [{ site: "https://other.example.com", before: 1100 }] };
+    expect(isTakenBack(emptier, app, 500)).toBe(false);
+    const joined = mergeTakenBack(readSeenTakenBack(writeTakenBack(seen))!, emptier, 1200);
+    expect(isTakenBack(joined, app, 500)).toBe(true);
+    expect(readSeenTakenBack(42)).toBeNull();
+    expect(readSeenTakenBack("{")).toBeNull();
   });
 });

@@ -317,3 +317,54 @@ export function checkDue(nowSeconds: number, grantedAt: number, checkedAt: numbe
 export function takeBackWatchFilter(pubkey: string, sinceSeconds: number): { kinds: number[]; authors: string[]; "#d": string[]; since: number } {
   return { kinds: [TAKE_BACK_KIND], authors: [pubkey], "#d": [TAKE_BACK_D], since: Math.floor(sinceSeconds) };
 }
+
+/**
+ * The widget inside an application (2026-12-09, docs/take-back.md TB11): a full session at the application's own
+ * address, checked against the take-back record as a signer's grant is. Kept per account in that address's storage:
+ * when the session signed in (`at`), when it was last checked, and the newest record's time seen.
+ */
+export const widgetCheckKey = (pubkey: string): string => `bitlogin:widget-take-back:v1:${pubkey}`;
+export interface WidgetCheck {
+  /** When this session signed in here, in seconds. A session kept from before this was built is taken as made at 1. */
+  at: number;
+  /** When it was last checked, in seconds. */
+  checkedAt: number;
+  /** The newest record's time seen in a check, in seconds. */
+  seenAt: number;
+}
+/**
+ * A session kept from before its sign-in time was: taken as made at the start of time, so any entry naming its address,
+ * or any "sign out of every site", ends it (TB11.1). At 1, not 0: an empty record says "everything before 0".
+ */
+export const SIGNED_IN_BEFORE_THIS = 1;
+export function readWidgetCheck(raw: unknown): WidgetCheck | null {
+  let r: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      r = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!r || typeof r !== "object") return null;
+  const o = r as Record<string, unknown>;
+  const at = time(o.at);
+  if (!at) return null;
+  return { at, checkedAt: time(o.checkedAt), seenAt: time(o.seenAt) };
+}
+export const writeWidgetCheck = (check: WidgetCheck): string => JSON.stringify(check);
+
+/**
+ * What this browser has seen taken back, per account (TB11.3): every record a check reads is joined with it, and the
+ * rule is applied to the join. So a newer record with an entry left out (one an application holding the key could
+ * publish) can't undo a take-back this browser has already seen.
+ */
+export const takeBackSeenKey = (pubkey: string): string => `bitlogin:take-back-seen:v1:${pubkey}`;
+export function readSeenTakenBack(raw: unknown): TakenBack | null {
+  if (typeof raw !== "string") return null;
+  try {
+    return readTakenBack(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
