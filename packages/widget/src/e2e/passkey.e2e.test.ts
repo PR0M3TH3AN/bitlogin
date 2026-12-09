@@ -5707,7 +5707,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         });
         const room = await headset.newPage();
         await room.goto(`${PORTAL}/`);
-        await room.waitForFunction(() => (window as any).kit?.state === "locked" && (window as any).blState !== null, null, { timeout: 30_000 });
+        // Either start is right, once BitLogin's state is in: the kit still locked, or already unlocked as the family's
+        // guest. Which comes first is a race (2026-12-09: under load the kit took up the guest before BitLogin's state
+        // arrived in 6 of 38 runs, and waiting for "locked" alone then timed out).
+        await room.waitForFunction(() => {
+          const kit = (window as any).kit;
+          return (window as any).blState !== null && (kit?.state === "locked" || (kit?.state === "unlocked" && (kit?.guest ?? kit?.account?.guest) === true));
+        }, null, { timeout: 30_000 });
+        const guestFirst: string | null = await room.evaluate(() => ((window as any).blState?.guest === true ? (window as any).blState.pubkey ?? null : null));
+        const mine: string = await account.evaluate(() => (window as any).bitlogin.activeSession().publicKey);
         const both = (message: Record<string, unknown>) => room.evaluate((m) => (window as any).frames2(m), message) as Promise<Record<string, any>[]>;
         expect(await room.evaluate(() => document.querySelectorAll("iframe").length)).toBe(2);
 
@@ -5738,10 +5746,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await room.evaluate(() => [...(window as any).kit.vr])).toEqual(["wallet", "files", "buy", "post", "lists"]);
         // The application's client hears of it too. Its frame is a site of the family, like the other: it has no set
         // yet, and says so (`needsMore`: "Sign in here").
-        await room.waitForFunction(() => (window as any).blState?.needsMore === true, null, { timeout: 30_000 });
+        // As the person's own account, not the guest's (kit 0.141.0's fix), whichever start it had. A guest start already
+        // said needsMore, as the guest: what is waited for is that said no longer as the guest.
+        await room.waitForFunction(() => (window as any).blState?.needsMore === true && (window as any).blState?.guest !== true, null, { timeout: 30_000 });
         expect(await room.evaluate(() => (window as any).blState.signedIn)).toBe(false);
         let states = await both({ t: "state" });
-        expect(states.every((state) => state.unlocked && !state.permissions)).toBe(true);
+        expect(states.every((state) => state.unlocked && !state.permissions && state.pubkey === mine)).toBe(true);
+        expect(await room.evaluate(() => { const kit = (window as any).kit; return kit?.pubkey ?? kit?.account?.pubkey; })).toBe(mine);
+        if (guestFirst) expect(guestFirst).not.toBe(mine);
 
         // "Sign in here": the headset's own BitLogin, signed in, and the application's set allowed in the window.
         const own = await headset.newPage();

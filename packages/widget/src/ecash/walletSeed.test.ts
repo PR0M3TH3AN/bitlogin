@@ -202,7 +202,9 @@ describe("the wallet adds by the seed only at a mint that passed the trial", { t
     // What came back is spendable.
     await again.pay(await again.quote(mint.invoice(10)));
     expect(again.balance()).toBe(11);
-  }, 60_000);
+    // The file's own budget (above): three restores, the most work here. Its own 60 s, from before that budget, ran out
+    // once in a full run under load (2026-12-09).
+  });
 
   it("says why the seed isn't used here", async () => {
     expect(createEcashWallet(account().store).seedHere()).toBe("no-locks");
