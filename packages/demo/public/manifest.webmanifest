@@ -2,7 +2,7 @@
   "name": "BitLogin",
   "short_name": "BitLogin",
   "description": "A portable Nostr identity behind a familiar login name and password.",
-  "start_url": "./account.html",
+  "start_url": "./connect/",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0d0b12",

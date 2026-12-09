@@ -44,6 +44,13 @@ import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 const $ = (id) => document.getElementById(id);
 /** Whether this is the panel, by its own address. /connect/ itself may never be framed. */
 const inPanel = location.pathname.includes("/connect/panel/");
+/**
+ * Opened by its own address (docs/account-at-its-own-address.md): at the top, with no site having opened it. Then it
+ * is "Your BitLogin account", the panel's own account page, at bitlogin.network itself.
+ */
+const atOwnAddress = !inPanel && window.parent === window && !window.opener;
+/** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
+const DOORS = { wallet: "wallet", files: "files", purchases: "library" };
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
 let client = null;
 /** How tall this page's content is: the bar, and what is under it. Not the frame's own height, which is the client's. */
@@ -823,8 +830,9 @@ const showAccount = () => {
   $("widget-slot").replaceChildren();
   if (!$("account-slot").firstChild) {
     const widget = makeWidget();
-    // In the panel the private key is shown only to someone who has just proved who they are (§SW19.4).
-    if (inPanel) widget.setAttribute("fresh-secrets", "");
+    // In the panel, and at the page's own address, the private key is shown only to someone who has just proved who
+    // they are (§SW19.7; the orchestrator, on the owner's word, 2026-12-08: the two can't differ).
+    if (inPanel || atOwnAddress) widget.setAttribute("fresh-secrets", "");
     widget.addEventListener("bitlogin-logout", (e) => {
       who = null;
       startOver();
@@ -848,6 +856,8 @@ const showAccount = () => {
     $("account-slot").replaceChildren(widget);
   }
   status("");
+  // At its own address there is nothing to go back to.
+  $("account-back").hidden = atOwnAddress;
   $("account").hidden = false;
   toClient({ t: "size", size: "tall" });
   void showGuest();
@@ -1284,6 +1294,9 @@ const updated = (mode) => {
   toClient({ t: "size", size: "tall" });
   $("reload-updated").onclick = () => {
     $("reload-updated").hidden = true;
+    // At its own address the door asked for is kept in the address, and opens after the reload.
+    const door = atOwnAddress ? Object.keys(DOORS).find((name) => DOORS[name] === mode) : undefined;
+    if (door) history.replaceState(null, "", `#${door}`);
     if (!inPanel || !bringUpToDate(mode)) location.reload();
   };
 };
@@ -1377,6 +1390,18 @@ if (inPanel) {
     });
     await first;
   }
+} else if (atOwnAddress) {
+  document.title = "BitLogin — your account";
+  for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
+  const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);
+  // A link to a door from a page already open here changes only the address: the door opens all the same.
+  addEventListener("hashchange", () => {
+    const door = doorAsked();
+    if (door) void openFromButton(door);
+  });
+  const door = doorAsked();
+  if (door) await openFromButton(door);
+  else showAccount();
 } else if (!window.opener) {
   status("This window is opened by a site, when you ask it to sign in with BitLogin. There is nothing to do here on its own.");
 } else {

@@ -89,6 +89,32 @@ interface LocalCopy {
   walletAt?: number;
   /** The wallet record here is newer than any relay took: it is sent again at the next opening (finding 9). */
   walletUnsent?: boolean;
+  /**
+   * Records this browser has seen deleted, each by a deletion of this account whose signature was checked (2026-12-09).
+   * A deletion is final (NIP-09), so a record named here is never opened or counted again, and the deletion naming it
+   * isn't checked again: a relay that keeps every record and deletion no longer makes each opening slower than the last.
+   * Losing this list costs only time.
+   */
+  gone?: string[];
+  /**
+   * When deletions were last read in full. Within a day of it, only those since a day before it are asked for; after
+   * that, all of them again, so one whose date is off (another device's clock) isn't missed for long.
+   */
+  readAt?: number;
+}
+
+/** How many deleted records' ids a browser keeps: the newest, beyond what any wallet's history needs. */
+const GONE_KEPT = 5000;
+const DAY = 86_400;
+
+/** Each event once, by its id, as several relays return the same: what isn't an object with a string id is left out. */
+function onceEach(events: readonly unknown[]): NostrEvent[] {
+  const byId = new Map<string, NostrEvent>();
+  for (const event of events) {
+    const id = (event as { id?: unknown } | null)?.id;
+    if (typeof id === "string" && !byId.has(id)) byId.set(id, event as NostrEvent);
+  }
+  return [...byId.values()];
 }
 
 async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<LocalCopy> {
@@ -96,7 +122,7 @@ async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<Loc
   try {
     const sealed = await store.get(LOCAL_KEY + me);
     if (!sealed) return { wallet: null, tokens: [] };
-    const parsed = JSON.parse(signer.nip44Decrypt(me, sealed)) as { wallet?: unknown; tokens?: unknown; walletAt?: unknown; walletUnsent?: unknown };
+    const parsed = JSON.parse(signer.nip44Decrypt(me, sealed)) as { wallet?: unknown; tokens?: unknown; walletAt?: unknown; walletUnsent?: unknown; gone?: unknown; readAt?: unknown };
     const wallet = typeof parsed.wallet === "string" ? readWallet(parsed.wallet) : null;
     const tokens: EcashToken[] = [];
     for (const item of Array.isArray(parsed.tokens) ? parsed.tokens : []) {
@@ -104,7 +130,15 @@ async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<Loc
       const proofs = cleanProofs(t.proofs);
       if (typeof t.event === "string" && t.event.length <= 80 && cleanMint(t.mint) && proofs?.length) tokens.push({ event: t.event, mint: cleanMint(t.mint), proofs });
     }
-    return { wallet, tokens, ...(Number.isSafeInteger(parsed.walletAt) ? { walletAt: parsed.walletAt as number } : {}), ...(parsed.walletUnsent === true ? { walletUnsent: true } : {}) };
+    const gone = Array.isArray(parsed.gone) ? parsed.gone.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{64}$/u.test(id)).slice(-GONE_KEPT) : [];
+    return {
+      wallet,
+      tokens,
+      ...(Number.isSafeInteger(parsed.walletAt) ? { walletAt: parsed.walletAt as number } : {}),
+      ...(parsed.walletUnsent === true ? { walletUnsent: true } : {}),
+      ...(gone.length ? { gone } : {}),
+      ...(Number.isSafeInteger(parsed.readAt) && (parsed.readAt as number) > 0 ? { readAt: parsed.readAt as number } : {})
+    };
   } catch {
     // A copy that can't be read is not a reason to lose what relays hold. It is left in place, untouched.
     return { wallet: null, tokens: [] };
@@ -113,7 +147,15 @@ async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<Loc
 
 async function writeLocal(store: KeyValueStore, signer: NostrSigner, copy: LocalCopy): Promise<void> {
   const me = signer.getPublicKey();
-  await store.set(LOCAL_KEY + me, signer.nip44Encrypt(me, JSON.stringify({ wallet: copy.wallet ? writeWallet(copy.wallet) : null, tokens: copy.tokens, ...(copy.walletAt ? { walletAt: copy.walletAt } : {}), ...(copy.walletUnsent ? { walletUnsent: true } : {}) })));
+  const kept = {
+    wallet: copy.wallet ? writeWallet(copy.wallet) : null,
+    tokens: copy.tokens,
+    ...(copy.walletAt ? { walletAt: copy.walletAt } : {}),
+    ...(copy.walletUnsent ? { walletUnsent: true } : {}),
+    ...(copy.gone?.length ? { gone: copy.gone.slice(-GONE_KEPT) } : {}),
+    ...(copy.readAt ? { readAt: copy.readAt } : {})
+  };
+  await store.set(LOCAL_KEY + me, signer.nip44Encrypt(me, JSON.stringify(kept)));
 }
 
 const accepted = (outcomes: RelayPublishOutcome[], of: number): boolean => countAcknowledgements(outcomes) >= Math.min(2, of);
@@ -241,10 +283,15 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
   const { signer, store, relays } = deps;
   const me = signer.getPublicKey();
   const local = await readLocal(store, signer);
+  const nowSec = Math.floor(deps.now ?? Date.now() / 1000);
+  const fullRead = !local.readAt || nowSec - local.readAt >= DAY || nowSec < local.readAt;
   const [wallets, tokens, deletions] = await Promise.all([
     relays.queryQuorum({ kinds: [WALLET_KIND], authors: [me], limit: 2 }, 5000),
     relays.queryQuorum({ kinds: [TOKEN_KIND], authors: [me], limit: ECASH_LIMITS.tokens }, 6000),
-    relays.queryQuorum({ kinds: [5], authors: [me], "#k": [String(TOKEN_KIND)], limit: ECASH_LIMITS.tokens }, 6000)
+    // Deletions since a day before the last full read, which is at most a day old: older ones were seen then, and their
+    // records are in `gone`. One missed (another device's clock off) is read at the next full read, and until then its
+    // record's proofs are left to the mint's word at the check.
+    relays.queryQuorum({ kinds: [5], authors: [me], "#k": [String(TOKEN_KIND)], limit: ECASH_LIMITS.tokens, ...(fullRead ? {} : { since: Math.max(0, local.readAt! - DAY) }) }, 6000)
   ]).catch(() => [null, null, null] as const);
   if (!tokens || !wallets || !deletions || tokens.respondedCount === 0) return state(local, true);
 
@@ -272,10 +319,14 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
   // only where it names a record a relay returned, and a record only where no checked deletion of this account names
   // it. A deleted record's own list of what it replaced is then not read; a proof that comes back that way is one the
   // mint is asked about at this same opening, and dropped on its word (wallet.ts, `reconcile`).
-  const returned = tokens.outcomes.flatMap((o) => o.events);
-  const returnedIds = new Set(returned.map((event) => (event as { id?: unknown })?.id).filter((id): id is string => typeof id === "string"));
-  const naming = deletions.outcomes.flatMap((o) => o.events).filter((event) => Array.isArray(event?.tags) && event.tags.some((tag) => tag[0] === "e" && typeof tag[1] === "string" && returnedIds.has(tag[1])));
-  const deleted = new Set(mine(naming, 5).flatMap((event) => event.tags.filter((tag) => tag[0] === "e" && typeof tag[1] === "string").map((tag) => tag[1]!)));
+  // Each event once, however many relays returned it (2026-12-09): its signature was checked once for each copy.
+  const returned = onceEach(tokens.outcomes.flatMap((o) => o.events));
+  const gone = new Set(local.gone ?? []);
+  // Only records not already known deleted need a deletion checked.
+  const returnedIds = new Set(returned.map((event) => (event as { id?: unknown })?.id).filter((id): id is string => typeof id === "string" && !gone.has(id)));
+  const naming = onceEach(deletions.outcomes.flatMap((o) => o.events)).filter((event) => Array.isArray(event?.tags) && event.tags.some((tag) => tag[0] === "e" && typeof tag[1] === "string" && returnedIds.has(tag[1])));
+  const newlyGone = mine(naming, 5).flatMap((event) => event.tags.filter((tag) => tag[0] === "e" && typeof tag[1] === "string" && /^[0-9a-f]{64}$/u.test(tag[1])).map((tag) => tag[1]!));
+  const deleted = new Set([...gone, ...newlyGone]);
   const byId = new Map<string, NostrEvent>();
   for (const event of mine(returned.filter((event) => !deleted.has(event.id)), TOKEN_KIND)) byId.set(event.id, event);
   const records = [...byId.values()].flatMap((event) => {
@@ -315,7 +366,15 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
     if (await publishWallet(deps, wallet, at)) walletAt = at;
     else walletUnsent = true;
   }
-  const next: LocalCopy = { wallet, tokens: [...onRelays], ...(walletAt ? { walletAt } : {}), ...(walletUnsent ? { walletUnsent } : {}) };
+  const goneNow = [...new Set([...(local.gone ?? []), ...newlyGone])].slice(-GONE_KEPT);
+  const next: LocalCopy = {
+    wallet,
+    tokens: [...onRelays],
+    ...(walletAt ? { walletAt } : {}),
+    ...(walletUnsent ? { walletUnsent } : {}),
+    ...(goneNow.length ? { gone: goneNow } : {}),
+    ...(fullRead ? { readAt: nowSec } : local.readAt ? { readAt: local.readAt } : {})
+  };
   // A saved record the relays that answered didn't return, and didn't delete or replace, is kept here as it was
   // (2026-11-24): the relays holding it may have been slow, or gone. Dropped, its sats would then be on nothing but
   // those relays. Whether they are spent is the mint's to say: the wallet's check asks it, and only then are they
@@ -449,7 +508,14 @@ export async function rollEcash(
     for (let i = 0; i < proofs.length; i += ECASH_LIMITS.proofsWritten) records.push({ event: localId(), mint: token.mint, proofs: proofs.slice(i, i + ECASH_LIMITS.proofsWritten) });
     return records;
   });
-  const next: LocalCopy = { wallet: local.wallet, tokens: [...local.tokens.filter((token) => !destroy.has(token.event)), ...added], ...(local.walletAt ? { walletAt: local.walletAt } : {}), ...(local.walletUnsent ? { walletUnsent: true } : {}) };
+  const next: LocalCopy = {
+    wallet: local.wallet,
+    tokens: [...local.tokens.filter((token) => !destroy.has(token.event)), ...added],
+    ...(local.walletAt ? { walletAt: local.walletAt } : {}),
+    ...(local.walletUnsent ? { walletUnsent: true } : {}),
+    ...(local.gone?.length ? { gone: local.gone } : {}),
+    ...(local.readAt ? { readAt: local.readAt } : {})
+  };
   // First, here. From this line on, a crash or a dead relay loses nothing.
   await writeLocal(store, signer, next);
   return { added, next };

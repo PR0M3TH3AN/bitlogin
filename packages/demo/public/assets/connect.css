@@ -93,6 +93,15 @@ body.panel .connect-card h1 { font-size: 1.15rem; margin-bottom: .5rem; }
 body.panel .connect-status { margin-bottom: .6rem; font-size: .92rem; }
 body.panel .connect-status:empty { display: none; }
 body.panel [data-window-only] { display: none !important; }
+/* A finger (2026-12-09, docs/panel-on-phones-and-headsets.md): wherever the screen can be touched, everything pressed
+   is at least 44 px. A desktop's mouse keeps the sizes above. */
+@media (any-pointer: coarse) {
+  body.panel .panel-close { width: 44px; height: 44px; }
+  .connect-link, body.panel .panel-foot .connect-link { min-height: 44px; padding: 0 .2rem; }
+  .connect-account-row { min-height: 44px; }
+  .connect-remember { min-height: 44px; }
+  .connect-remember input { width: 22px; height: 22px; flex: none; }
+}
 /* At the menu's width, the question and what it allows sit side by side, so Allow is on screen without scrolling. */
 @media (min-width: 640px) {
   body.panel #ask:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; column-gap: 1.2rem; align-items: start; }

@@ -1,0 +1,301 @@
+/**
+ * The panel on phones and a headset's flat browser (2026-12-09, D1 of docs/panel-on-phones-and-headsets.md). BitPortal's
+ * shell frames it there already, as on a desktop, so these visitors meet it now. Each profile frames it as BitPortal
+ * does (src/shell/panel.ts: its width, its `allow`), served with BitLogin's own headers, on stand-in relays, and says
+ * what a visitor there would meet:
+ * - whether anything is wider than the panel, so the page slides sideways under a thumb;
+ * - what can be pressed that is smaller than a fingertip;
+ * - a field whose text is under 16 px, which Safari on an iPhone zooms the page into when it is touched;
+ * - a tap in the first 0.9 s after a showing is ignored, and one after it is not;
+ * - whether the frame keeps what it stores across a reload, and may use a passkey.
+ *
+ * Runs where Playwright's Chromium is installed; the Safari profiles where its WebKit is too. With BITLOGIN_PANEL_TOUCH_SAY set, it writes what it found.
+ */
+import { createServer, type Server } from "node:http";
+import { readFile } from "node:fs/promises";
+import { appendFileSync, existsSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { liveHeaders } from "./liveHeaders.js";
+
+const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
+
+let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The Quest browser, flat: Chromium, a window of its own size, pressed with a hand or a controller's ray. */
+const QUEST_UA = "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/36.0 Chrome/130.0.0.0 VR Safari/537.36";
+type Profile = { name: string; engine: "chromium" | "webkit"; device?: string; custom?: { viewport: { width: number; height: number }; userAgent: string; isMobile: boolean; hasTouch: boolean; deviceScaleFactor: number } };
+const PROFILES: Profile[] = [
+  { name: "Android Chrome (Pixel 7)", engine: "chromium", device: "Pixel 7" },
+  { name: "Android Chrome, a narrow phone (Galaxy S8)", engine: "chromium", device: "Galaxy S8" },
+  { name: "Safari (iPhone 14)", engine: "webkit", device: "iPhone 14" },
+  { name: "Safari, the narrowest iPhone (iPhone SE)", engine: "webkit", device: "iPhone SE" },
+  { name: "Quest browser, flat", engine: "chromium", custom: { viewport: { width: 1280, height: 720 }, userAgent: QUEST_UA, isMobile: false, hasTouch: true, deviceScaleFactor: 1.5 } }
+];
+
+/** BitPortal's placement (src/shell/panel.ts placePanel), for its tall panel: its width and height on this screen. */
+function placed(screen: { width: number; height: number }): { width: number; height: number } {
+  const edge = 10;
+  const phone = screen.width < 640;
+  const most = Math.max(200, screen.width - edge * 2);
+  const width = Math.round(Math.min(most, Math.max(Math.min(320, most), Math.min(780, screen.width - (phone ? 20 : 40)))));
+  const bottom = phone ? edge : Math.round(Math.min(screen.height * 0.4, 132));
+  return { width: width - 2, height: Math.max(160, screen.height - bottom - edge) - 2 };
+}
+
+/** In the panel's page: what a visitor on this screen would meet, through every open shadow root. */
+function survey(): { overflow: number; small: string[]; tiny: string[]; smallText: string[]; viewport: string; coarse: boolean } {
+  const all: Element[] = [];
+  const walk = (root: Document | ShadowRoot) => {
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      all.push(el);
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  const shown = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none";
+  };
+  const name = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.getAttribute("data-action") ? `[${el.getAttribute("data-action")}]` : ""} "${(el.textContent || (el as HTMLInputElement).placeholder || el.getAttribute("aria-label") || "").trim().replace(/\s+/gu, " ").slice(0, 30)}"`;
+  const pressable = all.filter((el) => el.matches("button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button]") && shown(el));
+  const size = (el: Element) => {
+    // A box or a radio is pressed by its label too: the label is what a finger meets.
+    const label = el.matches("input[type=checkbox], input[type=radio]") ? el.closest("label") : null;
+    const r = (label ?? el).getBoundingClientRect();
+    return { w: Math.round(r.width), h: Math.round(r.height) };
+  };
+  const small = pressable.filter((el) => { const s = size(el); return s.h < 44 || s.w < 44; }).map((el) => { const s = size(el); return `${name(el)} ${s.w}x${s.h}`; });
+  const tiny = pressable.filter((el) => { const s = size(el); return s.h < 24 || s.w < 24; }).map((el) => { const s = size(el); return `${name(el)} ${s.w}x${s.h}`; });
+  const smallText = all
+    .filter((el) => el.matches("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, select") && shown(el))
+    .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16)
+    .map((el) => `${name(el)} ${getComputedStyle(el).fontSize}`);
+  // The widest thing on the page against the page's own width.
+  let widest = document.documentElement.scrollWidth;
+  for (const el of all) if (shown(el)) widest = Math.max(widest, Math.ceil(el.getBoundingClientRect().right));
+  return { overflow: widest - document.documentElement.clientWidth, small, tiny, smallText, viewport: document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "", coarse: matchMedia("(any-pointer: coarse)").matches };
+}
+
+describe.skipIf(!playwright)("the panel on phones and a headset's flat browser", () => {
+  let relaySet: MockRelay[];
+  let signIn: { server: Server; origin: string };
+  let client: { server: Server; origin: string };
+  let world: { server: Server; origin: string };
+
+  beforeAll(async () => {
+    // Three, as an account is saved only once enough relays have it.
+    relaySet = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+    const relays = relaySet.map((r) => r.url).join(",");
+    signIn = await new Promise((done) => {
+      const server = createServer(async (req, res) => {
+        const url = new URL(req.url ?? "/", "http://x");
+        const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+        const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+        if (!existsSync(file)) return void res.writeHead(404).end();
+        let body: Buffer | string = await readFile(file);
+        if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+        res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
+      });
+      server.listen(0, "127.0.0.1", () => done({ server, origin: `http://localhost:${(server.address() as { port: number }).port}` }));
+    });
+    world = await new Promise((done) => {
+      const server = createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        res.end(`<!doctype html><meta charset="utf-8"><title>a world</title><iframe id="signer" src="${signIn.origin}/signer/" style="width:1px;height:1px;border:0"></iframe>`);
+      });
+      server.listen(0, "127.0.0.1", () => done({ server, origin: `http://127.0.0.1:${(server.address() as { port: number }).port}` }));
+    });
+    // A client as BitPortal's shell is on this screen: the panel at its width and height, with its `allow`.
+    client = await new Promise((done) => {
+      const server = createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>a shell</title>
+<style>html,body{margin:0}#slot{position:fixed;left:10px;bottom:10px}</style><div id="slot"></div>
+<iframe id="world" src="${world.origin}/" style="width:300px;height:200px;border:0"></iframe>
+<script type="module">
+  const SIGNIN = "${signIn.origin}";
+  window.said = [];
+  addEventListener("message", (e) => { if (e.origin === SIGNIN && e.data && e.data.bitlogin === "bitlogin-panel") window.said.push({ t: e.data.t, at: Date.now() }); });
+  window.say = (m) => document.getElementById("panel").contentWindow.postMessage({ bitlogin: "bitlogin-panel", v: 1, ...m }, SIGNIN);
+  window.open = (mode, world, w, h) => {
+    window.said = [];
+    const panel = document.createElement("iframe");
+    panel.id = "panel";
+    panel.allow = "publickey-credentials-get " + SIGNIN + "; publickey-credentials-create " + SIGNIN;
+    panel.referrerPolicy = "no-referrer";
+    panel.src = SIGNIN + "/connect/panel/";
+    panel.style.cssText = "width:" + w + "px;height:" + h + "px;border:0";
+    document.getElementById("slot").replaceChildren(panel);
+    const again = setInterval(() => {
+      if (window.said.some((m) => m.t === "ready")) return clearInterval(again);
+      window.say({ t: "hello", mode, ...(world ? { world } : {}) });
+    }, 50);
+  };
+</script>`);
+      });
+      server.listen(0, "127.0.0.1", () => done({ server, origin: `http://127.0.0.1:${(server.address() as { port: number }).port}` }));
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    signIn?.server.close();
+    client?.server.close();
+    world?.server.close();
+    await Promise.all((relaySet ?? []).map((r) => r.close()));
+  });
+
+  for (const profile of PROFILES) {
+    const installed = profile.engine === "chromium" || (!!playwright && existsSync(playwright.webkit.executablePath()));
+    it.skipIf(!installed)(`fits, takes a finger, and holds a tap too soon: ${profile.name}`, async () => {
+      const pw = playwright!;
+      const browser = await pw[profile.engine].launch();
+      const found: Record<string, unknown> = { profile: profile.name };
+      try {
+        const settings = profile.device ? pw.devices[profile.device]! : profile.custom!;
+        const context = await browser.newContext({ ...settings });
+        const page = await context.newPage();
+        const screen = settings.viewport;
+        const box = placed(screen);
+        found.frame = box;
+        const open = async (mode: string, worldAsked: boolean) => {
+          await page.goto(`${client.origin}/`);
+          await page.frameLocator("#world").frameLocator("#signer").locator("body").waitFor({ state: "attached", timeout: 30_000 });
+          await page.evaluate(([m, w, wd, ht]) => (window as any).open(m, w || undefined, wd, ht), [mode, worldAsked ? world.origin : "", box.width, box.height] as const);
+          await page.waitForFunction(() => (window as any).said.some((m: { t: string }) => m.t === "ready"), undefined, { timeout: 30_000 });
+          const frame = page.frames().find((f) => f.url().includes("/connect/panel/"))!;
+          return frame;
+        };
+        const panel = page.frameLocator("#panel");
+        const create = '#account-slot bitlogin-auth [data-action="goto-create"]';
+
+        // The account page, nobody signed in: the first screen most visitors meet.
+        let frame = await open("account", false);
+        await panel.locator(create).first().waitFor({ timeout: 60_000 });
+        found.account = await frame.evaluate(survey);
+
+        // A tap in the first 0.9 s after a showing is held; one after it is not.
+        await page.evaluate(() => (window as any).say({ t: "hide" }));
+        await sleep(300);
+        await page.evaluate(() => (window as any).say({ t: "show", mode: "account" }));
+        await panel.locator(create).first().tap({ timeout: 2000 });
+        await sleep(300);
+        found.tapTooSoonHeld = await panel.locator(create).first().isVisible();
+        await sleep(1000);
+        const widget = panel.locator("#account-slot bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').tap();
+        await widget.locator('form[data-form="create-name"] input[name="loginName"]').waitFor({ timeout: 30_000 });
+        found.tapAfterWorks = true;
+        found.createName = await frame.evaluate(survey);
+
+        // Through the whole making of an account, by touch, each screen as a visitor meets it.
+        await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(`touch-${Date.now().toString(36)}`);
+        await widget.locator('form[data-form="create-name"] button[type="submit"]').tap();
+        await expect.poll(() => widget.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
+        found.createPassword = await frame.evaluate(survey);
+        await widget.locator("#saved-check").tap();
+        await widget.locator('form[data-form="create-credential"] button[type="submit"]').tap();
+        found.savedTicked = await widget.locator("#saved-check").isChecked();
+        await widget.locator(".phrase-word").first().waitFor({ timeout: 120_000 }).catch(async (e) => {
+          found.stuckAt = (await widget.evaluate((el) => (el.shadowRoot ?? el).textContent ?? "")).replace(/\s+/gu, " ").slice(0, 600);
+          throw e;
+        });
+        found.phrase = await frame.evaluate(survey);
+        const words = (await widget.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+        await widget.locator('[data-action="goto-verify-phrase"]').tap();
+        const inputs = widget.locator('form[data-form="verify-phrase"] input');
+        await inputs.first().waitFor({ timeout: 30_000 });
+        found.verifyPhrase = await frame.evaluate(survey);
+        for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number((await inputs.nth(i).getAttribute("name"))!.replace("confirm-", ""))]!);
+        await widget.locator('form[data-form="verify-phrase"] button[type="submit"]').tap();
+        await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+        found.signedIn = await frame.evaluate(survey);
+
+        // What the frame keeps across a reload of the whole page, and whether it may use a passkey.
+        found.storage = await frame.evaluate(async () => {
+          const out: Record<string, unknown> = {};
+          try {
+            localStorage.setItem("touch-probe", "kept");
+            out.localStorage = localStorage.getItem("touch-probe") === "kept";
+          } catch (e) {
+            out.localStorage = `refused: ${(e as Error).name}`;
+          }
+          out.indexedDB = await new Promise((done) => {
+            try {
+              const r = indexedDB.open("touch-probe", 1);
+              r.onupgradeneeded = () => r.result.createObjectStore("s");
+              r.onsuccess = () => {
+                const tx = r.result.transaction("s", "readwrite");
+                tx.objectStore("s").put("kept", "k");
+                tx.oncomplete = () => (r.result.close(), done(true));
+                tx.onerror = () => done(`refused: ${tx.error?.name}`);
+              };
+              r.onerror = () => done(`refused: ${r.error?.name}`);
+            } catch (e) {
+              done(`refused: ${(e as Error).name}`);
+            }
+          });
+          const d = document as Document & { hasStorageAccess?: () => Promise<boolean> };
+          out.hasStorageAccess = d.hasStorageAccess ? await d.hasStorageAccess().catch((e: Error) => `threw ${e.name}`) : "not offered";
+          const fp = (document as Document & { featurePolicy?: { allowsFeature(f: string): boolean } }).featurePolicy;
+          out.passkey = {
+            offered: typeof PublicKeyCredential === "function",
+            get: fp ? fp.allowsFeature("publickey-credentials-get") : "not said",
+            create: fp ? fp.allowsFeature("publickey-credentials-create") : "not said"
+          };
+          return out;
+        });
+        frame = await open("account", false);
+        found.stillSignedIn = await widget.locator(".pubkey").waitFor({ timeout: 60_000 }).then(() => true, () => false);
+        found.keptAfterReload = await frame.evaluate(async () => ({
+          localStorage: (() => {
+            try {
+              return localStorage.getItem("touch-probe") === "kept";
+            } catch {
+              return false;
+            }
+          })(),
+          indexedDB: await new Promise((done) => {
+            const r = indexedDB.open("touch-probe", 1);
+            r.onsuccess = () => {
+              const g = r.result.transaction("s").objectStore("s").get("k");
+              g.onsuccess = () => (r.result.close(), done(g.result === "kept"));
+              g.onerror = () => done(false);
+            };
+            r.onerror = () => done(false);
+          })
+        }));
+
+        // A world asks, signed in: the question itself.
+        frame = await open("ask", true);
+        await panel.locator("#ask").waitFor({ state: "visible", timeout: 60_000 }).catch(() => {});
+        await sleep(1500);
+        found.ask = await frame.evaluate(survey);
+      } finally {
+        if (process.env.BITLOGIN_PANEL_TOUCH_SAY) appendFileSync(process.env.BITLOGIN_PANEL_TOUCH_SAY, `${JSON.stringify(found)}\n`);
+        await browser.close();
+      }
+      const screens = ["account", "createName", "createPassword", "phrase", "verifyPhrase", "signedIn", "ask"] as const;
+      for (const s of screens) {
+        const r = found[s] as ReturnType<typeof survey>;
+        expect(r.overflow, `${s}: wider than the panel`).toBeLessThanOrEqual(0);
+        expect(r.small, `${s}: smaller than a fingertip (44 px)`).toEqual([]);
+        expect(r.smallText, `${s}: fields Safari zooms into`).toEqual([]);
+      }
+      expect(found.tapTooSoonHeld, "a tap in the first 0.9 s").toBe(true);
+      expect(found.keptAfterReload, "what the frame stored").toEqual({ localStorage: true, indexedDB: true });
+      expect(found.stillSignedIn, "signed in after a reload").toBe(true);
+    }, 240_000);
+  }
+});

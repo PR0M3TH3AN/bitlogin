@@ -15,7 +15,7 @@
  *
  * This only reads a file and says which it is. Nothing here uses a key.
  */
-import { parseRecoveryExport, type RecoveryExportFile } from "@bitlogin/core/account";
+import { parseRecoveryExport, type RecoveryExportFile } from "@bitlogin/core/account/light";
 
 export const RESTORE_FILE_LIMITS = {
   /** A file larger than this is not read. An export is a few kilobytes. */

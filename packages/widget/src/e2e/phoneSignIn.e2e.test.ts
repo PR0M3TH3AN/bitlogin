@@ -45,7 +45,7 @@ function startServer(relayList: string): Promise<{ server: Server; origin: strin
       const filePath = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
       if (!existsSync(filePath)) return void res.writeHead(404).end("not found");
       let body: string | Buffer = await readFile(filePath);
-      if (relative === "/account.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${relayList}" discovery-relays="${relayList}">`);
+      if (relative === "/demo.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${relayList}" discovery-relays="${relayList}">`);
       if (["/connect/index.html", "/pair/index.html", "/headset/index.html", "/signer/index.html", "/sites/index.html"].includes(relative)) {
         body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}">`);
       }
@@ -156,7 +156,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
     // The phone, signed in once with a throwaway account the page makes.
     phone = await browser.newContext();
     const account = await phone.newPage();
-    await account.goto(`${origin}/account.html`, { waitUntil: "domcontentloaded" });
+    await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
     const widget = account.locator("bitlogin-auth");
     await widget.locator('[data-action="goto-create"]').click();
     await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(`phone-${Date.now().toString(36)}`);
