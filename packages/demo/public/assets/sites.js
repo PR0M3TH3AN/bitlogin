@@ -228,6 +228,50 @@ $("all").addEventListener("click", async () => {
   $("all").disabled = false;
 });
 
+// Apps signed in to with the widget inside them, from the person's own record (docs/take-back.md TB11.2, D-T2): on every
+// device, each with a take-back. Written as text.
+const drawApps = (apps) => {
+  $("apps-card").hidden = apps.length === 0;
+  $("apps").replaceChildren(
+    ...apps.map((app) => {
+      const item = el("li");
+      item.dataset.app = app.site;
+      item.append(el("p", app.site, "connect-site"));
+      item.append(el("p", `First signed in ${day(app.at)}.`, "connect-small"));
+      if (app.takenBackAt) item.append(el("p", `Taken back ${day(app.takenBackAt)}. If you signed in there again since, it is signed in again.`, "connect-small"));
+      const row = el("div", "", "cta-row");
+      const button = el("button", app.takenBackAt ? "Take it back again" : "Take it back", "btn secondary");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        say(`Taking back ${app.site}.`);
+        if (await publish({ site: app.site })) {
+          drawApps(apps.map((a) => (a.site === app.site ? { ...a, takenBackAt: Math.floor(Date.now() / 1000) } : a)));
+          say(`Taken back: ${app.site}, on every device. It signs out the next time it loads, or within seconds if it is open.`);
+        } else button.disabled = false;
+      });
+      row.append(button);
+      item.append(row);
+      return item;
+    })
+  );
+};
+if (me) {
+  let session = null;
+  try {
+    session = await createHeadlessSigner({
+      vaultRelays: relayList(document.documentElement.dataset.vaultRelays),
+      discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays)
+    });
+    const restored = await session.restore();
+    if (restored && restored.pubkey === me.pubkey) drawApps(await session.signedInList());
+  } catch {
+    // Relays gone: the list waits for the next visit.
+  } finally {
+    session?.destroy();
+  }
+}
+
 // "Payments made in VR", from the wallet's own history, behind everything else.
 if (me) {
   let session = null;

@@ -427,3 +427,57 @@ export function readTypedAddress(input: unknown): { site: string } | { refused: 
   if (!host.includes(".") && host !== "localhost" && !host.startsWith("[")) return { refused: "That isn't a full address. Type it as your browser shows it, such as app.example.com." };
   return { site };
 }
+
+/**
+ * Where the person signed in with the widget inside an application (2026-12-09, docs/take-back.md TB11.2, D-T2): a
+ * record of their own, sealed to their own key, so /sites/ lists those apps on every device. Apart from the take-back
+ * record, so an older BitLogin writing that one can't drop it. Written only when an app is new to it: returning to an
+ * app writes nothing. Relays see when it changes, not what it says.
+ */
+export const SIGNED_IN_D = "bitlogin:signed-in-at:v1";
+export const SIGNED_IN_LIMIT = 200;
+export interface SignedInAt {
+  /** Each app's address, and when it was first signed in at, in seconds. */
+  apps: { site: string; at: number }[];
+}
+export const NOTHING_SIGNED_IN: SignedInAt = { apps: [] };
+
+/** A record's content, read again: only exact origins with a time are kept. Null when it is not a record at all. */
+export function readSignedInAt(input: unknown): SignedInAt | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const r = input as Record<string, unknown>;
+  if (r.v !== 1 || !Array.isArray(r.apps)) return null;
+  const first = new Map<string, number>();
+  for (const entry of r.apps.slice(0, SIGNED_IN_LIMIT * 2)) {
+    const e = (entry ?? {}) as Record<string, unknown>;
+    const site = cleanOrigin(e.site);
+    const at = time(e.at);
+    if (!site || site !== e.site || !at) continue;
+    first.set(site, Math.min(first.get(site) ?? at, at));
+  }
+  return { apps: [...first].map(([site, at]) => ({ site, at })) };
+}
+export const writeSignedInAt = (record: SignedInAt): string => JSON.stringify({ v: 1, apps: record.apps });
+
+/** Two records as one: every app either names, at its earliest time; the most recent kept where there are too many. */
+export function mergeSignedInAt(a: SignedInAt, b: SignedInAt): SignedInAt {
+  const first = new Map<string, number>();
+  for (const { site, at } of [...a.apps, ...b.apps]) first.set(site, Math.min(first.get(site) ?? at, at));
+  const apps = [...first].map(([site, at]) => ({ site, at })).sort((x, y) => y.at - x.at || (x.site < y.site ? -1 : 1));
+  return { apps: apps.slice(0, SIGNED_IN_LIMIT) };
+}
+
+/** Whether signing in at `site` changes the record: only an app it doesn't name yet. */
+export const signedInChanges = (record: SignedInAt, site: string): boolean => !!cleanOrigin(site) && !record.apps.some((app) => app.site === site);
+
+/** The newest validly signed record of one `d` by `pubkey` among what relays returned, or null. Its content is still sealed. */
+export function newestOwnRecord(events: readonly unknown[], pubkey: string, d: string, nowSeconds: number): NostrEvent | null {
+  let best: NostrEvent | null = null;
+  for (const event of events) {
+    if (!verifyNostrEvent(event) || event.kind !== TAKE_BACK_KIND || event.pubkey !== pubkey) continue;
+    if (!event.tags.some((tag) => tag[0] === "d" && tag[1] === d)) continue;
+    if (event.created_at > nowSeconds + TAKE_BACK_LIMITS.skewSec) continue;
+    if (!best || event.created_at > best.created_at) best = event;
+  }
+  return best;
+}

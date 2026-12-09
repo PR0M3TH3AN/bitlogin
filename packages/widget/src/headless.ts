@@ -18,6 +18,7 @@
  * Deploy `cryptoWorker.js` and the shared chunks alongside the headless build,
  * exactly as for `bitlogin.js` — the worker is where the keys live.
  */
+import { isOwnBitLoginPage } from "./ownPage.js";
 import type { AppPermissions } from "./embedded/permissions.js";
 import type { Profile } from "./embedded/profile.js";
 import { WorkerClient } from "./worker/workerClient.js";
@@ -224,6 +225,8 @@ export interface HeadlessSigner {
   vrDelete(ids: string[], reason: string, dry?: boolean): Promise<{ lines: string[]; event?: NostrEvent }>;
   /** "Payments made in VR", from the wallet's own history: for BitLogin's own pages. */
   vrPayments(): Promise<{ sats: number; site: string; at: number }[]>;
+  /** The apps signed in to with the widget inside them, and when each was last taken back: for BitLogin's own /sites/. */
+  signedInList(): Promise<{ site: string; at: number; takenBackAt?: number }[]>;
   /**
    * In a session that arrived by a hand-off for a site that declared no
    * permissions: a room pass (NSWP kind 27300) for that site, naming the
@@ -363,7 +366,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     vaultRelayUrls: options.vaultRelays ?? [],
     discoveryRelayUrls: options.discoveryRelays ?? [],
     ...(options.deviceKeys === true ? { deviceKeys: true } : {}),
-    ...(options.vrWay === true ? { vrWay: true } : {})
+    ...(options.vrWay === true ? { vrWay: true } : {}),
+    ...(isOwnBitLoginPage() ? { ownPage: true } : {})
   });
 
   let pubkey: string | null = null;
@@ -770,6 +774,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async vrDelete(ids, reason, dry) {
       return client.vrDelete(ids, reason, dry === true);
+    },
+    async signedInList() {
+      await requirePubkey();
+      return (await client.signedInList()).apps;
     },
     async vrPayments() {
       await requirePubkey();
