@@ -39,7 +39,7 @@ import { FROM_PHONE } from "./deviceGrant.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
-import { APP_LIMITS, buyingOpenAt, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, type AppPermissions } from "./permissions.js";
+import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, type AppPermissions } from "./permissions.js";
 import type { Profile } from "./profile.js";
 import {
   ASK_LIMITS,
@@ -72,6 +72,9 @@ import { grantedStorageHandle } from "../storageAccess.js";
 /** Allow in VR's card (docs/vr-way.md): the window's own words for each part, in its groups. Never the world's. */
 const ALLOW_WORDS: Readonly<Record<WorldMore, string>> = { follows: "Change who you follow", messages: "Send and read your private messages", items: "Put things it offers in your bag" };
 const ALLOW_GROUPS: Readonly<Record<WorldMore, string>> = { follows: "People", messages: "Messages", items: "Your bag" };
+/** An application's set on the card, in the window's two lists (describePermissions). */
+const APP_GROUP = "It may";
+const APP_SENSITIVE_GROUP = "Worth a second look";
 
 export interface EmbeddedSignerHandle {
   /** Whether it is running embedded. False when the page was opened on its own: then it does nothing. */
@@ -130,7 +133,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** The family the grant taken up here was made for, or made within (`memberOf`): Allow in VR is only ever on it. */
   let grantFamily: string | null = null;
   /** Allow in VR's cards (docs/vr-way.md), each answered once, after the press guard and within a minute. */
-  const allowGate = createConfirmGate<{ site: string; more: WorldMore[] }>();
+  const allowGate = createConfirmGate<{ site: string; more: WorldMore[]; app?: AppPermissions }>();
   /** At most one Allow card at a time, and no more of them than of any careful ask (ASK_LIMITS). */
   let allowShown: string | null = null;
   const allowPace = createSignGate(ASK_LIMITS);
@@ -627,19 +630,25 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Allow in VR (docs/vr-way.md): the press that needs a say, answered with BitLogin's card, worked out whole here.
     // What is asked is what `want` named and this site doesn't have yet. Anything else, the window's, as before.
     if (ask.t === "allow") {
-      const asked = wantedMore.filter((name) => !more.includes(name));
-      if (!allowInVrHere() || !asked.length || !allowPace.take(Date.now())) return refuse();
+      // An application's own client, whose page declared its set (`want` with permissions): the set, as the window
+      // would show it. Not a guest's, and never a set that touches money (VS3a): that one goes to the window whole.
+      const appAsked = wanted && declares && !guest ? wanted : null;
+      const asked = appAsked ? [] : wantedMore.filter((name) => !more.includes(name));
+      if (!allowInVrHere() || (appAsked ? touchesMoney(appAsked) || !mayHold(site, appAsked) : !asked.length) || !allowPace.take(Date.now())) return refuse();
       const who = profile?.name || name || (guest ? "Guest" : "");
       const npub = encodeNpub(pubkey);
       if (allowShown) allowGate.forget(allowShown);
-      allowShown = allowGate.issue({ site, more: asked });
+      allowShown = allowGate.issue({ site, more: asked, ...(appAsked ? { app: appAsked } : {}) });
+      const words = appAsked ? describePermissions(appAsked, site) : null;
       return say({
         t: "confirm",
         id: ask.id,
         confirm: allowShown,
         what: "allow",
         site,
-        lines: asked.map((part) => ({ group: ALLOW_GROUPS[part], words: ALLOW_WORDS[part], ...(part === "messages" ? { sensitive: true } : {}) })),
+        lines: words
+          ? [...words.ordinary.map((line) => ({ group: APP_GROUP, words: line })), ...words.sensitive.map((line) => ({ group: APP_SENSITIVE_GROUP, words: line, sensitive: true }))]
+          : asked.map((part) => ({ group: ALLOW_GROUPS[part], words: ALLOW_WORDS[part], ...(part === "messages" ? { sensitive: true } : {}) })),
         accounts: [{ n: 1, name: who || `${npub.slice(0, 12)}…`, short: `${npub.slice(0, 12)}…`, ...(profile?.picture ? { picture: profile.picture } : {}) }],
         chosen: 1
       });
@@ -652,6 +661,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!card && allowGate.has(ask.confirm)) return refuse();
       // Not now, late, or not exactly what was offered: nothing is granted, and the world goes on as it was.
       if (!card || !allowInVrHere() || card.site !== site) return say(state(ask.id));
+      if (card.app) {
+        // Kept as the application's own grant by the worker, then taken up here as the window's Allow is.
+        const kept = await headless.vrAllowApp(card.app).catch(() => false);
+        if (!kept) return say(state(ask.id));
+        await again();
+        tellBeside();
+        return say(state(ask.id));
+      }
       try {
         more = await headless.vrAllowMore(card.more);
       } catch {

@@ -146,6 +146,7 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   // Allow in VR (docs/vr-way.md): held whole in the worker: a family whose code is ours, and either the pairing's own
   // grant with the VR way chosen, or the family's own guest. Not on VR_ACTIONS, as a guest has no VR way.
   "vrAllowMore",
+  "vrAllowApp",
   "signerTouch",
   "signerForget"
 ]);

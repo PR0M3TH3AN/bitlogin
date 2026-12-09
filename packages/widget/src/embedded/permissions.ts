@@ -111,6 +111,13 @@ export const KNOWN_APPS: Readonly<Record<string, { name: string; reserved?: read
   "https://www.bitroad.network": { name: "BitRoad" }
 };
 
+/**
+ * Kinds that touch money: a wallet's records, zaps, nutzaps, orders and wallet connections. An application's set that
+ * names one is never allowed from BitLogin's card in VR (docs/vr-sign-in.md VS3a): the whole ask goes to the window.
+ */
+export const MONEY_KINDS: readonly number[] = [1573, 7374, 7375, 7376, 9321, 9734, 9735, 10019, 13194, 17375, 23194, 23195, 37375];
+export const touchesMoney = (perms: AppPermissions): boolean => [...perms.sign, ...perms.read].some((kind) => MONEY_KINDS.includes(kind));
+
 /** Kinds that only a named address may ask for. */
 export const RESERVED_KINDS: readonly number[] = [27300, 27302, 27303];
 /** NSWP's world grant: a terminal on the user's computer, brought to one world they are building. */

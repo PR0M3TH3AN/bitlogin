@@ -65,7 +65,7 @@ import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayLis
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { allowsInVr, inFamily, knownFamily, readFamily } from "../embedded/family.js";
-import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
+import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney } from "../embedded/permissions.js";
 import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
@@ -2203,6 +2203,45 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return { more };
     }
 
+    // Allow in VR for an application's own client (docs/vr-way.md): its set, as its page declared it, at the press on
+    // BitLogin's card. As the window writes an application allowed with its family (SF5a): its own grant at its own
+    // address, with its set and the family named, the family's grant left as it is. Same key; nothing handed over.
+    // Never a guest's, never a set that touches money (VS3a), never one this address may not hold.
+    case "vrAllowApp": {
+      const { everydayPrivateKey } = requireUnlocked();
+      const family = session.family;
+      if (!session.signerOnly || !session.vr || !session.site || !family || session.app || session.deviceGrant || session.guest) throw new Error(VR_OWN_PAGE);
+      if (!allowsInVr(family) || !inFamily(session.site, family)) throw new Error(VR_OWN_PAGE);
+      const permissions = readPermissions((payload as { permissions?: unknown }).permissions);
+      if (!permissions || !mayHold(session.site, permissions) || touchesMoney(permissions)) throw new Error(VR_OWN_PAGE);
+      const now = Date.now() / 1000;
+      const standing = await loadSignerGrant(store, family, now);
+      if (!standing || !standing.vr || getPublicKeyHex(standing.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey)) throw new Error(VR_OWN_PAGE);
+      const own = await loadSignerGrant(store, session.site, now);
+      if (own && getPublicKeyHex(own.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey)) throw new Error(VR_OWN_PAGE);
+      const kept = await saveSignerGrant(
+        store,
+        {
+          site: session.site,
+          everydayPrivateKey,
+          until: Math.min(standing.until, keptUntil(now)),
+          ...(standing.name ? { name: standing.name } : {}),
+          ...(session.profile ? { profile: session.profile } : {}),
+          at: Math.floor(now),
+          ...(session.relays.length ? { relays: session.relays } : {}),
+          signed: [],
+          memberOf: family,
+          ...(session.device ? { device: session.device } : {}),
+          permissions,
+          signedSensitive: []
+        },
+        now
+      );
+      if (!kept) throw new Error(VR_OWN_PAGE);
+      void tellPhoneInVr({ app: knownAppName(session.site) ?? "", as: standing.name ?? "" }).catch(() => 0);
+      return { kept: true };
+    }
+
     // Way 2, on the phone: sign a headset's own key out, on the account's public list of devices signed out (kind
     // 37312), joined onto the newest list found. Worlds read it, and so does the headset's own signer.
     case "devicesOut": {
@@ -3939,7 +3978,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

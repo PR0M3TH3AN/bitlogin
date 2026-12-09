@@ -224,6 +224,8 @@ export interface HeadlessSigner {
   vrOff(): Promise<void>;
   /** Allow in VR (docs/vr-way.md): this family site let do more, at the press on BitLogin's card. What it may do now. */
   vrAllowMore(more: WorldMore[]): Promise<WorldMore[]>;
+  /** Allow in VR for an application's own client (docs/vr-way.md): its set kept as its own grant, at the press. */
+  vrAllowApp(permissions: AppPermissions): Promise<boolean>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
   vrNotice(paid: number): Promise<{ sent: number }>;
   /** VR way: tell the phone that this world was shown a receipt for something bought elsewhere. */
@@ -839,6 +841,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async vrAllowMore(more) {
       return (await client.vrAllowMore(more)).more;
+    },
+    async vrAllowApp(permissions) {
+      return (await client.vrAllowApp(permissions)).kept;
     },
     async signOutDevice(deviceKey) {
       await requirePubkey();

@@ -276,7 +276,15 @@ BitLogin itself can verify inside a stranger's world has been found yet; one wou
 - the world is in one of those families, as the browser reported its address;
 - it is signed in here by that family's grant, made at a phone pairing with "Use BitLogin inside VR" chosen (or by a
   site's own grant made within it, below). "Step out to BitLogin each time" never gets it;
-- never a headset's own key (Way 2), never an application's set.
+- never a headset's own key (Way 2).
+
+**An application's own client** (BitPortal's room, "Sign in here"): a family site whose page declared its set (`want`
+with permissions), on the same paired grant. Its card is the set in the window's own two lists ("It may", and "Worth a
+second look", marked sensitive). At the press the worker (`vrAllowApp`) writes the application's own grant at its
+address, with its set and the family named, as the window does for an application allowed with its family (SF5a); the
+frame takes it up at once. Never a guest's. A set that names any kind touching money (`MONEY_KINDS`: wallet records,
+zaps, nutzaps, orders, wallet connections) is never put on the card: `allow` is refused and the whole ask goes to the
+window, as VS3a allows.
 
 **The family's own guest: the one exception** (the orchestrator, 2026-12-09). A guest is made on the headset for a
 family's worlds, so a visitor never meets a prompt; it has no pairing and no VR-way choice. Sending it out of VR to a
@@ -315,7 +323,6 @@ applies; signing the site out removes it.
 - `walletToken`: this wallet has no "send as a token" yet, on any page, so it is refused.
 - Securing a guest ("Create an account using Phone") is built behind the same switch: docs/pair-a-headset.md.
 - The daily VR-way cap stays out until the owner says.
-- Allow in VR for an application's own set: next.
 - A guest's VR-allowed parts aren't carried by BitPortal's move between its two addresses (embedded/carry.ts): asked
   again there.
 
@@ -361,6 +368,8 @@ Stand-in relays only:
   - the card: the window's words, one account, nothing secret in it;
   - a press too soon refused; a confirm the frame never made refused; an account not offered allows nothing;
   - the press allows exactly what was shown, with no window, and it is kept after a reload;
+  - an application's own client in the family: a set touching money refused; an ordinary set's card in the window's
+    words, and the press makes the application's grant, kept after a reload;
   - the family's own guest on a headset nobody paired: told `allowInVr`, its card names the guest, its press widens
     its own parts, kept after a reload;
   - a known application outside the families, its VR way chosen: never told `allowInVr`, its `allow` refused, and a
