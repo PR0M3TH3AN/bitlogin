@@ -131,3 +131,9 @@ body.panel [data-window-only] { display: none !important; }
 .look-figures { display: flex; gap: 16px; justify-content: center; margin: 8px 0; }
 .look-figures figure { margin: 0; text-align: center; }
 .look-figures figcaption { font-size: .8rem; opacity: .8; }
+
+/* /sites/: an address typed to take back (docs/take-back.md TB11.2). */
+.sites-other { display: grid; gap: .5rem; margin-top: .75rem; }
+.sites-other .btn { justify-self: start; }
+.sites-other .connect-input { font-family: inherit; font-size: 1rem; line-height: 1.4; letter-spacing: normal; text-transform: none; }
+@media (any-pointer: coarse) { .sites-other .connect-input { font-size: 16px; min-height: 44px; } .sites-other .btn { min-height: 44px; } }

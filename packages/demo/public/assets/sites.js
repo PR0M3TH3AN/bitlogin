@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { describeAllowed, describePermissions, inFamily, loadAllowed, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { describeAllowed, describePermissions, inFamily, loadAllowed, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -200,6 +200,21 @@ if (location.hash === "#vr-off") {
     say("These are the worlds where you use BitLogin inside VR. Press Turn off BitLogin inside VR for any of them.");
   } else say("BitLogin isn't on inside VR anywhere from this browser.");
 }
+
+// An address this list doesn't show (docs/take-back.md TB11.2, D-T2): an app's own widget, at its own address. Cleaned
+// to an origin, refused in plain words where it isn't one, and published like any other take-back.
+$("other-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const read = readTypedAddress($("other").value);
+  if ("refused" in read) return say(read.refused);
+  $("other-go").disabled = true;
+  say(`Taking back ${read.site}.`);
+  if (await publish({ site: read.site })) {
+    $("other").value = "";
+    say(`Taken back: ${read.site}, on every device, for the account signed in here. It signs out the next time it loads, or within seconds if it is open.`);
+  }
+  $("other-go").disabled = false;
+});
 
 $("all").addEventListener("click", async () => {
   $("all").disabled = true;

@@ -400,3 +400,30 @@ export function widgetCheckOutcome(o: {
   if (!learned) return o.due === "overdue" ? { state: "stale" } : { state: "ok" };
   return { state: "ok", check: { ...o.check, checkedAt: o.round.at, seenAt: Math.max(o.check.seenAt, o.readable && o.newestAt !== null ? o.newestAt : 0) } };
 }
+
+/**
+ * An address the person typed on /sites/, to take back an application BitLogin's own pages never saw (2026-12-09,
+ * docs/take-back.md TB11.2, D-T2): as their browser shows it, which often leaves out "https://" and keeps a path.
+ * Cleaned to an origin ("https://app.example.com"), or a family where it starts "*." ("https://*.example.com"). Refused,
+ * with a reason in plain words, where it is neither.
+ */
+export function readTypedAddress(input: unknown): { site: string } | { refused: string } {
+  const typed = typeof input === "string" ? input.trim() : "";
+  if (!typed) return { refused: "Type the address of the app, as your browser shows it." };
+  if (typed.length > 300 || /\s/u.test(typed)) return { refused: "That isn't an address. Type it as your browser shows it, such as app.example.com." };
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(typed);
+  if (scheme && !/^https?:\/\//iu.test(typed)) return { refused: "Only a web address can be taken back: one that starts https:// or http://." };
+  // Left out, the scheme is https, as every published address is; a local one (an app being built) is http, as its
+  // browser shows it without saying so.
+  const local = /^(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d+)?(\/|$)/iu.test(typed);
+  const whole = scheme ? typed : `${local ? "http" : "https"}://${typed}`;
+  if (/^https:\/\/\*\./iu.test(whole)) {
+    const family = readFamily(whole.toLowerCase().replace(/\/+$/u, ""));
+    return family ? { site: family } : { refused: "That isn't an address BitLogin can take back. A whole domain is written *.example.com." };
+  }
+  const site = cleanOrigin(whole);
+  if (!site) return { refused: "That isn't an address. Type it as your browser shows it, such as app.example.com." };
+  const host = new URL(site).hostname;
+  if (!host.includes(".") && host !== "localhost" && !host.startsWith("[")) return { refused: "That isn't a full address. Type it as your browser shows it, such as app.example.com." };
+  return { site };
+}

@@ -5,7 +5,8 @@
  * - "Sign out of every site" on /sites/ ends an application's widget that is open and visible within seconds, and
  *   another's at its next load; each application hears its usual signed-out event, and nothing more;
  * - signed in again afterwards, it stays signed in;
- * - a session kept from before sign-in times were kept is ended by "everything before".
+ * - a session kept from before sign-in times were kept is ended by "everything before";
+ * - an address typed on /sites/ is refused where it isn't one, and otherwise ends that application, and only it.
  * Runs where Playwright's Chromium is installed.
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
@@ -81,7 +82,7 @@ describe.skipIf(!playwright)("the widget inside an application, taken back from 
     await Promise.all((relaySet ?? []).map((r) => r.close()));
   });
 
-  it("signs an application out when it is taken back, and not when it is signed in again", async () => {
+  it("signs an application out when it is taken back, by every site or by its typed address, and not when it is signed in again", async () => {
     const browser = await playwright!.chromium.launch();
     try {
       const context = await browser.newContext();
@@ -188,6 +189,35 @@ describe.skipIf(!playwright)("the widget inside an application, taken back from 
       await sleep(11_000);
       await a.reload();
       await expect.poll(async () => (await heard(a)).filter((h) => h.t === "bitlogin-logout").length, { timeout: 60_000 }).toBe(1);
+
+      // "Take back another address" (TB11.2, D-T2): A signed in again, then typed on /sites/ as its browser shows it.
+      await logIn(a, name, password);
+      await sleep(11_000);
+      await sites.reload();
+      await sites.locator("#me-key").waitFor({ timeout: 30_000 });
+      const before = relaySet[0]!.storedEventKinds().filter((k) => k === 30078).length;
+      // Something that is no address is refused in plain words, and nothing is published.
+      await sites.locator("#other").fill("intranet");
+      await sites.locator("#other-go").click();
+      await sites.locator("#said", { hasText: "isn't a full address" }).waitFor({ timeout: 10_000 });
+      expect(relaySet[0]!.storedEventKinds().filter((k) => k === 30078).length).toBe(before);
+      // A's address without its scheme, and with the page's path: cleaned to A's origin, published, and A signs out.
+      await sites.locator("#other").fill(`${appA.replace(/^http:\/\//u, "")}/app.html`);
+      await sites.locator("#other-go").click();
+      await sites.locator("#said", { hasText: `Taken back: ${appA}` }).waitFor({ timeout: 30_000 });
+      expect(await sites.locator("#other").inputValue()).toBe("");
+      await a.bringToFront();
+      await expect.poll(async () => (await heard(a)).filter((h) => h.t === "bitlogin-logout").length, { timeout: 30_000 }).toBe(2);
+      await widget(a).getByText("You signed this app out from your BitLogin page").waitFor({ timeout: 10_000 });
+      // B, signed in again and not named, stays signed in.
+      await b.close();
+      b = await open(appB);
+      await logIn(b, name, password);
+      await sleep(11_000);
+      await b.reload();
+      await signedIn(b);
+      await sleep(5000);
+      expect((await heard(b)).filter((h) => h.t === "bitlogin-logout")).toEqual([]);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
