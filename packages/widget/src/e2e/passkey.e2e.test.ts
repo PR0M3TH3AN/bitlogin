@@ -5172,7 +5172,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#vr-out").click();
         await pair.locator("#ask-site-only").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await Promise.all([page.waitForEvent("close", { timeout: 60_000 }), page.locator("#back-button").click({ timeout: 60_000 })]);
 
         // Signed in as the account, holding a key of its own.
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
@@ -5280,7 +5280,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await pair.locator("#ask-family").isDisabled()).toBe(false);
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await Promise.all([page.waitForEvent("close", { timeout: 60_000 }), page.locator("#back-button").click({ timeout: 60_000 })]);
 
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         expect(await world.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, vr: ["wallet", "files", "buy", "post", "lists"] });
@@ -5583,7 +5583,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#vr-inside").click();
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await Promise.all([page.waitForEvent("close", { timeout: 60_000 }), page.locator("#back-button").click({ timeout: 60_000 })]);
         // The kit's own answer to its press: signed in, and the parts BitLogin said it may draw.
         expect(await world.evaluate(() => (window as any).phoned.done)).toBe(true);
         // (`guest` is null, not false: BitLogin's state says `guest` only where it is one, and the kit reads silence as "doesn't say".)
@@ -5746,7 +5746,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await pair.locator("#vr-apps").textContent()).toBe(VR_WITH_SET.pairing(["BitPortal", "Tessera"]));
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.waitForEvent("close", { timeout: 60_000 });
+        await Promise.all([page.waitForEvent("close", { timeout: 60_000 }), page.locator("#back-button").click({ timeout: 60_000 })]);
         expect(await room.evaluate(() => (window as any).phoned.done)).toBe(true);
         expect(await room.evaluate(() => [...(window as any).kit.vr])).toEqual(["wallet", "files", "buy", "post", "lists"]);
         // The application's client hears of it too. Its frame is a site of the family, like the other: it has no set
