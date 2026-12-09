@@ -40,7 +40,8 @@ It does not cover signing in from nothing. Nothing in VR can be typed safely, so
    As built: the signer frame may never take up the account's own session, so no key is handed over. The worker
    writes the site's own grant beside the family's from the pairing, with the same key and exactly the parts shown
    added. Only `more` (follows, messages, the bag) so far. A family's own guest gets the card too (the one exception
-   to the pairing's grant), widening only its own parts. An application's set comes next.
+   to the pairing's grant), widening only its own parts. An application's own client gets its set the same way, as
+   its own grant at its address; a set that touches money goes to the window whole (VS3a).
 
 The press is held to the window's pace:
 - An `allow` sent back sooner than 0.9 s after the card was sent is refused, and the card is sent again.

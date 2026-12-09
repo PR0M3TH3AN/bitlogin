@@ -30,8 +30,13 @@ const ALLOWED_WORDS: Readonly<Record<string, string>> = { follows: "change who y
 /** Where an Allow made in VR is taken back: BitLogin's list of sites, which acts on nothing without a press. */
 export const VR_TAKE_BACK_LINE = "To take it back: https://bitlogin.network/sites/";
 
-export function vrNoticeText(what: { paid: number } | { token: number } | { bought: { title: string; sats: number } } | { changed: "profile" | "relays" } | { deleted: number } | { shown: string } | { allowed: readonly string[]; as: string }, site: string): string {
+export function vrNoticeText(what: { paid: number } | { token: number } | { bought: { title: string; sats: number } } | { changed: "profile" | "relays" } | { deleted: number } | { shown: string } | { allowed: readonly string[]; as: string } | { app: string; as: string }, site: string): string {
   const at = hostOf(site);
+  if ("app" in what) {
+    const as = what.as.replace(/\s+/gu, " ").trim().slice(0, 80);
+    const app = what.app.replace(/\s+/gu, " ").trim().slice(0, 80);
+    return `You allowed ${app ? `${app} at ${at}` : at} in VR${as ? `, as ${as},` : ""} to act as you, as it asked. ${VR_TAKE_BACK_LINE} ${VR_OFF_LINE}`;
+  }
   if ("allowed" in what) {
     const words = what.allowed.map((name) => ALLOWED_WORDS[name]).filter(Boolean);
     const as = what.as.replace(/\s+/gu, " ").trim().slice(0, 80);

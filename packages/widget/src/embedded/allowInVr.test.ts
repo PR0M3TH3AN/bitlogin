@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALLOW_IN_VR_FAMILIES, allowsInVr, KNOWN_FAMILIES } from "./family.js";
+import { MONEY_KINDS, touchesMoney } from "./permissions.js";
 import { PROTOCOL_VERSION, readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 import { CONFIRM_LIMITS, createConfirmGate } from "./vrWay.js";
 import { VR_OFF_LINE, VR_TAKE_BACK_LINE, vrNoticeText } from "./vrNotice.js";
@@ -66,5 +67,23 @@ describe("the phone's note", () => {
 
   it("names nobody where there is no name, and drops anything it has no words for", () => {
     expect(vrNoticeText({ allowed: ["items", "wallet"], as: " " }, "https://w3.bitblocks.network")).toBe(`You allowed w3.bitblocks.network in VR to put things it offers in your bag. ${VR_TAKE_BACK_LINE} ${VR_OFF_LINE}`);
+  });
+});
+
+describe("an application's set on the card", () => {
+  const set = (sign: number[], read: number[] = []) => ({ sign, appData: [], proofs: [], read, peers: [] });
+
+  it("is never one that touches money, signed or read", () => {
+    for (const kind of [1573, 7375, 7376, 9321, 9734, 9735, 10019, 17375, 23194, 37375]) {
+      expect(MONEY_KINDS, String(kind)).toContain(kind);
+      expect(touchesMoney(set([1, kind])), String(kind)).toBe(true);
+    }
+    expect(touchesMoney(set([1], [7375]))).toBe(true);
+    expect(touchesMoney(set([1, 7, 30078], [4]))).toBe(false);
+  });
+
+  it("tells the phone which application, where and as whom", () => {
+    expect(vrNoticeText({ app: "BitPortal", as: "Ada" }, "https://portal.bitblocks.network")).toBe(`You allowed BitPortal at portal.bitblocks.network in VR, as Ada, to act as you, as it asked. ${VR_TAKE_BACK_LINE} ${VR_OFF_LINE}`);
+    expect(vrNoticeText({ app: "", as: "" }, "https://w9.bitblocks.network")).toBe(`You allowed w9.bitblocks.network in VR to act as you, as it asked. ${VR_TAKE_BACK_LINE} ${VR_OFF_LINE}`);
   });
 });

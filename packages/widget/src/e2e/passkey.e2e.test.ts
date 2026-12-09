@@ -5514,6 +5514,26 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         expect(await ask(world, { t: "state" })).toMatchObject({ unlocked: true, more: ["follows"], allowInVr: true });
 
+        // An application's own client in the family (BitPortal's address), on the same paired headset: a set that
+        // touches money is never put on the card; an ordinary one is, in the window's words, and the press makes the
+        // application's own grant, taken up at once and kept after a reload.
+        const client = await headset.newPage();
+        await client.goto("https://portal.bitblocks.network/");
+        await client.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
+        expect(await ask(client, { t: "want", permissions: { sign: [1, 9734] } })).toMatchObject({ taken: true });
+        expect((await ask(client, { t: "allow" })).t).toBe("refused");
+        expect(await ask(client, { t: "want", permissions: { sign: [1, 7] } })).toMatchObject({ taken: true, allowInVr: true });
+        const appCard = await ask(client, { t: "allow" });
+        expect(appCard).toMatchObject({ t: "confirm", what: "allow", site: "https://portal.bitblocks.network", lines: [{ group: "It may", words: "post notes" }, { group: "It may", words: "post reactions" }], chosen: 1 });
+        await client.waitForTimeout(1000);
+        const appAllowed = await ask(client, { t: "confirmed", confirm: appCard.confirm, yes: true, answer: "allow", account: 1 });
+        expect(appAllowed).toMatchObject({ t: "state", unlocked: true, permissions: { sign: [1, 7] } });
+        expect(appAllowed.allowInVr).toBeUndefined();
+        await client.reload();
+        await client.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        await ask(client, { t: "want", permissions: { sign: [1, 7] } });
+        expect(await ask(client, { t: "state" })).toMatchObject({ unlocked: true, permissions: { sign: [1, 7] } });
+
         // The family's own guest, on a headset nobody paired (the one exception to the pairing's grant): its card names
         // the guest, its press widens only the guest's own, and a reload keeps it.
         const fresh = await browser.newContext();

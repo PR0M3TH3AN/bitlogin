@@ -679,6 +679,8 @@ export type WorkerActionMap = {
   vrOff: [Record<string, never>, Record<string, never>];
   /** Allow in VR (docs/vr-way.md): this family site let do more, at the press on BitLogin's card. */
   vrAllowMore: [{ more: WorldMore[] }, { more: WorldMore[] }];
+  /** Allow in VR for an application's own client (docs/vr-way.md): its set, at the press on BitLogin's card. */
+  vrAllowApp: [{ permissions: AppPermissions }, { kept: boolean }];
   vrNotice: [{ paid: number } | { shown: string }, { sent: number }];
   /** Whether a profile or relay list a world proposes would be signed in VR. Throws, in words, where it wouldn't. */
   vrProposeCheck: [{ event: { kind: number; content: string; tags: string[][] } }, Record<string, never>];
