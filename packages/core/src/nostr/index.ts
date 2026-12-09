@@ -1,5 +1,6 @@
 export * from "./kinds.js";
 export * from "./event.js";
+export * from "./checkedOnce.js";
 export * from "./nip09.js";
 export * from "./relay.js";
 export * from "./relayUrl.js";
