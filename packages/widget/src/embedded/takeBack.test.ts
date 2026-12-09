@@ -23,7 +23,11 @@ import {
   readSeenTakenBack,
   readWidgetCheck,
   SIGNED_IN_BEFORE_THIS,
-  writeWidgetCheck
+  writeWidgetCheck,
+  widgetCheckDue,
+  widgetCheckOutcome,
+  type TakenBack,
+  type WidgetCheck
 } from "./takeBack.js";
 import { NEVER_KINDS, readSignerRequest, signClass } from "./policy.js";
 import { prepareForApp, readPermissions } from "./permissions.js";
@@ -360,5 +364,65 @@ describe("the widget inside an application (TB11)", () => {
     expect(isTakenBack(joined, app, 500)).toBe(true);
     expect(readSeenTakenBack(42)).toBeNull();
     expect(readSeenTakenBack("{")).toBeNull();
+  });
+});
+
+describe("the widget's three days (TB11.1)", () => {
+  const app = "https://app.example.com";
+  const DAY = 24 * 3600;
+  const t0 = 1_800_000_000;
+  type Round = { answered: number; record: TakenBack | null; newestAt: number | null };
+  /** A session signed in at t0, checked hourly (and on each load) from `from` to `to`, as the worker does. */
+  const live = (rounds: (now: number) => Round, to: number, start: WidgetCheck = { at: t0, checkedAt: t0, seenAt: 0 }, from = t0) => {
+    let check = start;
+    for (let now = from + 3600; now <= to; now += 3600) {
+      const due = widgetCheckDue(now, check);
+      if (due === "fresh") continue;
+      const r = rounds(now);
+      const outcome = widgetCheckOutcome({ site: app, check, due, round: { at: now, asked: 3, answered: r.answered }, known: r.record, newestAt: r.newestAt, readable: r.record !== null });
+      if (outcome.state !== "ok") return { state: outcome.state, at: now, check };
+      if (outcome.check) check = outcome.check;
+    }
+    return { state: "ok" as const, at: to, check };
+  };
+
+  it("(a) relays reached and no record at all, as for nearly everyone: it lives past three days", () => {
+    expect(live(() => ({ answered: 3, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+    // Two of three answering is enough to learn from.
+    expect(live(() => ({ answered: 2, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+  });
+
+  it("(b) relays reached and a record that doesn't name this site: it lives", () => {
+    const other = takeBack(NOTHING_TAKEN_BACK, { site: "https://other.example.com" }, t0 + 100);
+    expect(live(() => ({ answered: 3, record: other, newestAt: t0 + 100 }), t0 + 5 * DAY).state).toBe("ok");
+  });
+
+  it("(c) no relay reached for three days: signed out, with the ask to sign in again, and not before", () => {
+    const out = live(() => ({ answered: 0, record: null, newestAt: null }), t0 + 5 * DAY);
+    expect(out.state).toBe("stale");
+    expect(out.at).toBe(t0 + 3 * DAY);
+    // One relay alone saying "nothing" is not a check either.
+    expect(live(() => ({ answered: 1, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("stale");
+    // Reached again on the last day, the clock starts over.
+    const back = live((now) => ({ answered: now < t0 + 2.5 * DAY ? 0 : 3, record: null, newestAt: null }), t0 + 5 * DAY);
+    expect(back.state).toBe("ok");
+  });
+
+  it("(d) a clock moved backwards doesn't end it, and still lets a take-back be found", () => {
+    // Checked lately by the right clock; this clock is now thirty days behind it.
+    const checked: WidgetCheck = { at: t0, checkedAt: t0 + 2 * DAY, seenAt: 0 };
+    const behind = t0 + 2 * DAY - 30 * DAY;
+    expect(widgetCheckDue(behind, checked)).toBe("due");
+    expect(live(() => ({ answered: 0, record: null, newestAt: null }), behind + 2 * DAY, checked, behind).state).toBe("ok");
+    expect(live(() => ({ answered: 3, record: null, newestAt: null }), behind + 5 * DAY, checked, behind).state).toBe("ok");
+    // Taken back meanwhile, by the right clock: found, though this clock is behind.
+    const taken = takeBack(NOTHING_TAKEN_BACK, { site: app }, t0 + 2 * DAY + 60);
+    expect(live(() => ({ answered: 3, record: taken, newestAt: t0 + 2 * DAY + 60 }), behind + 2 * DAY, checked, behind).state).toBe("ended");
+  });
+
+  it("is taken back by a record naming it, at once", () => {
+    const taken = takeBack(NOTHING_TAKEN_BACK, { site: app }, t0 + 7200);
+    const out = live((now) => (now >= t0 + 7200 ? { answered: 3, record: taken, newestAt: t0 + 7200 } : { answered: 3, record: null, newestAt: null }), t0 + DAY);
+    expect(out).toMatchObject({ state: "ended", at: t0 + 7200 });
   });
 });

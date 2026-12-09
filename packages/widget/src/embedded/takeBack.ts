@@ -368,3 +368,35 @@ export function readSeenTakenBack(raw: unknown): TakenBack | null {
     return null;
   }
 }
+
+/**
+ * When the widget's session is checked (TB11.1): TB5's clocks, with one guard. A last check dated after now means this
+ * clock was moved back: checked now, as due, and nothing is counted against the session for it. (Left to `checkDue`,
+ * it would count as just checked until the clock caught up, and no take-back would be looked for till then.)
+ */
+export function widgetCheckDue(nowSeconds: number, check: WidgetCheck): "fresh" | "due" | "overdue" {
+  if (check.checkedAt > nowSeconds + TAKE_BACK_LIMITS.skewSec || check.at > nowSeconds + TAKE_BACK_LIMITS.skewSec) return "due";
+  return checkDue(nowSeconds, check.at, check.checkedAt);
+}
+
+/**
+ * What one check of the widget's session comes to (TB11.1), from a round of asking the relays: ended (taken back),
+ * stale (three days with no check that learned anything: signed out, and asked to sign in again), or kept, with what
+ * to store when the round learned something. `known` is the record read, joined with what this browser has seen
+ * (TB11.3). A round that reached its relays and found no record at all, for someone who has never taken anything
+ * back, learned that nothing was: the session lives on.
+ */
+export function widgetCheckOutcome(o: {
+  site: string;
+  check: WidgetCheck;
+  due: "fresh" | "due" | "overdue";
+  round: { at: number; asked: number; answered: number };
+  known: TakenBack | null;
+  newestAt: number | null;
+  readable: boolean;
+}): { state: "ended" } | { state: "stale" } | { state: "ok"; check?: WidgetCheck } {
+  if (o.known && isTakenBack(o.known, o.site, o.check.at)) return { state: "ended" };
+  const learned = checkLearned({ asked: o.round.asked, answered: o.round.answered, seenAt: o.check.seenAt, newestAt: o.newestAt, readable: o.readable });
+  if (!learned) return o.due === "overdue" ? { state: "stale" } : { state: "ok" };
+  return { state: "ok", check: { ...o.check, checkedAt: o.round.at, seenAt: Math.max(o.check.seenAt, o.readable && o.newestAt !== null ? o.newestAt : 0) } };
+}

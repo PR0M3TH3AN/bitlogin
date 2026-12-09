@@ -367,7 +367,10 @@ application itself, and the docs keep saying so.
   key are dropped there, and the application hears the widget's usual signed-out event. Nothing else is said to it.
 - **When the relays can't be reached:** TB5's rule, three days. A session checked within three days keeps working; one
   that isn't is signed out there, and asked to sign in again. A check that is only waiting for another frame's round
-  counts against nothing. (Stricter would sign people out of apps whenever relays
+  counts against nothing.
+  A check that reached its relays (two, or the one asked) and found no record at all learned that nothing was taken
+  back: for nearly everyone, so their sessions live on. A last check dated after now means the clock was moved back:
+  it is checked at once, and nothing is counted against it for that (`widgetCheckDue`, `widgetCheckOutcome`). (Stricter would sign people out of apps whenever relays
   have a bad hour; looser would let whoever blocks the network keep a taken-back app alive.)
 
 ## TB11.2 How the person names the application

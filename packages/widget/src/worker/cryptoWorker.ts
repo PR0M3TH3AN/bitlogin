@@ -118,7 +118,9 @@ import {
   readWidgetCheck,
   SIGNED_IN_BEFORE_THIS,
   takeBackSeenKey,
+  widgetCheckDue,
   widgetCheckKey,
+  widgetCheckOutcome,
   writeWidgetCheck,
   type TakenBack
 } from "../embedded/takeBack.js";
@@ -2106,7 +2108,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         mark = { at: SIGNED_IN_BEFORE_THIS, checkedAt: Math.floor(now) - TAKE_BACK_LIMITS.checkEverySec, seenAt: 0 };
         await store.set(widgetCheckKey(me), writeWidgetCheck(mark)).catch(() => {});
       }
-      const due = checkDue(now, mark.at, mark.checkedAt);
+      const due = widgetCheckDue(now, mark);
       const fresh = (payload as { fresh?: unknown }).fresh === true;
       if (due === "fresh" && !fresh) return { state: "ok" };
       const round = await takeBackRound(me, [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12), fresh);
@@ -2115,20 +2117,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const newest = newestTakeBackEvent(round.records, me, now);
       const record = newest ? openTakenBack(signer, newest.content) : null;
       const known = await seenTakenBack(me, record, now);
-      if (known && isTakenBack(known, site, mark.at)) {
+      const outcome = widgetCheckOutcome({ site, check: mark, due, round, known, newestAt: newest ? newest.created_at : null, readable: record !== null });
+      // Taken back, or three days without a check that learned anything: signed out here, as its own Sign out does.
+      if (outcome.state !== "ok") {
         await store.delete(widgetCheckKey(me)).catch(() => {});
         await handle("logout", {});
-        return { state: "ended" };
+        return { state: outcome.state };
       }
-      const learned = checkLearned({ asked: round.asked, answered: round.answered, seenAt: mark.seenAt, newestAt: newest ? newest.created_at : null, readable: record !== null });
-      // Three days without a check that learned anything (TB11.1): signed out here, and asked to sign in again.
-      if (!learned && due === "overdue") {
-        await store.delete(widgetCheckKey(me)).catch(() => {});
-        await handle("logout", {});
-        return { state: "stale" };
-      }
-      if (!learned) return { state: "ok" };
-      await store.set(widgetCheckKey(me), writeWidgetCheck({ ...mark, checkedAt: round.at, seenAt: Math.max(mark.seenAt, record && newest ? newest.created_at : 0) })).catch(() => {});
+      if (outcome.check) await store.set(widgetCheckKey(me), writeWidgetCheck(outcome.check)).catch(() => {});
       return { state: "ok" };
     }
 
