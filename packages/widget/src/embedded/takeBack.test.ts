@@ -27,6 +27,7 @@ import {
   widgetCheckDue,
   widgetCheckOutcome,
   type TakenBack,
+  readTypedAddress,
   type WidgetCheck
 } from "./takeBack.js";
 import { NEVER_KINDS, readSignerRequest, signClass } from "./policy.js";
@@ -371,7 +372,7 @@ describe("the widget's three days (TB11.1)", () => {
   const app = "https://app.example.com";
   const DAY = 24 * 3600;
   const t0 = 1_800_000_000;
-  type Round = { answered: number; record: TakenBack | null; newestAt: number | null };
+  type Round = { answered: number; record: TakenBack | null; newestAt: number | null; asked?: number };
   /** A session signed in at t0, checked hourly (and on each load) from `from` to `to`, as the worker does. */
   const live = (rounds: (now: number) => Round, to: number, start: WidgetCheck = { at: t0, checkedAt: t0, seenAt: 0 }, from = t0) => {
     let check = start;
@@ -379,7 +380,7 @@ describe("the widget's three days (TB11.1)", () => {
       const due = widgetCheckDue(now, check);
       if (due === "fresh") continue;
       const r = rounds(now);
-      const outcome = widgetCheckOutcome({ site: app, check, due, round: { at: now, asked: 3, answered: r.answered }, known: r.record, newestAt: r.newestAt, readable: r.record !== null });
+      const outcome = widgetCheckOutcome({ site: app, check, due, round: { at: now, asked: r.asked ?? 3, answered: r.answered }, known: r.record, newestAt: r.newestAt, readable: r.record !== null });
       if (outcome.state !== "ok") return { state: outcome.state, at: now, check };
       if (outcome.check) check = outcome.check;
     }
@@ -390,6 +391,15 @@ describe("the widget's three days (TB11.1)", () => {
     expect(live(() => ({ answered: 3, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
     // Two of three answering is enough to learn from.
     expect(live(() => ({ answered: 2, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+  });
+
+  it("someone with one write relay of their own is asked on BitLogin's relays too, and lives past three days", () => {
+    // Their relay and BitLogin's eight: nine asked. Theirs is down; two of BitLogin's answer.
+    expect(live(() => ({ asked: 9, answered: 2, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+    // Where only one relay was asked at all, its answer is enough.
+    expect(live(() => ({ asked: 1, answered: 1, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("ok");
+    // One alive among everything asked is not believed alone (TB9): three days, then signed in again.
+    expect(live(() => ({ asked: 9, answered: 1, record: null, newestAt: null }), t0 + 5 * DAY).state).toBe("stale");
   });
 
   it("(b) relays reached and a record that doesn't name this site: it lives", () => {
@@ -424,5 +434,34 @@ describe("the widget's three days (TB11.1)", () => {
     const taken = takeBack(NOTHING_TAKEN_BACK, { site: app }, t0 + 7200);
     const out = live((now) => (now >= t0 + 7200 ? { answered: 3, record: taken, newestAt: t0 + 7200 } : { answered: 3, record: null, newestAt: null }), t0 + DAY);
     expect(out).toMatchObject({ state: "ended", at: t0 + 7200 });
+  });
+});
+
+describe("an address typed to take back (TB11.2, D-T2)", () => {
+  const site = (input: string) => {
+    const read = readTypedAddress(input);
+    return "site" in read ? read.site : null;
+  };
+  it("is cleaned to an origin, as the browser shows it or written out", () => {
+    expect(site("app.example.com")).toBe("https://app.example.com");
+    expect(site("  App.Example.com/some/page?x=1#y ")).toBe("https://app.example.com");
+    expect(site("https://app.example.com:8443/")).toBe("https://app.example.com:8443");
+    expect(site("http://localhost:3000/game")).toBe("http://localhost:3000");
+    expect(site("localhost:3000/game")).toBe("http://localhost:3000");
+    expect(site("127.0.0.1:5173")).toBe("http://127.0.0.1:5173");
+    expect(site("localhost.example.com")).toBe("https://localhost.example.com");
+    expect(site("*.example.com")).toBe("https://*.example.com");
+  });
+  it("is refused, in plain words, where it is not one", () => {
+    for (const bad of ["", "   ", "not an address", "intranet", "javascript:alert(1)", "ftp://files.example.com", "file:///etc/passwd", "*.com", "x".repeat(301)]) {
+      const read = readTypedAddress(bad);
+      expect("refused" in read, bad).toBe(true);
+      expect((read as { refused: string }).refused.length).toBeGreaterThan(10);
+    }
+  });
+  it("is taken back like any listed site", () => {
+    const record = takeBack(NOTHING_TAKEN_BACK, { site: site("app.example.com")! }, 1000);
+    expect(isTakenBack(record, "https://app.example.com", 999)).toBe(true);
+    expect(isTakenBack(record, "https://other.example.com", 999)).toBe(false);
   });
 });
