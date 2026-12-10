@@ -477,37 +477,52 @@ describe.skipIf(!playwright)("the wallet opened while relays and the mint misbeh
         await frame().locator("#account-slot bitlogin-auth").locator('input[name="lockPin"]').fill("pin-428517");
         await frame().locator("#account-slot bitlogin-auth").locator('form[data-form="lock-open"] button[type="submit"]').click();
         await frame().locator("#account-slot bitlogin-auth").locator(".pubkey").waitFor({ timeout: 120_000 });
-        // The wallet straight after the PIN, in the same panel (2026-11-24: it said "Sign in first"). The panel's own
-        // worker is still locked, as the PIN typed in the account widget opens that widget's worker alone: the
-        // panel asks for the PIN itself, and then the wallet opens, with the same sats.
-        const pinThenWallet = async (condition: string, how: "again" | "kept") => {
+        // The wallet straight after the PIN, in the same panel (2026-11-24: it said "Sign in first"). The PIN typed in
+        // the account widget opens every BitLogin page in this browser (the lock-keeper, docs/storage-access.md SA-D5):
+        // the panel's wallet opens with no PIN of its own (2026-12-09; before, the panel asked it again). Locked, with
+        // Lock now, the panel asks for the PIN itself, and then the wallet opens, with the same sats.
+        const walletOpens = async (condition: string, how: "again" | "kept", pin: boolean) => {
           await press("wallet", how);
-          const asked = await frame()
-            .locator("#unlock-pin")
-            .waitFor({ state: "visible", timeout: 30_000 })
-            .then(() => true)
-            .catch(() => false);
-          const said = asked ? "" : ((await panelFrame()?.evaluate(() => document.body.innerText.replace(/\s+/gu, " ").slice(0, 200)).catch(() => "")) ?? "");
-          results.push({ condition: `${condition}: the PIN asked`, asked, said });
-          expect({ asked, said }).toEqual({ asked: true, said: "" });
-          await pressable();
-          await frame().locator("#unlock-pin").fill("pin-428517");
-          await frame().locator("#unlock-go").click();
+          // Where no PIN is due, nothing waits for one: the wallet's own wait below shows it opened without.
+          const asked = pin
+            ? await frame()
+                .locator("#unlock-pin")
+                .waitFor({ state: "visible", timeout: 30_000 })
+                .then(() => true)
+                .catch(() => false)
+            : false;
+          const said = asked || !pin ? "" : ((await panelFrame()?.evaluate(() => document.body.innerText.replace(/\s+/gu, " ").slice(0, 200)).catch(() => "")) ?? "");
+          results.push({ condition: `${condition}: the PIN ${pin ? "asked" : "not asked"}`, asked, said });
+          if (pin) {
+            expect({ asked, said }).toEqual({ asked: true, said: "" });
+            await pressable();
+            await frame().locator("#unlock-pin").fill("pin-428517");
+            await frame().locator("#unlock-go").click();
+          }
           // Opening the lock derives its key from the PIN, slowly on purpose: under a full run's load, it takes a while.
           await frame().locator('[data-ecash="home"] #ecash-total').filter({ visible: true }).waitFor({ timeout: 120_000 });
           await frame().locator("#ecash-note").filter({ hasText: /^3 sats are kept only in this browser so far\. /u }).waitFor({ timeout: 120_000 });
           expect(await frame().locator("#ecash-total").textContent()).toBe("33");
+          // Never asked where it should not be: not even after the wallet showed.
+          if (!pin) expect(await frame().locator("#unlock-pin").isVisible()).toBe(false);
           results.push({ condition, screen: "home", balance: "33" });
         };
-        await pinThenWallet("3 sats only in this browser, after the PIN in the account page, the same panel", "kept");
-        // A new panel, with the lock on: the PIN first, then the wallet.
-        await pinThenWallet("3 sats only in this browser, a new panel with the lock on", "again");
-        // And with the lock turned off, the same sats.
+        await walletOpens("3 sats only in this browser, after the PIN in the account page, the same panel", "kept", false);
+        // Locked with Lock now in the account page, then a new panel: the PIN first, then the wallet.
         await press("account", "again");
-        await frame().locator("#account-slot bitlogin-auth").locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
+        await acct().locator(".pubkey").waitFor({ timeout: 120_000 });
         await pressable();
-        await frame().locator("#account-slot bitlogin-auth").locator('input[name="lockPin"]').fill("pin-428517");
-        await frame().locator("#account-slot bitlogin-auth").locator('form[data-form="lock-open"] button[type="submit"]').click();
+        // A press too soon after a screen is drawn is ignored (the clickjacking guard): pressed until it locks.
+        for (let i = 0; i < 10 && !(await acct().locator('form[data-form="lock-open"]').isVisible()); i++) {
+          await acct().locator('[data-action="lock-now"]').click({ timeout: 30_000 }).catch(() => {});
+          await acct().locator('form[data-form="lock-open"]').waitFor({ timeout: 5_000 }).catch(() => {});
+        }
+        await acct().locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
+        await walletOpens("3 sats only in this browser, a new panel after Lock now", "again", true);
+        // And with the lock turned off, the same sats. The PIN just typed in the panel opened the account page too.
+        await press("account", "again");
+        await acct().locator(".pubkey").waitFor({ timeout: 120_000 });
+        expect(await acct().locator('form[data-form="lock-open"]').isVisible()).toBe(false);
         // Straight after the PIN, the account page may not yet have read that the lock is on: its button says "Set up
         // a lock" until it has, and leads to a screen with no "Turn the lock off". Pressed only once it says so.
         for (let i = 0; i < 10 && !(await acct().locator('[data-action="lock-off"]').isVisible()); i++) {
