@@ -4641,13 +4641,24 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await page.reload({ waitUntil: "domcontentloaded" });
           const out = widget.locator('[data-action="logout"]');
           await out.waitFor({ timeout: 60_000 });
+          // "Signing out" is drawn at the press and gone as soon as the worker answers, often within a few
+          // milliseconds: too soon for a wait from here to see. It is recorded in the page as it is drawn. (Waited for
+          // from here up to 2 s, it was missed under load, and the wait itself made the sign-out look 2 s slow.)
+          await page.evaluate(() => {
+            const root = document.querySelector("bitlogin-auth")!.shadowRoot!;
+            const seen = ((window as any).signingOut = { said: false, disabled: false });
+            new MutationObserver(() => {
+              const button = root.querySelector<HTMLButtonElement>('[data-action="logout"]');
+              if (button?.textContent?.includes("Signing out") && !seen.said) Object.assign(seen, { said: true, disabled: button.disabled });
+            }).observe(root, { childList: true, subtree: true, characterData: true });
+          });
           const pressed = Date.now();
           await out.click();
-          // Said at once, and not pressed twice.
-          await widget.locator('[data-action="logout"]', { hasText: "Signing out" }).waitFor({ timeout: 2000 }).catch(() => undefined);
           await widget.locator('[data-action="goto-login"]').waitFor({ timeout: 30_000 });
           const ms = Date.now() - pressed;
           console.log(JSON.stringify({ logoutPressToSignIn: ms }));
+          // Said at once, and not pressed twice.
+          expect(await page.evaluate(() => (window as any).signingOut)).toEqual({ said: true, disabled: true });
           // The profile read takes about 4 s here; the sign-out doesn't wait for it.
           expect(ms).toBeLessThan(2000);
         } finally {
