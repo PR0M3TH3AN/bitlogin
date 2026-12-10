@@ -5287,6 +5287,157 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
+    "BitPortal's switch (2026-12-10): a headset at a bitportal.network world signs in from the phone through login.bitportal.network's /headset/, with the phone's existing account at bitlogin.network, and each page names the address it is at; the sign-in window there offers to bring the account",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      const QUEST = "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/35.1 Chrome/126.0 VR Safari/537.36";
+      const OLD_AT = "https://bitlogin.network";
+      const NEW_AT = "https://login.bitportal.network";
+      const relayList = relays.map((r) => r.url).join(",");
+      // A bitportal.network world, with BitLogin's own client at login.bitportal.network, as BitPortal will have it.
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a bitportal.network world</title>
+<button id="phone">Sign In using Phone</button><button id="here">Sign in</button>
+<script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  window.bl = createBitLoginClient({ at: "${NEW_AT}", permissions: { name: "BitPortal test", sign: [1] } });
+  window.isReady = window.bl.ready();
+  document.getElementById("phone").onclick = () => { const r = window.bl.signInFromPhone(); window.opened = r.opened; r.done.then((v) => { window.done = v; }); };
+  document.getElementById("here").onclick = () => { window.bl.signIn().then((v) => { window.signedIn = v; }); };
+</script>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      const served = async (context: import("playwright").BrowserContext) =>
+        context.route(/^https:\/\/([a-z0-9]+\.)?(bitportal|bitlogin)\.network\//u, async (route) => {
+          const url = new URL(route.request().url());
+          if (url.origin === OLD_AT || url.origin === NEW_AT || url.pathname.startsWith("/vendor/")) {
+            const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+            const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+            if (!existsSync(file)) return route.fulfill({ status: 404, body: "" });
+            let body: string | Buffer = await readFile(file);
+            if (relative.endsWith(".html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}">`);
+            const headers = url.origin === OLD_AT || url.origin === NEW_AT ? liveHeaders(url.pathname) : {};
+            return route.fulfill({ status: 200, headers: { ...headers, "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body });
+          }
+          return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage });
+        });
+      /** An account made at bitlogin.network, where the accounts people have are kept. */
+      const accountAtOld = async (context: import("playwright").BrowserContext, name: string) => {
+        const account = await context.newPage();
+        await account.goto(`${OLD_AT}/demo.html`, { waitUntil: "domcontentloaded" });
+        const widget = account.locator("bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').click();
+        await startPasswordSignUp(widget, `${name}-${Date.now().toString(36)}`);
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+        const npub = ((await widget.locator(".pubkey").textContent()) ?? "").trim();
+        await account.close();
+        return npub;
+      };
+      try {
+        // The phone, signed in at bitlogin.network.
+        const phone = await browser.newContext();
+        await served(phone);
+        const npub = await accountAtOld(phone, "switch");
+
+        // The headset: a bitportal.network world, nobody signed in, and its press.
+        const headset = await browser.newContext({ userAgent: QUEST });
+        await served(headset);
+        const world = await headset.newPage();
+        await world.goto("https://w1.bitportal.network/");
+        expect(await world.evaluate(() => (window as any).isReady)).toMatchObject({ signedIn: false });
+        const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#phone").click()]);
+        expect(await world.evaluate(() => (window as any).opened)).toBe(true);
+        // (a) BitLogin's /headset/ at login.bitportal.network, and (c) its first line names that address.
+        await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
+        expect(new URL(page.url()).origin).toBe(NEW_AT);
+        expect(new URL(page.url()).pathname).toBe("/headset/");
+        expect(await page.locator("#check").textContent()).toContain("Check that the address bar says login.bitportal.network.");
+        expect(await page.locator("#check").textContent()).not.toContain("says bitlogin.network");
+        expect(await page.locator("#site").textContent()).toBe("https://w1.bitportal.network");
+        // (b) The QR and the words point at bitlogin.network's /pair/, with this page's address after the code.
+        const code = ((await page.locator("#code").textContent()) ?? "").trim();
+        expect(await page.locator("#phone-at").textContent()).toBe("bitlogin.network/pair");
+        const url = (await page.locator("#qr").getAttribute("data-url"))!;
+        expect(url).toBe(`${OLD_AT}/pair/#${code}@${NEW_AT}`);
+        expect(await page.locator("#qr svg").count()).toBe(1);
+
+        // The phone, at bitlogin.network: (c) asked about the address the headset page is really at.
+        const pair = await phone.newPage();
+        await pair.goto(url);
+        await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await pair.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says login.bitportal.network, on a headset you are holding?");
+        expect(new URL(pair.url()).hash).toBe("");
+        await pair.waitForTimeout(1000);
+        await pair.locator("#holding-yes").click();
+        await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+        await page.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+        const number = ((await page.locator("#number").textContent()) ?? "").trim();
+        await pair.waitForTimeout(1000);
+        await pair.locator("#numbers button", { hasText: number }).click();
+        await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await pair.locator("#ask-site").textContent()).toBe("at https://w1.bitportal.network");
+        await pair.waitForTimeout(1000);
+        await pair.locator("#vr-out").click();
+        await pair.locator("#ask-site-only").click();
+        await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
+        // (b) The phone's answer signs in the world's signer at login.bitportal.network, as the phone's account.
+        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        await pressBackIntoVr(page, 30_000);
+        await world.waitForFunction(() => (window as any).done !== undefined, null, { timeout: 60_000 });
+        expect(await world.evaluate(() => (window as any).done)).toBe(true);
+        const state = await world.evaluate(() => (window as any).bl.state());
+        expect(state).toMatchObject({ signedIn: true });
+        expect(encodeNpub(state.pubkey)).toBe(npub);
+
+        // A typed code, at bitlogin.network: both of BitLogin's headset pages are named.
+        await pair.goto(`${OLD_AT}/pair/`);
+        await pair.locator("#code").fill("ZZZZ-ZZZZ");
+        await pair.locator("#find").click();
+        await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await pair.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says bitlogin.network or login.bitportal.network, on a headset you are holding?");
+        // A link naming an address that isn't BitLogin's is not believed: the phone names its own. (A page of its own:
+        // the same page with only another fragment isn't loaded again.)
+        const pairOdd = await phone.newPage();
+        await pairOdd.goto(`${OLD_AT}/pair/#${code}@https://login.bitportal.network.evil.example`);
+        await pairOdd.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await pairOdd.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says bitlogin.network, on a headset you are holding?");
+
+        // (d) For BitBrowser: the sign-in window at login.bitportal.network, with nobody signed in there, offers to bring
+        // the account from bitlogin.network, as the panel does. Brought, it asks the site's question as that account.
+        const desk = await browser.newContext();
+        await served(desk);
+        const deskNpub = await accountAtOld(desk, "bring");
+        const deskWorld = await desk.newPage();
+        await deskWorld.goto("https://w2.bitportal.network/");
+        expect(await deskWorld.evaluate(() => (window as any).isReady)).toMatchObject({ signedIn: false });
+        const [signInWindow] = await Promise.all([desk.waitForEvent("page"), deskWorld.locator("#here").click()]);
+        expect(new URL(signInWindow.url()).origin).toBe(NEW_AT);
+        await signInWindow.locator("#bring-signin").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await signInWindow.locator("#bring-signin").textContent()).toContain("Already have a BitLogin account?");
+        await signInWindow.waitForTimeout(1200);
+        const [bringWindow] = await Promise.all([desk.waitForEvent("page"), signInWindow.locator("#bring-signin-go").click()]);
+        expect(new URL(bringWindow.url()).origin).toBe(OLD_AT);
+        await bringWindow.waitForEvent("close", { timeout: 120_000 });
+        await signInWindow.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await signInWindow.locator("#bring-signin").isVisible()).toBe(false);
+        await signInWindow.waitForTimeout(1200);
+        await signInWindow.locator("#allow-app").click();
+        await deskWorld.waitForFunction(() => (window as any).signedIn !== undefined, null, { timeout: 60_000 });
+        expect(await deskWorld.evaluate(() => (window as any).signedIn)).toBe(true);
+        expect(encodeNpub((await deskWorld.evaluate(() => (window as any).bl.state())).pubkey)).toBe(deskNpub);
+        // Brought once: the window doesn't offer it again.
+        const again = await desk.newPage();
+        await again.goto(`${NEW_AT}/connect/`);
+        await again.waitForTimeout(1500);
+        expect(await again.locator("#bring-signin").isVisible()).toBe(false);
+      } finally {
+        for (const relay of relays) relay.keepsEphemeral = true;
+        await browser.close();
+      }
+    },
+    600_000
+  );
+
+  it(
     "Way 2 (switch on in this test only): the headset holds a key of its own, signs passes with the account's grant beside them, refuses the rest in words, and is signed out on the account's list",
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;

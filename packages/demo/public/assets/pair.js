@@ -3,7 +3,7 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { describePermissions, familyDomain, familyOf, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -43,8 +43,21 @@ const vrOn = VR_WAY || document.documentElement.dataset.vrWay === "on";
 let vrChoice = null;
 
 // The code from the address, and then out of it: it is not left in the history, or shown to a screen reader again.
-const fromLink = normalizeCode(decodeURIComponent(location.hash.slice(1)));
+// With it, the address of BitLogin's headset page it came from, where that is one this page takes codes from.
+const link = readPairLink(location.hash, location.origin);
+const fromLink = link.code;
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+/**
+ * The address the person is asked to check (2026-12-10): the one the headset page is really at. A scanned code names
+ * it; for a typed one, each of BitLogin's headset pages this page takes codes from (bitlogin.network or
+ * login.bitportal.network).
+ */
+const pageNames = (fromLink ? [link.page] : headsetPagesFor(location.origin)).map((page) => new URL(page).host);
+if (pageNames.join() !== location.host) {
+  const names = pageNames.join(" or ");
+  $("holding-ask").textContent = `Is the code on a page whose address bar says ${names}, on a headset you are holding?`;
+  $("type-where").textContent = `It is on the ${names} page on your headset, beside the code. You get one try.`;
+}
 
 let worker = null;
 let offer = null;

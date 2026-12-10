@@ -820,10 +820,15 @@ const signIn = () => {
     who = await readWho();
     if (!who) return;
     widget.remove();
+    $("bring-signin").hidden = true;
     ask();
   });
   // One widget at a time: this can be reached more than once in a window's life.
   $("widget-slot").replaceChildren(widget);
+  offerBringInWindow(() => {
+    widget.remove();
+    ask();
+  });
 };
 
 /** The ordinary widget, with the relays this page was given, where it names any. */
@@ -899,52 +904,90 @@ const carryAtLoad = async () => {
 const BRING = "bitlogin-bring";
 const BRUNG = "bitlogin:brought:v1";
 const bringFromAddress = () => (location.origin === "https://login.bitportal.network" ? "https://bitlogin.network" : document.documentElement.dataset.bringFrom || "");
+/**
+ * The press that brings the account (`ids` names its box): true once brought. Shared by the panel's account screen
+ * and, for BitBrowser (2026-12-10, the orchestrator's), the sign-in window's first screen at login.bitportal.network.
+ */
+const bringAtPress = async (from, ids) => {
+  // Opened first, inside the press: a window opens only there.
+  const win = window.open(`${from}/connect/#bring`, "bitlogin-bring", "popup,width=460,height=660");
+  if (!win) {
+    $(ids.none).hidden = false;
+    return false;
+  }
+  const own = await theWorker();
+  const to = await own.moveReady().catch(() => null);
+  if (!to) {
+    win.close();
+    $(ids.box).hidden = true;
+    return false;
+  }
+  const sealed = await new Promise((done) => {
+    const end = (value) => {
+      clearInterval(watch);
+      removeEventListener("message", on);
+      done(value);
+    };
+    const on = (e) => {
+      if (e.source !== win || e.origin !== from || !e.data || e.data.bitlogin !== BRING) return;
+      if (e.data.t === "ready") return void win.postMessage({ bitlogin: BRING, t: "to", to }, from);
+      end(e.data.t === "sealed" ? e.data.sealed : null);
+    };
+    addEventListener("message", on);
+    // Closed before it answered: nothing brought.
+    const watch = setInterval(() => win.closed && end(null), 500);
+  });
+  if (!sealed) {
+    $(ids.none).hidden = false;
+    return false;
+  }
+  try {
+    await own.moveOpen(sealed);
+    localStorage.setItem(BRUNG, String(Math.floor(Date.now() / 1000)));
+  } catch {
+    $(ids.none).hidden = false;
+    return false;
+  }
+  return true;
+};
+/** Whether the bring is offered here: at the new address, never brought before, with storage of its own. */
+const bringOffered = () => {
+  if (!bringFromAddress()) return false;
+  try {
+    return !localStorage.getItem(BRUNG);
+  } catch {
+    return false;
+  }
+};
 const offerBring = async () => {
   $("bring").hidden = true;
-  const from = bringFromAddress();
-  if (!inPanel || !from || who) return;
-  try {
-    if (localStorage.getItem(BRUNG)) return;
-  } catch {
-    return;
-  }
+  if (!inPanel || who || !bringOffered()) return;
   $("bring-none").hidden = true;
   $("bring").hidden = false;
   $("bring-go").onclick = async () => {
-    // Opened first, inside the press: a window opens only there.
-    const win = window.open(`${from}/connect/#bring`, "bitlogin-bring", "popup,width=460,height=660");
-    if (!win) return void ($("bring-none").hidden = false);
-    const own = await theWorker();
-    const to = await own.moveReady().catch(() => null);
-    if (!to) {
-      win.close();
-      $("bring").hidden = true;
-      return;
-    }
-    const sealed = await new Promise((done) => {
-      const end = (value) => {
-        clearInterval(watch);
-        removeEventListener("message", on);
-        done(value);
-      };
-      const on = (e) => {
-        if (e.source !== win || e.origin !== from || !e.data || e.data.bitlogin !== BRING) return;
-        if (e.data.t === "ready") return void win.postMessage({ bitlogin: BRING, t: "to", to }, from);
-        end(e.data.t === "sealed" ? e.data.sealed : null);
-      };
-      addEventListener("message", on);
-      // Closed before it answered: nothing brought.
-      const watch = setInterval(() => win.closed && end(null), 500);
-    });
-    if (!sealed) return void ($("bring-none").hidden = false);
-    try {
-      await own.moveOpen(sealed);
-      localStorage.setItem(BRUNG, String(Math.floor(Date.now() / 1000)));
-    } catch {
-      return void ($("bring-none").hidden = false);
-    }
     // Loaded again, the panel takes up what was brought, signed in as before.
-    bringUpToDate("account");
+    if (await bringAtPress(bringFromAddress(), { box: "bring", none: "bring-none" })) bringUpToDate("account");
+  };
+};
+/**
+ * The sign-in window's own offer (2026-12-10, for BitBrowser, which signs in through this window and never the panel):
+ * "Already have a BitLogin account?", as the panel says it. Brought, the window goes on to the site's question, signed
+ * in as that account, as after a sign-in here.
+ */
+const offerBringInWindow = (signedIn) => {
+  $("bring-signin").hidden = true;
+  if (inPanel || who || !bringOffered()) return;
+  $("bring-signin-none").hidden = true;
+  $("bring-signin").hidden = false;
+  $("bring-signin-go").onclick = async () => {
+    $("bring-signin-go").disabled = true;
+    const brought = await bringAtPress(bringFromAddress(), { box: "bring-signin", none: "bring-signin-none" });
+    $("bring-signin-go").disabled = false;
+    if (!brought) return;
+    who = await readWho();
+    if (!who) return void ($("bring-signin-none").hidden = false);
+    $("bring-signin").hidden = true;
+    signedIn();
   };
 };
 /** At bitlogin.network, opened by the panel's press: what is kept here, sealed for that panel's address alone. */

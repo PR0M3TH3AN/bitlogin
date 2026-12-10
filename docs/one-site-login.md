@@ -161,10 +161,24 @@ account, at either address.
     worlds, sealed to that key. Locked, it asks for the lock to be opened there first;
   - `moveOpen`, at the new address: kept as they were, never over anything kept there, and offered once.
   A local copy names the address it brings from on its page (`data-bring-from`), for the tests.
+- **The sign-in window offers it too (2026-12-10, the orchestrator's, for BitBrowser, which signs in through the
+  window and never the panel).** At login.bitportal.network, with nobody signed in and nothing brought before, the
+  window's first screen says "Already have a BitLogin account?" above the sign-in. The same press (`bringAtPress`,
+  connect.js); brought, the window goes on to the site's question as that account.
+- **A headset at a bitportal.network world (2026-12-10).** `signInFromPhone()` opens login.bitportal.network's own
+  `/headset/` (the same build, no header change). Its QR and words send the phone to `https://bitlogin.network/pair/`,
+  where the accounts people have are kept (`phoneAddress`, `headsetPairUrl`, embedded/pair.ts). The headset page's
+  address follows the code in the link's fragment (`#K7QF-3MPX@https://login.bitportal.network`); the phone believes
+  only an address of BitLogin's own headset pages it takes codes from (`readPairLink`, `headsetPagesFor`). The
+  headset page's first line names the address it is at ("Check that the address bar says login.bitportal.network."),
+  and so does the phone's question; for a typed code the phone names both. The phone's answer is sealed to the
+  world's signer at login.bitportal.network (the offer's `to`), as before. A local copy names its phone's address on
+  its page (`data-pair-at`).
 - The lock-keeper starts at BitLogin's own addresses framed as well as at the top, so the key brought with the lock
   opens the panel with no PIN.
-- Tests: worker/move.test.ts; securityPolicy.test.ts; storageAccess.e2e "brings an account and its lock from
-  BitLogin's other address".
+- Tests: worker/move.test.ts; securityPolicy.test.ts; pair.test.ts; storageAccess.e2e "brings an account and its lock
+  from BitLogin's other address"; passkey.e2e "BitPortal's switch", a headset at a bitportal.network world signed in
+  from a phone through login.bitportal.network's /headset/, and the window's bring.
 
 ## Firefox: the passkey window (built 2026-12-09)
 
