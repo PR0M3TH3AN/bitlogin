@@ -4,14 +4,16 @@
  *
  * - It answers only the window that opened it (never a parent: the page is never framed, `frame-ancestors 'none'`),
  *   and only where that opener's address, as the browser stamps it, is BitLogin's other address exactly
- *   (`mayMoveTo`, as the move is gated). Any other page that opens it gets "refused", and no prompt is shown.
+ *   (`mayMoveTo`, as the move is gated). It says "ready" to that address only, so any other page that opens it hears
+ *   nothing at all, and an ask from it gets no answer and no prompt.
  * - It is asked for one of four, by name. It builds the options itself, from BitLogin's own code: the asker names no
  *   salt, no rpId and no challenge, so it can ask for no secret but the account's and the lock's PRF output.
  * - It says who asked, and for what, before the prompt. The prompt starts at once; a button is shown only where the
  *   browser refuses a prompt without a press.
  * - One prompt, then it closes. Where the opener has gone meanwhile, nothing is posted.
  */
-import { mayMoveTo, MOVE_TO } from "./worker/move.js";
+import { mayMoveTo, MOVE_FROM, MOVE_TO } from "./worker/move.js";
+import { isLocalAddress } from "./embedded/permissions.js";
 import { accountPasskeyPrf } from "./passkey.js";
 import { lockDeviceMake, lockDevicePrf } from "./lockDevice.js";
 import { bytesToBase64url } from "@bitlogin/core/crypto";
@@ -79,6 +81,23 @@ export interface PasskeyWindowView {
   close(): void;
 }
 
+/**
+ * The one address a window at `own` answers: login.bitportal.network at bitlogin.network; at a local copy (the tests),
+ * the other local address its page names (`data-passkey-asker`); nowhere else, "".
+ */
+export function passkeyAskerFor(own: string, named?: string): string {
+  if (own === MOVE_FROM) return MOVE_TO;
+  if (named && isLocalAddress(own) && isLocalAddress(named)) {
+    try {
+      const at = new URL(named).origin;
+      return at !== own && mayMoveTo(own, at) ? at : "";
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
 /** Serve the window: wait for its opener's one ask, and answer it. `w` is the window (for the tests). */
 export function servePasskeyWindow(view: PasskeyWindowView, w: Window = window, run: typeof runPasskeyAsk = runPasskeyAsk): void {
   const opener = w.opener as Window | null;
@@ -88,6 +107,11 @@ export function servePasskeyWindow(view: PasskeyWindowView, w: Window = window, 
     return;
   }
   const own = w.location.origin;
+  const asker = passkeyAskerFor(own, w.document?.documentElement?.dataset?.passkeyAsker);
+  if (!asker) {
+    view.say("BitLogin's passkey window answers only BitLogin's own pages.");
+    return;
+  }
   let taken = false;
   /** Posted only to the opener that asked, only while it is there, and only to the address it asked from. */
   const post = (message: Record<string, unknown>, to: string): boolean => {
@@ -97,7 +121,7 @@ export function servePasskeyWindow(view: PasskeyWindowView, w: Window = window, 
   };
   // Said until asked; the opener gone before it asked: nothing to do, and the window closes.
   const ready = setInterval(() => {
-    if (!post({ t: "ready" }, "*")) {
+    if (!post({ t: "ready" }, asker)) {
       clearInterval(ready);
       view.close();
     }
@@ -108,14 +132,11 @@ export function servePasskeyWindow(view: PasskeyWindowView, w: Window = window, 
   };
   w.addEventListener("message", (e: MessageEvent) => {
     if (taken || e.source !== opener || !e.data || typeof e.data !== "object" || (e.data as { bitlogin?: unknown }).bitlogin !== PASSKEY_KIND || (e.data as { t?: unknown }).t !== "ask") return;
+    // Any other address: no answer at all, and no prompt. It was never told the window is there.
+    if (e.origin !== asker || !mayMoveTo(own, e.origin)) return;
     taken = true;
     clearInterval(ready);
     const to = e.origin;
-    if (!mayMoveTo(own, to)) {
-      post({ t: "refused", why: "BitLogin's passkey is used only by BitLogin's own pages." }, to);
-      view.say("This page can't use your BitLogin passkey from here.");
-      return finish();
-    }
     const asked = readPasskeyAsk(e.data);
     if (!asked) {
       post({ t: "failed", why: "That isn't something BitLogin's passkey window does." }, to);
@@ -147,5 +168,5 @@ export function servePasskeyWindow(view: PasskeyWindowView, w: Window = window, 
     };
     void attempt();
   });
-  post({ t: "ready" }, "*");
+  post({ t: "ready" }, asker);
 }

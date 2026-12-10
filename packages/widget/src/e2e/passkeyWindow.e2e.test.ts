@@ -35,8 +35,11 @@ describe.skipIf(!playwright)("BitLogin's passkey window", () => {
   let asker: { server: Server; origin: string };
   let passkeyAt: { server: Server; origin: string };
 
-  /** The built demo at a local address of its own; `askVia` makes it a page that asks a passkey window. */
-  const serve = (relayList: string, askVia: () => string): Promise<{ server: Server; origin: string }> =>
+  /**
+   * The built demo at a local address of its own; `askVia` makes it a page that asks a passkey window, and `answer` a
+   * passkey window that answers that address (as bitlogin.network's answers login.bitportal.network only).
+   */
+  const serve = (relayList: string, askVia: () => string, answer: () => string = () => ""): Promise<{ server: Server; origin: string }> =>
     new Promise((done) => {
       const server = createServer(async (req, res) => {
         const url = new URL(req.url ?? "/", "http://x");
@@ -47,7 +50,7 @@ describe.skipIf(!playwright)("BitLogin's passkey window", () => {
         if (relative === "/demo.html") {
           body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${relayList}" discovery-relays="${relayList}">`);
         }
-        if (relative === "/connect/index.html") body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}"${askVia() ? ` data-passkey-window="${askVia()}"` : ""}>`);
+        if (relative === "/connect/index.html") body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}"${askVia() ? ` data-passkey-window="${askVia()}"` : ""}${answer() ? ` data-passkey-asker="${answer()}"` : ""}>`);
         res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
       });
       // localhost, not an IP: a passkey takes no bare address for its domain. Two ports are two addresses.
@@ -57,7 +60,7 @@ describe.skipIf(!playwright)("BitLogin's passkey window", () => {
   beforeAll(async () => {
     relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
     const list = relays.map((r) => r.url).join(",");
-    passkeyAt = await serve(list, () => "");
+    passkeyAt = await serve(list, () => "", () => asker.origin);
     asker = await serve(list, () => passkeyAt.origin);
   }, 60_000);
 
@@ -166,7 +169,7 @@ describe.skipIf(!playwright)("BitLogin's passkey window", () => {
     }
   }, 300_000);
 
-  it("answers no other address: no prompt, only a refusal", async () => {
+  it("says nothing to any other address: no message, no prompt, even to an ask sent blind", async () => {
     const browser = await playwright!.chromium.launch();
     try {
       const context = await browser.newContext();
@@ -175,24 +178,25 @@ describe.skipIf(!playwright)("BitLogin's passkey window", () => {
       const page = await context.newPage();
       await page.goto("https://stranger.example/");
       const [popup] = await Promise.all([context.waitForEvent("page"), page.evaluate((at) => void ((globalThis as any).opened = window.open(`${at}/connect/#passkey`, "x", "popup")), passkeyAt.origin)]);
-      // The other address asks as login.bitportal.network would, for a sign-in.
-      const said = await page.evaluate(
+      await popup.waitForLoadState("domcontentloaded");
+      // The other address asks as login.bitportal.network would, for a sign-in, again and again, without being told
+      // the window is there; and listens for anything at all from it.
+      const heard = await page.evaluate(
         (at) =>
           new Promise<unknown[]>((done) => {
             const heard: unknown[] = [];
-            addEventListener("message", (e) => {
-              if (e.origin !== at || e.data?.bitlogin !== "bitlogin-passkey") return;
-              heard.push(e.data);
-              if (e.data.t === "ready" && heard.length === 1) (globalThis as any).opened.postMessage({ bitlogin: "bitlogin-passkey", t: "ask", ask: "sign-in" }, at);
-              if (e.data.t !== "ready") done(heard);
-            });
-            setTimeout(() => done(heard), 15_000);
+            addEventListener("message", (e) => void heard.push({ origin: e.origin, data: e.data }));
+            const blind = setInterval(() => (globalThis as any).opened.postMessage({ bitlogin: "bitlogin-passkey", t: "ask", ask: "sign-in" }, at), 300);
+            setTimeout(() => {
+              clearInterval(blind);
+              done(heard);
+            }, 6000);
           }),
         passkeyAt.origin
       );
-      expect(said.at(-1)).toMatchObject({ t: "refused" });
-      expect(JSON.stringify(said)).not.toContain("prf");
-      await popup.locator("#passkey-line", { hasText: "can't use your BitLogin passkey from here" }).waitFor({ timeout: 10_000 });
+      expect(heard).toEqual([]);
+      // No prompt was started: the window never said who was asking.
+      expect(await popup.locator("#passkey-line").textContent()).not.toContain("is asking");
     } finally {
       await browser.close();
     }

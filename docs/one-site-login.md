@@ -219,7 +219,8 @@ bitlogin.network itself never uses the window.
 **How.**
 1. At the press, the page opens `https://bitlogin.network/connect/#passkey` (inside the press, so it opens). On a
    phone that is a tab, as the sign-in window is.
-2. The window says "ready" to its opener. The opener answers with one ask, naming only which of four it is:
+2. The window says "ready" to its opener, addressed to `https://login.bitportal.network` only (the orchestrator,
+   2026-12-09), so an opener anywhere else is never told the window is there. The opener answers with one ask, naming only which of four it is:
    - `sign-in`: the account passkey, discovered, the account salt;
    - `sign-up`: a new account passkey, then the pinned assertion where the authenticator gives PRF only then
      (audit BL-17, as `runPasskeyCeremony` does);
@@ -228,8 +229,8 @@ bitlogin.network itself never uses the window.
 3. The window builds the options itself, from BitLogin's own code. **The asker never names a salt, an rpId or a
    challenge**, so it can't ask for any secret but those four. That is the line that matters.
 4. The window answers only an opener whose origin, as the browser stamps it (`e.origin`), is exactly
-   `https://login.bitportal.network`, and posts the answer to that origin only. Any other page that opens it gets
-   "refused" and no prompt. It runs one ceremony, then closes.
+   `https://login.bitportal.network`, and posts the answer to that origin only. Any other page that opens it hears
+   nothing at all: an ask from it gets no answer and no prompt. It runs one ceremony, then closes.
 5. The answer is the PRF output (base64url), plus the credential id for `lock-add`. The page goes on exactly as after
    a direct prompt.
 
@@ -246,7 +247,7 @@ and an opener gone mid-prompt get nothing; the press-only-when-needed rule. A br
 (passkeyWindow.e2e.test.ts), two local copies served with the live headers, the asker told to use the other
 (`data-passkey-window`), and a virtual authenticator in the window only (so every answer came through it): an account
 made from the account page, the lock's device unlock added, the lock's window closed early (still locked, and the PIN
-opens it); and a foreign address refused with no prompt. Firefox in Playwright has no virtual authenticator, so a real
+opens it); and a foreign address that asks blind hears nothing and starts no prompt. Firefox in Playwright has no virtual authenticator, so a real
 Firefox passkey is the owner's check (above).
 
 **Answered (the orchestrator, 2026-12-09):** the prompt starts as the window opens, with the button only where the
