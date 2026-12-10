@@ -5,7 +5,8 @@
  */
 import { labelSalt } from "@bitlogin/core/crypto";
 import { cleanOrigin } from "./policy.js";
-import { heldAsLocal, mayHold, readPermissions, RESERVED_KINDS, type AppPermissions } from "./permissions.js";
+import { heldAsLocal, isLocalAddress, mayHold, readPermissions, RESERVED_KINDS, type AppPermissions } from "./permissions.js";
+import { MOVE_FROM, MOVE_TO } from "../worker/move.js";
 
 /**
  * Paused (the owner's "Yes, pause it now", 2026-11-25): a world draws everything a headset shows, the code and the
@@ -81,6 +82,53 @@ export function pairSecret(input: unknown): Uint8Array | null {
 
 /** The QR's address: the code in the fragment, which a browser sends to no server. */
 export const pairUrl = (signIn: string, code: string): string => `${signIn}/pair/#${code}`;
+
+/**
+ * Where BitLogin's headset page at `here` sends the phone (2026-12-10, the orchestrator's, for BitPortal's switch to
+ * login.bitportal.network): to bitlogin.network's /pair/ from login.bitportal.network, as the accounts people already
+ * have are kept there. The phone's answer is sealed to the world's signer all the same (the offer's `to`), wherever
+ * that signer is. A local copy may name another local address for its phone (`named`, the page's data-pair-at).
+ */
+export function phoneAddress(here: string, named?: string): string {
+  if (here === MOVE_TO) return MOVE_FROM;
+  if (isLocalAddress(here) && named && isLocalAddress(named) && cleanOrigin(named) === named) return named;
+  return here;
+}
+
+/**
+ * The QR's address for BitLogin's headset page at `here`. Where the phone's page is at another address, the headset
+ * page's own address follows the code (`#K7QF-3MPX@https://login.bitportal.network`), so the phone can name the
+ * address the person is to check. Still in the fragment: no server sees it.
+ */
+export function headsetPairUrl(here: string, code: string, named?: string): string {
+  const phone = phoneAddress(here, named);
+  return phone === here ? pairUrl(phone, code) : `${pairUrl(phone, code)}@${here}`;
+}
+
+/**
+ * The addresses of BitLogin's headset pages a phone's /pair/ at `phone` takes codes from: its own, and
+ * login.bitportal.network at bitlogin.network. A local copy takes any local address.
+ */
+export const headsetPagesFor = (phone: string): readonly string[] => (phone === MOVE_FROM ? [MOVE_FROM, MOVE_TO] : [phone]);
+
+/**
+ * A phone's link, read: the code, and the address of the headset page it came from where the link names one of
+ * BitLogin's own that this phone takes codes from (`page`). Anything else named is not believed: `page` is then
+ * this phone's own address, as before.
+ */
+export function readPairLink(fragment: string, phone: string): { code: string; page: string } {
+  let text = fragment.replace(/^#/u, "");
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    return { code: "", page: phone };
+  }
+  const at = text.indexOf("@");
+  const code = normalizeCode(at < 0 ? text : text.slice(0, at));
+  const named = at < 0 ? "" : text.slice(at + 1);
+  const known = named !== "" && cleanOrigin(named) === named && (headsetPagesFor(phone).includes(named) || (isLocalAddress(phone) && isLocalAddress(named)));
+  return { code, page: known ? named : phone };
+}
 
 /** An offer, read back: the headset's one-time key, the code's hash, the site it is at, its label, until when. */
 export interface PairOffer {

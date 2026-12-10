@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, pairUrl, renderQrSvg, VR_CHOICES, VR_WAY } from "../vendor/bitlogin/bitlogin-window.js";
+import { deviceLabel, findEmbeddedSigner, headsetPairUrl, phoneAddress, renderQrSvg, VR_CHOICES, VR_WAY } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +21,15 @@ const relays = {
 };
 /** VR way and "Create an account using Phone": on, as the worker has them (`VR_WAY`). */
 const vrOn = VR_WAY || document.documentElement.dataset.vrWay === "on";
+
+// Where the phone goes (2026-12-10): bitlogin.network's /pair/, from login.bitportal.network, where the accounts people
+// have are kept. A local copy may name its phone's address (data-pair-at).
+const phoneAt = phoneAddress(location.origin, document.documentElement.dataset.pairAt);
+// The address this page is really at, in its first line, where it isn't the phone's (login.bitportal.network).
+if (phoneAt !== location.origin) {
+  $("check").querySelector("strong").textContent = `Check that the address bar says ${location.host}.`;
+  $("phone-at").textContent = `${new URL(phoneAt).host}/pair`;
+}
 
 // The first line is the trust: said again whenever this page is looked at again, as a world may have moved it.
 const recheck = () => {
@@ -126,9 +135,11 @@ const begin = async () => {
     // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
     // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
     const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, creating ? undefined : (found.wants ?? undefined));
-    const url = pairUrl(location.origin, offer.code);
+    const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
     $("qr").replaceChildren(document.importNode(svg, true));
+    // What the QR says, kept beside it (it is the code, already shown here, and the phone's address).
+    $("qr").dataset.url = url;
     $("code").textContent = offer.code;
     $("number-line").hidden = true;
     const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));

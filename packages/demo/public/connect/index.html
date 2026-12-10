@@ -512,6 +512,13 @@
     <div class="connect-warning" data-panel-only hidden>
       <p><strong>A world can draw a copy of this panel.</strong> A passkey can't be fooled by one. If you type a password and your password manager doesn't offer to fill it in, stop. Never type your recovery phrase or private key into anything a world shows you.</p>
     </div>
+    <!-- For BitBrowser, which signs in through this window (2026-12-10): what the panel offers, at login.bitportal.network. -->
+    <div id="bring-signin" class="connect-known" hidden>
+      <p>Already have a BitLogin account?</p>
+      <p class="connect-small">Bring it here from bitlogin.network once, and you'll be signed in in every BitPortal world.</p>
+      <button id="bring-signin-go" class="btn" type="button">Bring my BitLogin account</button>
+      <p id="bring-signin-none" class="connect-small" hidden>Nothing was brought. You can sign in here instead.</p>
+    </div>
     <div id="widget-slot"></div>
     <div class="cta-row"><button id="deny-2" class="btn secondary" type="button">Not now</button></div>
   </section>

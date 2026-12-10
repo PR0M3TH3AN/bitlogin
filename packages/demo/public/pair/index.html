@@ -27,7 +27,7 @@
     </div>
 
     <div id="step-holding" hidden>
-      <p><strong>Is the code on a page whose address bar says bitlogin.network, on a headset you are holding?</strong></p>
+      <p><strong id="holding-ask">Is the code on a page whose address bar says bitlogin.network, on a headset you are holding?</strong></p>
       <p class="connect-small">A world can draw anything inside it, a code too. Only BitLogin's own page, outside the world, shows a code you can trust.</p>
       <div class="cta-row">
         <button id="holding-yes" class="btn secondary" type="button">Yes</button>
@@ -49,7 +49,7 @@
 
     <form id="step-type" hidden>
       <p><strong>Type the number your headset shows.</strong></p>
-      <p class="connect-small">It is on the bitlogin.network page on your headset, beside the code. You get one try.</p>
+      <p class="connect-small" id="type-where">It is on the bitlogin.network page on your headset, beside the code. You get one try.</p>
       <p><input id="typed" class="connect-input" autocomplete="off" inputmode="numeric" maxlength="2" placeholder="47" aria-label="The number your headset shows" /></p>
       <div class="cta-row"><button class="btn" type="submit">Continue</button></div>
     </form>

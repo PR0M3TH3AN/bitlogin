@@ -11,7 +11,9 @@ Sign in on the headset with the sign-in window instead."), and a headset's `pair
 are shown only on BitLogin's own top-level page, `/headset/`, in the headset's 2D browser, whose address bar a world
 can't draw over. It opens with what is happening, in large type and its own colours before anything else loads:
 "Finish on your phone", and that the person goes back into VR signed in (the owner's Quest, 2026-12-09: a white wall
-was taken for a crash). Then: "Check that the address bar says bitlogin.network." A world opens it from a press,
+was taken for a crash). Then: "Check that the address bar says bitlogin.network." (At login.bitportal.network, for
+BitPortal's worlds, 2026-12-10: that address, and the phone is sent to bitlogin.network's /pair/, where the accounts
+are; the phone's question names the address too. one-site-login.md, As built.) A world opens it from a press,
 as a window with its link back (`window.open("<signIn>/headset/", "bitlogin-headset", "popup")`, or
 `client.signInFromPhone()`, which returns `{ opened, done }`: `opened` false where the browser refused the window, and `done` settling once it closes, true if signed in); the page finds the world's signer through its opener, as the sign-in window does, so the
 site is the browser's word and the phone seals the hand-off to that signer's one-time key (the offer's `to`). The page
