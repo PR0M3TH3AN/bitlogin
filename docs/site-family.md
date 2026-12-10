@@ -301,6 +301,12 @@ carry".
    - nothing written over a guest or an account already on the new side;
    - a seal at most once a minute;
    - the old guest kept, so nothing is lost if a carry stops halfway.
+   **Across BitLogin's two addresses** (the shell switch, 2026-12-09): the
+   pins are on the portals' addresses, never on BitLogin's own, so the carry
+   works the same when the old portal frames BitLogin at `bitlogin.network`
+   and the new portal and its worlds frame it at `login.bitportal.network`.
+   A browser test (passkey.e2e, desk and phone) carries a guest that way, and
+   finds the same guest in a world under the new portal.
    **The limit, plainly.** The old frame can't prove the key it seals to was
    made by BitLogin's frame on the new side: the two frames are BitLogin's,
    but in storage kept apart, and share no secret a guest could hold. So a
