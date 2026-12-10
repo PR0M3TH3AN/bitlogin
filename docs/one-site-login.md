@@ -165,3 +165,56 @@ account, at either address.
   opens the panel with no PIN.
 - Tests: worker/move.test.ts; securityPolicy.test.ts; storageAccess.e2e "brings an account and its lock from
   BitLogin's other address".
+
+## Firefox: the passkey window (design, 2026-12-09; not built)
+
+Decision 3 said a browser without related origin requests gets one window for a passkey at login.bitportal.network.
+156 didn't build it: there today, in Firefox, a passkey sign-in, sign-up or the lock's device unlock fails with an
+error (password sign-in works). Nothing links there until BitPortal switches its shell, and that switch waits on this.
+
+**What a passkey is for, in BitLogin.** Only its PRF output, under a salt of BitLogin's own. Sign-in and sign-up
+derive the account's credential from it in the page (`runPasskeyCeremony`, `passkey.ts`). The lock's device unlock
+wraps the lock key with it (`lockDevice.ts`, its own salt). Nothing else of the passkey is used. So the window needs
+to run only the passkey prompt, at bitlogin.network, and hand back the PRF output. It signs nobody in at
+bitlogin.network, carries no session, and leaves the move's rules (once, into an empty store) as they are.
+
+**When.** Only at login.bitportal.network (where `rpIdHere()` names `bitlogin.network`, not the page's own host), and
+only where the browser doesn't say it can: `PublicKeyCredential.getClientCapabilities()` without `relatedOrigins:
+true`, or no such method. Chrome, Edge, Brave and the Quest browser say it and keep today's direct prompt.
+bitlogin.network itself never uses the window.
+
+**How.**
+1. At the press, the page opens `https://bitlogin.network/connect/#passkey` (inside the press, so it opens). On a
+   phone that is a tab, as the sign-in window is.
+2. The window says "ready" to its opener. The opener answers with one ask, naming only which of four it is:
+   - `sign-in`: the account passkey, discovered, the account salt;
+   - `sign-up`: a new account passkey, then the pinned assertion where the authenticator gives PRF only then
+     (audit BL-17, as `runPasskeyCeremony` does);
+   - `lock-open`, with the lock passkey's credential id: that passkey only, the lock's salt;
+   - `lock-add`: a new lock passkey, the lock's salt.
+3. The window builds the options itself, from BitLogin's own code. **The asker never names a salt, an rpId or a
+   challenge**, so it can't ask for any secret but those four. That is the line that matters.
+4. The window answers only an opener whose origin, as the browser stamps it (`e.origin`), is exactly
+   `https://login.bitportal.network`, and posts the answer to that origin only. Any other page that opens it gets
+   "refused" and no prompt. It runs one ceremony, then closes.
+5. The answer is the PRF output (base64url), plus the credential id for `lock-add`. The page goes on exactly as after
+   a direct prompt.
+
+**What a page can and can't get.** login.bitportal.network's own page gets what it would get from a direct prompt in
+Chrome, no more. Another origin gets nothing: no prompt is shown for it. The browser's prompt names bitlogin.network,
+and the window says which address asked.
+
+**Cost to the visitor in Firefox there:** a window (a tab on a phone) for each passkey use: each sign-in, sign-up,
+and opening the lock by the device. The PIN and a password need no window.
+
+**Tests.** Unit tests for the gate (which browsers get the window; which origins are answered; that an ask can't
+name a salt). A browser test in Chromium with a virtual authenticator, a local copy told to use the window
+(`data-passkey-window`, as `data-bring-from` is used for the move): a sign-up, a sign-in and the lock's device unlock
+through the window give the same results as the direct prompt. Firefox in Playwright has no virtual authenticator, so
+a real Firefox passkey is one of the owner's checks.
+
+**Questions for the orchestrator:**
+1. Start the prompt as the window opens, or show one "Continue with your passkey" button first? Recommend: at once,
+   with the button shown only if the browser refuses without a press. It costs one press less.
+2. Where `getClientCapabilities` is missing (older browsers), the window, as above? Recommend yes: a window that works
+   over a prompt that fails.
