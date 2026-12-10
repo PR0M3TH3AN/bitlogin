@@ -125,6 +125,14 @@ field's text is 16 px; the phrase is two words a row below 340 px. A desktop's m
 panel's size tests pass unchanged). All five pass with nothing under 44 px, nothing wider than the panel, and no field
 under 16 px.
 
+**Second part (2026-12-09):** the same five screens, carried on past the question to the wallet's first screen, the
+lock's settings, the PIN asked in the account page after Lock now, the panel's own unlock before the wallet, and
+"Already have a BitLogin account?" (shown where the panel names an address to bring from). Found on all five: the
+wallet's mint field and "Use this mint" were 41 to 42 px; the panel's own PIN field (`#unlock-pin`, with no class of
+its own) 21 to 28 px, and its text 13 px in Chromium, which a phone zooms into. Fixed with one rule under
+`any-pointer: coarse`: every field of the page 16 px text and at least 44 px, and every button at least 44 px, on
+every screen, the wallet's other forms included. All five pass; a desktop's sizes are unchanged (the size tests pass).
+
 What a stand-in can't tell, for the owner's checks on real devices (to go on NSWP's `docs/owner-quest-checks.md`,
 which BitLogin doesn't edit):
 1. **The Quest browser, flat, in BitPortal:** do the panel's buttons come up large (it tells pages it can be touched)?
