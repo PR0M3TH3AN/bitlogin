@@ -1,7 +1,8 @@
 # One sign-in across BitPortal: BitLogin at login.bitportal.network
 
-Asked by the orchestrator for the owner (2026-12-10: "one login across all bitportal. Why cant it be done?").
-A design only: nothing here is built.
+Asked by the orchestrator for the owner (2026-12-09: "one login across all bitportal. Why cant it be done?").
+Built on beta (see "As built" at the end); nothing is deployed. The DNS record and adding the domain to the Vercel
+project are the owner's word.
 
 ## Why there is still a press
 
@@ -60,14 +61,15 @@ password. So the worst case is one sign-in. The carry-over makes even that unnee
 2. The press opens `bitlogin.network` in a small window (top-level, so it reads its own first-party store). The window
    and the opening frame then exchange what a hand-off exchanges today (docs/sign-in-window.md): the receiving worker
    makes a one-time key, and the window's worker seals the signed-in account and the accounts kept there to it.
-   Guests are included, by family; their grants stay per address. The sealed bytes pass through the pages only
-   sealed.
+   bitportal.network's guest comes too, and the grants kept for bitportal.network and its worlds, so no world asks
+   again. The sealed bytes pass through the pages only sealed.
 3. `login.bitportal.network` keeps them as a sign-in is kept, beside anything it has already.
 4. bitlogin.network keeps everything it had. Nothing is deleted there.
 
-With the lock on at bitlogin.network, the window asks for the PIN once, as today, and the accounts arrive sealed. The
-new store gets its own lock record when the person turns the lock on there. Carrying the lock over would mean copying
-its sealed record and its tries. That can be done, but it is left out unless the owner wants it.
+With the lock on at bitlogin.network, the window asks for the PIN once (or not at all, where the lock-keeper holds it
+already), and the lock comes too: its record as it was (the same PIN, the same device unlock, its count of wrong tries)
+and its key, under which the accounts are sealed again at the new address. The key goes to the new address's
+lock-keeper, so the panel, loaded again, is open with no PIN typed twice.
 
 Where the person never presses, nothing is lost: bitlogin.network still has their accounts, and the next press, or a
 sign-in, brings them.
@@ -94,9 +96,11 @@ of passkeys per person.
 
 ## Frame-ancestors and the content rules
 
-`login.bitportal.network` sends the same headers as bitlogin.network, by path, with these differences:
-- **The panel** (`/connect/panel/`): `frame-ancestors https://bitportal.network https://*.bitportal.network`, in place
-  of today's list. While both addresses serve the panel, bitlogin.network keeps its own list for bitblocks.network.
+`login.bitportal.network` sends exactly the same headers as bitlogin.network, by path:
+- **The panel** (`/connect/panel/`): today's list, unchanged. It is framed only by BitPortal's shell
+  (bitportal.network, www.bitportal.network, portal.bitblocks.network), never by a world, and never under a wildcard
+  (securityPolicy.test.ts pins that). The first draft of this design said `https://*.bitportal.network`; that would
+  have let any world frame the panel, so it was dropped.
 - **The signer frame** (`/signer/`): `frame-ancestors https:`, as today, since any site may embed it. Its rules for
   who may do what are by the world's address, not by where it is framed.
 - **`connect-src`, `worker-src`, `script-src`:** `'self'` means `login.bitportal.network` there, so they're unchanged.
@@ -135,8 +139,29 @@ account, at either address.
 - Every release is served at both addresses. The release check reads both back.
 - bitblocks.network keeps its one press per browser until its worlds move.
 
-## Open questions for the owner
+## Decided (the orchestrator, under the owner's standing rule: least friction, 2026-12-09)
 
-1. The address: `login.bitportal.network`, or another name under bitportal.network.
-2. Carry the lock's record over, or set it again at the new address.
-3. Firefox, if related origin requests are still missing: one window for a passkey there.
+1. The address is `login.bitportal.network`. The DNS record and the Vercel domain stay the owner's word, asked when
+   the build is ready.
+2. The lock's record is carried over, sealed record and tries, so nobody sets a PIN twice.
+3. Firefox without related origin requests gets one window for a passkey there. Accepted.
+
+## As built
+
+- `SIGN_IN_ADDRESSES` (embedded/permissions.ts) names `https://login.bitportal.network`.
+- Passkeys name `rpId: "bitlogin.network"` explicitly at both real addresses (passkey.ts `rpIdFor`), for sign-in and
+  the lock's device unlock; elsewhere (a local copy, the beta address) the page's own host, as before.
+- `/.well-known/webauthn` lists `https://login.bitportal.network`, served as `application/json` (vercel.json), pinned
+  by securityPolicy.test.ts.
+- The panel's line, "Already have a BitLogin account?", shows at login.bitportal.network where nobody is signed in.
+  Its press opens `https://bitlogin.network/connect/#bring`. The worker steps (worker/move.ts, cryptoWorker.ts):
+  - `moveReady`, at the new address only, and only while its store keeps nothing: a one-time key;
+  - `moveSeal`, at bitlogin.network only, for the new address only (`mayMoveTo`): the signed-in account and every
+    account kept, the lock's record and key, bitportal.network's guest, and the grants for bitportal.network and its
+    worlds, sealed to that key. Locked, it asks for the lock to be opened there first;
+  - `moveOpen`, at the new address: kept as they were, never over anything kept there, and offered once.
+  A local copy names the address it brings from on its page (`data-bring-from`), for the tests.
+- The lock-keeper starts at BitLogin's own addresses framed as well as at the top, so the key brought with the lock
+  opens the panel with no PIN.
+- Tests: worker/move.test.ts; securityPolicy.test.ts; storageAccess.e2e "brings an account and its lock from
+  BitLogin's other address".

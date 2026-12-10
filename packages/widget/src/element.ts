@@ -28,7 +28,8 @@ import {
   buildPasskeyGetOptions,
   deriveCredentialFromPrf,
   extractPrfOutput,
-  passkeySupported
+  passkeySupported,
+  rpIdHere
 } from "./passkey.js";
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
@@ -1598,8 +1599,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private async runPasskeyCeremony(kind: "get" | "create"): Promise<{ loginName: string; password: string } | null> {
     try {
       const credential = (kind === "get"
-        ? await navigator.credentials.get(buildPasskeyGetOptions())
-        : await navigator.credentials.create(buildPasskeyCreateOptions("BitLogin"))) as PublicKeyCredential | null;
+        ? await navigator.credentials.get(buildPasskeyGetOptions(rpIdHere()))
+        : await navigator.credentials.create(buildPasskeyCreateOptions("BitLogin", rpIdHere()))) as PublicKeyCredential | null;
       if (!credential) throw new Error("The passkey ceremony returned nothing.");
       let prf = extractPrfOutput(credential);
       if (!prf && kind === "create") {
@@ -1609,7 +1610,7 @@ export class BitLoginAuthElement extends HTMLElement {
         // would let the sheet offer an older passkey and silently bind a
         // different account (audit BL-17).
         const assertion = (await navigator.credentials.get(
-          buildPasskeyGetOptions(undefined, credential.rawId)
+          buildPasskeyGetOptions(rpIdHere(), credential.rawId)
         )) as PublicKeyCredential | null;
         prf = assertion ? extractPrfOutput(assertion) : null;
       }

@@ -19,6 +19,11 @@ const vercel = JSON.parse(readFileSync(new URL("../../../../vercel.json", import
  * rather than matched wrongly. (No regular expression is built from the file: the pinned rules forbid one.)
  */
 export function underSource(source: string, path: string): boolean {
+  // One file, named exactly (the related-origins list for passkeys, /.well-known/webauthn).
+  if (!source.includes("(")) {
+    if (!/^\/[a-z0-9./-]+$/u.test(source) || source.endsWith("/")) throw new Error(`A header rule of a shape not read here: ${source}`);
+    return path === source;
+  }
   const open = source.indexOf("(");
   const prefix = source.slice(0, open);
   const rest = source.slice(open);

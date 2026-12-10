@@ -190,7 +190,7 @@ best for the visitor.
 - **SA-D4. Changed:** being known needs no ask, acting does (SA8). A visitor is known by key, name and picture in every
   world, with no press where the browser allows it (the owner, 2026-12-09: "No press"), and after the panel's one
   press where it doesn't; Allow is for acting.
-- **SA-D5. Changed, against SA-D2 (2026-12-10; the owner: "i want zero friction moving from world to world"):**
+- **SA-D5. Changed, against SA-D2 (2026-12-09; the owner: "i want zero friction moving from world to world"):**
   step 2 is built as a lock-keeper, not as one worker across worlds.
   - Why: the worker keeps one world's state as module state (about 480 reads of its session, and some 25 other
     variables), and it runs requests at once in lanes, so it can't swap world A's session out for world B's around a

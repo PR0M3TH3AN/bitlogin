@@ -336,6 +336,12 @@ export interface HeadlessSigner {
   liftSessionReady(): Promise<{ to: string | null; why?: "locked" }>;
   liftSessionSeal(to: string): Promise<{ senderPublicKey: string; payload: string } | null>;
   liftSessionOpen(sealed: { senderPublicKey: string; payload: string }): Promise<"kept" | "beside" | "locked">;
+  /** Bringing BitLogin's sign-ins to login.bitportal.network, once (docs/one-site-login.md): the new address's key. */
+  moveReady(): Promise<string | null>;
+  /** At bitlogin.network: what it keeps, sealed for `forAddress` only; "locked" where the lock is to be opened first. */
+  moveSeal(to: string, forAddress: string): Promise<{ senderPublicKey: string; payload: string } | "locked" | null>;
+  /** At the new address: kept, as it was there. */
+  moveOpen(sealed: { senderPublicKey: string; payload: string }): Promise<{ accounts: number; guest: boolean; grants: number; locked: boolean }>;
   /**
    * A headset signed in from a phone (docs/pair-a-headset.md). In the embedded signer: begin (a code to show), and
    * ask how it stands; once paired, what arrived is as `acceptHandoff` gives it. On BitLogin's own /pair: find the
@@ -764,6 +770,16 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async liftSessionOpen(sealed) {
       return (await client.liftSessionOpen(sealed)).session;
+    },
+    async moveReady() {
+      return (await client.moveReady()).to;
+    },
+    async moveSeal(to, forAddress) {
+      const r = await client.moveSeal(to, forAddress);
+      return r.locked ? "locked" : r.sealed;
+    },
+    moveOpen(sealed) {
+      return client.moveOpen(sealed);
     },
     async knownVisitor() {
       const who = await client.knownVisitor();

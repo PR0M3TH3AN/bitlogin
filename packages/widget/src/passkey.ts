@@ -66,6 +66,18 @@ export function passkeySupported(w: { PublicKeyCredential?: unknown } = window):
  *  there would let the browser's account sheet offer OLDER passkeys, and a
  *  user picking one would silently bind a different account than the passkey
  *  they just created (audit BL-17). */
+/**
+ * Passkeys are bitlogin.network's, at both of BitLogin's real addresses: named explicitly, so one made at either works
+ * at both. login.bitportal.network may ask for them by bitlogin.network's related-origins list
+ * (/.well-known/webauthn, docs/one-site-login.md). Elsewhere (a local copy, the beta address), the page's own host.
+ */
+export const PASSKEY_RP_ID = "bitlogin.network";
+export const RP_ID_ORIGINS: readonly string[] = ["https://bitlogin.network", "https://login.bitportal.network"];
+export function rpIdFor(origin: unknown): string | undefined {
+  return typeof origin === "string" && RP_ID_ORIGINS.includes(origin) ? PASSKEY_RP_ID : undefined;
+}
+export const rpIdHere = (): string | undefined => (typeof location === "undefined" ? undefined : rpIdFor(location.origin));
+
 export function buildPasskeyGetOptions(rpId?: string, allowCredentialId?: ArrayBuffer): CredentialRequestOptions {
   return {
     publicKey: {

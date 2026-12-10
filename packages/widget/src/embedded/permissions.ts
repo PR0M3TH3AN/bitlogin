@@ -154,7 +154,11 @@ export function isLocalAddress(origin: unknown): boolean {
  * name ANOTHER site as the one a wallet connection is for (the panel, answering for a world: §SW20). Anywhere
  * else, a vendored copy in an application, a connection is for the page's own origin and nobody else's.
  */
-export const SIGN_IN_ADDRESSES: readonly string[] = ["https://bitlogin.network", "https://bitlogin-beta.vercel.app"];
+/**
+ * BitLogin's own addresses. login.bitportal.network serves the same build as bitlogin.network for BitPortal's worlds,
+ * first-party in each of them (docs/one-site-login.md).
+ */
+export const SIGN_IN_ADDRESSES: readonly string[] = ["https://bitlogin.network", "https://bitlogin-beta.vercel.app", "https://login.bitportal.network"];
 
 /** Whether this origin is one of BitLogin's sign-in addresses, or a local copy of one. */
 export const isSignInAddress = (origin: unknown): boolean => typeof origin === "string" && (SIGN_IN_ADDRESSES.includes(origin) || isLocalAddress(origin));

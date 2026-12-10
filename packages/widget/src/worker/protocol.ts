@@ -710,6 +710,10 @@ export type WorkerActionMap = {
   liftSessionReady: [Record<string, never>, { to: string | null; why?: "locked" }];
   liftSessionSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } | null }];
   liftSessionOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "locked" }];
+  /** Bringing BitLogin's sign-ins to login.bitportal.network, once (docs/one-site-login.md). */
+  moveReady: [Record<string, never>, { to: string | null }];
+  moveSeal: [{ to: string; for: string }, { sealed: { senderPublicKey: string; payload: string } | null; locked?: true }];
+  moveOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { accounts: number; guest: boolean; grants: number; locked: boolean }];
   signerTouch: [SignerTouchPayload, Record<string, never>];
   signerForget: [SignerSitePayload, Record<string, never>];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */
