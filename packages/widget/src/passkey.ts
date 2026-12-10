@@ -142,3 +142,32 @@ export function extractPrfOutput(credential: {
   const bytes = first instanceof Uint8Array ? first : new Uint8Array(first);
   return bytes.length === 32 ? bytes : null;
 }
+
+/**
+ * The account passkey's prompt, as BitLogin runs it at its own address: its PRF output, or null where the passkey or
+ * browser gives none. Throws as the browser does (cancelled: a NotAllowedError). Used by the widget, and by BitLogin's
+ * passkey window for login.bitportal.network (passkeyWindowAnswer.ts).
+ */
+export async function accountPasskeyPrf(kind: "get" | "create"): Promise<Uint8Array | null> {
+  const credential = (kind === "get"
+    ? await navigator.credentials.get(buildPasskeyGetOptions(rpIdHere()))
+    : await navigator.credentials.create(buildPasskeyCreateOptions("BitLogin", rpIdHere()))) as PublicKeyCredential | null;
+  if (!credential) throw new Error("The passkey ceremony returned nothing.");
+  const prf = extractPrfOutput(credential);
+  if (prf || kind !== "create") return prf;
+  // Some authenticators only reveal PRF results during assertion; ask for one immediately, pinned via
+  // allowCredentials to EXACTLY the passkey that was just created -- an unrestricted discovery here would let the
+  // sheet offer an older passkey and silently bind a different account (audit BL-17).
+  const assertion = (await navigator.credentials.get(buildPasskeyGetOptions(rpIdHere(), credential.rawId))) as PublicKeyCredential | null;
+  return assertion ? extractPrfOutput(assertion) : null;
+}
+
+/**
+ * Which passkey stores work, said where a passkey wasn't found or couldn't be used: on a Linux desktop, where the browser
+ * keeps none of its own (docs/passkey-login.md, the provider table). Elsewhere nothing: there the browser's own store works.
+ */
+export function passkeyStoresLine(userAgent: string): string {
+  if (!/Linux/u.test(userAgent) || /Android/u.test(userAgent)) return "";
+  return "On Linux, a passkey kept by the Bitwarden browser extension, or a security key such as a YubiKey, works here. KeePassXC's passkeys can't be used yet.";
+}
+

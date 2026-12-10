@@ -16,6 +16,8 @@ import {
   readPanelControl,
   readPanelHello,
   askLockDevice,
+  servePasskeyWindow,
+  passkeyStoresLine,
   declineFamily,
   describeAsked,
   VR_WITH_SET,
@@ -797,7 +799,7 @@ const unlock = (lock, then, words) => {
   $("unlock-device").onclick = async () => {
     const prfOutput = await askLockDevice(lock.credentialId);
     // Cancelled, or a device that can't: not a wrong try.
-    if (!prfOutput) return status("The device didn't unlock it. Use your PIN.");
+    if (!prfOutput) return status(["The device didn't unlock it. Use your PIN.", passkeyStoresLine(navigator.userAgent)].filter(Boolean).join(" "));
     await done(await (await theWorker()).lockOpen({ prfOutput }));
   };
   $("unlock-form").onsubmit = async (e) => {
@@ -1655,6 +1657,23 @@ if (inPanel) {
   else showAccount();
 } else if (location.hash === "#bring" && window.opener) {
   await bringFrom();
+} else if (location.hash === "#passkey" && window.opener) {
+  // A passkey for BitLogin's other address, where its browser can't use this address's passkeys from there.
+  document.title = "BitLogin — your passkey";
+  status("");
+  $("passkey").hidden = false;
+  servePasskeyWindow({
+    say: (text) => void ($("passkey-line").textContent = text),
+    needPress: (go) => {
+      const button = $("passkey-go");
+      button.hidden = false;
+      button.onclick = () => {
+        button.hidden = true;
+        go();
+      };
+    },
+    close: () => window.close()
+  });
 } else if (!window.opener) {
   status("This window is opened by a site, when you ask it to sign in with BitLogin. There is nothing to do here on its own.");
 } else if (/^#panel(-switch)?=/u.test(location.hash) && openedByOwnPanel()) {

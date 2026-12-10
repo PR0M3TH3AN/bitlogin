@@ -352,6 +352,31 @@ describe("widget security policy", () => {
     expect(connect.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   });
 
+  it("never lets BitLogin's passkey window be framed, anywhere (docs/one-site-login.md, 2026-12-09)", () => {
+    // /connect/#passkey is served as /connect/: a hash never reaches the server. It answers only its opener, and a
+    // frame of it would be a page some other site could cover or slide under a press.
+    const rules = vercel.headers.filter((entry) => underSource(entry.source, "/connect/")).map((entry) => entry.source);
+    expect(rules).toEqual(["/connect/((?!panel/).*)"]);
+    const served = ruleFor("/connect/((?!panel/).*)");
+    expect(served.get("Content-Security-Policy")).toMatch(/(^|; )frame-ancestors 'none'(;|$)/u);
+    expect(served.get("X-Frame-Options")).toBe("DENY");
+    // Nor the panel's list, nor the signer's: it is not under either.
+    expect(underSource("/connect/panel/(.*)", "/connect/")).toBe(false);
+    expect(underSource("/signer/(.*)", "/connect/")).toBe(false);
+    expect(liveHeaders("/connect/")["x-frame-options"]).toBe("DENY");
+  });
+
+  it("keeps the opener policy as it is: the account page keeps its passkey window's link, and nothing else is loosened (2026-12-09)", () => {
+    // The account page is /connect/ (account.html is sent there). It sends no opener policy, so the passkey window it
+    // opens at bitlogin.network keeps its link back, at both addresses; no header was loosened for the window. Every
+    // page under the general rule keeps same-origin, at both addresses: no rule names a host.
+    expect(vercel.redirects).toContainEqual({ source: "/account.html", destination: "/connect/", permanent: false });
+    expect(vercel.headers.some((entry) => "has" in entry || "missing" in entry)).toBe(false);
+    expect(liveHeaders("/connect/")).not.toHaveProperty("cross-origin-opener-policy");
+    for (const path of ["/", "/index.html", "/demo.html", "/docs.html", "/sites/", "/pair/", "/vendor/bitlogin/bitlogin.js"]) expect(liveHeaders(path)["cross-origin-opener-policy"]).toBe("same-origin");
+    expect(vercel.headers.flatMap((entry) => entry.headers).filter((h) => h.key === "Cross-Origin-Opener-Policy").map((h) => h.value).every((v) => v === "same-origin")).toBe(true);
+  });
+
   it("lets the headset page keep its link to the world that opened it, and is otherwise every page (2026-12-07)", () => {
     // Way 1 finds the world's signer through window.opener, as the sign-in window does. Served with
     // Cross-Origin-Opener-Policy: same-origin from 2026-11-25 to 2026-12-07, the page never found a world, and no

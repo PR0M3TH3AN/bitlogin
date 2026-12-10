@@ -11,6 +11,7 @@
  */
 import { bytesToBase64url, base64urlToBytes, randomBytes, utf8ToBytes } from "@bitlogin/core/crypto";
 import { extractPrfOutput, rpIdHere } from "./passkey.js";
+import { askPasskeyWindow, usePasskeyWindow } from "./passkeyWindowAsk.js";
 
 /** Not the passkey-account salt: the same passkey, were one ever reused, gives a different secret here. */
 export const LOCK_PRF_SALT = utf8ToBytes("bitlogin:lock:v1");
@@ -53,27 +54,46 @@ export function lockCreateOptions(): CredentialCreationOptions {
   };
 }
 
-/** Ask the device to unlock. Resolves the PRF output (base64url), or null: cancelled, or a device that can't. */
+/** The lock passkey's prompt: its PRF output (base64url), or null where it gives none. Throws as the browser does. */
+export async function lockDevicePrf(credentialId: string): Promise<string | null> {
+  const assertion = (await navigator.credentials.get(lockGetOptions(credentialId))) as PublicKeyCredential | null;
+  const out = assertion ? extractPrfOutput(assertion) : null;
+  return out ? bytesToBase64url(out) : null;
+}
+
+/** A new lock passkey: its id and PRF output, or null where it gives none. Throws as the browser does. */
+export async function lockDeviceMake(): Promise<{ credentialId: string; prfOutput: string } | null> {
+  const made = (await navigator.credentials.create(lockCreateOptions())) as PublicKeyCredential | null;
+  if (!made) return null;
+  const credentialId = bytesToBase64url(new Uint8Array(made.rawId));
+  const out = extractPrfOutput(made);
+  // Some authenticators give the PRF result only when asked again.
+  const prfOutput = out ? bytesToBase64url(out) : await lockDevicePrf(credentialId);
+  return prfOutput ? { credentialId, prfOutput } : null;
+}
+
+/**
+ * Ask the device to unlock. Resolves the PRF output (base64url), or null: cancelled, or a device that can't. At
+ * login.bitportal.network where the browser can't use bitlogin.network's passkeys from there, through BitLogin's own
+ * window, opened here, inside the press (passkeyWindowAsk.ts).
+ */
 export async function askLockDevice(credentialId: string): Promise<string | null> {
   try {
-    const assertion = (await navigator.credentials.get(lockGetOptions(credentialId))) as PublicKeyCredential | null;
-    const out = assertion ? extractPrfOutput(assertion) : null;
-    return out ? bytesToBase64url(out) : null;
+    if (usePasskeyWindow()) return (await askPasskeyWindow("lock-open", credentialId))?.prf ?? null;
+    return await lockDevicePrf(credentialId);
   } catch {
     return null;
   }
 }
 
-/** Make the device's unlock. Resolves what the worker needs to wrap the lock key, or null. */
+/** Make the device's unlock. Resolves what the worker needs to wrap the lock key, or null. Through the window as above. */
 export async function createLockDevice(): Promise<{ credentialId: string; prfOutput: string } | null> {
   try {
-    const made = (await navigator.credentials.create(lockCreateOptions())) as PublicKeyCredential | null;
-    if (!made) return null;
-    const credentialId = bytesToBase64url(new Uint8Array(made.rawId));
-    const out = extractPrfOutput(made);
-    // Some authenticators give the PRF result only when asked again.
-    const prfOutput = out ? bytesToBase64url(out) : await askLockDevice(credentialId);
-    return prfOutput ? { credentialId, prfOutput } : null;
+    if (usePasskeyWindow()) {
+      const answer = await askPasskeyWindow("lock-add");
+      return answer?.credentialId ? { credentialId: answer.credentialId, prfOutput: answer.prf } : null;
+    }
+    return await lockDeviceMake();
   } catch {
     return null;
   }
