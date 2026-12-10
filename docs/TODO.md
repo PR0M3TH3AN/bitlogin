@@ -1158,7 +1158,7 @@ opt-in passkey reruns:
 - [ ] **Two devices sharing one account and one wallet:** the same balance, and a spend on one shows on the other (`docs/first-real-payment.md:80`).
 
 **Paying** (`docs/paying.md`, `docs/vr-way.md`)
-- [ ] **LUD-06: check the invoice's description** against the lightning address's metadata; only the amount is checked (`docs/paying.md:237`).
+- [x] **LUD-06: check the invoice's description** (left unbuilt on purpose, 2026-12-09: `docs/paying.md` PY9) against the lightning address's metadata; only the amount is checked (`docs/paying.md:237`).
 - [ ] **Pay a purchase from a wallet connection (NWC)** as well as ecash, and accept the visitor's own trusted issuers (`docs/paying.md:231`).
 - [ ] **Refunds in the interface** (`docs/paying.md:231`).
 - [ ] **A browser test of the price-floor screen's words;** only the rule is tested (`docs/paying.md:233`).

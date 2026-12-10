@@ -37,7 +37,12 @@ the third (the balance first, `peek`) was there already. The timing run again on
 (`docs/reviews/buy-timing-2026-12-03/README.md`, last section): the opening no longer grows with purchases, 271 ms at
 the tenth where it was 1,061. The second and fourth parts are not built. The second would save at most one round trip
 per mint (about 140 ms) and let sats spent from another device show for up to a day; the fourth answers reading from
-relays growing with history, which ten purchases didn't show. Both wait for the owner, now that the slowing is gone.
+relays growing with history, which ten purchases didn't show. Neither is built now (the orchestrator, 2026-12-09:
+showing spent sats for a day costs more than 140 ms saves).
+
+**When to measure again:** after many more purchases on one wallet (fifty or more), or once the opening is timed at
+real relays rather than stand-ins. Build part 4 if the reading from relays grows with history then. Part 2 comes back
+only if an opening's state checks, not its relay reading, are what grows.
 
 What can't change: a proof a mint says is spent is still dropped only on the mint's word, never on a guess. Tests:
 a wallet with fifty records opens with one question per mint; a record from an unfinished payment is always asked
