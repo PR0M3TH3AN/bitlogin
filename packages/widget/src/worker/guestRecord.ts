@@ -56,7 +56,19 @@ export async function loadGuest(store: GuestStore, familyInput: string): Promise
 }
 
 /**
- * The family's guest: the one kept, or a new one made and kept. Never a second while one is kept. Throws where it
+ * Families that are one place for a guest: the same owner's (the owner, 2026-12-09: "can we make sure that guests keep
+ * the same identity from world to world until they clear their browser cache or login?"; BitPortal's worlds are under
+ * both). A world of one that finds no guest of its own, where this store keeps the other's, is that same guest. So
+ * the same guest key is shown to both domains' worlds.
+ */
+export const ONE_GUEST_FAMILIES: readonly (readonly string[])[] = [["https://*.bitblocks.network", "https://*.bitportal.network"]];
+
+/** The other families whose guest is this family's, where it has none of its own. */
+export const guestSiblings = (family: string): readonly string[] => ONE_GUEST_FAMILIES.find((group) => group.includes(family))?.filter((f) => f !== family) ?? [];
+
+/**
+ * The family's guest: the one kept, or, where none is, the one kept for a family that is one place with it (kept
+ * under this family too, from then on), or a new one made and kept. Never a second while one is kept. Throws where it
  * can't be kept (no storage here): a guest that would vanish with the page is not made.
  */
 export async function makeGuest(store: GuestStore, familyInput: string): Promise<Guest> {
@@ -65,6 +77,18 @@ export async function makeGuest(store: GuestStore, familyInput: string): Promise
   const kept = await loadGuest(store, family);
   if (kept) return kept;
   if (typeof store.getOrCreateDeviceKey !== "function") throw new Error("No storage here to keep a guest in.");
+  for (const sibling of guestSiblings(family)) {
+    const theirs = await loadGuest(store, sibling);
+    if (!theirs) continue;
+    try {
+      await keepCarriedGuest(store, family, theirs.phrase);
+    } finally {
+      wipe(theirs.key);
+    }
+    const same = await loadGuest(store, family);
+    if (!same) throw new Error("The guest could not be kept here.");
+    return same;
+  }
   const phrase = entropyToRecoveryPhrase(randomEntropy128());
   const deviceKey = await store.getOrCreateDeviceKey(GUEST_DEVICE_KEY);
   const iv = crypto.getRandomValues(new Uint8Array(12));

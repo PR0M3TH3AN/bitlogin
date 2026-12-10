@@ -42,6 +42,14 @@
     <p id="no-storage-blocked" class="connect-warning" hidden>Your browser stopped the window. Allow pop-ups from this site, then press Open BitLogin again.</p>
   </section>
 
+  <!-- BitLogin's passkey window, for login.bitportal.network where the browser can't use bitlogin.network's passkeys
+       (docs/one-site-login.md, "Firefox: the passkey window"): one prompt, then it closes. -->
+  <section id="passkey" class="connect-card" data-window-only hidden>
+    <h1>Your BitLogin passkey</h1>
+    <p id="passkey-line"></p>
+    <button id="passkey-go" class="btn primary" type="button" hidden>Continue with your passkey</button>
+  </section>
+
   <section id="unlock" class="connect-card" hidden>
     <h1>Unlock BitLogin</h1>
     <p id="unlock-why">This browser is locked. Open it to answer the site that is asking.</p>

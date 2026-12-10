@@ -165,3 +165,90 @@ account, at either address.
   opens the panel with no PIN.
 - Tests: worker/move.test.ts; securityPolicy.test.ts; storageAccess.e2e "brings an account and its lock from
   BitLogin's other address".
+
+## Firefox: the passkey window (built 2026-12-09)
+
+Decision 3 said a browser without related origin requests gets one window for a passkey at login.bitportal.network.
+156 didn't build it: until this, in Firefox, a passkey sign-in, sign-up or the lock's device unlock failed there with
+an error (password sign-in worked). Built now: `passkeyWindowAsk.ts` (the asking page), `passkeyWindowAnswer.ts` (the
+window), the `#passkey` route in connect.js, and the routing in `runPasskeyCeremony` and `askLockDevice` /
+`createLockDevice`. The design below is as approved, with the orchestrator's additions (2026-12-09):
+- The window answers only `window.opener`, never a parent, and does nothing when framed. /connect/ is never framable
+  (`frame-ancestors 'none'`, X-Frame-Options DENY), pinned in securityPolicy.test.ts.
+- Before the prompt it says in one line who asked and for what: "BitPortal (login.bitportal.network) is asking to use
+  your BitLogin passkey to sign you in", and the same for making an account, opening the lock and adding the device's
+  unlock. Nothing to press, unless the browser refuses the prompt without one: then one "Continue with your passkey".
+- No `getClientCapabilities`: the window.
+- The opener gone before it asked, or during the prompt: nothing is posted, and the window closes.
+
+**The opener policy (checked 2026-12-09).** The window needs its opener's link. Every page under vercel.json's general
+rule sends `Cross-Origin-Opener-Policy: same-origin`, which would cut it, but the pages that ask for a passkey at
+login.bitportal.network don't: the account page is /connect/ (account.html is sent there), as are the sign-in window
+and the panel, and /connect/ sends no opener policy. So no header was loosened. Of the general rule's pages only
+/demo.html carries the widget; there, in Firefox, the window opens without its link and a passkey ends as "closed". The
+browser test asks from the account page, served with the live headers.
+
+**Where no passkey works.** A passkey's failure (cancelled, which is also what a browser says where none was found;
+or one that gives no PRF) says, on a Linux desktop, which stores work there: Bitwarden's extension or a security key
+such as a YubiKey, and that KeePassXC's can't yet (`passkeyStoresLine`, the table in passkey-login.md). The widget, the
+panel and the lock's device unlock all say it.
+
+**The owner's check (his, in Firefox on a desktop).** A virtual authenticator can't show a passkey made in one window
+used again in the next: each window is a new page with its own device, and a passkey moved between them loses its PRF
+secret (tried, 2026-12-09). So, once this is on main, in Firefox on his desktop, at
+https://login.bitportal.network/connect/ (a throwaway account, or his own, as he chooses):
+1. "Use my passkey" opens a small bitlogin.network window that says "BitPortal (login.bitportal.network) is asking to
+   use your BitLogin passkey to sign you in", then Firefox's own passkey prompt. Choose the passkey: the window closes
+   and the page is signed in as the same account as at bitlogin.network.
+2. With the lock on and this device's unlock added, Lock now, then "Unlock with this device": the same, ending
+   unlocked.
+3. Close the window before choosing a passkey: the page says the prompt was cancelled, and nothing changes.
+On Linux, Firefox keeps no passkeys of its own: the passkey has to be in Bitwarden's extension or on a security key.
+
+**What a passkey is for, in BitLogin.** Only its PRF output, under a salt of BitLogin's own. Sign-in and sign-up
+derive the account's credential from it in the page (`runPasskeyCeremony`, `passkey.ts`). The lock's device unlock
+wraps the lock key with it (`lockDevice.ts`, its own salt). Nothing else of the passkey is used. So the window needs
+to run only the passkey prompt, at bitlogin.network, and hand back the PRF output. It signs nobody in at
+bitlogin.network, carries no session, and leaves the move's rules (once, into an empty store) as they are.
+
+**When.** Only at login.bitportal.network (where `rpIdHere()` names `bitlogin.network`, not the page's own host), and
+only where the browser doesn't say it can: `PublicKeyCredential.getClientCapabilities()` without `relatedOrigins:
+true`, or no such method. Chrome, Edge, Brave and the Quest browser say it and keep today's direct prompt.
+bitlogin.network itself never uses the window.
+
+**How.**
+1. At the press, the page opens `https://bitlogin.network/connect/#passkey` (inside the press, so it opens). On a
+   phone that is a tab, as the sign-in window is.
+2. The window says "ready" to its opener, addressed to `https://login.bitportal.network` only (the orchestrator,
+   2026-12-09), so an opener anywhere else is never told the window is there. The opener answers with one ask, naming only which of four it is:
+   - `sign-in`: the account passkey, discovered, the account salt;
+   - `sign-up`: a new account passkey, then the pinned assertion where the authenticator gives PRF only then
+     (audit BL-17, as `runPasskeyCeremony` does);
+   - `lock-open`, with the lock passkey's credential id: that passkey only, the lock's salt;
+   - `lock-add`: a new lock passkey, the lock's salt.
+3. The window builds the options itself, from BitLogin's own code. **The asker never names a salt, an rpId or a
+   challenge**, so it can't ask for any secret but those four. That is the line that matters.
+4. The window answers only an opener whose origin, as the browser stamps it (`e.origin`), is exactly
+   `https://login.bitportal.network`, and posts the answer to that origin only. Any other page that opens it hears
+   nothing at all: an ask from it gets no answer and no prompt. It runs one ceremony, then closes.
+5. The answer is the PRF output (base64url), plus the credential id for `lock-add`. The page goes on exactly as after
+   a direct prompt.
+
+**What a page can and can't get.** login.bitportal.network's own page gets what it would get from a direct prompt in
+Chrome, no more. Another origin gets nothing: no prompt is shown for it. The browser's prompt names bitlogin.network,
+and the window says which address asked.
+
+**Cost to the visitor in Firefox there:** a window (a tab on a phone) for each passkey use: each sign-in, sign-up,
+and opening the lock by the device. The PIN and a password need no window.
+
+**Tests.** Unit tests (passkeyWindow.test.ts): which pages use the window; that an ask names one of four and nothing
+else is read; that only the opener at the right address is answered; that a framed window, a window with no opener,
+and an opener gone mid-prompt get nothing; the press-only-when-needed rule. A browser test in Chromium
+(passkeyWindow.e2e.test.ts), two local copies served with the live headers, the asker told to use the other
+(`data-passkey-window`), and a virtual authenticator in the window only (so every answer came through it): an account
+made from the account page, the lock's device unlock added, the lock's window closed early (still locked, and the PIN
+opens it); and a foreign address that asks blind hears nothing and starts no prompt. Firefox in Playwright has no virtual authenticator, so a real
+Firefox passkey is the owner's check (above).
+
+**Answered (the orchestrator, 2026-12-09):** the prompt starts as the window opens, with the button only where the
+browser refuses without a press; and no `getClientCapabilities` means the window.

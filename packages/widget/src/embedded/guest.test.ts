@@ -10,7 +10,7 @@ import { deriveEverydayPrivateKey } from "@bitlogin/core/account";
 import { recoveryPhraseToSeed } from "@bitlogin/core/crypto";
 import { readSignerRequest, prepareForGuest, passAllowed } from "./policy.js";
 import { buildRoomPass } from "./profile.js";
-import { forgetGuest, loadGuest, makeGuest } from "../worker/guestRecord.js";
+import { forgetGuest, guestSiblings, keepCarriedGuest, loadGuest, makeGuest } from "../worker/guestRecord.js";
 
 const FAMILY = "https://*.bitblocks.network";
 const SITE = "https://portal.bitblocks.network";
@@ -100,6 +100,37 @@ describe("a guest account", () => {
     await expect(makeGuest(store, SITE)).rejects.toThrow();
     await forgetGuest(store, FAMILY);
     expect(await loadGuest(store, FAMILY)).toBeNull();
+  });
+
+  it("one guest for the owner's two families: a world of either finds the other's, where it has none of its own (2026-12-09)", async () => {
+    const BLOCKS = "https://*.bitblocks.network";
+    const PORTAL = "https://*.bitportal.network";
+    // Made under one, then asked for by the other: the same guest, kept under both from then on.
+    for (const [first, second] of [[BLOCKS, PORTAL], [PORTAL, BLOCKS]] as const) {
+      const store = new TestStore();
+      const made = await makeGuest(store, first);
+      expect(await loadGuest(store, second)).toBeNull();
+      const same = await makeGuest(store, second);
+      expect(getPublicKeyHex(same.key)).toBe(getPublicKeyHex(made.key));
+      expect(same.phrase).toBe(made.phrase);
+      expect(getPublicKeyHex((await loadGuest(store, second))!.key)).toBe(getPublicKeyHex(made.key));
+      // Forgotten for one (secured there): still the same key for the other's worlds, never a new guest.
+      await forgetGuest(store, first);
+      expect(getPublicKeyHex((await makeGuest(store, second)).key)).toBe(getPublicKeyHex(made.key));
+    }
+    // Two guests already kept apart (one under each, from before): each keeps its own, and nothing is written over.
+    const two = new TestStore();
+    const blocks = await makeGuest(two, BLOCKS);
+    const portal = await makeGuest(new TestStore(), PORTAL);
+    await keepCarriedGuest(two, PORTAL, portal.phrase);
+    expect(getPublicKeyHex((await makeGuest(two, BLOCKS)).key)).toBe(getPublicKeyHex(blocks.key));
+    expect(getPublicKeyHex((await makeGuest(two, PORTAL)).key)).toBe(getPublicKeyHex(portal.key));
+    // Any other family is its own.
+    const other = new TestStore();
+    const theirs = await makeGuest(other, BLOCKS);
+    expect(getPublicKeyHex((await makeGuest(other, "https://*.other.example")).key)).not.toBe(getPublicKeyHex(theirs.key));
+    expect(guestSiblings("https://*.other.example")).toEqual([]);
+    expect(guestSiblings(PORTAL)).toEqual([BLOCKS]);
   });
 
   it("a room pass: for a world or a guest, and for an application only where its approved set signs the pass's kind", () => {

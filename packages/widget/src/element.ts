@@ -23,19 +23,20 @@ import type { Signer, SignerCapabilities, SignerMethod } from "./signers/types.j
 import { generatedPassphrase, prefetchWhenIdle, qrSvgIfReady } from "./lazy.js";
 import { setActiveSession, clearActiveSession } from "./globalSession.js";
 import type { BitLoginEventMap } from "./events.js";
-import {
-  buildPasskeyCreateOptions,
-  buildPasskeyGetOptions,
-  deriveCredentialFromPrf,
-  extractPrfOutput,
-  passkeySupported,
-  rpIdHere
-} from "./passkey.js";
+import { accountPasskeyPrf, deriveCredentialFromPrf, passkeyStoresLine, passkeySupported } from "./passkey.js";
+import { askPasskeyWindow, usePasskeyWindow } from "./passkeyWindowAsk.js";
+import { base64urlToBytes } from "@bitlogin/core/crypto";
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
 import type { Profile } from "./embedded/profile.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
+
+/** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
+const withStoresLine = (message: string): string => {
+  const line = passkeyStoresLine(typeof navigator === "undefined" ? "" : navigator.userAgent);
+  return line ? `${message} ${line}` : message;
+};
 
 /** The screens that show a password BitLogin made: each gets it from the lazily loaded wordlist (lazy.ts). */
 type CredentialScreen = "create-credential" | "change-password" | "recover-new-credentials";
@@ -1598,25 +1599,17 @@ export class BitLoginAuthElement extends HTMLElement {
    *  after rendering the appropriate message (cancelled / PRF-unsupported). */
   private async runPasskeyCeremony(kind: "get" | "create"): Promise<{ loginName: string; password: string } | null> {
     try {
-      const credential = (kind === "get"
-        ? await navigator.credentials.get(buildPasskeyGetOptions(rpIdHere()))
-        : await navigator.credentials.create(buildPasskeyCreateOptions("BitLogin", rpIdHere()))) as PublicKeyCredential | null;
-      if (!credential) throw new Error("The passkey ceremony returned nothing.");
-      let prf = extractPrfOutput(credential);
-      if (!prf && kind === "create") {
-        // Some authenticators only reveal PRF results during assertion; ask
-        // for one immediately, pinned via allowCredentials to EXACTLY the
-        // passkey that was just created -- an unrestricted discovery here
-        // would let the sheet offer an older passkey and silently bind a
-        // different account (audit BL-17).
-        const assertion = (await navigator.credentials.get(
-          buildPasskeyGetOptions(rpIdHere(), credential.rawId)
-        )) as PublicKeyCredential | null;
-        prf = assertion ? extractPrfOutput(assertion) : null;
-      }
+      // At login.bitportal.network, where the browser can't use bitlogin.network's passkeys from here: through
+      // BitLogin's own window, opened now, inside the press (docs/one-site-login.md, "Firefox: the passkey window").
+      let prf: Uint8Array | null;
+      if (usePasskeyWindow()) {
+        const answer = await askPasskeyWindow(kind === "get" ? "sign-in" : "sign-up");
+        if (!answer) throw Object.assign(new Error("The passkey window was closed."), { name: "NotAllowedError" });
+        prf = base64urlToBytes(answer.prf);
+      } else prf = await accountPasskeyPrf(kind);
       if (!prf) {
         this.busy = false;
-        this.errorMessage = BitLoginAuthElement.PRF_UNSUPPORTED_MESSAGE;
+        this.errorMessage = withStoresLine(BitLoginAuthElement.PRF_UNSUPPORTED_MESSAGE);
         this.render();
         return null;
       }
@@ -1625,7 +1618,8 @@ export class BitLoginAuthElement extends HTMLElement {
       this.busy = false;
       this.errorMessage =
         err instanceof Error && err.name === "NotAllowedError"
-          ? "The passkey prompt was cancelled or timed out."
+          ? // Also what a browser says where no passkey was found: so which stores work, where that isn't plain.
+            withStoresLine("The passkey prompt was cancelled or timed out.")
           : err instanceof Error
             ? err.message
             : String(err);
@@ -2094,7 +2088,7 @@ export class BitLoginAuthElement extends HTMLElement {
     const prfOutput = await askLockDevice(this.lock.credentialId);
     if (!prfOutput) {
       // Cancelled, or a device that can't: not a wrong try. The PIN is right there.
-      this.errorMessage = "The device didn't unlock it. Use your PIN.";
+      this.errorMessage = withStoresLine("The device didn't unlock it. Use your PIN.");
       this.render();
       return;
     }
@@ -2133,7 +2127,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.errorMessage = undefined;
     const made = await createLockDevice();
     if (!made) {
-      this.errorMessage = "This device or browser couldn't set that up. The PIN still works.";
+      this.errorMessage = withStoresLine("This device or browser couldn't set that up. The PIN still works.");
       this.render();
       return;
     }

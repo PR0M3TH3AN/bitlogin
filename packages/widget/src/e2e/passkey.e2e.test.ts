@@ -2052,6 +2052,133 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
+    "a guest is carried from the old portal, BitLogin at bitlogin.network, to bitportal.network with BitLogin at login.bitportal.network (the shell switch, 2026-12-09)",
+    async () => {
+      // After the switch, the new portal and its worlds frame BitLogin at login.bitportal.network, while the old portal
+      // still frames bitlogin.network. The carry is between BitLogin's frames under the two portals, whichever of
+      // BitLogin's two addresses each frame is at. Both are the built pages, with the live headers, at their real names.
+      const pageAt = (signer: string) => `<!doctype html><meta charset="utf-8"><title>a page</title>
+<iframe id="signer" src="${signer}/signer/" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${signer}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 8000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const OLD_AT = "https://bitlogin.network";
+      const NEW_AT = "https://login.bitportal.network";
+      const relayList = relays.map((r) => r.url).join(",");
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        for (const [label, options] of [["desk", {}], ["phone", playwright!.devices["Pixel 7"]]] as const) {
+          const context = await browser.newContext(options);
+          await context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitportal|bitlogin)\.network\//u, async (route) => {
+            const url = new URL(route.request().url());
+            if (url.origin === OLD_AT || url.origin === NEW_AT) {
+              const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+              const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+              if (!existsSync(file)) return route.fulfill({ status: 404, body: "" });
+              let body: string | Buffer = await readFile(file);
+              if (relative.endsWith(".html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}">`);
+              return route.fulfill({ status: 200, headers: { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body });
+            }
+            // The old family's pages frame bitlogin.network; the new family's, login.bitportal.network.
+            return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: pageAt(url.hostname.endsWith("bitblocks.network") ? OLD_AT : NEW_AT) });
+          });
+          const at = async (host: string) => {
+            const page = await context.newPage();
+            await page.goto(`https://${host}/`);
+            await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+            return { page, ask: (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>> };
+          };
+          const old = await at("portal.bitblocks.network");
+          const made = await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true });
+          expect(made, label).toMatchObject({ unlocked: true, guest: true });
+          const guest = made.pubkey as string;
+          // The new portal's frame, at the other address: empty, and makes a one-time key.
+          const fresh = await at("bitportal.network");
+          const ready = await fresh.ask({ t: "carryReady" });
+          expect(ready, label).toMatchObject({ t: "carryTo" });
+          // Still only BitPortal's exact addresses, at either of BitLogin's.
+          expect(await (await at("gw1.bitblocks.network")).ask({ t: "carrySeal", to: ready.to }), label).toMatchObject({ t: "refused", why: "address" });
+          expect(await (await at("gw1.bitportal.network")).ask({ t: "carryReady" }), label).toMatchObject({ t: "refused", why: "address" });
+          const box = await old.ask({ t: "carrySeal", to: ready.to });
+          expect(box, label).toMatchObject({ t: "carrySealed" });
+          expect(await fresh.ask({ t: "carryOpen", sealed: box.sealed }), label).toMatchObject({ t: "carried", pubkey: guest });
+          // The same guest at the new portal, and in its worlds, by BitLogin at login.bitportal.network.
+          expect(await fresh.ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
+          expect(await (await at("gw2.bitportal.network")).ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          // The old guest is kept.
+          expect(await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          await context.close();
+        }
+      } finally {
+        await browser.close();
+      }
+    },
+    240_000
+  );
+
+  it(
+    "a bitblocks.network world and a bitportal.network world are the same guest: the owner's two families are one place (2026-12-09)",
+    async () => {
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 6000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      // BitPortal's shell, with a world inside it: the shell is the top site, so the world's BitLogin frame shares one store.
+      const shellPage = (world: string) => `<!doctype html><meta charset="utf-8"><title>shell</title><iframe id="world" src="${world}" style="width:800px;height:500px;border:0"></iframe>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        const context = await browser.newContext();
+        await context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitportal|other-test)\.(network|example)\//u, (route) => {
+          const url = new URL(route.request().url());
+          const body = url.hostname === "portal.bitblocks.network" ? shellPage(url.searchParams.get("w") ?? "") : worldPage;
+          return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body });
+        });
+        const inShell = async (world: string, family: string) => {
+          const page = await context.newPage();
+          await page.goto(`https://portal.bitblocks.network/?w=${encodeURIComponent(`https://${world}/`)}`);
+          const frame = (await (await page.waitForSelector("#world")).contentFrame())!;
+          await frame.waitForFunction(() => (window as any).heard?.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+          const answer = (await frame.evaluate((f) => (window as any).ask({ t: "want", family: f, guest: true }), family)) as Record<string, any>;
+          await page.close();
+          return answer;
+        };
+        const blocks = await inShell("ga.bitblocks.network", "https://*.bitblocks.network");
+        expect(blocks).toMatchObject({ unlocked: true, guest: true });
+        // A world of the other family, in the same shell: the same guest, so the same name, colour and bag.
+        expect(await inShell("ga.bitportal.network", "https://*.bitportal.network")).toMatchObject({ unlocked: true, guest: true, pubkey: blocks.pubkey });
+        expect(await inShell("gb.bitblocks.network", "https://*.bitblocks.network")).toMatchObject({ guest: true, pubkey: blocks.pubkey });
+        // A family that isn't the owner's: never that guest.
+        const elsewhere = await inShell("ga.other-test.example", "https://*.other-test.example");
+        expect(elsewhere.pubkey).not.toBe(blocks.pubkey);
+      } finally {
+        await browser.close();
+      }
+    },
+    180_000
+  );
+
+  it(
     "a visitor who arrives signed out is a guest account at once, the same guest in every world of the family (guest-accounts.md)",
     async () => {
       const FAMILY = "https://*.bitblocks.network";
@@ -4641,13 +4768,24 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await page.reload({ waitUntil: "domcontentloaded" });
           const out = widget.locator('[data-action="logout"]');
           await out.waitFor({ timeout: 60_000 });
+          // "Signing out" is drawn at the press and gone as soon as the worker answers, often within a few
+          // milliseconds: too soon for a wait from here to see. It is recorded in the page as it is drawn. (Waited for
+          // from here up to 2 s, it was missed under load, and the wait itself made the sign-out look 2 s slow.)
+          await page.evaluate(() => {
+            const root = document.querySelector("bitlogin-auth")!.shadowRoot!;
+            const seen = ((window as any).signingOut = { said: false, disabled: false });
+            new MutationObserver(() => {
+              const button = root.querySelector<HTMLButtonElement>('[data-action="logout"]');
+              if (button?.textContent?.includes("Signing out") && !seen.said) Object.assign(seen, { said: true, disabled: button.disabled });
+            }).observe(root, { childList: true, subtree: true, characterData: true });
+          });
           const pressed = Date.now();
           await out.click();
-          // Said at once, and not pressed twice.
-          await widget.locator('[data-action="logout"]', { hasText: "Signing out" }).waitFor({ timeout: 2000 }).catch(() => undefined);
           await widget.locator('[data-action="goto-login"]').waitFor({ timeout: 30_000 });
           const ms = Date.now() - pressed;
           console.log(JSON.stringify({ logoutPressToSignIn: ms }));
+          // Said at once, and not pressed twice.
+          expect(await page.evaluate(() => (window as any).signingOut)).toEqual({ said: true, disabled: true });
           // The profile read takes about 4 s here; the sign-out doesn't wait for it.
           expect(ms).toBeLessThan(2000);
         } finally {
