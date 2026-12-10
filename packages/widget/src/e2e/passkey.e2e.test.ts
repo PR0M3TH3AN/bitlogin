@@ -2127,6 +2127,58 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
+    "a bitblocks.network world and a bitportal.network world are the same guest: the owner's two families are one place (2026-12-09)",
+    async () => {
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 6000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      // BitPortal's shell, with a world inside it: the shell is the top site, so the world's BitLogin frame shares one store.
+      const shellPage = (world: string) => `<!doctype html><meta charset="utf-8"><title>shell</title><iframe id="world" src="${world}" style="width:800px;height:500px;border:0"></iframe>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        const context = await browser.newContext();
+        await context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitportal|other-test)\.(network|example)\//u, (route) => {
+          const url = new URL(route.request().url());
+          const body = url.hostname === "portal.bitblocks.network" ? shellPage(url.searchParams.get("w") ?? "") : worldPage;
+          return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body });
+        });
+        const inShell = async (world: string, family: string) => {
+          const page = await context.newPage();
+          await page.goto(`https://portal.bitblocks.network/?w=${encodeURIComponent(`https://${world}/`)}`);
+          const frame = (await (await page.waitForSelector("#world")).contentFrame())!;
+          await frame.waitForFunction(() => (window as any).heard?.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+          const answer = (await frame.evaluate((f) => (window as any).ask({ t: "want", family: f, guest: true }), family)) as Record<string, any>;
+          await page.close();
+          return answer;
+        };
+        const blocks = await inShell("ga.bitblocks.network", "https://*.bitblocks.network");
+        expect(blocks).toMatchObject({ unlocked: true, guest: true });
+        // A world of the other family, in the same shell: the same guest, so the same name, colour and bag.
+        expect(await inShell("ga.bitportal.network", "https://*.bitportal.network")).toMatchObject({ unlocked: true, guest: true, pubkey: blocks.pubkey });
+        expect(await inShell("gb.bitblocks.network", "https://*.bitblocks.network")).toMatchObject({ guest: true, pubkey: blocks.pubkey });
+        // A family that isn't the owner's: never that guest.
+        const elsewhere = await inShell("ga.other-test.example", "https://*.other-test.example");
+        expect(elsewhere.pubkey).not.toBe(blocks.pubkey);
+      } finally {
+        await browser.close();
+      }
+    },
+    180_000
+  );
+
+  it(
     "a visitor who arrives signed out is a guest account at once, the same guest in every world of the family (guest-accounts.md)",
     async () => {
       const FAMILY = "https://*.bitblocks.network";

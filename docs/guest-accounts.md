@@ -32,6 +32,15 @@ phrase like any account, and nothing else: no login name, no password, no passke
   - Brave by default keeps a framed site's storage only until the browser is closed: a new guest each time
     (until secured). Safari may clear it after some days without a visit. Chrome, Firefox and Edge keep it.
 - **Only for a family BitLogin knows** (today `bitblocks.network`). Elsewhere a signed-out visitor stays as now.
+- **The owner's two families are one place for a guest** (2026-12-09, the owner: "can we make sure that guests keep
+  the same identity from world to world until they clear their browser cache or login?"; the orchestrator's yes).
+  `bitblocks.network` and `bitportal.network` are BitPortal's, both his. A world of one that finds no guest of its own,
+  where the store keeps the other's, is that same guest, kept under both from then on (`ONE_GUEST_FAMILIES`,
+  `guestRecord.ts`). **So the same guest key is shown to both domains' worlds.** Where a store already keeps a
+  different guest under each, each keeps its own: nothing is written over. Securing it in one family forgets it there
+  only, so the other's worlds keep the same key. This joins the two families only where the store is one: under one
+  top site (a shell and the worlds inside it). A world opened by its own address on the other domain has another store
+  (storage-access.md SA1); the shell switch to `login.bitportal.network` closes that for `bitportal.network`'s worlds.
 
 ## G3. Served with no press
 
