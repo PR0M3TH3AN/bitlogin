@@ -1,0 +1,142 @@
+# One sign-in across BitPortal: BitLogin at login.bitportal.network
+
+Asked by the orchestrator for the owner (2026-12-10: "one login across all bitportal. Why cant it be done?").
+A design only: nothing here is built.
+
+## Why there is still a press
+
+BitLogin's frame in a world is a third-party frame: bitlogin.network inside a world's site. Browsers keep a
+third-party frame's storage apart per top-level site (Chrome, Edge, Brave, Safari, Firefox, the Quest browser and
+BitBrowser all do, in their own ways). Today BitLogin asks for its own storage back with the Storage Access API
+(docs/storage-access.md). Chrome as it ships gives it with no press. Brave, Chrome with third-party storage blocked,
+and Safari don't.
+
+A frame on the same site as the page it sits in is first-party: it isn't kept apart, and there is nothing to ask. If
+BitLogin's frames served BitPortal's worlds from an address under bitportal.network, say `login.bitportal.network`,
+then for every world at `<world>.bitportal.network` (and bitportal.network itself) BitLogin would be first-party in
+every browser. That would mean no partitioning, no Storage Access API and no press.
+
+It is one site, not one address. Storage is kept apart by site (scheme and registrable domain), so
+`login.bitportal.network` and `w3.bitportal.network` share it. Origins still differ, so each world's page can't read
+BitLogin's storage, and BitLogin's rules (a key never handed to a page, a grant per address) hold as today.
+
+## Today, one press per top-level site
+
+A storage-access grant is held per pair: BitLogin's site and the top-level site. One press in a world on
+bitblocks.network (in the panel, or wherever the browser takes it) covers every world on bitblocks.network, since they
+are one top-level site. bitportal.network is another, with a press of its own. Chrome documents that a grant lapses after
+30 days without use, and the press is asked again. Brave hasn't been checked in a real Brave: the tests stand in for
+it. Safari isn't asked at all (the owner, 2026-12-09), so it keeps the
+window, per world.
+
+So today it is per family, not per world: at most one press for bitblocks.network and one for bitportal.network. With
+`login.bitportal.network`, bitportal.network's worlds would need none. bitblocks.network's would keep their one press
+until they move.
+
+## What moves
+
+`login.bitportal.network` serves the same build as bitlogin.network: the same files, byte for byte, with the
+integrity record naming the same commit.
+- **The frames:** the signer frame (`/signer/`) and the panel (`/connect/panel/`) for BitPortal's worlds and shell.
+  NSWP's kit and BitPortal's shell take BitLogin's address from one setting: for bitportal.network worlds it becomes
+  `https://login.bitportal.network`.
+- **The worker and its storage:** they come with the frames, on `login.bitportal.network`'s own origin. Its IndexedDB
+  is a store of its own, empty at first (see "Carrying accounts over").
+- **The sign-in window** (`/connect/`), opened from a bitportal.network world: opened at `login.bitportal.network`,
+  so what it keeps is where that world's frames read it.
+- **What doesn't move:** see "What stays at bitlogin.network".
+
+The frames' code needs to know only one thing: which addresses are BitLogin's own. `SIGN_IN_ADDRESSES` gains
+`https://login.bitportal.network`. Family rules, the VR way, Allow in VR and grants are all by the world's address,
+and don't change.
+
+## Carrying accounts over, without anyone losing theirs
+
+An account is never only in a browser. It is on relays and can always be signed in to again with its login name and
+password. So the worst case is one sign-in. The carry-over makes even that unneeded:
+
+1. The first time `login.bitportal.network` finds its own store empty, the panel shows one line, "Bring your BitLogin
+   sign-in", with a button. Nothing is asked on arrival.
+2. The press opens `bitlogin.network` in a small window (top-level, so it reads its own first-party store). The window
+   and the opening frame then exchange what a hand-off exchanges today (docs/sign-in-window.md): the receiving worker
+   makes a one-time key, and the window's worker seals the signed-in account and the accounts kept there to it.
+   Guests are included, by family; their grants stay per address. The sealed bytes pass through the pages only
+   sealed.
+3. `login.bitportal.network` keeps them as a sign-in is kept, beside anything it has already.
+4. bitlogin.network keeps everything it had. Nothing is deleted there.
+
+With the lock on at bitlogin.network, the window asks for the PIN once, as today, and the accounts arrive sealed. The
+new store gets its own lock record when the person turns the lock on there. Carrying the lock over would mean copying
+its sealed record and its tries. That can be done, but it is left out unless the owner wants it.
+
+Where the person never presses, nothing is lost: bitlogin.network still has their accounts, and the next press, or a
+sign-in, brings them.
+
+## Passkeys
+
+A passkey is made for a relying party ID, the domain it may be used on. BitLogin's are made with no ID given, so they
+are bitlogin.network's. A page at `login.bitportal.network` can't use a bitlogin.network passkey by default, since
+bitportal.network is a different registrable domain.
+
+There are two ways:
+- **Related origin requests (WebAuthn Level 3):** bitlogin.network publishes
+  `https://bitlogin.network/.well-known/webauthn`, listing `https://login.bitportal.network` (and
+  `https://bitportal.network` if ever needed). A page there may then ask for `rpId: "bitlogin.network"`, and the
+  person's existing passkeys work. As last read, Chrome and Edge have this from version 128 and Safari from 18, and
+  Firefox doesn't. To be checked again before building. The Quest browser and BitBrowser follow Chromium, but that's untested. A list may name origins
+  under at most five registrable domains. PRF (used for the lock's device unlock) gives the same output for the same
+  credential and salt, whatever the origin, so a lock opened by device stays opened the same way.
+- **Where it isn't supported:** the passkey is used in the bitlogin.network window (top-level, its own RP) and the
+  result is carried, as a hand-off is today. That's one window, the same as today's fallback.
+
+New passkeys stay bitlogin.network's: `rpId: "bitlogin.network"` explicitly, from both addresses. That keeps one set
+of passkeys per person.
+
+## Frame-ancestors and the content rules
+
+`login.bitportal.network` sends the same headers as bitlogin.network, by path, with these differences:
+- **The panel** (`/connect/panel/`): `frame-ancestors https://bitportal.network https://*.bitportal.network`, in place
+  of today's list. While both addresses serve the panel, bitlogin.network keeps its own list for bitblocks.network.
+- **The signer frame** (`/signer/`): `frame-ancestors https:`, as today, since any site may embed it. Its rules for
+  who may do what are by the world's address, not by where it is framed.
+- **`connect-src`, `worker-src`, `script-src`:** `'self'` means `login.bitportal.network` there, so they're unchanged.
+  The worker loads from the same origin as its page, as the browser requires.
+- **The worlds' side:** a world's own rules must allow framing `https://login.bitportal.network` (`frame-src`), and
+  the kit's `postMessage` origin checks change from bitlogin.network to it. That is the builder's and BitPortal's to
+  change.
+
+## The DNS record
+
+On bitportal.network's DNS, for Vercel:
+
+    login.bitportal.network.  CNAME  cname.vercel-dns.com.
+
+Then `login.bitportal.network` is added as a domain of the BitLogin Vercel project (the same deployment as
+bitlogin.network), and Vercel issues its certificate. No other record changes. The owner adds the record. Adding the
+domain to the project is a change to the live deployment, so it needs his word too.
+
+## What stays at bitlogin.network
+
+- BitLogin's own address and home: account settings, Sites you allowed, the take-back page, recovery, pairing a
+  phone or headset (the phone opens bitlogin.network as today).
+- Passkeys' relying party, and the `.well-known/webauthn` list.
+- Every other site's frames (the app sites, sites outside BitPortal, bitblocks.network until its worlds move), and
+  the sign-in window for them.
+- The release folder and its integrity record. Both addresses serve the same files.
+
+Take-backs reach both. A take-back is a record on relays (docs/take-back.md), read by every frame that holds the
+account, at either address.
+
+## What it costs
+
+- Two stores, so two places a person's sign-in is kept: signing out of one doesn't sign out of the other. Sites you
+  allowed would list both and offer "Sign out everywhere", which signs out at both.
+- The lock, set separately at each address, unless carried (see above).
+- Every release is served at both addresses. The release check reads both back.
+- bitblocks.network keeps its one press per browser until its worlds move.
+
+## Open questions for the owner
+
+1. The address: `login.bitportal.network`, or another name under bitportal.network.
+2. Carry the lock's record over, or set it again at the new address.
+3. Firefox, if related origin requests are still missing: one window for a passkey there.
