@@ -2052,6 +2052,81 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
+    "a guest is carried from the old portal, BitLogin at bitlogin.network, to bitportal.network with BitLogin at login.bitportal.network (the shell switch, 2026-12-09)",
+    async () => {
+      // After the switch, the new portal and its worlds frame BitLogin at login.bitportal.network, while the old portal
+      // still frames bitlogin.network. The carry is between BitLogin's frames under the two portals, whichever of
+      // BitLogin's two addresses each frame is at. Both are the built pages, with the live headers, at their real names.
+      const pageAt = (signer: string) => `<!doctype html><meta charset="utf-8"><title>a page</title>
+<iframe id="signer" src="${signer}/signer/" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<script type="module">
+  const SIGNIN = "${signer}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => window.heard.push({ origin: e.origin, data: e.data }));
+  window.ask = (message, wait = 8000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const OLD_AT = "https://bitlogin.network";
+      const NEW_AT = "https://login.bitportal.network";
+      const relayList = relays.map((r) => r.url).join(",");
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        for (const [label, options] of [["desk", {}], ["phone", playwright!.devices["Pixel 7"]]] as const) {
+          const context = await browser.newContext(options);
+          await context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitportal|bitlogin)\.network\//u, async (route) => {
+            const url = new URL(route.request().url());
+            if (url.origin === OLD_AT || url.origin === NEW_AT) {
+              const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+              const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+              if (!existsSync(file)) return route.fulfill({ status: 404, body: "" });
+              let body: string | Buffer = await readFile(file);
+              if (relative.endsWith(".html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}">`);
+              return route.fulfill({ status: 200, headers: { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body });
+            }
+            // The old family's pages frame bitlogin.network; the new family's, login.bitportal.network.
+            return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: pageAt(url.hostname.endsWith("bitblocks.network") ? OLD_AT : NEW_AT) });
+          });
+          const at = async (host: string) => {
+            const page = await context.newPage();
+            await page.goto(`https://${host}/`);
+            await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+            return { page, ask: (message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message) as Promise<Record<string, any>> };
+          };
+          const old = await at("portal.bitblocks.network");
+          const made = await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true });
+          expect(made, label).toMatchObject({ unlocked: true, guest: true });
+          const guest = made.pubkey as string;
+          // The new portal's frame, at the other address: empty, and makes a one-time key.
+          const fresh = await at("bitportal.network");
+          const ready = await fresh.ask({ t: "carryReady" });
+          expect(ready, label).toMatchObject({ t: "carryTo" });
+          // Still only BitPortal's exact addresses, at either of BitLogin's.
+          expect(await (await at("gw1.bitblocks.network")).ask({ t: "carrySeal", to: ready.to }), label).toMatchObject({ t: "refused", why: "address" });
+          expect(await (await at("gw1.bitportal.network")).ask({ t: "carryReady" }), label).toMatchObject({ t: "refused", why: "address" });
+          const box = await old.ask({ t: "carrySeal", to: ready.to });
+          expect(box, label).toMatchObject({ t: "carrySealed" });
+          expect(await fresh.ask({ t: "carryOpen", sealed: box.sealed }), label).toMatchObject({ t: "carried", pubkey: guest });
+          // The same guest at the new portal, and in its worlds, by BitLogin at login.bitportal.network.
+          expect(await fresh.ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
+          expect(await (await at("gw2.bitportal.network")).ask({ t: "want", family: "https://*.bitportal.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          // The old guest is kept.
+          expect(await old.ask({ t: "want", family: "https://*.bitblocks.network", guest: true }), label).toMatchObject({ guest: true, pubkey: guest });
+          await context.close();
+        }
+      } finally {
+        await browser.close();
+      }
+    },
+    240_000
+  );
+
+  it(
     "a visitor who arrives signed out is a guest account at once, the same guest in every world of the family (guest-accounts.md)",
     async () => {
       const FAMILY = "https://*.bitblocks.network";
