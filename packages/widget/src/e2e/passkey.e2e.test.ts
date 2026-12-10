@@ -882,6 +882,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await widget.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
         await widget.locator('form[data-form="lock-enable"] button[type="submit"]').click();
         await widget.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+        // Turned on, the lock is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): Lock
+        // now is what locks it, here and in every other BitLogin page.
+        await widget.locator('[data-action="goto-dashboard"]').first().click();
+        await widget.locator('[data-action="lock-now"]').click();
+        await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         const [lockedPopup] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
         await lockedPopup.locator("#unlock").waitFor({ state: "visible", timeout: 30_000 });
         expect(await lockedPopup.locator("#ask").isVisible()).toBe(false);
@@ -2331,6 +2336,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await locked.widget.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
         await locked.widget.locator('form[data-form="lock-enable"] button[type="submit"]').click();
         await locked.widget.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+        // Turned on, the lock is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): Lock
+        // now is what locks it, here and in every other BitLogin page.
+        await locked.widget.locator('[data-action="goto-dashboard"]').first().click();
+        await locked.widget.locator('[data-action="lock-now"]').click();
+        await locked.widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         const four = await app(locked.context, 4);
         const fourth = await four.window();
         await fourth.locator("#unlock").waitFor({ state: "visible", timeout: 30_000 });
@@ -4398,7 +4408,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await setPin("246810");
         await widget.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
 
-        // A page load: locked. Nobody is signed in as far as the page can tell, and nothing signs.
+        // Turned on, it is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): a page load
+        // inside the keeper's window asks no PIN. Lock now locks it, here and in every other BitLogin page.
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await widget.locator(".pubkey").waitFor({ timeout: 60_000 });
+        expect(await active()).toBe(me);
+        expect(await widget.locator('form[data-form="lock-open"]').count()).toBe(0);
+        await widget.locator('[data-action="lock-now"]').click();
+        await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
+
+        // A page load once it is locked: locked. Nobody is signed in as far as the page can tell, and nothing signs.
         await page.reload({ waitUntil: "domcontentloaded" });
         await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         expect(await active()).toBeNull();
@@ -4453,7 +4472,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect(kept).not.toContain("246810");
         }
 
-        // Too many wrong tries: the lock and what was kept are removed, and it is an ordinary sign-in again.
+        // Too many wrong tries: the lock and what was kept are removed, and it is an ordinary sign-in again. Locked
+        // first (opened by the device just above, it would be open after a page load, inside the keeper's window).
+        await widget.locator('[data-action="lock-now"]').click();
+        await widget.locator('[data-action="lock-device-open"]').waitFor({ timeout: 30_000 });
         await page.reload({ waitUntil: "domcontentloaded" });
         await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         for (let left = 4; left >= 1; left--) {

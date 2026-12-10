@@ -130,6 +130,11 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await demo.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
         await demo.locator('form[data-form="lock-enable"] button[type="submit"]').click();
         await demo.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+        // Turned on, the lock is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): Lock now
+        // is what locks it, here and in every other BitLogin page.
+        await demo.locator('[data-action="goto-dashboard"]').first().click();
+        await demo.locator('[data-action="lock-now"]').click();
+        await demo.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         await page.goto(`${site.origin}/connect/#wallet`, { waitUntil: "domcontentloaded" });
         await page.locator("#unlock").waitFor({ state: "visible", timeout: 60_000 });
         expect(await page.locator('[data-ecash="setup"], [data-ecash="home"]').filter({ visible: true }).count()).toBe(0);

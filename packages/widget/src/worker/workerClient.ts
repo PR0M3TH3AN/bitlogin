@@ -96,9 +96,26 @@ interface Channel {
 /** The frame that asks a worker on BitLogin's own storage to let its session go and close (cryptoWorker.ts). */
 export { CLOSE_WORKER } from "./workerPort.js";
 import { CLOSE_WORKER } from "./workerPort.js";
+import { KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
+import { isSignInAddress } from "../embedded/permissions.js";
+
+/**
+ * The lock-keeper (lockKeeper.ts), started here only where BitLogin's own storage is: a frame's handle, or BitLogin's
+ * own page at the top. Its port goes straight to this page's crypto worker; the page keeps nothing of it.
+ */
+function keeperPort(start: (url: URL, options: WorkerOptions) => SharedWorker, url: URL): MessagePort | null {
+  try {
+    return start(url, { type: "module", name: LOCK_KEEPER_NAME, extendedLifetime: true } as WorkerOptions).port;
+  } catch {
+    return null;
+  }
+}
+const ownTopPage = (): boolean => typeof SharedWorker === "function" && typeof window !== "undefined" && window.top === window && isSignInAddress(location.origin);
 
 function dedicated(url: URL): Channel {
   const worker = new Worker(url, { type: "module" });
+  const keeper = ownTopPage() ? keeperPort((u, o) => new SharedWorker(u, o), url) : null;
+  if (keeper) worker.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => worker.postMessage(message),
     listen: (on) => worker.addEventListener("message", on),
@@ -114,6 +131,8 @@ function onHandle(handle: StorageHandle, url: URL): Channel {
   const name = `bitlogin-frame-${crypto.randomUUID()}`;
   const shared = handle.SharedWorker(url, { type: "module", name });
   const port = shared.port;
+  const keeper = keeperPort((u, o) => handle.SharedWorker(u, o), url);
+  if (keeper) port.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => port.postMessage(message),
     listen: (on) => {
@@ -157,6 +176,8 @@ export class WorkerClient {
   onSignedOut: ((why: "storage-cleared") => void) | null = null;
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
+  /** Locked in another frame, through the lock-keeper: locked here too. */
+  onLocked: (() => void) | null = null;
 
   /** `ownStorage: false`: on this frame's own store whatever it was given (the world's side of a carry-over, SA6). */
   constructor(options: { ownStorage?: false; handle?: StorageHandle } = {}) {
@@ -213,6 +234,10 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "signed-out") {
         this.onSignedOut?.("storage-cleared");
+        return;
+      }
+      if (maybeNotification.notify === "locked") {
+        this.onLocked?.();
         return;
       }
       if (maybeNotification.notify === "taken-back") {
