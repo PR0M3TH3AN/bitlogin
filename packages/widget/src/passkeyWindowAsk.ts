@@ -121,7 +121,7 @@ export function askPasskeyWindow(ask: PasskeyAsk, credentialId?: string): Promis
         else reject(new Error("BitLogin's window answered with something that isn't a passkey's."));
         return;
       }
-      if (d.t === "failed" || d.t === "refused") {
+      if (d.t === "failed") {
         end();
         const err = new Error(typeof d.why === "string" && d.why ? d.why.slice(0, 200) : "The passkey didn't work.");
         if (d.name === "NotAllowedError") err.name = "NotAllowedError";

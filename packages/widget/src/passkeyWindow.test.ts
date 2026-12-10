@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { passkeyWindowAt, readPasskeyAnswer, relatedOriginsSaid, PASSKEY_KIND } from "./passkeyWindowAsk.js";
 import { passkeyStoresLine } from "./passkey.js";
-import { passkeyAskLine, readPasskeyAsk, servePasskeyWindow, type PasskeyWindowView } from "./passkeyWindowAnswer.js";
+import { passkeyAskerFor, passkeyAskLine, readPasskeyAsk, servePasskeyWindow, type PasskeyWindowView } from "./passkeyWindowAnswer.js";
 
 const NEW = "https://login.bitportal.network";
 const OLD = "https://bitlogin.network";
@@ -89,7 +89,7 @@ describe("the window's answer", () => {
   it("answers login.bitportal.network's ask, with BitLogin's own prompt, to that address only", async () => {
     const run = vi.fn(async () => ({ prf: PRF }));
     servePasskeyWindow(view, win as unknown as Window, run);
-    expect(posted[0]).toEqual({ message: { bitlogin: PASSKEY_KIND, t: "ready" }, to: "*" });
+    expect(posted[0]).toEqual({ message: { bitlogin: PASSKEY_KIND, t: "ready" }, to: NEW });
     ask(NEW, { ask: "sign-in", salt: "ignored" });
     await vi.runAllTimersAsync();
     expect(run).toHaveBeenCalledWith("sign-in", undefined);
@@ -102,14 +102,36 @@ describe("the window's answer", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses any other address, and shows it no prompt", async () => {
+  it("says nothing to any other address: every message goes to login.bitportal.network, and another's ask gets no answer and no prompt", async () => {
     const run = vi.fn(async () => ({ prf: PRF }));
     servePasskeyWindow(view, win as unknown as Window, run);
     ask("https://evil.example", { ask: "sign-in" });
-    await vi.runAllTimersAsync();
+    ask(OLD, { ask: "sign-in" });
+    await vi.advanceTimersByTimeAsync(3000);
     expect(run).not.toHaveBeenCalled();
-    expect(answers()).toEqual([{ message: expect.objectContaining({ t: "refused" }), to: "https://evil.example" }]);
-    expect(answers().some((p) => "prf" in p.message)).toBe(false);
+    expect(answers()).toEqual([]);
+    expect(posted.length).toBeGreaterThan(1);
+    expect(posted.every((p) => p.to === NEW)).toBe(true);
+    expect(view.lines.some((line) => line.includes("is asking"))).toBe(false);
+    // Still waiting for its own asker, which is then answered.
+    ask(NEW, { ask: "sign-in" });
+    await vi.runAllTimersAsync();
+    expect(answers()).toEqual([{ message: { bitlogin: PASSKEY_KIND, t: "done", prf: PRF }, to: NEW }]);
+  });
+
+  it("a window anywhere but bitlogin.network, or a local copy naming another, answers nobody", () => {
+    expect(passkeyAskerFor(OLD)).toBe(NEW);
+    expect(passkeyAskerFor(OLD, "https://evil.example")).toBe(NEW);
+    expect(passkeyAskerFor(NEW)).toBe("");
+    expect(passkeyAskerFor("https://evil.example", "https://evil.example")).toBe("");
+    expect(passkeyAskerFor("http://localhost:4", "https://evil.example")).toBe("");
+    expect(passkeyAskerFor("http://localhost:4", "http://localhost:4")).toBe("");
+    expect(passkeyAskerFor("http://localhost:4", "http://localhost:5")).toBe("http://localhost:5");
+    const elsewhere: Record<string, unknown> = { ...win, location: { origin: NEW } };
+    elsewhere.parent = elsewhere;
+    servePasskeyWindow(view, elsewhere as unknown as Window, vi.fn());
+    expect(posted).toEqual([]);
+    expect(listener).toBeNull();
   });
 
   it("hears only its opener, never a parent or another window", async () => {
