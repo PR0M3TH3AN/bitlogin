@@ -7,7 +7,10 @@
  * - what can be pressed that is smaller than a fingertip;
  * - a field whose text is under 16 px, which Safari on an iPhone zooms the page into when it is touched;
  * - a tap in the first 0.9 s after a showing is ignored, and one after it is not;
- * - whether the frame keeps what it stores across a reload, and may use a passkey.
+ * - whether the frame keeps what it stores across a reload, and may use a passkey;
+ * - and the screens met after (2026-12-09, D1's second part): "Already have a BitLogin account?" where nobody is
+ *   signed in, the wallet's first screen, the lock's settings, the PIN asked in the account page, and the panel's own
+ *   unlock before the wallet.
  *
  * Runs where Playwright's Chromium is installed; the Safari profiles where its WebKit is too. With BITLOGIN_PANEL_TOUCH_SAY set, it writes what it found.
  */
@@ -106,6 +109,9 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         if (!existsSync(file)) return void res.writeHead(404).end();
         let body: Buffer | string = await readFile(file);
         if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+        // The panel names an address it brings accounts from, as login.bitportal.network does, so its line shows. It is
+        // never pressed here: the address is one nothing answers at.
+        if (relative === "/connect/panel/index.html") body = body.toString().replace('<html lang="en"', '<html lang="en" data-bring-from="http://127.0.0.1:9"');
         res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
       });
       server.listen(0, "127.0.0.1", () => done({ server, origin: `http://localhost:${(server.address() as { port: number }).port}` }));
@@ -184,6 +190,7 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         let frame = await open("account", false);
         await panel.locator(create).first().waitFor({ timeout: 60_000 });
         found.account = await frame.evaluate(survey);
+        found.bringShown = await panel.locator("#bring-go").isVisible();
 
         // A tap in the first 0.9 s after a showing is held; one after it is not.
         await page.evaluate(() => (window as any).say({ t: "hide" }));
@@ -282,20 +289,55 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         await panel.locator("#ask").waitFor({ state: "visible", timeout: 60_000 }).catch(() => {});
         await sleep(1500);
         found.ask = await frame.evaluate(survey);
+
+        // The wallet, signed in: its first screen.
+        const walletShown = '[data-ecash="setup"], [data-ecash="home"]';
+        frame = await open("wallet", false);
+        await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+        await sleep(1500);
+        found.wallet = await frame.evaluate(survey);
+
+        // The lock: its settings, turned on, locked with Lock now, and the PIN asked in the account page.
+        frame = await open("account", false);
+        await widget.locator(".pubkey").waitFor({ timeout: 60_000 });
+        await sleep(1200);
+        // A press too soon after a screen is drawn is ignored: pressed until the next screen shows.
+        const tapUntil = async (target: ReturnType<typeof widget.locator>, next: ReturnType<typeof widget.locator>) => {
+          for (let i = 0; i < 10 && !(await next.isVisible()); i++) {
+            await target.tap({ timeout: 30_000 }).catch(() => {});
+            await next.waitFor({ timeout: 3000 }).catch(() => {});
+          }
+          await next.waitFor({ timeout: 30_000 });
+        };
+        await tapUntil(widget.locator('[data-action="goto-lock-settings"]').first(), widget.locator('input[name="newLockPin"]'));
+        found.lockSettings = await frame.evaluate(survey);
+        await widget.locator('input[name="newLockPin"]').fill("pin-428517");
+        await widget.locator('input[name="newLockPinAgain"]').fill("pin-428517");
+        await tapUntil(widget.locator('form[data-form="lock-enable"] button[type="submit"]'), widget.locator('[data-action="lock-off"]'));
+        await tapUntil(widget.locator('[data-action="goto-dashboard"]').first(), widget.locator('[data-action="lock-now"]'));
+        await tapUntil(widget.locator('[data-action="lock-now"]'), widget.locator('form[data-form="lock-open"]'));
+        found.lockOpen = await frame.evaluate(survey);
+
+        // The panel's own unlock, before the wallet.
+        frame = await open("wallet", false);
+        await panel.locator("#unlock").waitFor({ state: "visible", timeout: 60_000 });
+        await sleep(1500);
+        found.unlock = await frame.evaluate(survey);
       } finally {
         if (process.env.BITLOGIN_PANEL_TOUCH_SAY) appendFileSync(process.env.BITLOGIN_PANEL_TOUCH_SAY, `${JSON.stringify(found)}\n`);
         await browser.close();
       }
-      const screens = ["account", "createName", "createPassword", "phrase", "verifyPhrase", "signedIn", "ask"] as const;
+      const screens = ["account", "createName", "createPassword", "phrase", "verifyPhrase", "signedIn", "ask", "wallet", "lockSettings", "lockOpen", "unlock"] as const;
       for (const s of screens) {
         const r = found[s] as ReturnType<typeof survey>;
         expect(r.overflow, `${s}: wider than the panel`).toBeLessThanOrEqual(0);
         expect(r.small, `${s}: smaller than a fingertip (44 px)`).toEqual([]);
         expect(r.smallText, `${s}: fields Safari zooms into`).toEqual([]);
       }
+      expect(found.bringShown, "Already have a BitLogin account?").toBe(true);
       expect(found.tapTooSoonHeld, "a tap in the first 0.9 s").toBe(true);
       expect(found.keptAfterReload, "what the frame stored").toEqual({ localStorage: true, indexedDB: true });
       expect(found.stillSignedIn, "signed in after a reload").toBe(true);
-    }, 240_000);
+    }, 420_000);
   }
 });
