@@ -341,7 +341,10 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       await pair.waitForTimeout(1000);
       if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
       await pair.locator("#ask-site-only").click();
-      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 40_000 })))) {
+      // "Sent.", or already past it: on a loaded machine the headset can answer, and the phone say so, before this
+      // looks (2026-12-09: the phone said "Signed in on the headset" and this waited 40 s for a "Sent." long gone).
+      // What follows still holds the world, the window and the phone's last word to their own checks.
+      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the headset/u }).waitFor({ timeout: 40_000 })))) {
         await said(pair, "phone");
         throw 0;
       }
