@@ -236,7 +236,11 @@ it, which a `buy` or opening Purchases does.
   purchase is asked for again from the site afterwards.
 - **LUD-06's check of the invoice's description** against the address's
   metadata is not made. The amount is checked, which is what stops an
-  overcharge.
+  overcharge. Left so on purpose (2026-12-09): the invoice comes from the same
+  host as the metadata, so a host that would swap the invoice can make its
+  hash match too; the check would catch only a careless server, and would
+  refuse real addresses that hash the description another way (with the
+  comment in it, for one).
 
 ## PY10. Trying it
 
