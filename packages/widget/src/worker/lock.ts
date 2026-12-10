@@ -101,7 +101,17 @@ export async function readLock(store: KeyValueStore): Promise<LockRecord | null>
   }
   if (!raw) return null;
   try {
-    const r = JSON.parse(raw) as Partial<LockRecord>;
+    return parseLockRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** A lock record read from what was kept or carried: only its shape. */
+export function parseLockRecord(input: unknown): LockRecord | null {
+  if (!input || typeof input !== "object") return null;
+  try {
+    const r = input as Partial<LockRecord>;
     if (r.v !== 1 || typeof r.tries !== "number" || !Number.isInteger(r.tries) || r.tries < 0) return null;
     if (!isWrapped(r.pin) || typeof r.pin.salt !== "string") return null;
     if (r.device !== undefined && (!isWrapped(r.device) || typeof r.device.credentialId !== "string")) return null;
@@ -112,6 +122,17 @@ export async function readLock(store: KeyValueStore): Promise<LockRecord | null>
 }
 
 const write = (store: KeyValueStore, record: LockRecord): Promise<void> => store.set(LOCK_RECORD, JSON.stringify(record));
+
+/**
+ * The lock as it was at BitLogin's other address, brought here with the sign-ins sealed under it
+ * (docs/one-site-login.md): the same PIN, the same device unlock, and its count of wrong tries, so nobody sets it twice.
+ */
+export async function keepCarriedLock(store: KeyValueStore, input: unknown): Promise<boolean> {
+  const record = parseLockRecord(input);
+  if (!record) return false;
+  await write(store, record);
+  return true;
+}
 
 export async function removeLock(store: KeyValueStore): Promise<void> {
   try {
@@ -161,7 +182,20 @@ export async function removeLockDevice(store: KeyValueStore): Promise<void> {
   if (record?.device) await write(store, { v: 1, tries: record.tries, pin: record.pin });
 }
 
-async function open(store: KeyValueStore, attempt: (record: LockRecord) => Promise<Uint8Array | null>): Promise<OpenResult> {
+/**
+ * One try at a time across every frame and tab on this storage (the lock-keeper, docs/storage-access.md SA-D5): a try
+ * in one world is counted on the record another world reads, and a success can't write over a wrong try made at once.
+ */
+function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : (navigator as { locks?: { request(name: string, run: () => Promise<T>): Promise<T> } }).locks;
+  return locks ? locks.request("bitlogin:lock-open", run) : run();
+}
+
+function open(store: KeyValueStore, attempt: (record: LockRecord) => Promise<Uint8Array | null>): Promise<OpenResult> {
+  return oneAtATime(() => openOnce(store, attempt));
+}
+
+async function openOnce(store: KeyValueStore, attempt: (record: LockRecord) => Promise<Uint8Array | null>): Promise<OpenResult> {
   const record = await readLock(store);
   if (!record) return { ok: false, left: 0, removed: true };
   // Counted before the try is made, and written: a try that is cut short (the page closed while the PIN was

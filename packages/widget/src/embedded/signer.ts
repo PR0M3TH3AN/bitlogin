@@ -27,19 +27,19 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
-import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
+import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
 import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
 import { bestReceipt, localService, readReceipt, receiptGood, UNLOCK_SERVICES, type Receipt, type UnlockService } from "../pay/listing.js";
 import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
-import { knownFamily } from "./family.js";
+import { allowsInVr, knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
-import { VR_LISTS, VR_PARTS } from "./vrWay.js";
+import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
-import { APP_LIMITS, buyingOpenAt, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, type AppPermissions } from "./permissions.js";
+import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, type AppPermissions } from "./permissions.js";
 import type { Profile } from "./profile.js";
 import {
   ASK_LIMITS,
@@ -67,6 +67,14 @@ import {
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
 import { grantedStorageHandle } from "../storageAccess.js";
+
+
+/** Allow in VR's card (docs/vr-way.md): the window's own words for each part, in its groups. Never the world's. */
+const ALLOW_WORDS: Readonly<Record<WorldMore, string>> = { follows: "Change who you follow", messages: "Send and read your private messages", items: "Put things it offers in your bag" };
+const ALLOW_GROUPS: Readonly<Record<WorldMore, string>> = { follows: "People", messages: "Messages", items: "Your bag" };
+/** An application's set on the card, in the window's two lists (describePermissions). */
+const APP_GROUP = "It may";
+const APP_SENSITIVE_GROUP = "Worth a second look";
 
 export interface EmbeddedSignerHandle {
   /** Whether it is running embedded. False when the page was opened on its own: then it does nothing. */
@@ -122,6 +130,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** What a world was let do beyond a note and a reaction, and what it has asked to be, by name (follows.ts). */
   let more: WorldMore[] = [];
   let wantedMore: WorldMore[] = [];
+  /** The family the grant taken up here was made for, or made within (`memberOf`): Allow in VR is only ever on it. */
+  let grantFamily: string | null = null;
+  /** Allow in VR's cards (docs/vr-way.md), each answered once, after the press guard and within a minute. */
+  const allowGate = createConfirmGate<{ site: string; more: WorldMore[]; app?: AppPermissions }>();
+  /** At most one Allow card at a time, and no more of them than of any careful ask (ASK_LIMITS). */
+  let allowShown: string | null = null;
+  const allowPace = createSignGate(ASK_LIMITS);
   /** The world asked for its own family, one BitLogin knows (site-family.md SF4a): the window offers it. */
   let familyAsked = false;
   /** An application's counts, apart from a world's (§SW9.6). Only the public and the sensitive are kept across
@@ -333,6 +348,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     guest = kept.guest === true;
     deviceGrant = kept.deviceGrant ?? null;
     vr = kept.vr === true;
+    grantFamily = kept.family ?? kept.memberOf ?? null;
     devicePub = kept.devicePubkey ?? null;
     pubkey = kept.pubkey;
     name = kept.name ?? null;
@@ -426,6 +442,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         void again().then(() => say(state()));
       };
     });
+  /**
+   * Allow in VR (docs/vr-way.md): only a world of a family whose code is ours, signed in here by that family's grant a
+   * phone pairing made with the VR way chosen, or by the family's own guest (the one exception, the orchestrator
+   * 2026-12-09: made for these worlds so a visitor never meets a prompt). Never a headset's own key, never an
+   * application's set. The worker holds the same line again where the grant is written.
+   */
+  const allowInVrHere = (): boolean => !!pubkey && !deviceGrant && !app && !!site && allowsInVr(familyOf(site)) && (guest || (vr && grantFamily === familyOf(site)));
   const state = (id?: string): SignerReply => {
     if (pubkey && Date.now() / 1000 >= until) void lock();
     return {
@@ -449,7 +472,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Who the visitor is, where nothing is allowed here yet and they let BitLogin's frame keep its own storage.
       ...(!pubkey && known ? { known } : {}),
       ...(pubkey && deviceGrant ? { device: true as const } : {}),
-      ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => (part !== "buy" || buyingOpenAt(me)) && (part !== "lists" || VR_LISTS)) } : {})
+      ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => (part !== "buy" || buyingOpenAt(me)) && (part !== "lists" || VR_LISTS)) } : {}),
+      ...(allowInVrHere() ? { allowInVr: true as const } : {})
     };
   };
 
@@ -601,6 +625,57 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         await headless.vrOff().catch(() => {});
         tellBeside();
       }
+      return say(state(ask.id));
+    }
+    // Allow in VR (docs/vr-way.md): the press that needs a say, answered with BitLogin's card, worked out whole here.
+    // What is asked is what `want` named and this site doesn't have yet. Anything else, the window's, as before.
+    if (ask.t === "allow") {
+      // An application's own client, whose page declared its set (`want` with permissions): the set, as the window
+      // would show it. Not a guest's, and never a set that touches money (VS3a): that one goes to the window whole.
+      const appAsked = wanted && declares && !guest ? wanted : null;
+      const asked = appAsked ? [] : wantedMore.filter((name) => !more.includes(name));
+      if (!allowInVrHere() || (appAsked ? touchesMoney(appAsked) || !mayHold(site, appAsked) : !asked.length) || !allowPace.take(Date.now())) return refuse();
+      const who = profile?.name || name || (guest ? "Guest" : "");
+      const npub = encodeNpub(pubkey);
+      if (allowShown) allowGate.forget(allowShown);
+      allowShown = allowGate.issue({ site, more: asked, ...(appAsked ? { app: appAsked } : {}) });
+      const words = appAsked ? describePermissions(appAsked, site) : null;
+      return say({
+        t: "confirm",
+        id: ask.id,
+        confirm: allowShown,
+        what: "allow",
+        site,
+        lines: words
+          ? [...words.ordinary.map((line) => ({ group: APP_GROUP, words: line })), ...words.sensitive.map((line) => ({ group: APP_SENSITIVE_GROUP, words: line, sensitive: true }))]
+          : asked.map((part) => ({ group: ALLOW_GROUPS[part], words: ALLOW_WORDS[part], ...(part === "messages" ? { sensitive: true } : {}) })),
+        accounts: [{ n: 1, name: who || `${npub.slice(0, 12)}…`, short: `${npub.slice(0, 12)}…`, ...(profile?.picture ? { picture: profile.picture } : {}) }],
+        chosen: 1
+      });
+    }
+    // The press on that card. Only the account offered, by its number; nothing else it carries is read.
+    if (ask.t === "confirmed" && allowGate.has(ask.confirm)) {
+      const yes = ask.yes && ask.answer === "allow" && ask.account === 1;
+      const card = allowGate.answer(ask.confirm, yes);
+      // Too soon after the card was sent: not taken, and the card stays up for a person's later press.
+      if (!card && allowGate.has(ask.confirm)) return refuse();
+      // Not now, late, or not exactly what was offered: nothing is granted, and the world goes on as it was.
+      if (!card || !allowInVrHere() || card.site !== site) return say(state(ask.id));
+      if (card.app) {
+        // Kept as the application's own grant by the worker, then taken up here as the window's Allow is.
+        const kept = await headless.vrAllowApp(card.app).catch(() => false);
+        if (!kept) return say(state(ask.id));
+        await again();
+        tellBeside();
+        return say(state(ask.id));
+      }
+      try {
+        more = await headless.vrAllowMore(card.more);
+      } catch {
+        return say(state(ask.id));
+      }
+      wantedMore = wantedMore.filter((name) => !more.includes(name));
+      tellBeside();
       return say(state(ask.id));
     }
     // VR way's asks, only where the person chose it at the pairing.
@@ -802,6 +877,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     guest = false;
     deviceGrant = got.deviceGrant ?? null;
     vr = got.vr === true;
+    grantFamily = got.family ?? null;
     devicePub = got.devicePubkey ?? null;
     app = got.app?.permissions ?? null;
     more = app || got.family ? [] : (got.more ?? []);

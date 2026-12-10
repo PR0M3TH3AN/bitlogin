@@ -416,6 +416,8 @@ export interface SignerRestoreResult {
   check?: "fresh" | "due" | "overdue";
   /** The family whose grant it was, where it was not the site's own. */
   family?: string;
+  /** The family a site's own grant was made within (Allow in VR, docs/vr-way.md): its family's grant stays beside it. */
+  memberOf?: string;
   permissions?: AppPermissions;
   signedSensitive?: number[];
   /** What this world was let do beyond a note and a reaction, by name. */
@@ -592,6 +594,8 @@ export interface Nip46NostrconnectAwaitResult {
  */
 export type WorkerNotification =
   | { notify: "nip46-auth-url"; url: string }
+  /** Locked in another frame, through the lock-keeper (lockKeeper.ts): locked here too. */
+  | { notify: "locked" }
   /**
    * The ecash of the call `id` is sealed in this browser, before any relay is asked: from here it can't be lost
    * (docs/panel-speed-2026-11-23.md). Says nothing else.
@@ -675,6 +679,10 @@ export type WorkerActionMap = {
   devicesOut: [{ deviceKey: string }, { ok: boolean; accepted: number; of: number }];
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff: [Record<string, never>, Record<string, never>];
+  /** Allow in VR (docs/vr-way.md): this family site let do more, at the press on BitLogin's card. */
+  vrAllowMore: [{ more: WorldMore[] }, { more: WorldMore[] }];
+  /** Allow in VR for an application's own client (docs/vr-way.md): its set, at the press on BitLogin's card. */
+  vrAllowApp: [{ permissions: AppPermissions }, { kept: boolean }];
   vrNotice: [{ paid: number } | { shown: string }, { sent: number }];
   /** Whether a profile or relay list a world proposes would be signed in VR. Throws, in words, where it wouldn't. */
   vrProposeCheck: [{ event: { kind: number; content: string; tags: string[][] } }, Record<string, never>];
@@ -702,6 +710,10 @@ export type WorkerActionMap = {
   liftSessionReady: [Record<string, never>, { to: string | null; why?: "locked" }];
   liftSessionSeal: [{ to: string }, { sealed: { senderPublicKey: string; payload: string } | null }];
   liftSessionOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "locked" }];
+  /** Bringing BitLogin's sign-ins to login.bitportal.network, once (docs/one-site-login.md). */
+  moveReady: [Record<string, never>, { to: string | null }];
+  moveSeal: [{ to: string; for: string }, { sealed: { senderPublicKey: string; payload: string } | null; locked?: true }];
+  moveOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { accounts: number; guest: boolean; grants: number; locked: boolean }];
   signerTouch: [SignerTouchPayload, Record<string, never>];
   signerForget: [SignerSitePayload, Record<string, never>];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */

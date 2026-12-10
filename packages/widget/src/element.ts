@@ -28,7 +28,8 @@ import {
   buildPasskeyGetOptions,
   deriveCredentialFromPrf,
   extractPrfOutput,
-  passkeySupported
+  passkeySupported,
+  rpIdHere
 } from "./passkey.js";
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
@@ -301,6 +302,14 @@ export class BitLoginAuthElement extends HTMLElement {
     };
     // Taken back from the person's BitLogin page while this page was open and visible (docs/take-back.md TB11).
     this.worker.onTakenBack = () => this.applyTakenBack("ended");
+    // Locked in another world or tab (the lock-keeper): this panel shows the lock too.
+    this.worker.onLocked = () => {
+      if (!this.session || this.altSigner) return;
+      void this.worker.lockStatus().then((lock) => {
+        this.lock = lock;
+        if (lock.locked) this.showLocked();
+      }, () => undefined);
+    };
     this.worker.onNotification = (notification) => {
       if (notification.notify === "nip46-auth-url") {
         // Arrives mid-connect, while nip46Connect is still pending (§LM5.1).
@@ -1590,8 +1599,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private async runPasskeyCeremony(kind: "get" | "create"): Promise<{ loginName: string; password: string } | null> {
     try {
       const credential = (kind === "get"
-        ? await navigator.credentials.get(buildPasskeyGetOptions())
-        : await navigator.credentials.create(buildPasskeyCreateOptions("BitLogin"))) as PublicKeyCredential | null;
+        ? await navigator.credentials.get(buildPasskeyGetOptions(rpIdHere()))
+        : await navigator.credentials.create(buildPasskeyCreateOptions("BitLogin", rpIdHere()))) as PublicKeyCredential | null;
       if (!credential) throw new Error("The passkey ceremony returned nothing.");
       let prf = extractPrfOutput(credential);
       if (!prf && kind === "create") {
@@ -1601,7 +1610,7 @@ export class BitLoginAuthElement extends HTMLElement {
         // would let the sheet offer an older passkey and silently bind a
         // different account (audit BL-17).
         const assertion = (await navigator.credentials.get(
-          buildPasskeyGetOptions(undefined, credential.rawId)
+          buildPasskeyGetOptions(rpIdHere(), credential.rawId)
         )) as PublicKeyCredential | null;
         prf = assertion ? extractPrfOutput(assertion) : null;
       }

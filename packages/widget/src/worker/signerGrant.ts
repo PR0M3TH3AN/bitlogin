@@ -316,6 +316,12 @@ export async function deleteSignerGrant(store: GrantStore, siteInput: string): P
   }
 }
 
+/** The addresses (and families) with a grant kept here, where the store can list them; otherwise none. */
+export async function grantSitesKept(store: GrantStore & { keys?(prefix: string): Promise<string[]> }): Promise<string[]> {
+  if (typeof store.keys !== "function") return [];
+  return (await store.keys(GRANT_PREFIX)).map((k) => k.slice(GRANT_PREFIX.length)).filter((k) => !!grantKey(k));
+}
+
 /** A grant as it is carried, sealed, from a world's own store into BitLogin's own (docs/storage-access.md SA6). */
 export function grantToCarry(grant: SignerGrant): Record<string, unknown> {
   return { ...grant, everydayPrivateKey: toHex(grant.everydayPrivateKey) };

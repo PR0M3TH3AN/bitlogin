@@ -124,6 +124,17 @@ export class IndexedDbKeyValueStore implements KeyValueStore {
     return this.write(STORE_NAME, (store) => store.put(value, key));
   }
 
+  /** The keys kept under a prefix (docs/one-site-login.md: which sites' grants are kept here). */
+  async keys(prefix: string): Promise<string[]> {
+    const tx = await this.transaction(STORE_NAME, "readonly");
+    return new Promise((resolve, reject) => {
+      const request = tx.objectStore(STORE_NAME).getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`));
+      request.onsuccess = () => resolve((request.result as IDBValidKey[]).filter((k): k is string => typeof k === "string"));
+      request.onerror = () => reject(request.error);
+      tx.onabort = () => reject(tx.error ?? new DOMException("The read was stopped.", "AbortError"));
+    });
+  }
+
   async delete(key: string): Promise<void> {
     return this.write(STORE_NAME, (store) => store.delete(key));
   }

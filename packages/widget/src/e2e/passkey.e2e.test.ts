@@ -882,6 +882,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await widget.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
         await widget.locator('form[data-form="lock-enable"] button[type="submit"]').click();
         await widget.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+        // Turned on, the lock is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): Lock
+        // now is what locks it, here and in every other BitLogin page.
+        await widget.locator('[data-action="goto-dashboard"]').first().click();
+        await widget.locator('[data-action="lock-now"]').click();
+        await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         const [lockedPopup] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
         await lockedPopup.locator("#unlock").waitFor({ state: "visible", timeout: 30_000 });
         expect(await lockedPopup.locator("#ask").isVisible()).toBe(false);
@@ -2331,6 +2336,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await locked.widget.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
         await locked.widget.locator('form[data-form="lock-enable"] button[type="submit"]').click();
         await locked.widget.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+        // Turned on, the lock is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): Lock
+        // now is what locks it, here and in every other BitLogin page.
+        await locked.widget.locator('[data-action="goto-dashboard"]').first().click();
+        await locked.widget.locator('[data-action="lock-now"]').click();
+        await locked.widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         const four = await app(locked.context, 4);
         const fourth = await four.window();
         await fourth.locator("#unlock").waitFor({ state: "visible", timeout: 30_000 });
@@ -4398,7 +4408,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await setPin("246810");
         await widget.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
 
-        // A page load: locked. Nobody is signed in as far as the page can tell, and nothing signs.
+        // Turned on, it is open in this browser for now (the lock-keeper, docs/storage-access.md SA-D5): a page load
+        // inside the keeper's window asks no PIN. Lock now locks it, here and in every other BitLogin page.
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await widget.locator(".pubkey").waitFor({ timeout: 60_000 });
+        expect(await active()).toBe(me);
+        expect(await widget.locator('form[data-form="lock-open"]').count()).toBe(0);
+        await widget.locator('[data-action="lock-now"]').click();
+        await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
+
+        // A page load once it is locked: locked. Nobody is signed in as far as the page can tell, and nothing signs.
         await page.reload({ waitUntil: "domcontentloaded" });
         await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         expect(await active()).toBeNull();
@@ -4453,7 +4472,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect(kept).not.toContain("246810");
         }
 
-        // Too many wrong tries: the lock and what was kept are removed, and it is an ordinary sign-in again.
+        // Too many wrong tries: the lock and what was kept are removed, and it is an ordinary sign-in again. Locked
+        // first (opened by the device just above, it would be open after a page load, inside the keeper's window).
+        await widget.locator('[data-action="lock-now"]').click();
+        await widget.locator('[data-action="lock-device-open"]').waitFor({ timeout: 30_000 });
         await page.reload({ waitUntil: "domcontentloaded" });
         await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
         for (let left = 4; left >= 1; left--) {
@@ -5409,6 +5431,169 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       }
     },
     300_000
+  );
+
+  it(
+    "Allow in VR (switch on in this test only): a family world paired with the VR way asks for more on BitLogin's card and is let do it at the press; a known application outside the families never sees allowInVr and gets nothing from a forged confirmed",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      vrWayOn = true;
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<button id="phone">Sign In using Phone</button>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN) window.heard.push(e.data); });
+  document.getElementById("phone").onclick = () => { window.opened = window.open(SIGNIN + "/headset/", "bitlogin-headset", "popup"); };
+  window.ask = (message, wait = 15000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        const phone = await browser.newContext();
+        const account = await phone.newPage();
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
+        const widget = account.locator("bitlogin-auth");
+        await widget.locator('[data-action="goto-create"]').click();
+        await startPasswordSignUp(widget, `allowvr-${Date.now().toString(36)}`);
+        await completeRecoveryCeremony(widget);
+        await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
+
+        const headset = await browser.newContext();
+        const serveWorld = (route: import("playwright").Route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage });
+        await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, serveWorld);
+        // A known application that is in no family: the VR way can be chosen for it alone, and Allow in VR never.
+        await headset.route("https://imsatisfied.app/**", serveWorld);
+        await headset.route("https://api.bitunlock.network/**", (route) => route.abort());
+        const ask = (page: import("playwright").Page, message: Record<string, unknown>) => page.evaluate((m) => (window as any).ask(m), message);
+        // Signed in from the phone with "Use BitLogin inside VR" chosen: for the whole family, or for the site alone.
+        const pairWorld = async (url: string, family: boolean) => {
+          const world = await headset.newPage();
+          await world.goto(url);
+          await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+          const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#phone").click()]);
+          await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
+          const code = ((await page.locator("#code").textContent()) ?? "").trim();
+          const pair = await phone.newPage();
+          await pair.goto(`${origin}/pair/#${code}`);
+          await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+          await pair.waitForTimeout(1000);
+          await pair.locator("#holding-yes").click();
+          await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+          await page.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+          const number = ((await page.locator("#number").textContent()) ?? "").trim();
+          await pair.waitForTimeout(1000);
+          await pair.locator("#numbers button", { hasText: number }).click();
+          await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+          await pair.waitForTimeout(1000);
+          await pair.locator("#vr-inside").click();
+          await pair.locator(family ? "#ask-family" : "#ask-site-only").click();
+          await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
+          await pressBackIntoVr(page, 60_000);
+          await pair.close();
+          await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
+          return world;
+        };
+
+        // A world of the family: told it may be asked in VR, and only once something is asked is there a card.
+        const world = await pairWorld("https://w3.bitblocks.network/", true);
+        expect(await ask(world, { t: "state" })).toMatchObject({ unlocked: true, allowInVr: true });
+        expect((await ask(world, { t: "allow" })).t).toBe("refused");
+        await ask(world, { t: "want", more: ["follows"] });
+        const card = await ask(world, { t: "allow" });
+        expect(card).toMatchObject({ t: "confirm", what: "allow", site: "https://w3.bitblocks.network", lines: [{ group: "People", words: "Change who you follow" }], chosen: 1 });
+        expect(card.accounts).toHaveLength(1);
+        expect(card.accounts[0]).toMatchObject({ n: 1 });
+        expect(String(card.accounts[0].short)).toMatch(/^npub1[0-9a-z]{7}…$/u);
+        // The card carries nothing secret (VS3): no key, no phrase, no password.
+        expect(JSON.stringify(card)).not.toMatch(/nsec1|password|phrase|[0-9a-f]{64}/u);
+        // A press sooner than the guard: not taken, and the card stays up.
+        expect((await ask(world, { t: "confirmed", confirm: card.confirm, yes: true, answer: "allow", account: 1 })).t).toBe("refused");
+        // A confirm the frame never made is no confirm.
+        expect(await ask(world, { t: "confirmed", confirm: "ab".repeat(12), yes: true, answer: "allow", account: 1 })).toMatchObject({ t: "refused", words: "Nothing was done." });
+        // An account that wasn't offered: nothing is allowed, and the card is gone.
+        await world.waitForTimeout(1000);
+        const notOffered = await ask(world, { t: "confirmed", confirm: card.confirm, yes: true, answer: "allow", account: 2 });
+        expect(notOffered).toMatchObject({ t: "state", unlocked: true });
+        expect(notOffered.more).toBeUndefined();
+        expect((await ask(world, { t: "confirmed", confirm: card.confirm, yes: true, answer: "allow", account: 1 })).more).toBeUndefined();
+        // Asked again and pressed: let do exactly what the card showed, in VR, with no window.
+        const again = await ask(world, { t: "allow" });
+        expect(again).toMatchObject({ t: "confirm", what: "allow" });
+        await world.waitForTimeout(1000);
+        const allowed = await ask(world, { t: "confirmed", confirm: again.confirm, yes: true, answer: "allow", account: 1 });
+        expect(allowed).toMatchObject({ t: "state", unlocked: true, more: ["follows"], allowInVr: true });
+        expect(headset.pages().some((p) => p.url().includes("/connect/"))).toBe(false);
+        // Kept as the window keeps it: loaded again, the world still may, and may still be asked in VR.
+        await world.reload();
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
+        expect(await ask(world, { t: "state" })).toMatchObject({ unlocked: true, more: ["follows"], allowInVr: true });
+
+        // An application's own client in the family (BitPortal's address), on the same paired headset: a set that
+        // touches money is never put on the card; an ordinary one is, in the window's words, and the press makes the
+        // application's own grant, taken up at once and kept after a reload.
+        const client = await headset.newPage();
+        await client.goto("https://portal.bitblocks.network/");
+        await client.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
+        expect(await ask(client, { t: "want", permissions: { sign: [1, 9734] } })).toMatchObject({ taken: true });
+        expect((await ask(client, { t: "allow" })).t).toBe("refused");
+        expect(await ask(client, { t: "want", permissions: { sign: [1, 7] } })).toMatchObject({ taken: true, allowInVr: true });
+        const appCard = await ask(client, { t: "allow" });
+        expect(appCard).toMatchObject({ t: "confirm", what: "allow", site: "https://portal.bitblocks.network", lines: [{ group: "It may", words: "post notes" }, { group: "It may", words: "post reactions" }], chosen: 1 });
+        await client.waitForTimeout(1000);
+        const appAllowed = await ask(client, { t: "confirmed", confirm: appCard.confirm, yes: true, answer: "allow", account: 1 });
+        expect(appAllowed).toMatchObject({ t: "state", unlocked: true, permissions: { sign: [1, 7] } });
+        expect(appAllowed.allowInVr).toBeUndefined();
+        await client.reload();
+        await client.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        await ask(client, { t: "want", permissions: { sign: [1, 7] } });
+        expect(await ask(client, { t: "state" })).toMatchObject({ unlocked: true, permissions: { sign: [1, 7] } });
+
+        // The family's own guest, on a headset nobody paired (the one exception to the pairing's grant): its card names
+        // the guest, its press widens only the guest's own, and a reload keeps it.
+        const fresh = await browser.newContext();
+        await fresh.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, serveWorld);
+        const guestWorld = await fresh.newPage();
+        await guestWorld.goto("https://w5.bitblocks.network/");
+        await guestWorld.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        expect(await ask(guestWorld, { t: "want", family: "https://*.bitblocks.network", guest: true })).toMatchObject({ unlocked: true, guest: true, allowInVr: true });
+        await ask(guestWorld, { t: "want", more: ["follows"] });
+        const guestCard = await ask(guestWorld, { t: "allow" });
+        expect(guestCard).toMatchObject({ t: "confirm", what: "allow", site: "https://w5.bitblocks.network", lines: [{ group: "People", words: "Change who you follow" }], accounts: [{ n: 1, name: "Guest" }], chosen: 1 });
+        await guestWorld.waitForTimeout(1000);
+        expect(await ask(guestWorld, { t: "confirmed", confirm: guestCard.confirm, yes: true, answer: "allow", account: 1 })).toMatchObject({ t: "state", unlocked: true, guest: true, more: ["follows"] });
+        await guestWorld.reload();
+        await guestWorld.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
+        expect(await ask(guestWorld, { t: "state" })).toMatchObject({ unlocked: true, guest: true, more: ["follows"], allowInVr: true });
+
+        // A known application outside the families, its VR way chosen at the pairing: no allowInVr, no card, and a
+        // forged press (another frame's real confirm included) does nothing.
+        const stranger = await pairWorld("https://imsatisfied.app/", false);
+        const strangerState = await ask(stranger, { t: "state" });
+        expect(strangerState).toMatchObject({ unlocked: true });
+        expect(strangerState.vr).toBeDefined();
+        expect(strangerState.allowInVr).toBeUndefined();
+        expect(await stranger.evaluate(() => (window as any).heard.some((m: any) => m.allowInVr !== undefined))).toBe(false);
+        await ask(stranger, { t: "want", more: ["follows"] });
+        expect((await ask(stranger, { t: "allow" })).t).toBe("refused");
+        expect(await ask(stranger, { t: "confirmed", confirm: again.confirm, yes: true, answer: "allow", account: 1 })).toMatchObject({ t: "refused", words: "Nothing was done." });
+        const after = await ask(stranger, { t: "state" });
+        expect(after.more).toBeUndefined();
+        expect(after.allowInVr).toBeUndefined();
+      } finally {
+        vrWayOn = false;
+        for (const relay of relays) relay.keepsEphemeral = true;
+        await browser.close();
+      }
+    },
+    400_000
   );
 
   it(

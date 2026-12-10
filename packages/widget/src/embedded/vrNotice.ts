@@ -25,8 +25,23 @@ const hostOf = (site: string): string => {
   }
 };
 /** The notice's words, as given: the amount and the site, then the off line. */
-export function vrNoticeText(what: { paid: number } | { token: number } | { bought: { title: string; sats: number } } | { changed: "profile" | "relays" } | { deleted: number } | { shown: string }, site: string): string {
+/** What a world was allowed in VR (docs/vr-way.md, "Allow in VR"), in the window's own words. */
+const ALLOWED_WORDS: Readonly<Record<string, string>> = { follows: "change who you follow", messages: "send and read your private messages", items: "put things it offers in your bag" };
+/** Where an Allow made in VR is taken back: BitLogin's list of sites, which acts on nothing without a press. */
+export const VR_TAKE_BACK_LINE = "To take it back: https://bitlogin.network/sites/";
+
+export function vrNoticeText(what: { paid: number } | { token: number } | { bought: { title: string; sats: number } } | { changed: "profile" | "relays" } | { deleted: number } | { shown: string } | { allowed: readonly string[]; as: string } | { app: string; as: string }, site: string): string {
   const at = hostOf(site);
+  if ("app" in what) {
+    const as = what.as.replace(/\s+/gu, " ").trim().slice(0, 80);
+    const app = what.app.replace(/\s+/gu, " ").trim().slice(0, 80);
+    return `You allowed ${app ? `${app} at ${at}` : at} in VR${as ? `, as ${as},` : ""} to act as you, as it asked. ${VR_TAKE_BACK_LINE} ${VR_OFF_LINE}`;
+  }
+  if ("allowed" in what) {
+    const words = what.allowed.map((name) => ALLOWED_WORDS[name]).filter(Boolean);
+    const as = what.as.replace(/\s+/gu, " ").trim().slice(0, 80);
+    return `You allowed ${at} in VR${as ? `, as ${as},` : ""} to ${words.join(" and ") || "do more"}. ${VR_TAKE_BACK_LINE} ${VR_OFF_LINE}`;
+  }
   const line =
     "shown" in what
       ? `${at} was shown your receipt for ${what.shown.replace(/\s+/gu, " ").slice(0, 80)}, which you bought elsewhere.`

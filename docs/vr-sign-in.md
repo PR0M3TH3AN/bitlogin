@@ -6,7 +6,8 @@ card).
 
 Asked for by the orchestrator on the owner's word: all of BitLogin as an in-world panel. Today one window is left in
 VR: while presenting, a world's sign-in (its Allow) takes the person out of VR for the press, then "Back into VR".
-This note is the design, no code. NSWP's kit is building a chamber-style "crossing" card. This uses it.
+This note began as the design. VS2 is now built for family worlds only: docs/vr-way.md, "Allow in VR". NSWP's kit
+draws its card (NSWP PR 1404).
 
 ## VS1. What it covers
 
@@ -30,12 +31,17 @@ It does not cover signing in from nothing. Nothing in VR can be typed safely, so
    words for each permission, in its groups, Sensitive marked], more?: the §SW9.3a line, accounts: [{n, name,
    picture?, short}], chosen: n, lasts}.
    Every word is BitLogin's own (`describeAsked`), never the world's.
-3. The client draws it in the kit's chamber card: who asks, what it may do, as which account, with **Allow** and
-   **Not now** of equal weight and no default.
+3. The kit draws it on its "BitLogin asks" card, on the BitLogin tab of the world's menu (not in the chamber): who
+   asks, what it may do, as which account, with **Allow** and **Not now** of equal weight and no default.
 4. The press comes back as `confirmed` {id, answer: "allow" | "no", account: n}. Only a choice among what was offered,
    by its number: no text.
 5. The frame grants exactly what it showed, as the window does (§SW4, §SW11), and answers `state`. The phone is told
    by the same note to self as a payment: "You allowed {site} in VR, as {name}.", with the take-back.
+   As built: the signer frame may never take up the account's own session, so no key is handed over. The worker
+   writes the site's own grant beside the family's from the pairing, with the same key and exactly the parts shown
+   added. Only `more` (follows, messages, the bag) so far. A family's own guest gets the card too (the one exception
+   to the pairing's grant), widening only its own parts. An application's own client gets its set the same way, as
+   its own grant at its address; a set that touches money goes to the window whole (VS3a).
 
 The press is held to the window's pace:
 - An `allow` sent back sooner than 0.9 s after the card was sent is refused, and the card is sent again.

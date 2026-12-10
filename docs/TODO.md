@@ -1,6 +1,6 @@
 # BitLogin — open items
 
-Updated: 2026-12-08
+Updated: 2026-12-09
 
 **Read this first (2026-12-08).** Much of what this file says is "on `beta`" reached `main` in #36 to #64, and is
 live. A remembered site's "thirty days" (and "seven for any other") became no end until it is taken back, in #88. A
@@ -1026,7 +1026,7 @@ is now here. Each item names where it came from. Held items say what they wait f
   (`IntersectionObserver` `trackVisibility`). Its first gain is the Quest browser, Chromium, where the guard holds.
 - [ ] **Sign-in drawn in VR** (design: `docs/vr-sign-in.md`), so a new world's Allow doesn't take the person out of VR.
   Decided 2026-12-09 (D-V1 to D-V3, with no money allowed from the card). Waits for NSWP's crossing card.
-- [ ] **Freeze the checked first copy** (`core/nostr/checkedOnce.ts`, orchestrator 2026-12-09): `Object.freeze` it,
+- [x] **Freeze the checked first copy** (done, 1fb1a79, with a test; ticked 2026-12-09) (`core/nostr/checkedOnce.ts`, orchestrator 2026-12-09): `Object.freeze` it,
   tags included, when it is kept, so a caller that changes an event can't change what the next caller is handed. Run
   the suite to find any caller that changes one.
 - [x] **The sign-in panel framed in a world on phones and headsets too,** designed 2026-12-09 (above); so that all of BitLogin is an in-game
@@ -1059,7 +1059,9 @@ The owner's one-page summary of these, each with a recommendation and its cost t
 **Decided 2026-12-09:** the owner said yes to all eighteen recommendations there ("and also yes to all your
 recommendations"). The items below stay as written until each is taken up. What that unblocks, in order, after the
 opt-in passkey reruns:
-- [ ] Build the wallet's quicker opening (decision 1; `docs/locked-tokens.md` LT9 step 1), on beta.
+- [x] Build the wallet's quicker opening (decision 1; `docs/locked-tokens.md` LT9 step 1), on beta. Its first part
+  shipped 2026-12-03, and the run again of 2026-12-09 shows the opening no longer grows (271 ms at the tenth
+  purchase, was 1,061). Parts 2 and 4 of LT0 are put to the owner again, now that the slowing they answered is gone.
 - [ ] Offer the restorable-sats test at a mint that charges a fee, at a button naming the cost (decision 2).
 - [ ] Open shared prices on beta (decision 3). Main only once a real split has paid out, and on the owner's word.
 - [ ] A daily spending cap in VR that the visitor can change (decision 4). The default figure is asked of the owner
@@ -1073,7 +1075,7 @@ opt-in passkey reruns:
   key vault waits). 7 and 13 are kept until timed at `/speed/`. 12 waits on BitPortal's kit checking grants. 16, the
   outside audit and then the NIP, is the owner's to arrange.
 
-- [ ] **On hold: open the wallet's quicker opening** (`docs/locked-tokens.md` LT0, LT9 step 1): waits for the owner's word, as the plan says.
+- [x] **On hold: open the wallet's quicker opening** (decided yes 2026-12-09; see decision 1 above) (`docs/locked-tokens.md` LT0, LT9 step 1): waits for the owner's word, as the plan says.
 - [ ] **On hold: make a new recovery phrase,** behind the password: a new capsule wrapping the same key, the old one retired, at the cost of the derivation road. The orchestrator is to put it to the owner.
 - [ ] **On hold: the key vault design** waits for the owner's word.
 - [ ] **On hold: try mints that charge a fee,** at a press naming the cost. Today such a mint isn't tried (`ecash/mintTrial.ts`). Waits for the owner's decision.
@@ -1111,7 +1113,7 @@ opt-in passkey reruns:
 ### From the design docs: open, not yet planned
 
 **Sign-in window** (`docs/sign-in-window.md`)
-- [ ] **With the lock on, it locks again on every page load,** so an app of many pages asks once per page (`:663`).
+- [x] **With the lock on, it locks again on every page load,** (no longer: the lock-keeper, #154, 2026-12-09; §SW12) so an app of many pages asks once per page (`:663`).
 - [ ] **A site that opens the window with `noopener` gets no frame and no Allow,** and there is no fallback (`:1127`).
 - [ ] **Broker mode for a wallet connection:** BitLogin spends and the site never sees the connection's address; today a world is handed it (`:1128`; `docs/nwc-connections.md:351`).
 - [ ] **Signing in with an existing passkey inside the panel's frame** has not been tested; only making one has (`:1248`).
@@ -1151,12 +1153,12 @@ opt-in passkey reruns:
 - [ ] **Try the wallet in Brave and Safari,** and against a mint that is slow to pay (`docs/ecash.md:146`).
 - [ ] **The wallet's opening asks only about records not checked in a day,** with the full check behind "Check with the mints"; today every proof is checked each time (`docs/locked-tokens.md:26`).
 - [ ] **Merge a mint's proofs into fewer records,** so reading from relays doesn't grow with history (`docs/locked-tokens.md:31`).
-- [ ] **Run the buy-timing review again** after the opening fix, to measure what it saved (`docs/locked-tokens.md:36`).
+- [x] **Run the buy-timing review again** (2026-12-09: the opening no longer grows; `docs/reviews/buy-timing-2026-12-03/README.md`) after the opening fix, to measure what it saved (`docs/locked-tokens.md:36`).
 - [ ] **Collecting locked tokens** (LT9 step 2): publish kind 10019 when the wallet is made, collect while a page is open, show "how much is waiting" (`docs/locked-tokens.md:233`).
 - [ ] **Two devices sharing one account and one wallet:** the same balance, and a spend on one shows on the other (`docs/first-real-payment.md:80`).
 
 **Paying** (`docs/paying.md`, `docs/vr-way.md`)
-- [ ] **LUD-06: check the invoice's description** against the lightning address's metadata; only the amount is checked (`docs/paying.md:237`).
+- [x] **LUD-06: check the invoice's description** (left unbuilt on purpose, 2026-12-09: `docs/paying.md` PY9) against the lightning address's metadata; only the amount is checked (`docs/paying.md:237`).
 - [ ] **Pay a purchase from a wallet connection (NWC)** as well as ecash, and accept the visitor's own trusted issuers (`docs/paying.md:231`).
 - [ ] **Refunds in the interface** (`docs/paying.md:231`).
 - [ ] **A browser test of the price-floor screen's words;** only the rule is tested (`docs/paying.md:233`).

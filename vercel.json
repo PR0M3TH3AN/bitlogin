@@ -154,6 +154,19 @@
           "value": "same-origin"
         }
       ]
+    },
+    {
+      "source": "/.well-known/webauthn",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "key": "Cross-Origin-Resource-Policy",
+          "value": "cross-origin"
+        }
+      ]
     }
   ]
 }

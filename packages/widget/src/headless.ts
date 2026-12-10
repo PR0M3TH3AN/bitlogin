@@ -222,6 +222,10 @@ export interface HeadlessSigner {
   checkTakenBack(site: string, fresh?: boolean): Promise<"ok" | "ended" | "stale" | "vr-off">;
   /** VR way turned off in the world itself: at once, and kept. */
   vrOff(): Promise<void>;
+  /** Allow in VR (docs/vr-way.md): this family site let do more, at the press on BitLogin's card. What it may do now. */
+  vrAllowMore(more: WorldMore[]): Promise<WorldMore[]>;
+  /** Allow in VR for an application's own client (docs/vr-way.md): its set kept as its own grant, at the press. */
+  vrAllowApp(permissions: AppPermissions): Promise<boolean>;
   /** VR way: tell the phone of a payment made in VR here (the account's own message to itself). */
   vrNotice(paid: number): Promise<{ sent: number }>;
   /** VR way: tell the phone that this world was shown a receipt for something bought elsewhere. */
@@ -312,7 +316,7 @@ export interface HeadlessSigner {
     guest?: boolean,
     /** The frame's page declared an application's set: only then is an own grant that carries one taken up. */
     asApplication?: boolean
-  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
   touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
   /** Forget a site. */
@@ -332,6 +336,12 @@ export interface HeadlessSigner {
   liftSessionReady(): Promise<{ to: string | null; why?: "locked" }>;
   liftSessionSeal(to: string): Promise<{ senderPublicKey: string; payload: string } | null>;
   liftSessionOpen(sealed: { senderPublicKey: string; payload: string }): Promise<"kept" | "beside" | "locked">;
+  /** Bringing BitLogin's sign-ins to login.bitportal.network, once (docs/one-site-login.md): the new address's key. */
+  moveReady(): Promise<string | null>;
+  /** At bitlogin.network: what it keeps, sealed for `forAddress` only; "locked" where the lock is to be opened first. */
+  moveSeal(to: string, forAddress: string): Promise<{ senderPublicKey: string; payload: string } | "locked" | null>;
+  /** At the new address: kept, as it was there. */
+  moveOpen(sealed: { senderPublicKey: string; payload: string }): Promise<{ accounts: number; guest: boolean; grants: number; locked: boolean }>;
   /**
    * A headset signed in from a phone (docs/pair-a-headset.md). In the embedded signer: begin (a code to show), and
    * ask how it stands; once paired, what arrived is as `acceptHandoff` gives it. On BitLogin's own /pair: find the
@@ -719,6 +729,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         ...(res.signedPass ? { signedPass: res.signedPass } : {}),
         ...(res.check ? { check: res.check } : {}),
         ...(res.family ? { family: res.family } : {}),
+        ...(res.memberOf ? { memberOf: res.memberOf } : {}),
         ...(res.more?.length ? { more: res.more } : {}),
         ...(res.permissions ? { permissions: res.permissions, signedSensitive: res.signedSensitive ?? [] } : {}),
         ...(res.guest ? { guest: true } : {})
@@ -759,6 +770,16 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async liftSessionOpen(sealed) {
       return (await client.liftSessionOpen(sealed)).session;
+    },
+    async moveReady() {
+      return (await client.moveReady()).to;
+    },
+    async moveSeal(to, forAddress) {
+      const r = await client.moveSeal(to, forAddress);
+      return r.locked ? "locked" : r.sealed;
+    },
+    moveOpen(sealed) {
+      return client.moveOpen(sealed);
     },
     async knownVisitor() {
       const who = await client.knownVisitor();
@@ -833,6 +854,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async vrOff() {
       await client.vrOff();
+    },
+    async vrAllowMore(more) {
+      return (await client.vrAllowMore(more)).more;
+    },
+    async vrAllowApp(permissions) {
+      return (await client.vrAllowApp(permissions)).kept;
     },
     async signOutDevice(deviceKey) {
       await requirePubkey();

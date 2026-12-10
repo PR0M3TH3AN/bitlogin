@@ -888,6 +888,96 @@ const carryAtLoad = async () => {
     markLifted();
   }
 };
+/**
+ * Bringing BitLogin's accounts to its address under bitportal.network, once (docs/one-site-login.md). At
+ * login.bitportal.network, where nobody is signed in yet, the panel offers it; the press opens bitlogin.network in a
+ * window, whose worker seals what it keeps to a one-time key this panel's worker made, for this address only. These
+ * pages pass only the sealed box. A local copy names the address it brings from on its page (data-bring-from).
+ */
+const BRING = "bitlogin-bring";
+const BRUNG = "bitlogin:brought:v1";
+const bringFromAddress = () => (location.origin === "https://login.bitportal.network" ? "https://bitlogin.network" : document.documentElement.dataset.bringFrom || "");
+const offerBring = async () => {
+  $("bring").hidden = true;
+  const from = bringFromAddress();
+  if (!inPanel || !from || who) return;
+  try {
+    if (localStorage.getItem(BRUNG)) return;
+  } catch {
+    return;
+  }
+  $("bring-none").hidden = true;
+  $("bring").hidden = false;
+  $("bring-go").onclick = async () => {
+    // Opened first, inside the press: a window opens only there.
+    const win = window.open(`${from}/connect/#bring`, "bitlogin-bring", "popup,width=460,height=660");
+    if (!win) return void ($("bring-none").hidden = false);
+    const own = await theWorker();
+    const to = await own.moveReady().catch(() => null);
+    if (!to) {
+      win.close();
+      $("bring").hidden = true;
+      return;
+    }
+    const sealed = await new Promise((done) => {
+      const end = (value) => {
+        clearInterval(watch);
+        removeEventListener("message", on);
+        done(value);
+      };
+      const on = (e) => {
+        if (e.source !== win || e.origin !== from || !e.data || e.data.bitlogin !== BRING) return;
+        if (e.data.t === "ready") return void win.postMessage({ bitlogin: BRING, t: "to", to }, from);
+        end(e.data.t === "sealed" ? e.data.sealed : null);
+      };
+      addEventListener("message", on);
+      // Closed before it answered: nothing brought.
+      const watch = setInterval(() => win.closed && end(null), 500);
+    });
+    if (!sealed) return void ($("bring-none").hidden = false);
+    try {
+      await own.moveOpen(sealed);
+      localStorage.setItem(BRUNG, String(Math.floor(Date.now() / 1000)));
+    } catch {
+      return void ($("bring-none").hidden = false);
+    }
+    // Loaded again, the panel takes up what was brought, signed in as before.
+    bringUpToDate("account");
+  };
+};
+/** At bitlogin.network, opened by the panel's press: what is kept here, sealed for that panel's address alone. */
+const bringFrom = async () => {
+  document.title = "BitLogin — bring your account";
+  status("Bringing your BitLogin account to BitPortal…");
+  let asked = false;
+  const say = (message, origin) => window.opener?.postMessage({ bitlogin: BRING, ...message }, origin);
+  addEventListener("message", async (e) => {
+    if (asked || e.source !== window.opener || !e.data || e.data.bitlogin !== BRING || e.data.t !== "to" || typeof e.data.to !== "string") return;
+    asked = true;
+    clearInterval(ready);
+    const own = await theWorker();
+    try {
+      // The worker seals only for BitLogin's own other address; anything else is refused there.
+      let sealed = await own.moveSeal(e.data.to, e.origin);
+      if (sealed === "locked") {
+        // Sealed under the lock: opened here first, with the PIN or the device, then sealed.
+        status("");
+        showAccount();
+        while ((sealed = await own.moveSeal(e.data.to, e.origin)) === "locked") await new Promise((done) => setTimeout(done, 1000));
+        $("account").hidden = true;
+      }
+      say({ t: "sealed", sealed }, e.origin);
+      status(sealed ? "Done. Your account is at BitPortal now. This window closes." : "There was nothing to bring: no account is kept here.");
+      setTimeout(() => window.close(), 1500);
+    } catch {
+      say({ t: "failed" }, e.origin);
+      status("That didn't work, and nothing changed. Close this window and try again from BitPortal.");
+    }
+  });
+  // Said until it is answered: the panel may not be listening yet.
+  const ready = setInterval(() => say({ t: "ready" }, "*"), 300);
+  say({ t: "ready" }, "*");
+};
 /** "Stay signed in across worlds", on the panel's account screen, where the browser can be asked (SA4). */
 const offerAcross = async () => {
   $("across").hidden = true;
@@ -906,6 +996,7 @@ const offerAcross = async () => {
 const showAccount = () => {
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests"]) $(id).hidden = true;
   void offerAcross();
+  void offerBring();
   // One widget at a time.
   $("widget-slot").replaceChildren();
   if (!$("account-slot").firstChild) {
@@ -1562,6 +1653,8 @@ if (inPanel) {
   const door = doorAsked();
   if (door) await openFromButton(door);
   else showAccount();
+} else if (location.hash === "#bring" && window.opener) {
+  await bringFrom();
 } else if (!window.opener) {
   status("This window is opened by a site, when you ask it to sign in with BitLogin. There is nothing to do here on its own.");
 } else if (/^#panel(-switch)?=/u.test(location.hash) && openedByOwnPanel()) {

@@ -157,7 +157,7 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "pairBegin", "pairCancel", "pairPoll", "roomPass", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "signerWatch", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "pairBegin", "pairCancel", "pairPoll", "roomPass", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
     // "signerCheck" likewise (docs/take-back.md): it asks the user's relays whether the site was taken back.
@@ -168,6 +168,10 @@ describe("a session that arrived by a hand-off", () => {
     // "signerHold" and "signerHeld" likewise (2026-11-21, docs/paying.md): a site's signer keeps, and reads back, the
     // receipts BitLogin's own page handed it for that site's own listings, beside the site's grant.
     // "guestSeal" (2026-11-30): a guest's phrase sealed to the phone that secures it, for a guest's session alone.
+    // "vrAllowMore" (2026-12-09, the orchestrator; docs/vr-way.md "Allow in VR"): a family world let do more at the press
+    // on BitLogin's card in VR. Held whole in the worker: a family whose code is ours, and either the pairing's own grant
+    // with the VR way chosen or the family's own guest; only follows, messages and the bag, never money; no key moves.
+    // "vrAllowApp" likewise, for an application's own client: its set, never a guest's, never one that touches money.
     // "pairBegin", "pairPoll" and "pairCancel" likewise (2026-11-25, docs/pair-a-headset.md): a headset's signer offers
     // a code and takes up what a phone sealed to it, as it takes up an Allow. Answering one is the phone's own page's,
     // never a signer's: "pairFind", "pairFound", "pairEnd" and "pairAnswer" are not here.

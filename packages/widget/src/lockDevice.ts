@@ -10,7 +10,7 @@
  * Losing it costs nothing: the PIN still opens the lock.
  */
 import { bytesToBase64url, base64urlToBytes, randomBytes, utf8ToBytes } from "@bitlogin/core/crypto";
-import { extractPrfOutput } from "./passkey.js";
+import { extractPrfOutput, rpIdHere } from "./passkey.js";
 
 /** Not the passkey-account salt: the same passkey, were one ever reused, gives a different secret here. */
 export const LOCK_PRF_SALT = utf8ToBytes("bitlogin:lock:v1");
@@ -26,6 +26,7 @@ export function lockGetOptions(credentialId: string): CredentialRequestOptions {
   return {
     publicKey: {
       challenge: source(randomBytes(32)),
+      ...(rpIdHere() ? { rpId: rpIdHere() } : {}),
       // Exactly the passkey the lock was made with, and no other.
       allowCredentials: [{ type: "public-key", id: source(base64urlToBytes(credentialId)) }],
       userVerification: "required",
@@ -39,7 +40,7 @@ export function lockCreateOptions(): CredentialCreationOptions {
   return {
     publicKey: {
       challenge: source(randomBytes(32)),
-      rp: { name: "BitLogin" },
+      rp: { name: "BitLogin", ...(rpIdHere() ? { id: rpIdHere() } : {}) },
       user: { id: source(randomBytes(16)), name: label, displayName: label },
       pubKeyCredParams: [
         { type: "public-key", alg: -7 },

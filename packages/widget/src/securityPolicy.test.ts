@@ -244,6 +244,8 @@ describe("widget security policy", () => {
       "/signer/(.*)",
       "/connect/((?!panel/).*)",
       "/connect/panel/(.*)",
+      // Added 2026-12-09: the related-origins list for passkeys, served as JSON (docs/one-site-login.md).
+      "/.well-known/webauthn",
     ]);
     const headers = ruleFor("/((?!signer/|connect/|headset/).*)");
     expect(headers.get("Content-Security-Policy")).toContain(
@@ -370,6 +372,8 @@ describe("widget security policy", () => {
     expect(underSource("/connect/((?!panel/).*)", "/connect/panel/")).toBe(false);
     expect(underSource("/connect/((?!panel/).*)", "/connect/")).toBe(true);
     expect(() => underSource("/:path*", "/")).toThrow();
+    expect(underSource("/.well-known/webauthn", "/.well-known/webauthn")).toBe(true);
+    expect(underSource("/.well-known/webauthn", "/.well-known/webauthn/x")).toBe(false);
   });
 
   it("gives the e2e servers the live site's headers, path by path, as Vercel matches them", () => {
@@ -380,6 +384,14 @@ describe("widget security policy", () => {
     expect(liveHeaders("/signer/index.html")).not.toHaveProperty("x-frame-options");
     expect(liveHeaders("/signer/index.html")).toMatchObject({ "cross-origin-resource-policy": "same-origin" });
     for (const path of ["/headset/", "/pair/", "/signer/", "/connect/panel/"]) expect(liveHeaders(path)).not.toHaveProperty("content-security-policy");
+  });
+
+  it("lets passkeys made for bitlogin.network be used at login.bitportal.network, and nowhere else", () => {
+    const list = JSON.parse(readFileSync(new URL("../../demo/public/.well-known/webauthn", import.meta.url), "utf8")) as { origins: string[] };
+    expect(list).toEqual({ origins: ["https://login.bitportal.network"] });
+    const rule = ruleFor("/.well-known/webauthn");
+    expect(rule.get("Content-Type")).toBe("application/json");
+    expect([...rule.keys()].sort()).toEqual(["Content-Type", "Cross-Origin-Resource-Policy"]);
   });
 
   it("lets only the clients BitLogin lists frame the sign-in panel, and changes nothing else", () => {

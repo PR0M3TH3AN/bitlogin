@@ -21,6 +21,10 @@ import {
   NostrSigner,
   type RecoveredIdentity
 } from "@bitlogin/core/account";
+import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
+import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
+import type { CachedSessionData } from "./sessionCache.js";
+import type { SignerGrant } from "./signerGrant.js";
 import {
   countAcknowledgements,
   RelayConnection,
@@ -55,8 +59,8 @@ import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
 import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
-import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, saveKept } from "./keptAccounts.js";
-import { LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
+import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, readKept, saveKept, type KeptAccount } from "./keptAccounts.js";
+import { keepCarriedLock, LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
 import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
@@ -64,14 +68,14 @@ import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
 import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_OWN_PAGE } from "../embedded/vrPost.js";
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
-import { inFamily, knownFamily, readFamily } from "../embedded/family.js";
-import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions } from "../embedded/permissions.js";
+import { allowsInVr, inFamily, knownFamily, readFamily } from "../embedded/family.js";
+import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney } from "../embedded/permissions.js";
 import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
 import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
-import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList } from "../embedded/follows.js";
+import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, type WorldMore } from "../embedded/follows.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
@@ -86,7 +90,7 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
+import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
@@ -358,6 +362,18 @@ function lockNow(): void {
 }
 // A worker on BitLogin's own storage, closed at its frame's word: its keys go first, as a dedicated one's go with it.
 beforeClose(lockNow);
+// Locked, removed or turned off in another frame (the lock-keeper, lockKeeper.ts): here too, at once. Turned off, the
+// session stays, as it does in the frame that turned it off; locked, this frame's page is told.
+whenKeeperClears((why) => {
+  if (!lockKey) return;
+  if (why === "off") {
+    wipe(lockKey);
+    lockKey = null;
+    return;
+  }
+  lockNow();
+  toPage({ notify: "locked" } satisfies WorkerNotification);
+});
 
 /**
  * The site's data cleared under an open tab (2026-12-03, the owner: "Yes, sign it out for bitlogin clear data"). When
@@ -1124,6 +1140,20 @@ const widgetChecked = (): boolean => !session.signerOnly && !session.deviceGrant
 
 /** Where BitLogin's own storage notes that a world's store was carried from, once (docs/storage-access.md SA6). */
 const LIFTED_PREFIX = "bitlogin:lifted:v1:";
+/**
+ * What a family's guest was let do in a world beyond a note and a reaction, at its press on BitLogin's card in VR
+ * (docs/vr-way.md, "Allow in VR"): by site, for that guest's own key only. Not a secret: a list of names.
+ */
+const GUEST_MORE_PREFIX = "bitlogin:guest-more:v1:";
+async function loadGuestMore(site: string, pubkey: string, nowSeconds: number): Promise<WorldMore[]> {
+  try {
+    const kept = JSON.parse((await store.get(GUEST_MORE_PREFIX + site)) ?? "null") as { v?: unknown; pubkey?: unknown; more?: unknown; until?: unknown } | null;
+    if (!kept || kept.v !== 1 || kept.pubkey !== pubkey || typeof kept.until !== "number" || nowSeconds >= kept.until) return [];
+    return cleanMore(kept.more);
+  } catch {
+    return [];
+  }
+}
 /** The site and family a carry-over is for (SA6): an origin, and only the family it belongs to. */
 function liftPlace(payload: unknown): { site: string; family: string | null } {
   const p = payload as { site?: unknown; family?: unknown };
@@ -1153,9 +1183,19 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
   }
   // Way 2: a headset holding its own key makes passes, keeps and checks its grant, and nothing else.
   if (session.deviceGrant && !DEVICE_ACTIONS.has(action)) throw Object.assign(new Error(FROM_PHONE), { code: "from-phone" });
-  // With the lock on, a session nobody has used for a while locks itself before anything more is done with it.
-  if (lockKey && action !== "configure" && Date.now() - lastUsed > LOCK_LIMITS.idleSec * 1000) lockNow();
-  if (!NOT_USE.has(action)) lastUsed = Date.now();
+  // Opened in another world, and still kept by the lock-keeper (lockKeeper.ts): open here too, with no PIN.
+  if (!lockKey) {
+    const offered = keeperOffers();
+    if (offered && (await readLock(store))) lockKey = offered;
+    else if (offered) wipe(offered);
+  }
+  // With the lock on, a session nobody has used for a while locks itself before anything more is done with it. While
+  // the keeper holds the key it keeps that rule across every world, and tells each when the time is up.
+  if (lockKey && action !== "configure" && !keeperHolds() && Date.now() - lastUsed > LOCK_LIMITS.idleSec * 1000) lockNow();
+  if (!NOT_USE.has(action)) {
+    lastUsed = Date.now();
+    keeperUsed();
+  }
   switch (action) {
     // ---- The optional lock (lock.ts) ----
 
@@ -1171,6 +1211,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (lockKey) wipe(lockKey);
       lockKey = fresh;
       await persistSession();
+      keeperHold(fresh);
       return lockStatus();
     }
 
@@ -1202,12 +1243,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (lockKey) wipe(lockKey);
       lockKey = null;
       await persistSession();
+      keeperClear("off");
       return lockStatus();
     }
 
     case "lockNow": {
       if (!lockKey) throw new Error("The lock is not on.");
       lockNow();
+      keeperClear("locked");
       return lockStatus();
     }
 
@@ -1231,9 +1274,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         lockKey = result.lockKey;
         lastUsed = Date.now();
         const restored = await restoreFromCache();
+        if (restored.restored && lockKey) keeperHold(lockKey);
         if (restored.restored) return { ok: true, left: LOCK_LIMITS.tries, removed: false, ...restored };
         // Nobody is signed in, and other accounts are kept under this lock: it is open, for one to be chosen.
-        if ((await cachedSessionState(store)) === "none" && (await loadKept(store)).length > 0) return { ok: true, left: LOCK_LIMITS.tries, removed: false, restored: false };
+        if ((await cachedSessionState(store)) === "none" && (await loadKept(store)).length > 0) {
+          if (lockKey) keeperHold(lockKey);
+          return { ok: true, left: LOCK_LIMITS.tries, removed: false, restored: false };
+        }
         // The lock opened and there was nothing behind it that could be read: there is no lock to keep.
         await removeLock(store);
         lockNow();
@@ -1241,6 +1288,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
       if (result.removed) {
         lockNow();
+        keeperClear("locked");
         await forgetEveryKeptAccount();
         await clearCachedSession(store);
         await clearPublicSession(store);
@@ -1584,6 +1632,156 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return { done: true };
     }
 
+    // ---- Bringing BitLogin's sign-ins to login.bitportal.network, once (docs/one-site-login.md) ----
+    // The new address's worker makes a one-time key, only while it keeps nothing; bitlogin.network's worker, in the
+    // window opened from it, seals what it keeps to that key, for that address only; the new address opens and keeps
+    // it. The pages pass only the sealed box. Nothing at bitlogin.network is removed.
+    case "moveReady": {
+      if (!takesMove(selfOrigin())) throw new Error("Only BitLogin's new address takes sign-ins brought from its other one.");
+      const empty = (await cachedSessionState(store)) === "none" && (await loadKept(store)).length === 0 && !(await readLock(store));
+      if (!empty || (await store.get(MOVED_KEY))) return { to: null };
+      return { to: await keepCarryKey(store, Date.now() / 1000) };
+    }
+    case "moveSeal": {
+      const p = payload as { to?: unknown; for?: unknown };
+      if (!mayMoveTo(selfOrigin(), p.for)) throw new Error("Sign-ins kept here go only to BitLogin's own other address.");
+      if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("No box to seal to.");
+      const lock = await readLock(store);
+      // Sealed under the lock: opened first, here, with the PIN or the device, as any use of them is.
+      if (lock && !lockKey) return { sealed: null, locked: true };
+      const now = Date.now() / 1000;
+      const opened: CachedSessionData[] = [];
+      try {
+        const active = await loadCachedSession(store, lockKey).catch(() => null);
+        if (active) opened.push(active);
+        const kept: { entry: KeptAccount; session: Record<string, unknown> }[] = [];
+        for (const entry of await loadKept(store)) {
+          const data = await loadCachedSession(store, lockKey, keptSlot(entry.pubkey)).catch(() => null);
+          if (!data) continue;
+          opened.push(data);
+          kept.push({ entry, session: sessionToCarry(data) });
+        }
+        const guest = await loadGuest(store, MOVE_FAMILY).catch(() => null);
+        const grants: SignerGrant[] = [];
+        for (const site of await grantSitesKept(store as never).catch(() => [] as string[])) {
+          if (site !== MOVE_FAMILY && !inFamily(site, MOVE_FAMILY)) continue;
+          const g = await loadSignerGrant(store, site, now).catch(() => null);
+          if (g) grants.push(g);
+        }
+        try {
+          if (!active && !kept.length && !guest && !grants.length) return { sealed: null };
+          const plain = JSON.stringify({
+            v: 1,
+            ...(lock && lockKey ? { lock: { record: lock, key: lockKeyToCarry(lockKey) } } : {}),
+            ...(active ? { active: sessionToCarry(active) } : {}),
+            kept,
+            ...(guest ? { guest: guest.phrase } : {}),
+            grants: grants.map(grantToCarry)
+          });
+          const sender = generatePrivateKey();
+          try {
+            const sealer = new NostrSigner(sender.slice());
+            return { sealed: { senderPublicKey: sealer.getPublicKey(), payload: sealer.nip44Encrypt(p.to, plain) } };
+          } finally {
+            wipe(sender);
+          }
+        } finally {
+          if (guest) wipe(guest.key);
+          for (const g of grants) wipe(g.everydayPrivateKey);
+        }
+      } finally {
+        for (const data of opened) {
+          wipe(data.everydayPrivateKey);
+          if (data.connectionVaultRoot) wipe(data.connectionVaultRoot);
+        }
+      }
+    }
+    case "moveOpen": {
+      if (!takesMove(selfOrigin())) throw new Error("Only BitLogin's new address takes sign-ins brought from its other one.");
+      const sealed = readLifted((payload as { sealed?: unknown }).sealed);
+      const key = await takeCarryKey(store, Date.now() / 1000);
+      if (!key || !sealed) {
+        if (key) wipe(key);
+        throw new Error("Nothing to open.");
+      }
+      let p: Record<string, unknown>;
+      try {
+        p = JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as Record<string, unknown>;
+      } finally {
+        wipe(key);
+      }
+      // Only into a store that keeps nothing yet: never over a sign-in made here.
+      if ((await cachedSessionState(store)) !== "none" || (await loadKept(store)).length || (await readLock(store))) throw new Error("Something is kept here already.");
+      const now = Date.now() / 1000;
+      await store.set(MOVED_KEY, String(Math.floor(now)));
+      // The lock first: what follows is sealed under it, as it was there.
+      const carriedLock = p.lock && typeof p.lock === "object" ? (p.lock as { record?: unknown; key?: unknown }) : null;
+      const carriedKey = carriedLock ? lockKeyFromCarry(carriedLock.key) : null;
+      if (carriedLock && (!carriedKey || !(await keepCarriedLock(store, carriedLock.record)))) {
+        if (carriedKey) wipe(carriedKey);
+        throw new Error("The lock didn't come with it.");
+      }
+      if (lockKey) wipe(lockKey);
+      lockKey = carriedKey;
+      let accounts = 0;
+      // The other accounts kept there, each in its own place, and the list of them.
+      const listed: KeptAccount[] = [];
+      for (const item of Array.isArray(p.kept) ? p.kept.slice(0, 20) : []) {
+        const entry = readKept(JSON.stringify([(item as { entry?: unknown } | null)?.entry]))[0];
+        const data = sessionFromCarry((item as { session?: unknown } | null)?.session);
+        if (!entry || !data) {
+          if (data) wipe(data.everydayPrivateKey);
+          continue;
+        }
+        try {
+          if (getPublicKeyHex(data.everydayPrivateKey) !== entry.pubkey) continue;
+          await saveCachedSession(store, data, lockKey, keptSlot(entry.pubkey));
+          listed.push(entry);
+          accounts++;
+        } finally {
+          wipe(data.everydayPrivateKey);
+          if (data.connectionVaultRoot) wipe(data.connectionVaultRoot);
+        }
+      }
+      if (listed.length) await saveKept(store, listed);
+      // The family's guest, where there was one.
+      const guest = typeof p.guest === "string" ? await keepCarriedGuest(store, MOVE_FAMILY, p.guest).then(() => true, () => false) : false;
+      // The family's grants and its worlds' own: the same, so no world asks again.
+      let grants = 0;
+      for (const raw of Array.isArray(p.grants) ? p.grants.slice(0, 200) : []) {
+        const g = grantFromCarry(raw);
+        if (!g) continue;
+        try {
+          if (g.site !== MOVE_FAMILY && !inFamily(g.site, MOVE_FAMILY)) continue;
+          if (await saveSignerGrant(store, g, now)) grants++;
+        } finally {
+          wipe(g.everydayPrivateKey);
+        }
+      }
+      // The one signed in there, signed in here, kept as a sign-in here is; then let go from this worker, and the
+      // panel, loaded again, takes it up. Under the lock, the key goes to the keeper: no PIN twice.
+      const active = sessionFromCarry(p.active);
+      if (active) {
+        clearSession();
+        session.signer = new NostrSigner(active.everydayPrivateKey.slice());
+        session.everydayPrivateKey = active.everydayPrivateKey;
+        session.accountId = active.accountId;
+        session.recoveryPublicKey = active.recoveryPublicKey;
+        session.activeCredentialEvent = active.activeCredentialEvent;
+        session.activeRecoveryEvent = active.activeRecoveryEvent;
+        session.connectionVaultRoot = active.connectionVaultRoot ?? null;
+        session.vaultKnown = typeof active.vaultEnabled === "boolean";
+        session.everydayKeyDerived = active.everydayKeyDerived === true;
+        session.signerOnly = false;
+        const me = getPublicKeyHex(active.everydayPrivateKey);
+        await persistSession();
+        if (!listed.some((entry) => entry.pubkey === me)) accounts++;
+      }
+      if (lockKey) keeperHold(lockKey);
+      lockNow();
+      return { accounts, guest, grants, locked: !!carriedLock };
+    }
+
     case "signerRestore": {
       const p = payload as SignerSitePayload;
       // The site's own grant first. Where it has none, the family's, for a site in that family: the embedded
@@ -1609,8 +1807,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.remember = false;
         session.profile = null;
         session.relays = [];
-        session.more = [];
-        return { restored: true, everydayPublicKey: session.signer.getPublicKey(), until: Math.floor(Date.now() / 1000) + GUEST_SESSION_SEC, signed: [], guest: true };
+        // What this guest was let do here in VR, where it was (docs/vr-way.md, "Allow in VR").
+        session.more = await loadGuestMore(p.site, session.signer.getPublicKey(), Date.now() / 1000);
+        return { restored: true, everydayPublicKey: session.signer.getPublicKey(), until: Math.floor(Date.now() / 1000) + GUEST_SESSION_SEC, signed: [], guest: true, ...(session.more.length ? { more: session.more } : {}) };
       }
       clearSession();
       session.signer = new NostrSigner(grant.everydayPrivateKey);
@@ -1643,6 +1842,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         ...(grant.signedPass ? { signedPass: grant.signedPass } : {}),
         check: checkDue(Date.now() / 1000, grantedAt(grant), grant.checkedAt ?? 0),
         ...(family ? { family } : {}),
+        ...(session.memberOf ? { memberOf: session.memberOf } : {}),
         ...(session.more.length ? { more: cleanMore(session.more) } : {}),
         ...(grant.permissions ? { permissions: grant.permissions, signedSensitive: grant.signedSensitive ?? [] } : {})
       };
@@ -1681,6 +1881,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const family = session.family ?? session.memberOf ?? (same ? named! : null);
       if (family && inFamily(site, family)) await deleteSignerGrant(store, family);
       await store.delete(HELD_RECEIPTS + site).catch(() => {});
+      await store.delete(GUEST_MORE_PREFIX + site).catch(() => {});
       // Its counts go with it: nothing is left here that says the site was ever used.
       for (const what of ["save", "follow", "seal", "unwrap", "reach", "score", "achieve"]) {
         worldCounts.delete(`${WORLD_COUNTS}${what}:${site}`);
@@ -2121,6 +2322,108 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await saveSignerGrant(store, rest, Date.now() / 1000);
       }
       return {};
+    }
+
+    // Allow in VR (docs/vr-way.md): a world of a family whose code is ours, signed in by the family's grant the phone
+    // pairing made with the VR way chosen, let do more than the family's set at the person's press on BitLogin's card.
+    // No key is handed over: the site's own grant is written beside the family's, with the same key, exactly the parts
+    // the card showed added, as the window's "Allow, and let it…" writes it. Never money (VS3a): `more` names none.
+    case "vrAllowMore": {
+      const { everydayPrivateKey } = requireUnlocked();
+      // A family's own guest (the orchestrator, 2026-12-09: the one exception to "only on a pairing's grant"): made
+      // for these worlds so a visitor never meets a prompt, with no wallet and no identity of its own yet. Only its
+      // own parts are widened, for this site, and only in a family whose code is ours.
+      if (session.guest) {
+        const guestFamily = session.guest;
+        if (!session.signerOnly || !session.site || session.app || session.deviceGrant || !allowsInVr(guestFamily) || !inFamily(session.site, guestFamily)) throw new Error(VR_OWN_PAGE);
+        const asked = cleanMore((payload as { more?: unknown }).more);
+        const kept = await loadGuest(store, guestFamily);
+        const same = kept ? getPublicKeyHex(kept.key) === getPublicKeyHex(everydayPrivateKey) : false;
+        if (kept) wipe(kept.key);
+        if (!asked.length || !same) throw new Error(VR_OWN_PAGE);
+        const now = Date.now() / 1000;
+        const pubkey = getPublicKeyHex(everydayPrivateKey);
+        const more = cleanMore([...(await loadGuestMore(session.site, pubkey, now)), ...session.more, ...asked]);
+        await store.set(GUEST_MORE_PREFIX + session.site, JSON.stringify({ v: 1, pubkey, more, until: keptUntil(now, more) }));
+        session.more = more;
+        return { more };
+      }
+      const family = session.family ?? session.memberOf;
+      if (!session.signerOnly || !session.vr || !session.site || !family || session.app || session.deviceGrant) throw new Error(VR_OWN_PAGE);
+      if (!allowsInVr(family) || !inFamily(session.site, family)) throw new Error(VR_OWN_PAGE);
+      const asked = cleanMore((payload as { more?: unknown }).more);
+      if (!asked.length) throw new Error(VR_OWN_PAGE);
+      const now = Date.now() / 1000;
+      // Only on the family's grant the pairing made, VR way and all, for this same account.
+      const standing = await loadSignerGrant(store, family, now);
+      if (!standing || !standing.vr || getPublicKeyHex(standing.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey)) throw new Error(VR_OWN_PAGE);
+      // An application's set at this address is another frame's (the rule per frame): it is never written over here.
+      const own = await loadSignerGrant(store, session.site, now);
+      if (own?.permissions || (own && getPublicKeyHex(own.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey))) throw new Error(VR_OWN_PAGE);
+      const more = cleanMore([...(own?.more ?? []), ...session.more, ...asked]);
+      const kept = await saveSignerGrant(
+        store,
+        {
+          site: session.site,
+          everydayPrivateKey,
+          // Never past the family's, and a site let read private messages for seven days at most.
+          until: Math.min(standing.until, keptUntil(now, more)),
+          ...(standing.name ? { name: standing.name } : {}),
+          ...(session.profile ? { profile: session.profile } : {}),
+          at: Math.floor(now),
+          ...(session.relays.length ? { relays: session.relays } : {}),
+          signed: [],
+          more,
+          memberOf: family,
+          ...(session.device ? { device: session.device } : {}),
+          vr: true
+        },
+        now
+      );
+      if (!kept) throw new Error(VR_OWN_PAGE);
+      session.more = more;
+      // The phone is told, as for a payment made in VR, with where to take it back.
+      void tellPhoneInVr({ allowed: asked, as: standing.name ?? "" }).catch(() => 0);
+      return { more };
+    }
+
+    // Allow in VR for an application's own client (docs/vr-way.md): its set, as its page declared it, at the press on
+    // BitLogin's card. As the window writes an application allowed with its family (SF5a): its own grant at its own
+    // address, with its set and the family named, the family's grant left as it is. Same key; nothing handed over.
+    // Never a guest's, never a set that touches money (VS3a), never one this address may not hold.
+    case "vrAllowApp": {
+      const { everydayPrivateKey } = requireUnlocked();
+      const family = session.family;
+      if (!session.signerOnly || !session.vr || !session.site || !family || session.app || session.deviceGrant || session.guest) throw new Error(VR_OWN_PAGE);
+      if (!allowsInVr(family) || !inFamily(session.site, family)) throw new Error(VR_OWN_PAGE);
+      const permissions = readPermissions((payload as { permissions?: unknown }).permissions);
+      if (!permissions || !mayHold(session.site, permissions) || touchesMoney(permissions)) throw new Error(VR_OWN_PAGE);
+      const now = Date.now() / 1000;
+      const standing = await loadSignerGrant(store, family, now);
+      if (!standing || !standing.vr || getPublicKeyHex(standing.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey)) throw new Error(VR_OWN_PAGE);
+      const own = await loadSignerGrant(store, session.site, now);
+      if (own && getPublicKeyHex(own.everydayPrivateKey) !== getPublicKeyHex(everydayPrivateKey)) throw new Error(VR_OWN_PAGE);
+      const kept = await saveSignerGrant(
+        store,
+        {
+          site: session.site,
+          everydayPrivateKey,
+          until: Math.min(standing.until, keptUntil(now)),
+          ...(standing.name ? { name: standing.name } : {}),
+          ...(session.profile ? { profile: session.profile } : {}),
+          at: Math.floor(now),
+          ...(session.relays.length ? { relays: session.relays } : {}),
+          signed: [],
+          memberOf: family,
+          ...(session.device ? { device: session.device } : {}),
+          permissions,
+          signedSensitive: []
+        },
+        now
+      );
+      if (!kept) throw new Error(VR_OWN_PAGE);
+      void tellPhoneInVr({ app: knownAppName(session.site) ?? "", as: standing.name ?? "" }).catch(() => 0);
+      return { kept: true };
     }
 
     // Way 2, on the phone: sign a headset's own key out, on the account's public list of devices signed out (kind
@@ -3859,8 +4162,8 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
-  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
+  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",

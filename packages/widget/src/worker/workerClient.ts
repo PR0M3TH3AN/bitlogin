@@ -1,5 +1,7 @@
 /** Main-thread proxy for the crypto Web Worker. Every method returns a Promise resolving to public data only. */
 import { grantedStorageHandle, storageAccessOffered, type StorageHandle } from "../storageAccess.js";
+import type { WorldMore } from "../embedded/follows.js";
+import type { AppPermissions } from "../embedded/permissions.js";
 import type {
   WorkerActionMap,
   WorkerAction,
@@ -94,9 +96,28 @@ interface Channel {
 /** The frame that asks a worker on BitLogin's own storage to let its session go and close (cryptoWorker.ts). */
 export { CLOSE_WORKER } from "./workerPort.js";
 import { CLOSE_WORKER } from "./workerPort.js";
+import { KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
+import { isSignInAddress } from "../embedded/permissions.js";
+
+/**
+ * The lock-keeper (lockKeeper.ts), started only by BitLogin's own pages: on a frame's handle, or at one of BitLogin's
+ * own addresses, at the top or framed. A SharedWorker is kept per storage, so a frame the browser keeps apart has a
+ * keeper of its own, for the lock kept there. Its port goes straight to this page's crypto worker; the page keeps
+ * nothing of it.
+ */
+function keeperPort(start: (url: URL, options: WorkerOptions) => SharedWorker, url: URL): MessagePort | null {
+  try {
+    return start(url, { type: "module", name: LOCK_KEEPER_NAME, extendedLifetime: true } as WorkerOptions).port;
+  } catch {
+    return null;
+  }
+}
+const ownPage = (): boolean => typeof SharedWorker === "function" && typeof location !== "undefined" && isSignInAddress(location.origin);
 
 function dedicated(url: URL): Channel {
   const worker = new Worker(url, { type: "module" });
+  const keeper = ownPage() ? keeperPort((u, o) => new SharedWorker(u, o), url) : null;
+  if (keeper) worker.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => worker.postMessage(message),
     listen: (on) => worker.addEventListener("message", on),
@@ -112,6 +133,8 @@ function onHandle(handle: StorageHandle, url: URL): Channel {
   const name = `bitlogin-frame-${crypto.randomUUID()}`;
   const shared = handle.SharedWorker(url, { type: "module", name });
   const port = shared.port;
+  const keeper = keeperPort((u, o) => handle.SharedWorker(u, o), url);
+  if (keeper) port.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => port.postMessage(message),
     listen: (on) => {
@@ -155,6 +178,8 @@ export class WorkerClient {
   onSignedOut: ((why: "storage-cleared") => void) | null = null;
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
+  /** Locked in another frame, through the lock-keeper: locked here too. */
+  onLocked: (() => void) | null = null;
 
   /** `ownStorage: false`: on this frame's own store whatever it was given (the world's side of a carry-over, SA6). */
   constructor(options: { ownStorage?: false; handle?: StorageHandle } = {}) {
@@ -211,6 +236,10 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "signed-out") {
         this.onSignedOut?.("storage-cleared");
+        return;
+      }
+      if (maybeNotification.notify === "locked") {
+        this.onLocked?.();
         return;
       }
       if (maybeNotification.notify === "taken-back") {
@@ -486,6 +515,15 @@ export class WorkerClient {
   liftSessionOpen(sealed: { senderPublicKey: string; payload: string }) {
     return this.call("liftSessionOpen", { sealed });
   }
+  moveReady() {
+    return this.call("moveReady", {});
+  }
+  moveSeal(to: string, forAddress: string) {
+    return this.call("moveSeal", { to, for: forAddress });
+  }
+  moveOpen(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("moveOpen", { sealed });
+  }
   knownVisitor() {
     return this.call("knownVisitor", {});
   }
@@ -540,6 +578,12 @@ export class WorkerClient {
   }
   vrOff() {
     return this.call("vrOff", {});
+  }
+  vrAllowMore(more: WorldMore[]) {
+    return this.call("vrAllowMore", { more });
+  }
+  vrAllowApp(permissions: AppPermissions) {
+    return this.call("vrAllowApp", { permissions });
   }
   devicesOut(deviceKey: string) {
     return this.call("devicesOut", { deviceKey });

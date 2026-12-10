@@ -622,8 +622,20 @@ and in the widget wherever it runs:
 - Off by default. Turned on from the account screen with a PIN; the
   device's own unlock can be added, and is then offered first, with the PIN
   as the other way in.
-- "Lock now". It also locks on every page load, and after fifteen minutes
-  unused.
+- "Lock now". It also locks after fifteen minutes unused.
+- **The PIN once, then every BitLogin page** (2026-12-09, docs/storage-access.md
+  SA-D5; the owner: "zero friction moving from world to world"). Opened or
+  turned on in one page, the lock is open in every BitLogin page in this
+  browser: another world, a reload, a new window. It locks again, everywhere
+  at once, at any of these:
+  - "Lock now", in any BitLogin page;
+  - fifteen minutes with nothing used anywhere;
+  - five minutes after the last BitLogin page closes;
+  - the browser closed and started again;
+  - five wrong tries, which also remove the lock.
+  So someone holding the device inside that time gets in with no PIN. Before
+  2026-12-09 it also locked on every page load; that was taken out, because
+  every world you walk into loads a fresh BitLogin page.
 - Five wrong tries remove the lock and what this browser kept.
 - The sign-in window asks for it before Allow.
 - **While it is on, no site is remembered:** every site is allowed for one
@@ -642,10 +654,12 @@ and in the widget wherever it runs:
 - **Sites remembered before the lock was turned on stay remembered** until
   their date or until signed out there. The sign-in address cannot reach
   them (§SW18).
-- **It locks on every page load,** not only when the browser is started
-  again: the key that opens it lives in the page's worker and goes with it.
-  At the sign-in address that is a visit now and then. In an application
-  that embeds the widget and loads many pages it is an unlock per page.
+- **It locked on every page load until 2026-12-09:** the key that opens it
+  lived in the page's worker and went with it. Since then the lock-keeper
+  holds it for every BitLogin page, as above, where BitLogin's own storage
+  is (its own address; a world's frame the browser gives it). In an
+  application that embeds the widget on its own address, each page load
+  still asks.
 - Not tried: a real fingerprint or face reader, Safari, a phone. The
   device's unlock was tested with a simulated authenticator in Chromium.
 
