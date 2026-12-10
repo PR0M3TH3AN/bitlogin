@@ -63,3 +63,25 @@ Lightning payment's time is measured here.**
 melts (about 6.37 s); add one swap making both parts' locked outputs (about 0.30 s) and the service checking them at
 the mint (one round trip, about 0.14 s). From about 7.45 s to about 1.2 s, of which 0.75 s is the wallet's opening,
 which can be done before the press. With it done: about 0.5 s, plus real relay and service round trips.
+
+## Run again, 2026-12-09, after the opening's fix
+
+The same script, unchanged, on `beta` at e968026: one question per mint for all its proofs, mints side by side
+(the fix of 2026-12-03, LT0's first part). testnut, a throwaway key, the stand-in service and relays, as before.
+The output is `output-purchases-rerun-2026-12-09.json`.
+
+| Step | Middle | Worst | Best |
+|---|---:|---:|---:|
+| 5. The wallet opened | 406 (was 747) | 558 (was 1,061) | 248 (was 364) |
+| **Total** | 8,165 | 8,762 | 7,414 |
+
+The ten openings, in order: 422, 408, 558, 404, 486, 498, 270, 248, 277, 271 ms. **They no longer grow with
+purchases:** the tenth is 271 ms, where it was 1,061. The totals are higher than on 2026-12-03 because the test
+mint's quotes and melts were slower today (step 8's middle 554 ms, was 307; step 9's 6,822, was 6,369), not
+BitLogin's own steps.
+
+What is left of an opening is mostly the mint's keys and the one state check (137 to 151 ms a round trip on
+2026-12-03). LT0's second part, asking only about records not checked in a day, would save at most that one round
+trip per mint, at the cost of sats spent from another device showing for up to a day. That trade is the owner's
+(`docs/locked-tokens.md` LT0).
+

@@ -32,6 +32,13 @@ records stay behind after a roll (a deletion a relay didn't take, change kept ap
 4. **Fewer records.** Where a mint's proofs are spread over more than a few records, the next roll at that mint
    keeps them as one, so the reading from relays doesn't grow with history either.
 
+**Where it stands (2026-12-09).** The first part (one question per mint, side by side) shipped on 2026-12-03, and
+the third (the balance first, `peek`) was there already. The timing run again on 2026-12-09
+(`docs/reviews/buy-timing-2026-12-03/README.md`, last section): the opening no longer grows with purchases, 271 ms at
+the tenth where it was 1,061. The second and fourth parts are not built. The second would save at most one round trip
+per mint (about 140 ms) and let sats spent from another device show for up to a day; the fourth answers reading from
+relays growing with history, which ten purchases didn't show. Both wait for the owner, now that the slowing is gone.
+
 What can't change: a proof a mint says is spent is still dropped only on the mint's word, never on a guess. Tests:
 a wallet with fifty records opens with one question per mint; a record from an unfinished payment is always asked
 about; a mint that doesn't answer drops nothing. Then the timing run again, to say what it saved.
