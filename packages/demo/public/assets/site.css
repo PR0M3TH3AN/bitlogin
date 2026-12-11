@@ -42,10 +42,13 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
-  background:
+  /* The two glows once, at the top; the page's colour fills the rest of every screen. Without no-repeat they tiled
+     wherever a page was shorter than the window (2026-12-11). */
+  background-color: var(--ink);
+  background-image:
     radial-gradient(1100px 620px at 82% -10%, color-mix(in srgb, var(--seal) 16%, transparent), transparent 60%),
-    radial-gradient(900px 500px at -10% 15%, color-mix(in srgb, var(--brass) 10%, transparent), transparent 55%),
-    var(--ink);
+    radial-gradient(900px 500px at -10% 15%, color-mix(in srgb, var(--brass) 10%, transparent), transparent 55%);
+  background-repeat: no-repeat;
   color: var(--fg);
   font-family: var(--font-body);
   line-height: 1.6;
