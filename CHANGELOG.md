@@ -6,6 +6,17 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-10
+
+- **"My account"** (the owner: "\"Try it\" is probably not a good name any more. Maybe like \"My account\""). The
+  site's menu on every page, the home page's button ("Open my account"), the account page's title and the panel's
+  door to it (it said "Account and more") all say it. **New exports** `ACCOUNT_NAME` and `ACCOUNT_OPEN`, in
+  `bitlogin-client.js` and `bitlogin-window.js`, so a world's own menu can say the same words.
+- The ecash wallet's mint trial says "Test this mint" (it said "Try it").
+- **bitlogin.network's home page and integration guide** say what an account does today: guests, passkeys, a headset
+  signed in from a phone, the account page, several accounts, Files and the wallet (Experimental), and
+  login.bitportal.network. The guide leads with BitLogin's own window (`createBitLoginClient`).
+
 ## 2026-12-07
 
 - **Signing out of a site answers only once its grant is forgotten.** `lock`

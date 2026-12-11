@@ -29,7 +29,7 @@ that means for the person.
   same account, sees the same sats.
 - **Sats only.** A token in another unit is left where it is, unread.
 - **It lives on BitLogin's own sign-in page and panel**, and nowhere else:
-  under "Account and more", and when a site asks to be paid. No
+  under "My account", and when a site asks to be paid. No
   application's vendored copy carries it.
 
 ## EC2. Where it is kept: this browser first, then relays

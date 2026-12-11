@@ -1279,7 +1279,7 @@ password. The panel's own headers allow passkeys
 
 ## SW19.4 Everything else, in the panel
 
-"Account and more" opens the whole widget, as the account page has it:
+"My account" (it said "Account and more" until 2026-12-10) opens the whole widget, as the account page has it:
 switching and adding accounts, the lock, changing the password, the
 recovery phrase, the key, the recovery file, the relays' health, and the
 vault of connections. A client may open the panel for this alone

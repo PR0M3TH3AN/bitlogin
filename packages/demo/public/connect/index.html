@@ -23,7 +23,7 @@
   <div class="links" data-own-only hidden>
     <a href="../index.html">Overview</a>
     <a href="../docs.html">Integrate</a>
-    <a class="active" href="./">Your account</a>
+    <a class="active" href="./" data-bitlogin-name="account">My account</a>
   </div>
 </nav>
 
@@ -338,11 +338,11 @@
     </div>
 
     <div data-ecash="trial" hidden>
-      <h1>Try this mint</h1>
+      <h1>Test this mint</h1>
       <p id="ecash-trial-mint" class="connect-key"></p>
       <p class="ecash-plain">Once a mint has passed this, the sats you add there can be brought back from your key alone, even if every relay loses your wallet. It checks that the mint refuses to sign the same thing twice.</p>
       <p class="ecash-plain">It uses 1 sat of yours there. It may cost that 1 sat, and only if the mint turns out to be one that can't be trusted with your key this way. Otherwise nothing is spent.</p>
-      <div class="cta-row"><button id="ecash-trial-yes" class="btn primary" type="button">Try it</button></div>
+      <div class="cta-row"><button id="ecash-trial-yes" class="btn primary" type="button">Test this mint</button></div>
     </div>
 
     <div data-ecash="restore" hidden>
@@ -523,7 +523,7 @@
     <div class="cta-row"><button id="deny-2" class="btn secondary" type="button">Not now</button></div>
   </section>
   <section id="account" class="connect-card" hidden>
-    <h1>Your BitLogin account</h1>
+    <h1 data-bitlogin-name="account">My account</h1>
     <div id="guest" class="connect-known" data-panel-only hidden>
       <p id="guest-said">You're a guest on this device.</p>
       <p id="guest-keep" class="connect-small"></p>
@@ -555,7 +555,7 @@
     <div id="account-slot"></div>
     <div class="cta-row"><button id="account-back" class="btn secondary" type="button">Back</button></div>
   </section>
-  <p class="panel-foot" data-panel-only hidden><button id="advanced" class="connect-link" type="button">Account and more</button> <span id="panel-client"></span></p>
+  <p class="panel-foot" data-panel-only hidden><button id="advanced" class="connect-link" type="button" data-bitlogin-name="account">My account</button> <span id="panel-client"></span></p>
 </main>
 
 <script type="module" src="../vendor/bitlogin/bitlogin.js"></script>

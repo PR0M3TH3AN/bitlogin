@@ -10,6 +10,7 @@
 // the client's frames, not the opener's, and tells the client when it is done instead of closing a window. The client
 // is told nothing else: no key, no name, no account.
 import {
+  ACCOUNT_NAME,
   PANEL_CLIENTS,
   panelClientAllowed,
   panelMessage,
@@ -54,7 +55,7 @@ const $ = (id) => document.getElementById(id);
 const inPanel = location.pathname.includes("/connect/panel/");
 /**
  * Opened by its own address (docs/account-at-its-own-address.md): at the top, with no site having opened it. Then it
- * is "Your BitLogin account", the panel's own account page, at bitlogin.network itself.
+ * is "My account" (ACCOUNT_NAME), the panel's own account page, at bitlogin.network itself.
  */
 const atOwnAddress = !inPanel && window.parent === window && !window.opener;
 /** Whether the page that opened this window is BitLogin's own panel: only this origin's own page can be read so. */
@@ -843,7 +844,7 @@ const makeWidget = () => {
 
 /**
  * Everything else BitLogin does, in the panel (§SW19.4): the whole widget, as the account page has it, so nothing
- * needs a window of its own. Opened from "Account and more", or by a client that asked for it.
+ * needs a window of its own. Opened from the panel's "My account", or by a client that asked for it.
  */
 /**
  * Carry the sign-in kept on this panel's own store onto BitLogin's own storage (SA6), sealed from one of BitLogin's
@@ -1687,7 +1688,7 @@ if (inPanel) {
     await first;
   }
 } else if (atOwnAddress) {
-  document.title = "BitLogin — your account";
+  document.title = `BitLogin — ${ACCOUNT_NAME}`;
   for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
   const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);
   // A link to a door from a page already open here changes only the address: the door opens all the same.
