@@ -165,6 +165,14 @@ The person or the browser can revoke it (site settings, clearing data, BitBrowse
   `--disable-features` names ThirdPartyStoragePartitioning), which lets every frame share BitLogin's own storage and
   tests nothing; the suite passes the same switch without it, and its first test fails if a framed site's storage
   isn't kept apart.
+- Google Chrome itself, where it is installed, with third-party cookies allowed and blocked (2026-12-11): allowed, the
+  frame takes the handle with no press and runs on its `SharedWorker`; either way, BitLogin's window finds the world's
+  frame. A handle whose `SharedWorker` never starts is stood in too: the frame goes on with a worker of its own (SA3).
+- **For anyone running BitLogin in their own browser tests** (the NSWP builder's trial, 2026-12-11): don't answer
+  BitLogin's address with Playwright's `route` while third-party cookies are allowed. A module `SharedWorker`'s
+  imports never reach the route, so the frame's worker on the handle can't load. BitLogin then goes on with a worker
+  of its own, on the world's partitioned store, which is not what a person gets. Serve BitLogin over real https, or
+  block third-party cookies (`--test-third-party-cookie-phaseout`).
 - A browser that blocks third-party storage (Brave, Chrome so set) is stood in for: this Chromium can't be set to
   block it, so BitLogin's frames are told they have no access until a press inside them, or until the test grants
   it for a site.

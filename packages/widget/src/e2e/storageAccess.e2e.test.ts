@@ -146,6 +146,28 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
     return playwright!.chromium.launch({ channel: "chromium", ...partitioned });
   };
+  /**
+   * Google Chrome itself, where it is installed (2026-12-11): there, with third-party cookies allowed, BitLogin's frame
+   * is given its handle with no press, and starts its worker as the handle's SharedWorker. This Chromium refuses it.
+   */
+  const CHROME = "/opt/google/chrome/chrome";
+  const launchChrome = async (cookies: "allowed" | "blocked") => {
+    await launch();
+    return playwright!.chromium.launch({
+      channel: "chrome",
+      ignoreDefaultArgs: partitioned!.ignoreDefaultArgs,
+      args: [...partitioned!.args, ...(cookies === "blocked" ? ["--test-third-party-cookie-phaseout"] : [])]
+    });
+  };
+  /** BitLogin's window, opened by the world: what it says once it has looked for the world's frame. */
+  const windowFinds = async (context: BrowserContext, page: Page) => {
+    const popup = context.waitForEvent("page");
+    await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
+    const win = await popup;
+    const status = win.locator("#status");
+    await expect.poll(() => status.innerText(), { timeout: 60_000 }).toMatch(/asking to sign notes as you|No BitLogin signer was found/u);
+    return status.innerText();
+  };
 
   /** The world's signer frame's state, asked once it is ready. */
   const worldState = async (page: Page) => {
@@ -298,15 +320,36 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const frame = page.frames().find((f) => f.url().startsWith(`${signIn}/signer/`))!;
       expect(await frame.evaluate(() => (window as any).__handleWorkers)).toBeGreaterThan(0);
       // BitLogin's window, opened by the world, finds the frame: its hello needs the worker.
-      const popup = context.waitForEvent("page");
-      await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
-      const win = await popup;
-      await win.locator("#status", { hasText: "A site is asking to sign notes as you" }).waitFor({ timeout: 60_000 });
-      expect(await win.locator("#status").innerText()).not.toContain("No BitLogin signer was found");
+      expect(await windowFinds(context, page)).toContain("A site is asking to sign notes as you");
     } finally {
       await browser.close();
     }
   }, 600_000);
+
+  for (const cookies of ["allowed", "blocked"] as const) {
+    it.skipIf(!existsSync(CHROME))(`in Google Chrome, third-party cookies ${cookies}: BitLogin's window finds the world's frame`, async () => {
+      const browser = await launchChrome(cookies);
+      try {
+        const context = await browser.newContext();
+        const me = await makeAccount(context);
+        const page = await context.newPage();
+        const state = await worldState(page);
+        const frame = page.frames().find((f) => f.url().startsWith(`${signIn}/signer/`))!;
+        const access = await frame.evaluate(() => document.hasStorageAccess());
+        if (cookies === "allowed") {
+          // The handle's own path: on BitLogin's own storage, the visitor is known.
+          expect(access).toBe(true);
+          expect((state.known as { pubkey: string }).pubkey).toBe(me);
+        } else {
+          expect(access).toBe(false);
+          expect(state.known).toBeUndefined();
+        }
+        expect(await windowFinds(context, page)).toContain("A site is asking to sign notes as you");
+      } finally {
+        await browser.close();
+      }
+    }, 600_000);
+  }
 
   it("where the browser blocks it, the panel's button is the one press, and nothing is told before it", async () => {
     const browser = await launch();
