@@ -455,7 +455,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         await hs!.locator("#again-button").click();
         await step("newCode", hs!.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).filter({ hasNotText: code }).waitFor({ timeout: 30_000 }));
         notes.push(`world: ${JSON.stringify(await page.evaluate(() => ({ state: (window as any).marks.state ?? null })).catch(() => null))}`);
-        throw 0;
+        throw DONE;
       }
       if (o.twoFrames) {
         // The headset is signed in through the world's own signer, the one without a set: the frame the page chose, whose

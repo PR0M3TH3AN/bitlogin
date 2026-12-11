@@ -321,8 +321,11 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
                 frame = source;
                 return end("same");
               }
-              // A page may hold two signers, one with an application's set and one without: only one of the kind first
-              // taken stands in for it. A moment is given for the one with the key to answer too.
+              // The very frame found, with another key: it was loaded again (a frame keeps its window when it reloads, and
+              // is told its application's set only later, so its kind can't be told yet). Nothing it can open: said at once.
+              if (source === frame) return end("new");
+              // Another frame: a page may hold two signers, one with an application's set and one without. Only one of
+              // the kind first taken stands in for it, and a moment is given for the one with the key to answer too.
               if (!!again.wants !== tookWants) return;
               other = true;
               decide ??= setTimeout(() => end("new"), 500);
