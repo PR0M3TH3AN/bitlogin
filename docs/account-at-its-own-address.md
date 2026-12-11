@@ -1,5 +1,12 @@
 # Your BitLogin account at bitlogin.network itself (built on `beta`, 2026-12-08)
 
+**Renamed "My account" (the owner, 2026-12-10).** The owner: "\"Try it\" is probably not a good name any more. Maybe
+like \"My account\" or something?" The site's menu on every page, the home page's button ("Open my account"), this
+page's title and the panel's door to it ("Account and more") now say `ACCOUNT_NAME` / `ACCOUNT_OPEN` from
+`packages/widget/src/embedded/names.ts`. `bitlogin-window.js` and `bitlogin-client.js` export both, for a world's own
+menu (the kit's You tab). `embedded/names.test.ts` holds every marked word in the HTML to them. The mint trial's
+"Try it" became "Test this mint". Where this document says "Your BitLogin account" or "Your account", read "My account".
+
 The owner's ask is NSWP's `docs/backlog/bitlogin-account-at-its-own-site.md` (2026-12-03). He was signed in at
 `bitlogin.network/account.html` and found no wallet there: "im logged in but i dont see what your asking about". Then:
 "we should probably change the "try it" page on bitlogin.network over to this new admin panel so it can be accessed

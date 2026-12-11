@@ -1,5 +1,5 @@
 /**
- * "Your BitLogin account" at bitlogin.network's own address (docs/account-at-its-own-address.md, 2026-12-08).
+ * "My account" at bitlogin.network's own address (docs/account-at-its-own-address.md, 2026-12-08).
  *
  * Opened by its own address, with no site having opened it, `/connect/` is the panel's own account page: the same
  * widget and the same doors. It is not the "nothing to do here" it said before. A door opens straight from the address,
@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { ACCOUNT_NAME } from "../embedded/names.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
@@ -73,12 +74,12 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await page.goto(`${site.origin}/connect/`, { waitUntil: "domcontentloaded" });
         const own = page.locator("#account-slot bitlogin-auth");
         await own.locator('[data-action="goto-create"]').waitFor({ timeout: 60_000 });
-        expect(await page.locator("#account h1").textContent()).toBe("Your BitLogin account");
+        expect(await page.locator("#account h1").textContent()).toBe(ACCOUNT_NAME);
         for (const door of ["#open-files", "#open-library", "#open-ecash"]) expect(await page.locator(door).isVisible()).toBe(true);
         expect(await page.locator("#account-back").isVisible()).toBe(false);
-        expect(await page.locator("nav .links a.active").textContent()).toBe("Your account");
+        expect(await page.locator("nav .links a.active").textContent()).toBe(ACCOUNT_NAME);
         expect(await page.locator("#status").textContent()).not.toContain("nothing to do here");
-        expect(await page.title()).toBe("BitLogin — your account");
+        expect(await page.title()).toBe(`BitLogin — ${ACCOUNT_NAME}`);
         expect(await own.getAttribute("fresh-secrets")).toBe("");
 
         // ---- A door from the address, signed out: the account page, saying to sign in first.
@@ -164,7 +165,7 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await popup.locator("#status", { hasText: "No BitLogin signer was found" }).waitFor({ timeout: 60_000 });
         expect(await popup.locator("#account").isVisible()).toBe(false);
         expect(await popup.locator("nav .links").isVisible()).toBe(false);
-        expect(await popup.title()).not.toBe("BitLogin — your account");
+        expect(await popup.title()).not.toBe(`BitLogin — ${ACCOUNT_NAME}`);
 
         // The panel's own address, with no client: still says where it is shown, and is not the account page.
         await page.goto(`${site.origin}/connect/panel/`, { waitUntil: "domcontentloaded" });

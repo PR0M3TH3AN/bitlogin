@@ -18,15 +18,45 @@
   <div class="links">
     <a href="./index.html">Overview</a>
     <a class="active" href="./docs.html">Integrate</a>
-    <a href="./connect/">Your account</a>
+    <a href="./connect/" data-bitlogin-name="account">My account</a>
   </div>
 </nav>
 
 <header class="hero" style="padding-top:48px; padding-bottom:8px">
   <span class="eyebrow">Integration guide</span>
   <h1 style="font-size:clamp(32px, 4.5vw, 44px)">Add BitLogin to your site</h1>
-  <p class="lead" style="max-width:520px">No npm install required. Two files, one custom element — and every user who already has a BitLogin account elsewhere can sign in with the login they already know.</p>
+  <p class="lead" style="max-width:560px">No npm install required. Every visitor who already has a BitLogin account can sign in with the one they have. There are two ways to add it: let BitLogin's own window sign people in, or host the widget on your own site.</p>
 </header>
+
+<section class="container narrow" id="window">
+  <h2>The first way: BitLogin's own window</h2>
+  <p class="section-sub">Your site never holds a key, and visitors see BitLogin's own page, at its own address, when they sign in or allow something.</p>
+  <p>Vendor BitLogin's whole build folder (<code>scripts/vendor.mjs</code> in the repository does it) and create a client. The visitor sees everything you ask for, in words, before they allow it:</p>
+  <pre><code>import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+
+const bitlogin = createBitLoginClient({
+  at: "https://bitlogin.network",
+  permissions: { name: "My app", sign: [1, 7] },
+});
+await bitlogin.ready();                    // allowed before? then signed in
+button.onclick = () => bitlogin.signIn();  // from a press: opens the window
+const signed = await bitlogin.signEvent({ kind: 1, content: "hello", tags: [] });</code></pre>
+  <p>The client checks that every answer came from BitLogin and that every signed event is signed by the same person and says what was asked. It also has:</p>
+  <ul>
+    <li><code>switchAccount()</code>: opens BitLogin's account chooser. Your site only sees the account the visitor picks.</li>
+    <li><code>signInFromPhone()</code>: for a VR headset. BitLogin's own page shows a code for the visitor's phone, and nothing is typed in the headset.</li>
+    <li><code>family</code> and <code>guest: true</code>: for a family of sites BitLogin knows. A visitor who arrives signed out is the family's guest at once.</li>
+    <li><code>propose()</code>: asks the visitor to sign a profile, a deletion or a relay list. BitLogin's page shows it in words, and it's signed only when they press there.</li>
+    <li><code>pay()</code> and <code>tip()</code>: paid from the visitor's own ecash wallet when they press Pay (Experimental).</li>
+    <li><code>signOut()</code>, <code>state()</code>, <code>onChange()</code>, <code>nip44</code> and <code>nip04</code>.</li>
+  </ul>
+  <p>Read <code>docs/sign-in-window.md</code> in the repository for what an application may ask for. If your own menu links to the visitor's account, the same file exports <code>ACCOUNT_NAME</code>, the words BitLogin uses for that page.</p>
+</section>
+
+<section class="container narrow">
+  <h2>The second way: the widget on your own site</h2>
+  <p class="section-sub">The whole sign-in screen runs inside your page, from files you serve yourself.</p>
+</section>
 
 <section class="container narrow">
   <ol class="step-list">

@@ -24,6 +24,7 @@ export { declineFamily, describeAllowed, familyDeclined, familyOffer, loadAllowe
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
 export { SIGN_LIMITS, type Asked } from "./policy.js";
+export { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 export { deviceLabel, headsetPagesFor, headsetPairUrl, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAUSED_WORDS, phoneAddress, readPairLink, type PairOffer } from "./pair.js";
 export { renderQrSvg } from "../qr.js";
 export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";

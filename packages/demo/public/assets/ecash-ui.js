@@ -232,27 +232,27 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     const failed = (wallet.state().trials ?? []).some((t) => t.mint === mint && t.outcome === "failed");
     line.textContent = failed ? "Failed its trial, so it stays relay-kept." : "Relay-kept: your key alone can't restore sats here.";
     if (failed || here !== "yes") return [line];
-    const tryIt = document.createElement("button");
-    tryIt.type = "button";
-    tryIt.className = "connect-link";
-    tryIt.textContent = "Try this mint";
-    tryIt.disabled = checking || !!trouble;
-    tryIt.onclick = () => {
+    const testIt = document.createElement("button");
+    testIt.type = "button";
+    testIt.className = "connect-link";
+    testIt.textContent = "Test this mint";
+    testIt.disabled = checking || !!trouble;
+    testIt.onclick = () => {
       trialMint = mint;
       $("ecash-trial-mint").textContent = host(mint);
       $("ecash-trial-yes").disabled = false;
-      $("ecash-trial-yes").textContent = "Try it";
+      $("ecash-trial-yes").textContent = "Test this mint";
       show("trial");
       trialAt = performance.now();
     };
-    return [line, tryIt];
+    return [line, testIt];
   };
   let trialMint = "";
   let trialAt = 0;
   $("ecash-trial-yes").onclick = async () => {
     if (!trialMint || performance.now() - trialAt < TOO_SOON_MS) return;
     $("ecash-trial-yes").disabled = true;
-    $("ecash-trial-yes").textContent = "Trying…";
+    $("ecash-trial-yes").textContent = "Testing…";
     try {
       const result = await wallet.tryMint(trialMint);
       if (result.outcome === "passed") seeded.add(trialMint);
@@ -262,10 +262,10 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
           ? "Passed: nothing spent. Sats you add at this mint from now on can be restored from your key."
           : result.outcome === "failed"
             ? `${result.why ?? "This mint signed the same thing twice."} ${sats(result.cost)} was spent finding out, and this mint stays relay-kept.`
-            : `Not tried: ${result.why} Nothing was spent.`;
+            : `Not tested: ${result.why} Nothing was spent.`;
     } catch (err) {
       $("ecash-trial-yes").disabled = false;
-      $("ecash-trial-yes").textContent = "Try it";
+      $("ecash-trial-yes").textContent = "Test this mint";
       fail(err);
     }
   };

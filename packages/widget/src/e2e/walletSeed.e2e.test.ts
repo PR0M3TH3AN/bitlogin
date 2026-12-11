@@ -240,7 +240,7 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
         await frame().locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
         await expect.poll(async () => (await rowOf(refusing).locator(".seed").textContent()) ?? "", { timeout: 30_000 }).toBe("Relay-kept: your key alone can't restore sats here.");
         expect(await rowOf(signingAgain).locator(".seed").textContent()).toBe("Relay-kept: your key alone can't restore sats here.");
-        expect(await rowOf(refusing).locator("button").textContent()).toBe("Try this mint");
+        expect(await rowOf(refusing).locator("button").textContent()).toBe("Test this mint");
         await expect.poll(async () => (await rowOf(unproven).locator(".seed").textContent()) ?? "", { timeout: 30_000 }).toBe("This mint doesn't prove what it signs, so your key can't restore sats here. They are kept on relays.");
         expect(await rowOf(unproven).locator("button").count()).toBe(0);
         expect(await frame().locator("#ecash-go-restore").isVisible()).toBe(true);

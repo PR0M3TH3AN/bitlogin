@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>BitLogin — one login for every site that uses it</title>
-<meta name="description" content="A login name and password that work on every BitLogin site — no extension to install, no separate signer to keep running. Built on the open Nostr network, with no account server anyone can shut down." />
+<meta name="description" content="One BitLogin account for every site and world that uses it. Sign in with a password, a passkey or your phone, arrive as a guest, and keep your files and wallet with you. Nothing to install." />
 <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
 <link rel="manifest" href="./manifest.webmanifest" />
 <link rel="stylesheet" href="./assets/site.css" />
@@ -18,7 +18,7 @@
   <div class="links">
     <a class="active" href="./index.html">Overview</a>
     <a href="./docs.html">Integrate</a>
-    <a href="./connect/">Your account</a>
+    <a href="./connect/" data-bitlogin-name="account">My account</a>
   </div>
 </nav>
 
@@ -28,12 +28,12 @@
       <span class="eyebrow">One login. Every BitLogin site.</span>
       <h1>One password.<br />Every door it <em>opens</em>.</h1>
       <p class="lead">
-        Create a BitLogin account on any site that supports it, and the same login name
-        and password sign you into every other one. No new account to make, no extension
-        to install, no separate signer app to keep paired and running.
+        One BitLogin account signs you in to every site and world that uses it. Use a password,
+        a passkey or your phone. Arrive signed out and you're already a guest you can keep.
+        Nothing to install, and no separate signer app to keep running.
       </p>
       <div class="cta-row">
-        <a class="btn primary" href="./connect/">Open your account →</a>
+        <a class="btn primary" href="./connect/" data-bitlogin-name="open">Open my account</a>
         <a class="btn secondary" href="./docs.html">Add it to your site</a>
       </div>
     </div>
@@ -76,6 +76,49 @@
     </div>
   </div>
 </header>
+
+<section class="container" id="account-does">
+  <h2>What your account does</h2>
+  <p class="section-sub">Everything here works today, at bitlogin.network and in the worlds that use BitLogin. It all lives in <a href="./connect/" data-bitlogin-name="account">My account</a>.</p>
+  <div class="grid grid-three">
+    <div class="feature">
+      <h3>Arrive as a guest</h3>
+      <p>Open a world while signed out and you're already someone: a guest account, made on your device with nothing to type. The same guest goes with you between bitblocks.network's and bitportal.network's worlds. When you want to keep it, make it a full account and keep everything it has.</p>
+    </div>
+    <div class="feature">
+      <h3>Sign in with a passkey</h3>
+      <p>Use your device's passkey in place of a password. A new passkey account is shown its recovery phrase before anything else, so losing the passkey never loses the account.</p>
+    </div>
+    <div class="feature">
+      <h3>Sign in a headset from your phone</h3>
+      <p>In a VR headset, press sign in and BitLogin's own page shows a code. Scan it with your phone, check the number matches, and go back into the room signed in. Nothing is typed in the headset.</p>
+    </div>
+    <div class="feature">
+      <h3>Your password, phrase and key</h3>
+      <p>Change your password, see your recovery phrase, or reveal your key, all in My account. BitLogin shows them only when you ask, there, and no site or world ever needs them.</p>
+    </div>
+    <div class="feature">
+      <h3>Sites you allowed, and a lock</h3>
+      <p>See every site and world you've let sign as you, and take any of them back. Set a PIN, or use your device's own unlock, to lock BitLogin when you step away.</p>
+    </div>
+    <div class="feature">
+      <h3>More than one account</h3>
+      <p>Keep several accounts signed in on one device and switch between them in a press. Logging out forgets only the account you're using.</p>
+    </div>
+    <div class="feature">
+      <h3>Files <span class="exp-tag">Experimental</span></h3>
+      <p>Your files and folders, public or private, kept on servers you choose. A world can offer you a file to save, or ask for one, and sees nothing else you keep.</p>
+    </div>
+    <div class="feature">
+      <h3>Ecash wallet and purchases <span class="exp-tag">Experimental</span></h3>
+      <p>Sats you can spend in a world with one press, and the receipts for what you've bought, kept with your account. New and not yet tried with real money: keep amounts small.</p>
+    </div>
+    <div class="feature">
+      <h3>A second address, the same accounts</h3>
+      <p>BitPortal's worlds sign you in at login.bitportal.network, a second address for the same BitLogin. Your login name and password work at both, and an account kept in your browser at bitlogin.network can be brought across with one press.</p>
+    </div>
+  </div>
+</section>
 
 <section class="container">
   <h2>What actually happens at sign-in</h2>
@@ -159,10 +202,6 @@
     <div class="feature">
       <h3>Works with existing Nostr apps</h3>
       <p>Once unlocked, BitLogin quietly plugs into the same <code>window.nostr</code> interface browser extensions use — apps built for those work with zero code changes.</p>
-    </div>
-    <div class="feature">
-      <h3>Wallets that follow you</h3>
-      <p>The Connection Vault stores wallet connections (NWC) as independently encrypted records on your account. Connect a wallet to an app once; on a new device it's one tap, not another paste. Apps ask with <code>requestNwcConnection()</code>, you approve, and you remove the stored copy any time (revoking spending authority happens at your wallet) — and the budget your wallet enforces stays the real limit.</p>
     </div>
   </div>
 </section>
