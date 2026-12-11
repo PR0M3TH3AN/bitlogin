@@ -432,7 +432,9 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       // "Sent.", or already past it: on a loaded machine the headset can answer, and the phone say so, before this
       // looks (2026-12-09: the phone said "Signed in on the headset" and this waited 40 s for a "Sent." long gone).
       // What follows still holds the world, the window and the phone's last word to their own checks.
-      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the headset/u }).waitFor({ timeout: 40_000 })))) {
+      // "Sent." may be gone already: a world that turns the grant down answers within a second, and the phone then says
+      // so in its place (the desktop, 2026-12-11: 1 run in 3). Any of the phone's words after its press counts.
+      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the headset|didn't take it/u }).waitFor({ timeout: 40_000 })))) {
         await said(pair, "phone");
         throw 0;
       }
