@@ -7,7 +7,7 @@ side. Builds on `docs/pair-a-headset.md` (Way 1), whose notes, hand-off and word
 built, the wire formats below move into that doc and this one becomes its history.
 
 **The person's view.** In the world: Sign In using Phone. BitLogin's own page opens in the headset's 2D browser, as
-now, and says "Show this headset the code on your phone". On the phone, at bitlogin.network/pair/: Sign in a headset.
+now, and says "Show this headset the code on your phone", with one press, Scan your phone's code. On the phone, at bitlogin.network/pair/: Sign in a headset.
 The phone shows a QR. The person looks at the phone through passthrough. The headset page shows a four-digit number;
 the phone shows three, and the person taps the one the headset shows. The phone asks "Sign in this headset?", with the
 site and the device, as now. One press, and the headset is signed in.
@@ -33,9 +33,18 @@ never to a world or a frame. This is the safety the whole way rests on:
 - the site the phone signs in is the one this page found through its opener, as the browser gave it (as Way 1);
 - a world that could read the QR could answer for any site it likes, and draw its own number.
 
-The page takes the scan only from the browser's own channel (the event or call BitBrowser's patch names). It never
-takes it from a `postMessage`, which the world that opened the page can send. Where the channel isn't there, the page
-offers the typed code (Q7).
+**The channel (BitBrowser PR 68, its `docs/qr-scan.md`):** `window.nswp.scanCode()`, a promise of the QR's text, or
+`null` where the scan was cancelled, ran past 60 s, or the camera was refused.
+- BitBrowser defines it only in the top-level document of `https://bitlogin.network/headset/` and
+  `https://login.bitportal.network/headset/`, never in a frame. It needs a press on the page, scans one code at a time,
+  and gives the text by no other route.
+- The page checks it too before it offers the scan: its own origin is one of the two, it is top-level
+  (`window.top === window`), and `typeof window.nswp?.scanCode === "function"`. Otherwise it offers the typed code (Q7).
+- It is called only from the page's own press, "Scan your phone's code". `null` puts the press back, with "No code
+  was read. Hold your phone's code in view, and press again."
+- The text is read as Q1's address and nothing else: anything that isn't `q1` with a valid `P` and `s` is said plainly
+  ("That isn't a BitLogin code") and not acted on.
+- The page never takes a scan from a `postMessage`, which the world that opened it can send.
 
 ## Q3. How the headset answers
 
@@ -121,7 +130,9 @@ The same `reseal` serves the typed-code way too, once the phone's worker keeps t
 - `reseal`: a frame made anew mid-sign-in is signed in by one reseal; a second reseal, one after 2 minutes, or one
   from another key is refused.
 - The typed code still works where the scan channel isn't there.
-- In Chromium, the scan stood in by the test calling the channel BitBrowser's patch names.
+- In Chromium, the scan stood in by `window.nswp = { scanCode: async () => "<text>" }` in the headset page (BitBrowser's
+  own stand-in); a frame, another origin, or a missing `scanCode` gets the typed code; `null` puts the press back; text
+  that isn't Q1's address is refused.
 
 ## Decided (orchestrator, 2026-12-11, for the owner)
 
@@ -129,4 +140,4 @@ The same `reseal` serves the typed-code way too, once the phone's worker keeps t
    3, as P4a's is; the four digits make a matching number impossible to steer to (Q4).
 2. **Reseal without a second press** (Q6): a restarting world shouldn't cost a scan. It can't widen anything.
 3. **BitBrowser's scan goes only to BitLogin's two addresses** (Q2), and BitLogin's page checks its own origin too.
-   BitBrowser names its scan channel in its QR note.
+   BitBrowser's scan channel is in Q2.
