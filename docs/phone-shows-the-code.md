@@ -1,6 +1,6 @@
 # The phone shows the code, the headset reads it
 
-**Date:** 2026-12-11. **Status:** proposed, not built. Asked for by the owner through the orchestrator ("the phone
+**Date:** 2026-12-11. **Status:** proposed, its three choices decided (below); not built. Asked for by the owner through the orchestrator ("the phone
 shows a QR code, and the headset reads it with its own cameras … no code to read off the headset and nothing to
 type"). The camera side is BitBrowser's: its patch hands the scanned text to the page. Everything here is BitLogin's
 side. Builds on `docs/pair-a-headset.md` (Way 1), whose notes, hand-off and words it reuses where it can. When it is
@@ -123,11 +123,10 @@ The same `reseal` serves the typed-code way too, once the phone's worker keeps t
 - The typed code still works where the scan channel isn't there.
 - In Chromium, the scan stood in by the test calling the channel BitBrowser's patch names.
 
-## For the owner
+## Decided (orchestrator, 2026-12-11, for the owner)
 
-1. **Four digits, tap one of three**, or another length or form. A careless tap is right 1 time in 3, as P4a's is now;
-   the four digits make a matching number impossible to steer to (Q4).
-2. **Reseal without a second press** (Q6). It can't widen anything, and it saves the person a scan when a world
-   restarts.
-3. **BitBrowser's scan goes only to BitLogin's two addresses** (Q2). BitBrowser keeps that list; BitLogin's page
-   checks its own origin as well.
+1. **Four digits, tap one of three**, the same as P4a, so it's one habit everywhere. A careless tap is right 1 time in
+   3, as P4a's is; the four digits make a matching number impossible to steer to (Q4).
+2. **Reseal without a second press** (Q6): a restarting world shouldn't cost a scan. It can't widen anything.
+3. **BitBrowser's scan goes only to BitLogin's two addresses** (Q2), and BitLogin's page checks its own origin too.
+   BitBrowser names its scan channel in its QR note.
