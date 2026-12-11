@@ -540,5 +540,7 @@ HKDF, ScalarExpand, AES-256-GCM, JCS, fixed padding buckets).
 
 MIT licensed — see `LICENSE`. See `CONTRIBUTING.md` for the dev workflow,
 mock-relay testing (no route to public relays in most sandboxes/CI), and
-the spec-first process for anything touching wire format or crypto. Found
+the spec-first process for anything touching wire format or crypto. Browser e2e
+(Playwright) runs only on a maintainer's machine: GitHub's checks install no
+browser, so they skip it. Found
 a security issue? See `SECURITY.md` rather than opening a public issue.
