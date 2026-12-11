@@ -59,7 +59,25 @@ const outside: string[] = [];
  */
 const LAUNCH_ARGS = ["--disable-features=LocalNetworkAccessChecks", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"];
 /** BitLogin's pages at AT, with the stand-in relays named, and a world anywhere else under the two families. */
-const serve = (relayList: string, world: string) => async (context: import("playwright").BrowserContext) => {
+// A world of the bitblocks.network family, whose signed-out visitor is the family's guest at once. Its "Create an
+// account" opens BitLogin's window at #secure, as the kit does in a browser that shows windows in VR; "Sign in" opens it
+// plainly.
+const guestWorld = `<!doctype html><meta charset="utf-8"><title>a world</title>
+<button id="secure">Create an account</button><button id="plain">Sign in</button>
+<script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  window.bl = createBitLoginClient({ at: "${AT}", permissions: { name: "Headset test", sign: [1] }, family: "https://*.bitblocks.network", guest: true });
+  window.isReady = window.bl.ready();
+  document.getElementById("secure").onclick = () => { window.open("${AT}/connect/#secure", "bitlogin", "popup"); };
+  document.getElementById("plain").onclick = () => { window.open("${AT}/connect/", "bitlogin", "popup"); };
+</script>`;
+
+/** The two worlds a test can serve, by name: their pages are fixed here, never built from what a test passes. */
+const WORLDS = { plain: worldPage, guest: guestWorld } as const;
+const serve = (relayList: string, which: keyof typeof WORLDS) => async (context: import("playwright").BrowserContext) => {
+  // Only this file's stand-ins are ever written into a page: loopback relays, nothing else.
+  if (!/^ws:\/\/127\.0\.0\.1:\d+(?:,ws:\/\/127\.0\.0\.1:\d+)*$/u.test(relayList)) throw new Error(`Not stand-in relays: ${relayList}`);
+  const world = WORLDS[which];
   const standIns = relayList.split(",");
   await context.routeWebSocket(
     (url) => !standIns.includes(url.href.replace(/\/$/u, "")),
@@ -85,18 +103,6 @@ const serve = (relayList: string, world: string) => async (context: import("play
   });
 };
 
-// A world of the bitblocks.network family, whose signed-out visitor is the family's guest at once. Its "Create an
-// account" opens BitLogin's window at #secure, as the kit does in a browser that shows windows in VR; "Sign in" opens it
-// plainly.
-const guestWorld = `<!doctype html><meta charset="utf-8"><title>a world</title>
-<button id="secure">Create an account</button><button id="plain">Sign in</button>
-<script type="module">
-  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
-  window.bl = createBitLoginClient({ at: "${AT}", permissions: { name: "Headset test", sign: [1] }, family: "https://*.bitblocks.network", guest: true });
-  window.isReady = window.bl.ready();
-  document.getElementById("secure").onclick = () => { window.open("${AT}/connect/#secure", "bitlogin", "popup"); };
-  document.getElementById("plain").onclick = () => { window.open("${AT}/connect/", "bitlogin", "popup"); };
-</script>`;
 
 const shot = async (page: import("playwright").Page, name: string) => {
   if (!SHOTS) return;
@@ -133,7 +139,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
     async () => {
       const relayList = relays.map((r) => r.url).join(",");
       const browser = await playwright!.chromium.launch({ args: LAUNCH_ARGS });
-      const served = serve(relayList, worldPage);
+      const served = serve(relayList, "plain");
       /** A world's press on Sign in, and the window it opens. */
       const openWindow = async (context: import("playwright").BrowserContext) => {
         const world = await context.newPage();
@@ -269,7 +275,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
       try {
         const headset = await browser.newContext({ userAgent: BITBROWSER, viewport: PANEL });
         await headset.addInitScript(passkeysSay(false));
-        await serve(relayList, guestWorld)(headset);
+        await serve(relayList, "guest")(headset);
         const world = await headset.newPage();
         await world.goto(`${WORLD}/`);
         await world.waitForFunction(() => (window as any).bl.state().guest === true, null, { timeout: 60_000 });
@@ -310,7 +316,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
 
         // A world that isn't a guest's offers no securing: a desk window, nobody signed in anywhere.
         const desk = await browser.newContext();
-        await serve(relayList, worldPage)(desk);
+        await serve(relayList, "plain")(desk);
         const deskWorld = await desk.newPage();
         await deskWorld.goto(`${WORLD}/`);
         const [deskPopup] = await Promise.all([desk.waitForEvent("page"), deskWorld.locator("#here").click()]);
@@ -332,7 +338,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
       try {
         const headset = await browser.newContext({ userAgent: BITBROWSER, viewport: PANEL });
         await headset.addInitScript(passkeysSay(false));
-        await serve(relayList, guestWorld)(headset);
+        await serve(relayList, "guest")(headset);
         // A fresh world page each time: its BitLogin frame is a new one, with its own pace for sealing.
         const openWorld = async () => {
           const page = await headset.newPage();
