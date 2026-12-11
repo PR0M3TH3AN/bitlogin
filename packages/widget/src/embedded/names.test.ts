@@ -6,7 +6,7 @@ import { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 const PAGES = ["index.html", "docs.html", "demo.html", "connect/index.html", "sites/index.html", "speed/index.html"];
 const read = (name: string) => readFileSync(new URL(`../../../demo/public/${name}`, import.meta.url), "utf8");
 const marked = (html: string, which: string) =>
-  [...html.matchAll(new RegExp(`<(a|h1|button)\\b[^>]*data-bitlogin-name="${which}"[^>]*>([^<]*)</\\1>`, "gu"))].map((m) => m[2]);
+  [...html.matchAll(/<(a|h1|button)\b[^>]*data-bitlogin-name="([a-z]+)"[^>]*>([^<]*)<\/\1>/gu)].filter((m) => m[2] === which).map((m) => m[3]);
 
 describe("the account page's name", () => {
   it("is the menu's word on every page of the site, the page's own title, and the panel's door to it", () => {
