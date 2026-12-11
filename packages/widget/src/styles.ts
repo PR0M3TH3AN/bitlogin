@@ -214,6 +214,14 @@ button.link {
   font-size: 13px;
 }
 button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+/* A headset (2026-12-10, BitLogin's window as a panel in BitBrowser, about 0.6 m wide at 1.2 m and laid out at 480 by
+   760): everything a fifth larger, so it reads at that distance, and every target taken by a laser pointer, which a
+   browser may count as a fine pointer. Set by BitLogin's own page, as data-headset. */
+:host([data-headset]) { zoom: 1.2; --bl-max-width: none; }
+:host([data-headset]) button { min-height: 44px; min-width: 44px; }
+:host([data-headset]) button.link { display: flex; align-items: center; min-height: 44px; margin-top: 4px; }
+:host([data-headset]) input[type="text"], :host([data-headset]) input[type="password"], :host([data-headset]) input:not([type]), :host([data-headset]) textarea { font-size: 16px; min-height: 44px; }
 /* A finger (2026-12-09, docs/panel-on-phones-and-headsets.md): wherever the screen can be touched, everything pressed
    is at least 44 px, and a field's text is 16 px, under which Safari on an iPhone zooms the page into the field. A
    desktop's mouse keeps the sizes above. */

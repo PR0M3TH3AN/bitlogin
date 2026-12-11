@@ -1497,3 +1497,31 @@ connection and can spend within the budget the wallet enforces.
   pasting a connection does not.
 - **The site's kit has to use what it is given.** That, and the name of
   these two requests in NSWP-10, are the NSWP session's.
+
+# SW21. The window as a panel in a headset (built on `beta`, 2026-12-10)
+
+**Asked:** NSWP `docs/backlog/bitlogin-window-in-vr-where-windows-work.md` (the owner, 2026-12-10: "Yes, build it
+now"). Where a headset's browser shows windows in VR (BitBrowser: `nswp.can("windows")`), a world's Sign in opens
+BitLogin's ordinary window, the one a desk gets, in place of the phone page. BitBrowser shows it as a panel over the
+world, about 0.6 m wide at 1.2 m and laid out at 480 by 760 (BitBrowser's `docs/trusted-panel.md`). The kit chooses
+which way to offer; this is BitLogin's half: the window works there.
+
+**What is built.** In a headset's browser (`inHeadsetBrowser`, `embedded/headset.ts`: BitBrowser, Wolvic, the Quest's
+own browser, Pico's, by the browser's own word for itself, which changes only layout and where sign-in opens):
+- **Larger.** The page's type is a fifth larger (`html.headset`), and the widget's too (`data-headset`, a `zoom` of
+  1.2). Every target is at least 44 px whatever the pointer reports, since a laser pointer may count as a fine one.
+- **The password first.** The widget is given `start="sign-in"`: where nobody is signed in and no account is kept
+  in this browser, it opens at the password form with the login name focused, so the headset's keyboard comes up at
+  once. Where an account is kept, its "Continue as" comes first, as at a desk.
+- **A passkey where the platform has one.** `passkeyAvailable()` asks the browser, without a ceremony
+  (`getClientCapabilities`, else `isUserVerifyingPlatformAuthenticatorAvailable`). A Quest has no Google Play
+  services, so it answers no, and no passkey is offered there. Where it answers yes, "Use a passkey instead" is shown
+  under the password form. Shown or hidden in place, never by drawing the form again, which would empty a field.
+- **Closing, as at a desk.** Signed in, the site's question comes; on Allow the window tells its opener and closes
+  itself. Nothing about that changed.
+
+**Not changed:** a desk's or a phone's window; what a world may have; the phone's ways (`/headset/`) for a browser
+that can't show a window in VR.
+
+**Tried:** `e2e/headsetWindow.e2e.test.ts`, a browser saying it is BitBrowser at 480 by 760, with the platform
+answering no passkey, then yes. **Not yet tried:** BitBrowser itself on a Quest (its windows build is under way).

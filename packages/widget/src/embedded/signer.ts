@@ -992,7 +992,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
     if (msg.t === "guestSeal") {
       // Only from the window that said hello, with the word it gave, and for the site this is really in. That window is
-      // BitLogin's own headset page, which asks only once the phone typed the number it shows. At the pairing's pace.
+      // BitLogin's own: the headset page, which asks only once the phone typed the number it shows, or the sign-in window,
+      // at the guest's press on "Secure this account" (docs/guest-accounts.md G6a). At the pairing's pace.
       if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
       const sealed = guest && pubkey && pairGate.take(Date.now()) ? await (await load()).sealGuest(msg.to).catch(() => null) : null;
       return back({ t: "guestSealed", nonce: msg.nonce, sealed });

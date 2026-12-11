@@ -23,7 +23,7 @@ import type { Signer, SignerCapabilities, SignerMethod } from "./signers/types.j
 import { generatedPassphrase, prefetchWhenIdle, qrSvgIfReady } from "./lazy.js";
 import { setActiveSession, clearActiveSession } from "./globalSession.js";
 import type { BitLoginEventMap } from "./events.js";
-import { accountPasskeyPrf, deriveCredentialFromPrf, passkeyStoresLine, passkeySupported } from "./passkey.js";
+import { accountPasskeyPrf, deriveCredentialFromPrf, passkeyAvailable, passkeyStoresLine, passkeySupported } from "./passkey.js";
 import { askPasskeyWindow, usePasskeyWindow } from "./passkeyWindowAsk.js";
 import { base64urlToBytes } from "@bitlogin/core/crypto";
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
@@ -120,6 +120,16 @@ export class BitLoginAuthElement extends HTMLElement {
   /** Welcome-screen disclosure for non-primary sign-in paths; survives
    *  re-renders so an open menu doesn't snap shut on an error render. */
   private moreOptionsOpen = false;
+  /**
+   * `start="sign-in"` (2026-12-10, BitLogin's window as a panel in a headset): open at the password form, its first
+   * field focused, where nobody is signed in and no account is kept here; offer a passkey only where the platform says
+   * one can be used (a Quest has no Google Play services). Without the attribute nothing changes.
+   */
+  private get startAtSignIn(): boolean {
+    return this.getAttribute("start") === "sign-in";
+  }
+  /** Whether the platform says a passkey can be used here, once asked: null until then. Asked only with `start`. */
+  private passkeyHere: boolean | null = null;
 
   private loginName = "";
   private generatedCredential = "";
@@ -335,6 +345,7 @@ export class BitLoginAuthElement extends HTMLElement {
     // With the lock on, a session left unused locks itself in the worker. This is how the screen finds out.
     this.lockWatch = setInterval(() => void this.noticeLocked(), 30_000);
     this.render();
+    if (this.startAtSignIn) void this.askPasskeyHere();
     // The wordlist and the QR code, fetched while the browser is idle after this first paint (lazy.ts).
     prefetchWhenIdle();
 
@@ -2171,7 +2182,7 @@ export class BitLoginAuthElement extends HTMLElement {
       // recovery phrase, shown once and kept nowhere, would never be seen.
       if (this.session) return;
       if (result.locked) return this.goto("unlock");
-      if (!result.restored || !result.everydayPublicKey) return;
+      if (!result.restored || !result.everydayPublicKey) return void this.openAtSignIn();
       this.session = {
         publicKey: result.everydayPublicKey,
         npub: encodeNpub(result.everydayPublicKey),
@@ -2187,7 +2198,30 @@ export class BitLoginAuthElement extends HTMLElement {
     } catch {
       // No cached session, or the worker/IndexedDB isn't available -- fall
       // through to the normal welcome screen already rendered.
+      void this.openAtSignIn();
     }
+  }
+
+  /**
+   * With `start="sign-in"`: from the welcome screen to the password form, its login name focused, so a headset's
+   * keyboard comes up at once. Not where an account is kept here (its "Continue as" is quicker), nor once the visitor
+   * has pressed anything that left the welcome screen.
+   */
+  private async openAtSignIn(): Promise<void> {
+    if (!this.startAtSignIn || this.session || this.screen !== "welcome") return;
+    await this.refreshAccounts();
+    if (this.accounts.length > 0 || this.session || this.screen !== "welcome") return;
+    this.goto("login");
+    this.root.querySelector<HTMLInputElement>("#loginName")?.focus();
+  }
+
+  /**
+   * Asks the platform once whether a passkey can be used here, then shows or keeps hidden the passkey ways already
+   * drawn. Not by drawing the screen again: that would empty a field being typed in.
+   */
+  private async askPasskeyHere(): Promise<void> {
+    this.passkeyHere = await passkeyAvailable();
+    for (const element of this.root.querySelectorAll<HTMLElement>("[data-passkey-here]")) element.hidden = !this.passkeyHere;
   }
 
   /**
@@ -2705,7 +2739,7 @@ export class BitLoginAuthElement extends HTMLElement {
           : "";
         // Passkey rail (docs/passkey-login.md): zero site setup, zero servers
         // -- the sub-label states where the custody actually lives.
-        const passkeyRow = passkeySupported()
+        const passkeyRow = passkeySupported() && (!this.startAtSignIn || this.passkeyHere === true)
           ? optionRow(
               "goto-passkey",
               OPTION_ICONS.passkey,
@@ -3003,6 +3037,12 @@ export class BitLoginAuthElement extends HTMLElement {
               ${this.busy ? '<span class="spinner"></span>Signing in…' : "Sign in"}
             </button>
           </form>
+          ${
+            this.startAtSignIn
+              ? `<button class="secondary" type="button" data-action="goto-passkey" data-passkey-here ${this.passkeyHere === true ? "" : "hidden"}>Use a passkey instead</button>
+                 <button class="link" type="button" data-action="goto-create">New here? Create an account</button>`
+              : ""
+          }
         `;
 
       case "recover-phrase":

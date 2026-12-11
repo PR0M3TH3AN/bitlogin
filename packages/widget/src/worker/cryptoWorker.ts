@@ -91,7 +91,7 @@ import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type Ec
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal } from "./guestRecord.js";
+import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeWindowGuestKey } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -2057,6 +2057,34 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         }
         if (typeof phrase !== "string") throw carryRefused("box");
         return { pubkey: await keepCarriedGuest(store, CARRY_TO_FAMILY, phrase).catch(() => Promise.reject(carryRefused("box"))) };
+      } finally {
+        wipe(key);
+      }
+    }
+
+    // BitLogin's own sign-in window, opened by a world whose visitor is its family's guest (2026-12-10, docs/guest-accounts.md
+    // G6a): a one-time key for the world's BitLogin frame to seal the guest's phrase to, then the phrase opened and kept
+    // as a phone keeps a headset's, for the sign-up here ("fromPaired"). Only at BitLogin's own sign-in addresses.
+    case "windowGuestReady": {
+      if (!isSignInAddress(selfOrigin())) throw new Error("That is done at BitLogin's own address.");
+      return { to: await keepWindowGuestKey(store, Date.now() / 1000) };
+    }
+    case "windowGuestOpen": {
+      if (!isSignInAddress(selfOrigin())) throw new Error("That is done at BitLogin's own address.");
+      const sealed = readCarried((payload as { sealed?: unknown }).sealed);
+      // Taken here, once, whatever follows.
+      const key = await takeWindowGuestKey(store, Date.now() / 1000);
+      if (!key) throw new Error("That took too long. Press it again.");
+      try {
+        if (!sealed) throw new Error("The guest account didn't arrive.");
+        let phrase: unknown;
+        try {
+          phrase = (JSON.parse(new NostrSigner(key.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload)) as { phrase?: unknown }).phrase;
+        } catch {
+          throw new Error("The guest account didn't arrive.");
+        }
+        if (typeof phrase !== "string") throw new Error("The guest account didn't arrive.");
+        return { pubkey: await keepPairedPhrase(store, phrase, Date.now() / 1000) };
       } finally {
         wipe(key);
       }
@@ -4165,7 +4193,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
-  "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
+  "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",

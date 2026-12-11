@@ -145,3 +145,12 @@ body.panel [data-window-only] { display: none !important; }
 .sites-other .btn { justify-self: start; }
 .sites-other .connect-input { font-family: inherit; font-size: 1rem; line-height: 1.4; letter-spacing: normal; text-transform: none; }
 @media (any-pointer: coarse) { .sites-other .connect-input { font-size: 16px; min-height: 44px; } .sites-other .btn { min-height: 44px; } }
+
+/* A headset (2026-12-10, docs/sign-in-window.md SW21): the window shown as a panel in BitBrowser, laid out at 480 by 760
+   and read from about 1.2 m. Larger type, and every target big enough for a laser pointer, whatever the pointer reports. */
+html.headset { font-size: 120%; }
+html.headset .connect-main { padding-left: .8rem; padding-right: .8rem; }
+html.headset .connect-card { padding-left: 1rem; padding-right: 1rem; }
+html.headset .connect-card .btn, html.headset .connect-link, html.headset .connect-account-row, html.headset .connect-remember { min-height: 48px; }
+html.headset .connect-remember input { width: 24px; height: 24px; flex: none; }
+html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { font-size: 18px; min-height: 48px; box-sizing: border-box; }
