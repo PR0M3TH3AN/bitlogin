@@ -38,6 +38,9 @@ read again from the store. A worker on the handle is one more such tab.
 - Where `document.hasStorageAccess()` is true, or `requestStorageAccess` is granted, the frame starts its worker as the
   handle's `SharedWorker`, with a `name` unique to that document. It behaves exactly as today's dedicated worker (one
   frame, one session, the same code), but on BitLogin's own storage.
+- If that `SharedWorker` never starts (it fails before it has answered anything), the frame goes on with a dedicated
+  worker on its own store, as where no handle is given, and what it had asked is asked there (2026-12-11). A frame
+  that kept the dead worker never answered BitLogin's window: "No BitLogin signer was found".
 - That alone is most of "one place". A person without the lock is restored from storage in every world: signed in to
   BitLogin, the accounts kept here known, the family's guest the same guest. Each world still needs its own grant (its
   Allow). VS2's Allow can then be asked from inside the world, in VR, without the window.
