@@ -46,7 +46,7 @@ import type {
   WorldAchievePayload,
   WorldSealPayload,
   WorldUnwrapPayload,
-  WorldReachPayload,
+  WorldReachPayload, SessionsAuthPayload, SessionsSealPayload, SessionsOpenPayload,
   SignerKeepPayload,
   TakeBackPayload,
   SignerSitePayload,
@@ -478,6 +478,21 @@ export class WorkerClient {
   }
   worldUnwrap(payload: WorldUnwrapPayload) {
     return this.call("worldUnwrap", payload);
+  }
+  sessionsAuth(payload: SessionsAuthPayload) {
+    return this.call("sessionsAuth", payload);
+  }
+  sessionsSeal(payload: SessionsSealPayload) {
+    return this.call("sessionsSeal", payload);
+  }
+  sessionsOpen(payload: SessionsOpenPayload) {
+    return this.call("sessionsOpen", payload);
+  }
+  sessionsRelayLoad() {
+    return this.call("sessionsRelayLoad", {});
+  }
+  sessionsRelaySave(payload: { relay?: string; on?: boolean }) {
+    return this.call("sessionsRelaySave", payload);
   }
   worldReach(payload: WorldReachPayload) {
     return this.call("worldReach", payload);

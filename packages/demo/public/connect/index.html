@@ -559,6 +559,19 @@
     <button id="open-library" class="ecash-door" type="button"><span class="ecash-door-name">Purchases <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Receipts for what you've bought in a world</span></button>
     <button id="open-ecash" class="ecash-door" type="button"><span class="ecash-door-name">Ecash wallet <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Sats you can spend in a world with one press</span></button>
     <p class="connect-small" data-own-only hidden>Your browser keeps this page and a world's BitLogin menu apart, so you may need to sign in to each. Your wallet, files and purchases are the same in both. <a href="../sites/">Sites you allowed</a></p>
+    <!-- Your sessions relay (docs/sessions-relay.md): set here only, at BitLogin's own address, signed in. -->
+    <form id="sessions-relay" class="sessions-relay" hidden>
+      <p>Your sessions relay <span class="exp-tag">Experimental</span></p>
+      <p class="connect-small">One relay on your own network, for talking to your Claude Code sessions from a world. Only a world served from that relay's own address can use it: BitLogin signs you in there and seals and opens its messages, and nothing else. It goes with your account to your other devices.</p>
+      <p id="sessions-relay-now" class="connect-small"></p>
+      <label class="connect-small" for="sessions-relay-url">The relay's address</label>
+      <input id="sessions-relay-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="wss://192.168.1.20:5173/sessions-relay" required />
+      <div class="cta-row">
+        <button id="sessions-relay-set" class="btn primary" type="submit">Use this relay</button>
+        <button id="sessions-relay-off" class="btn secondary" type="button" hidden>Turn off</button>
+      </div>
+      <p id="sessions-relay-said" class="connect-small" role="status"></p>
+    </form>
     <div id="account-slot"></div>
     <div class="cta-row"><button id="account-back" class="btn secondary" type="button">Back</button></div>
   </section>

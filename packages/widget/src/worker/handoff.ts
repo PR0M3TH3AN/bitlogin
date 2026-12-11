@@ -131,6 +131,11 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "worldSeal",
   "worldUnwrap",
   "worldReach",
+  // Your sessions relay (docs/sessions-relay.md): only for a world at the relay's own address, which the worker checks
+  // against the setting kept with the account; a message only to a session heard, and only those opened.
+  "sessionsAuth",
+  "sessionsSeal",
+  "sessionsOpen",
   // Asking the user's relays whether this site was taken back (docs/take-back.md). It reads one record and the
   // user's relay list, and can only end the grant or leave it be.
   "signerCheck",
