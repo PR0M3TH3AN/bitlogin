@@ -42,10 +42,13 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
-  background:
+  /* The two glows once, at the top; the page's colour fills the rest of every screen. Without no-repeat they tiled
+     wherever a page was shorter than the window (2026-12-11). */
+  background-color: var(--ink);
+  background-image:
     radial-gradient(1100px 620px at 82% -10%, color-mix(in srgb, var(--seal) 16%, transparent), transparent 60%),
-    radial-gradient(900px 500px at -10% 15%, color-mix(in srgb, var(--brass) 10%, transparent), transparent 55%),
-    var(--ink);
+    radial-gradient(900px 500px at -10% 15%, color-mix(in srgb, var(--brass) 10%, transparent), transparent 55%);
+  background-repeat: no-repeat;
   color: var(--fg);
   font-family: var(--font-body);
   line-height: 1.6;
@@ -99,14 +102,16 @@ a:hover { text-decoration: underline; }
 
 /* ---------- hero ---------- */
 .hero {
-  padding: 56px 24px 24px;
+  padding: 56px 24px 40px;
 }
 .hero-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(280px, 0.95fr);
   gap: 56px;
   align-items: center;
-  max-width: 1120px;
+  /* The container's width less its side padding, so the hero's left edge lines up with the logo and every
+     section below it. */
+  max-width: 1072px;
   margin: 0 auto;
 }
 @media (max-width: 900px) {
@@ -159,8 +164,16 @@ a:hover { text-decoration: underline; }
   font-weight: 600;
   font-size: 14.5px;
   border: 1px solid var(--line-strong);
+  /* A <button class="btn"> looks the same as an <a class="btn">: without these it kept the browser's grey fill
+     and system font, and read as disabled. */
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  line-height: 1.2;
+  cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
+.btn:disabled { opacity: 0.5; cursor: default; transform: none; }
 .btn.primary {
   background: linear-gradient(160deg, var(--seal), var(--seal-deep));
   color: #ffffff;
@@ -279,7 +292,7 @@ a:hover { text-decoration: underline; }
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
-  margin: 36px 0 8px;
+  margin: 36px 0 40px;
 }
 @media (max-width: 800px) {
   .compare-grid { grid-template-columns: 1fr; }
@@ -321,10 +334,17 @@ a:hover { text-decoration: underline; }
   border-radius: 12px;
   padding: 14px 16px;
   min-width: 140px;
+  flex: 1 1 140px;
   text-align: center;
 }
 .diagram .step .k { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px; }
 .diagram .arrow { color: var(--brass); font-size: 18px; }
+/* On a phone the four steps stack, one under the next, so no arrow is left at the end of a wrapped row. */
+@media (max-width: 700px) {
+  .diagram { flex-direction: column; align-items: stretch; gap: 6px; margin: 32px 0; }
+  .diagram .step { flex: none; }
+  .diagram .arrow { align-self: center; transform: rotate(90deg); line-height: 1; }
+}
 
 /* ---------- feature grid ---------- */
 .grid {
@@ -338,9 +358,7 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 20px;
-  transition: border-color 0.15s ease, transform 0.15s ease;
 }
-.feature:hover { border-color: var(--line-strong); transform: translateY(-2px); }
 .feature h3 { margin: 0 0 8px; font-size: 15.5px; font-family: var(--font-display); font-weight: 600; }
 .feature p { margin: 0; color: var(--muted); font-size: 13.5px; }
 
@@ -369,6 +387,8 @@ pre {
   border-radius: 12px;
   padding: 18px;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   font-size: 13px;
   line-height: 1.55;
 }

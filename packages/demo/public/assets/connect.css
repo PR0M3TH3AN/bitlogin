@@ -29,6 +29,8 @@
 .connect-account-row:hover { border-color: var(--fg); }
 .connect-account-row span.text { display: grid; min-width: 0; overflow-wrap: anywhere; }
 #widget-slot { margin: 1rem 0 .4rem; }
+/* The widget fills its card like the tiles and buttons around it (it is 380px wide by default). */
+#widget-slot bitlogin-auth, #account-slot bitlogin-auth { --bl-max-width: 100%; display: block; }
 
 /* What an application asks that deserves a second look (docs/sign-in-window.md §SW9.7). */
 .connect-warning {
