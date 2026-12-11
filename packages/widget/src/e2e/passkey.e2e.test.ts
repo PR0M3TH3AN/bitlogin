@@ -5314,6 +5314,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             if (!existsSync(file)) return route.fulfill({ status: 404, body: "" });
             let body: string | Buffer = await readFile(file);
             if (relative.endsWith(".html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}">`);
+            // The demo page's widget takes its relays from its own attributes, not the page's (2026-12-11: without these,
+            // this sign-up went to the built-in public relays; the stand-in guard, e2e/standIns.ts, now stops that).
+            if (relative === "/demo.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${relayList}" discovery-relays="${relayList}">`);
             const headers = url.origin === OLD_AT || url.origin === NEW_AT ? liveHeaders(url.pathname) : {};
             return route.fulfill({ status: 200, headers: { ...headers, "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body });
           }

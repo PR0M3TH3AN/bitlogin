@@ -16,7 +16,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { liveHeaders } from "./liveHeaders.js";
 
@@ -46,18 +46,6 @@ const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
   document.getElementById("here").onclick = () => { window.bl.signIn().then((v) => { window.signedIn = v; }); };
 </script>`;
 
-/**
- * Every relay a page reaches, outside the stand-ins this file starts: closed at once and kept here, and the test that
- * reached one fails (afterEach). Stand-in relays only: a slip that would reach public relays fails instead of
- * publishing a throwaway account there.
- */
-const outside: string[] = [];
-/**
- * And the browser itself reaches nothing outside: no name but the stand-ins' own address resolves, in pages and in
- * workers alike, where the relays are spoken to. BitLogin's pages and the worlds are served by the routes below,
- * which ask no name of anyone.
- */
-const LAUNCH_ARGS = ["--disable-features=LocalNetworkAccessChecks", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"];
 /** BitLogin's pages at AT, with the stand-in relays named, and a world anywhere else under the two families. */
 // A world of the bitblocks.network family, whose signed-out visitor is the family's guest at once. Its "Create an
 // account" opens BitLogin's window at #secure, as the kit does in a browser that shows windows in VR; "Sign in" opens it
@@ -78,14 +66,6 @@ const serve = (relayList: string, which: keyof typeof WORLDS) => async (context:
   // Only this file's stand-ins are ever written into a page: loopback relays, nothing else.
   if (!/^ws:\/\/127\.0\.0\.1:\d+(?:,ws:\/\/127\.0\.0\.1:\d+)*$/u.test(relayList)) throw new Error(`Not stand-in relays: ${relayList}`);
   const world = WORLDS[which];
-  const standIns = relayList.split(",");
-  await context.routeWebSocket(
-    (url) => !standIns.includes(url.href.replace(/\/$/u, "")),
-    (ws) => {
-      outside.push(ws.url());
-      void ws.close();
-    }
-  );
   return context.route(/^https:\/\/([a-z0-9]+\.)?(bitblocks|bitlogin)\.network\//u, async (route) => {
     const url = new URL(route.request().url());
     if (url.origin === AT || url.pathname.startsWith("/vendor/")) {
@@ -125,11 +105,6 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
     for (let i = 0; i < 3; i++) relays.push(await MockRelay.start());
   }, 60_000);
 
-  afterEach(() => {
-    const reached = outside.splice(0);
-    expect(reached, "relays reached outside the stand-ins").toEqual([]);
-  });
-
   afterAll(async () => {
     for (const relay of relays) await relay.close();
   });
@@ -138,7 +113,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
     "opens at the password, focused, large enough at panel scale, offers a passkey only where the platform has one, takes typing, and closes itself once allowed; a desk's is unchanged",
     async () => {
       const relayList = relays.map((r) => r.url).join(",");
-      const browser = await playwright!.chromium.launch({ args: LAUNCH_ARGS });
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
       const served = serve(relayList, "plain");
       /** A world's press on Sign in, and the window it opens. */
       const openWindow = async (context: import("playwright").BrowserContext) => {
@@ -271,7 +246,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
     "secures the world's guest in the window, with no phone: the same key, everything kept, no longer a guest (guest-accounts.md G6a)",
     async () => {
       const relayList = relays.map((r) => r.url).join(",");
-      const browser = await playwright!.chromium.launch({ args: LAUNCH_ARGS });
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
       try {
         const headset = await browser.newContext({ userAgent: BITBROWSER, viewport: PANEL });
         await headset.addInitScript(passkeysSay(false));
@@ -334,7 +309,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
     async () => {
       const relayList = relays.map((r) => r.url).join(",");
       const stored = () => relays.reduce((n, r) => n + r.storedEvents().length, 0);
-      const browser = await playwright!.chromium.launch({ args: LAUNCH_ARGS });
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
       try {
         const headset = await browser.newContext({ userAgent: BITBROWSER, viewport: PANEL });
         await headset.addInitScript(passkeysSay(false));
