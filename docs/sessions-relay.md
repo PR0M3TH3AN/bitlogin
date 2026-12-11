@@ -1,6 +1,6 @@
 # Your sessions relay: signing in to one relay of your own, and its messages
 
-**Date:** 2026-12-11. **Status:** proposed, not built. **Asked:** the owner, through the orchestrator, to "May BitLogin
+**Date:** 2026-12-11. **Status:** decided (below); being built on beta. **Asked:** the owner, through the orchestrator, to "May BitLogin
 sign relay sign-ins with your key, only for the one relay you set in BitLogin?": "Yes, that one relay". **For:**
 the kit's Sessions tab on the wrist (NSWP `docs/backlog/build-from-inside-a-world.md`, part 3), which talks to his
 Claude Code sessions through his own relay (nswp-agents `sessions-channel/`, D316, and its
@@ -92,10 +92,13 @@ Stand-in relays only, and a stand-in sessions relay at a local address:
 - end to end in Chromium, with nswp-agents' `relay.mjs` (on loopback, with a scratch owner key): a world at the
   relay's origin signs in, reads an announcement and sends a message.
 
-## For the orchestrator
+## Decided (orchestrator, 2026-12-11, for the owner)
 
-1. **R2: only worlds at the relay's own address** may use it. The safer bound; the cost is above.
-2. **R1: kept with the account on the vault relays,** sealed, so the headset needn't type it. The other way, set on
-   each device, means typing a URL in the headset.
-3. **R4: messages only to and from sessions that announced themselves** on that relay, so a friend's private
-   messages can never be read there.
+1. **R2: only worlds served from the relay's own address** (https, the same host and port) may use it, as the owner
+   already heard: the tab appears only in worlds from his laptop. These sessions change code on his machines; any
+   site he is signed in to writing to them as him isn't acceptable. **The cost, plainly:** the Sessions tab does not
+   work in worlds on bitportal.network or any other site.
+   - *Later, only at the owner's word:* a per-site allow on the account page, if he ever wants the tab on
+     bitportal.network.
+2. **R1: kept with the account,** sealed, on the vault relays. No URL is typed in a headset.
+3. **R4: only sessions announced on that relay.** A friend's private message is never readable there.
