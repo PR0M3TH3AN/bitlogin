@@ -2,15 +2,24 @@
  * The stand-in guard works (e2e/standIns.ts), in each engine the e2e files use: a page and its worker reach a local
  * stand-in relay, and nothing outside, by WebSocket or fetch, and the outside WebSocket is kept to fail its test.
  */
+import { existsSync } from "node:fs";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { takeOutside } from "./standIns.js";
 
+// As every e2e file does: where Chromium isn't installed (GitHub's checks install no browser), this file is skipped,
+// and each other engine's proof is skipped where that engine isn't installed.
 let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+const installed = (engine: "chromium" | "webkit" | "firefox") => !!playwright && existsSync(playwright[engine].executablePath());
 const relays: MockRelay[] = [];
 beforeAll(async () => {
-  playwright = await import("playwright");
-  relays.push(await MockRelay.start());
+  if (playwright) relays.push(await MockRelay.start());
 }, 60_000);
 afterAll(async () => {
   for (const relay of relays) await relay.close();
@@ -30,9 +39,9 @@ const tryAll = (standIn: string) => `
   const all = async () => ({ standIn: await opens(${JSON.stringify(standIn)}), outside: await opens("wss://example.com/"), fetched: await fetches("https://example.com/") });
 `;
 
-describe("stand-in relays only, in every engine", () => {
+describe.skipIf(!playwright)("stand-in relays only, in every engine", () => {
   for (const engine of ["chromium", "webkit", "firefox"] as const) {
-    it(
+    it.skipIf(!installed(engine))(
       `${engine}: a page and its worker reach the stand-in, and nothing outside`,
       async () => {
         const browser = await playwright![engine].launch(engine === "chromium" ? { args: ["--disable-features=LocalNetworkAccessChecks"] } : {});
