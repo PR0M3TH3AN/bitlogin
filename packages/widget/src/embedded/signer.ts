@@ -172,6 +172,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * key no longer held, and refused. Every hello with one word now gets the one key.
    */
   let begun: { nonce: string; from: MessageEventSource; recipient: Promise<string> } | null = null;
+  /** The hand-off last taken from a window, and how it went: the same one again is answered, not opened again. */
+  let taken: { from: MessageEventSource; nonce: string; payload: string; ok: Promise<boolean> } | null = null;
   /** The last window or panel of BitLogin's that said hello: the one that may hand over the person's receipts. */
   let lastWindow: { nonce: string; from: MessageEventSource } | null = null;
 
@@ -999,17 +1001,28 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return back({ t: "guestSealed", nonce: msg.nonce, sealed });
     }
     if (msg.t !== "grant") return;
+    // The same hand-off again, from the window that passed it on, with its word: a page that heard no answer asks again
+    // (a world held back answers late). It is told how that one went, and it is never opened twice: its key is gone
+    // once used, and a second opening would fail and lock the account it just signed in.
+    if (taken && taken.from === e.source && taken.nonce === msg.nonce && taken.payload === msg.sealed.payload) {
+      const ok = await taken.ok;
+      return back({ t: "done", nonce: msg.nonce, ok });
+    }
     // Only from the window that said hello, with the word it gave, and for the site this is really in.
     if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
     asking = null;
-    try {
-      const signer = await load();
-      await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
-      back({ t: "done", nonce: msg.nonce, ok: true });
-    } catch {
-      void lock();
-      back({ t: "done", nonce: msg.nonce, ok: false });
-    }
+    const ok = (async () => {
+      try {
+        const signer = await load();
+        await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
+        return true;
+      } catch {
+        void lock();
+        return false;
+      }
+    })();
+    taken = { from: e.source, nonce: msg.nonce, payload: msg.sealed.payload, ok };
+    back({ t: "done", nonce: msg.nonce, ok: await ok });
     say(state());
   };
 

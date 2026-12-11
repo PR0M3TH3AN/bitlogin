@@ -61,8 +61,12 @@ window.addEventListener("pagehide", stop);
  * world back while this page is in front, so the world's signer can be slow to answer; one try of 6 s used to end it.
  */
 const FIND_FOR_MS = 120_000;
-/** Times the grant is offered to the world's signer, 8 s each, before the page says it wasn't taken. */
-const PASS_TRIES = 8;
+/**
+ * How long the grant is offered to a world that doesn't answer (8 s a try), looking for its signer again before each
+ * try, before the page says so (2026-12-11). A refusal, or a world that reloaded, ends it at once: trying again can't
+ * help there, and a person shouldn't wait a minute to be told.
+ */
+const PASS_FOR_MS = 64_000;
 const FIND_AGAIN_MS = 1500;
 let findingSince = 0;
 let findAgain = null;
@@ -191,14 +195,32 @@ const look = async () => {
     // To the world's own signer, by the hand-off, as Allow passes one. It checks the site and keeps the grant. A world
     // held back while this page is in front answers late: the page asks again, for about a minute, rather than drop
     // the grant (2026-12-07). Then the phone is told how it ended, so it says so rather than only "Sent.".
-    let ok = false;
-    for (let tries = 0; tries < PASS_TRIES && !ok; tries += 1) {
-      if (tries === 1) say("Waiting for the world to answer. If it is paused, go back to it for a moment; this page keeps trying.");
-      ok = await found.passOn(now.sealed).catch(() => false);
+    let how = await found.tryPassOn(now.sealed).catch(() => "silent");
+    const since = Date.now();
+    while (how === "silent" && Date.now() - since < PASS_FOR_MS) {
+      say("Waiting for the world to answer. If it is paused, go back to it for a moment; this page keeps trying.");
+      // The world may have been held back, or its signer may hold another key now (made anew, or asked by another
+      // BitLogin page since, such as a panel): it is looked for again first. The grant goes again only to the signer that
+      // still holds the key it was sealed to; any other can't open it, and is sent nothing.
+      const where = await found.findAgain().catch(() => "none");
+      if (where === "new") how = "reloaded";
+      else if (where === "same") how = await found.tryPassOn(now.sealed).catch(() => "silent");
     }
+    const ok = how === "taken";
     const told = worker.headsetTell(ok).catch(() => undefined);
     if (!ok) {
-      say("The world didn't take it. Close this page, and sign in again from the world.");
+      // Each way it can end says what to do, and one press starts again here: a new code for the phone, and the world's
+      // signer looked for afresh, since the one found may be gone or have used its key.
+      found = null;
+      $("again-button").textContent = "Show a new code";
+      $("again").hidden = false;
+      say(
+        how === "refused"
+          ? "The world couldn't use this sign-in, so nothing changed there. Press Show a new code, and scan it with your phone again."
+          : how === "reloaded"
+            ? "The world's BitLogin started over while you were signing in, so this sign-in can't reach it. Press Show a new code, and scan it with your phone again."
+            : "The world didn't answer. It may be paused: go back to it for a moment, then come back here, press Show a new code, and scan it with your phone again."
+      );
       return;
     }
     $("title").textContent = "You're signed in";
