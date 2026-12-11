@@ -726,6 +726,9 @@ export type WorkerActionMap = {
   /** The words of the account's newest profile note, as relays hold them: to show what a new one would change (§SW20). Null where none was found. */
   profileContent: [Record<string, never>, { content: string | null; answered: boolean }];
   carryReady: [{ site: string }, { to: string }];
+  /** BitLogin's own window: a one-time key for a world's frame to seal its guest to, and that guest opened here. */
+  windowGuestReady: [Record<string, never>, { to: string }];
+  windowGuestOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { pubkey: string }];
   carrySeal: [{ site: string; to: string }, { sealed: { senderPublicKey: string; payload: string } }];
   carryOpen: [{ site: string; sealed: { senderPublicKey: string; payload: string } }, { pubkey: string }];
   /** The account's newest look note (kind 37301, `d` `default`), as relays hold it: to show what a new one would change. */

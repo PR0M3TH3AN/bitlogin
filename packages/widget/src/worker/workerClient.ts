@@ -674,7 +674,13 @@ export class WorkerClient {
   widgetCheck(fresh?: boolean) {
     return this.call("widgetCheck", fresh ? { fresh: true } : {});
   }
-  carryReady(site: string) {
+  windowGuestReady() {
+    return this.call("windowGuestReady", {});
+  }
+  windowGuestOpen(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("windowGuestOpen", { sealed });
+  }
+    carryReady(site: string) {
     return this.call("carryReady", { site });
   }
   carrySeal(site: string, to: string) {

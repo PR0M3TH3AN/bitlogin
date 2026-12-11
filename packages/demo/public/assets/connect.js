@@ -11,6 +11,7 @@
 // is told nothing else: no key, no name, no account.
 import {
   ACCOUNT_NAME,
+  inHeadsetBrowser,
   PANEL_CLIENTS,
   panelClientAllowed,
   panelMessage,
@@ -53,6 +54,10 @@ const readWho = async () => readCachedSession({ indexedDB: (await grantedStorage
 const $ = (id) => document.getElementById(id);
 /** Whether this is the panel, by its own address. /connect/ itself may never be framed. */
 const inPanel = location.pathname.includes("/connect/panel/");
+// In a headset's browser (docs/sign-in-window.md SW21): BitBrowser shows this window as a panel over the world, read
+// from about a metre away and typed into on the headset's keyboard. Larger, and the sign-in opens at the password.
+const inHeadset = inHeadsetBrowser(navigator.userAgent);
+if (inHeadset) document.documentElement.classList.add("headset");
 /**
  * Opened by its own address (docs/account-at-its-own-address.md): at the top, with no site having opened it. Then it
  * is "My account" (ACCOUNT_NAME), the panel's own account page, at bitlogin.network itself.
@@ -817,6 +822,8 @@ const signIn = () => {
   toClient({ t: "size", size: "tall" });
   // The ordinary widget, on BitLogin's own page: the one place a password is typed.
   const widget = makeWidget();
+  // In a headset: at the password form, focused, so the keyboard is up at once; a passkey only where the platform says.
+  if (inHeadset) widget.setAttribute("start", "sign-in");
   widget.addEventListener("bitlogin-login", async () => {
     who = await readWho();
     if (!who) return;
@@ -830,6 +837,44 @@ const signIn = () => {
     widget.remove();
     ask();
   });
+  offerSecureGuest(widget);
+};
+
+/**
+ * The world's visitor is its family's guest (docs/guest-accounts.md G6a, 2026-12-10): secure that guest here, keeping
+ * its key and everything it has. This window's storage isn't the world's BitLogin frame's, where the guest is kept, so
+ * the frame seals the guest's phrase to a one-time key of this page's worker (guestSeal, asked only by the BitLogin
+ * window that said hello to it). The phrase never passes through the world's page, and no page reads it: the worker
+ * keeps it for the sign-up, as a phone keeps a headset's. Then the ordinary sign-up, and Allow hands the account, the
+ * same key, to the frame, which forgets the guest. Opened at #secure, it starts at once.
+ */
+const offerSecureGuest = (widget) => {
+  $("secure-guest").hidden = true;
+  if (inPanel || who || !found?.guest || typeof found.sealGuest !== "function") return;
+  $("secure-guest-none").hidden = true;
+  $("secure-guest").hidden = false;
+  const go = async () => {
+    $("secure-guest-go").disabled = true;
+    // A worker of its own for this, gone after: the page's own one is made once someone is signed in, and one made now
+    // would stay signed out. The phrase is kept in this browser's storage, where the widget's sign-up reads it.
+    let here = null;
+    try {
+      here = await createHeadlessSigner(relays);
+      const sealed = await found.sealGuest(await here.windowGuestReady());
+      if (!sealed) throw new Error("Not sealed.");
+      await here.windowGuestOpen(sealed);
+      $("secure-guest").hidden = true;
+      $("bring-signin").hidden = true;
+      widget.securePaired();
+    } catch {
+      $("secure-guest-none").hidden = false;
+    } finally {
+      here?.destroy();
+      $("secure-guest-go").disabled = false;
+    }
+  };
+  $("secure-guest-go").onclick = go;
+  if (location.hash === "#secure") void go();
 };
 
 /** The ordinary widget, with the relays this page was given, where it names any. */
@@ -837,6 +882,7 @@ const makeWidget = () => {
   const widget = document.createElement("bitlogin-auth");
   // In the panel the widget is dark, as the panel is, whatever the browser's theme.
   if (inPanel) widget.dataset.theme = "dark";
+  if (inHeadset) widget.dataset.headset = "";
   if (relays.vaultRelays.length) widget.setAttribute("vault-relays", relays.vaultRelays.join(","));
   if (relays.discoveryRelays.length) widget.setAttribute("discovery-relays", relays.discoveryRelays.join(","));
   return widget;

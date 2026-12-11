@@ -512,6 +512,13 @@
     <div class="connect-warning" data-panel-only hidden>
       <p><strong>A world can draw a copy of this panel.</strong> A passkey can't be fooled by one. If you type a password and your password manager doesn't offer to fill it in, stop. Never type your recovery phrase or private key into anything a world shows you.</p>
     </div>
+    <!-- A world's guest, in a headset where this window is the way in (2026-12-10, docs/guest-accounts.md G6a). -->
+    <div id="secure-guest" class="connect-known" hidden>
+      <p>You're a guest in this world.</p>
+      <p class="connect-small">Make it an account to keep everything it has. Every world keeps knowing you, and nothing is left behind.</p>
+      <button id="secure-guest-go" class="btn primary" type="button">Secure this account</button>
+      <p id="secure-guest-none" class="connect-small" hidden>That didn't work, and nothing was changed. Press it again, or sign in below instead.</p>
+    </div>
     <!-- For BitBrowser, which signs in through this window (2026-12-10): what the panel offers, at login.bitportal.network. -->
     <div id="bring-signin" class="connect-known" hidden>
       <p>Already have a BitLogin account?</p>

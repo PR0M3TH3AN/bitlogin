@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  passkeyAvailable,
   buildPasskeyCreateOptions,
   buildPasskeyGetOptions,
   deriveCredentialFromPrf,
@@ -116,5 +117,24 @@ describe("passkeySupported", () => {
   it("detects the WebAuthn entry point", () => {
     expect(passkeySupported({ PublicKeyCredential: function stub() {} })).toBe(true);
     expect(passkeySupported({})).toBe(false);
+  });
+});
+
+describe("passkeyAvailable: whether the platform says a passkey can be used here (2026-12-10, a headset)", () => {
+  const withCredential = (credential: unknown) => ({ PublicKeyCredential: credential });
+  it("takes the browser's capabilities where it has them: a passkey of this device, or a phone nearby", async () => {
+    const credential = (caps: Record<string, boolean>) => Object.assign(function PublicKeyCredential() {}, { getClientCapabilities: async () => caps });
+    expect(await passkeyAvailable(withCredential(credential({ passkeyPlatformAuthenticator: true })))).toBe(true);
+    expect(await passkeyAvailable(withCredential(credential({ hybridTransport: true })))).toBe(true);
+    // A Quest: no Google Play services, nothing to ask.
+    expect(await passkeyAvailable(withCredential(credential({ passkeyPlatformAuthenticator: false, hybridTransport: false })))).toBe(false);
+  });
+  it("asks the older question where that is all there is, and says no where the browser can't say or throws", async () => {
+    const older = (answer: boolean) => Object.assign(function PublicKeyCredential() {}, { isUserVerifyingPlatformAuthenticatorAvailable: async () => answer });
+    expect(await passkeyAvailable(withCredential(older(true)))).toBe(true);
+    expect(await passkeyAvailable(withCredential(older(false)))).toBe(false);
+    expect(await passkeyAvailable(withCredential(function PublicKeyCredential() {}))).toBe(false);
+    expect(await passkeyAvailable(withCredential(Object.assign(function PublicKeyCredential() {}, { getClientCapabilities: async () => { throw new Error("no"); } })))).toBe(false);
+    expect(await passkeyAvailable({})).toBe(false);
   });
 });
