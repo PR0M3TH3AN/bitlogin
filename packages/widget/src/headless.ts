@@ -32,6 +32,7 @@ import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignEven
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
+import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./worker/sessionsRelay.js";
 
 export interface HeadlessSignerOptions {
   /**
@@ -283,6 +284,16 @@ export interface HeadlessSigner {
   worldSeal(to: string, text: string): Promise<{ message: WrittenMessage; seals: [NostrEvent, NostrEvent] }>;
   worldUnwrap(event: unknown): Promise<ReadMessage>;
   worldReach(relays: string[]): Promise<NostrEvent>;
+  /**
+   * Your sessions relay (docs/sessions-relay.md), for a world served from the relay's own address: its sign-in, built
+   * whole; a message to a session heard, sealed twice; a wrap opened where it is of the threads.
+   */
+  sessionsAuth(relay: string, challenge: string): Promise<NostrEvent>;
+  sessionsSeal(to: string, text: string, replyTo?: string): Promise<{ message: SessionsMessage; seals: [NostrEvent, NostrEvent] }>;
+  sessionsOpen(event: unknown): Promise<{ message: SessionsMessage } | { refused: OpenRefusal }>;
+  /** BitLogin's own account page: the sessions relay set, and setting or turning it off. */
+  sessionsRelayLoad(): Promise<SessionsRelaySetting>;
+  sessionsRelaySave(change: { relay?: string; on?: boolean }): Promise<SessionsRelaySetting & { saved: boolean }>;
   /**
    * Receiving side, last step: open the hand-off. This signer then holds a
    * signer-only session, in memory: it can sign and say who it is, and
@@ -699,6 +710,23 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async worldReach(relays) {
       return client.worldReach({ relays });
+    },
+    async sessionsAuth(relay, challenge) {
+      return client.sessionsAuth({ relay, challenge });
+    },
+    async sessionsSeal(to, text, replyTo) {
+      return client.sessionsSeal({ to, text, ...(replyTo ? { replyTo } : {}) });
+    },
+    async sessionsOpen(event) {
+      return client.sessionsOpen({ event });
+    },
+    async sessionsRelayLoad() {
+      await requirePubkey();
+      return client.sessionsRelayLoad();
+    },
+    async sessionsRelaySave(change) {
+      await requirePubkey();
+      return client.sessionsRelaySave(change);
     },
     async worldScore(world, board, score, more = {}) {
       return client.worldScore({ world, board, score, ...(more.title ? { title: more.title } : {}), ...(more.format === "time" ? { format: "time" as const } : {}) });

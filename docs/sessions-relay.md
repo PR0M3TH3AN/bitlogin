@@ -21,9 +21,9 @@ set can't reach this either.
   your own network"). The relay is the laptop's dev server's `/sessions-relay`, such as
   `wss://192.168.1.20:5173/sessions-relay`.
 - **Kept with the account,** so it reaches the headset without being typed there: an application-data note of
-  BitLogin's own (kind 30078, `d` = `bitlogin:sessions-relay`, sealed to the account's own key), on the vault relays,
-  `{ "relay": "<address>", "on": true }`. Only BitLogin's own pages write it: the `bitlogin:` prefix is refused to
-  every application and world (SW9.4), and 30078 is in `NEVER_KINDS`.
+  BitLogin's own (kind 30078, `d` = `bitlogin-sessions-relay`, sealed to the account's own key), on the vault relays,
+  `{ "relay": "<address>", "on": true }`. Only BitLogin's own pages write it: every `d` starting `bitlogin` is refused
+  to every application and world (`RESERVED_APP_DATA`), and 30078 is in `NEVER_KINDS`.
 - **One at a time.** Setting a new one replaces the old.
 
 ## R2. Which pages may use it
@@ -60,9 +60,10 @@ The frame makes and opens the threads' messages; the page never holds a key or a
 - **Sessions known:** a key is a session's once the frame has opened its announcement from this relay: a kind 14
   rumor, sealed by the same key, with an `nswp-session` tag. Kept in the frame for the visit.
 - **Send** `{ to, text, replyTo? }`: `to` must be a known session. The frame makes the kind 14 rumor (tags `p` = `to`,
-  and `e` = `replyTo` where given), seals it (kind 13, signed by the account's key, NIP-44 to `to`), and wraps it
-  (kind 1059, a throwaway key, `p` = `to`), and a copy to the account itself. It gives back the two wraps; the page
-  publishes them. Text up to 64,000 characters. At most 120 an hour.
+  and `e` = `replyTo` where given), and seals it twice (kind 13, signed by the account's key, no tags): NIP-44 to `to`, and to the account itself
+  for its own copy. It gives back the message and the two seals; the page wraps each (kind 1059, a throwaway key,
+  `p` = its reader), as it does for a world's messages (SW16c), and publishes them. Wrapping needs no key of the
+  account's. Text up to 64,000 characters. At most 120 an hour.
 - **Open** `{ wrap }`: a kind 1059 with `p` naming the account. The frame opens the wrap, checks the seal's signature,
   opens the seal, and checks the rumor: kind 14, its author the seal's signer, its `id` its own hash. It gives the
   rumor back only where its author is a known session, or it is an announcement (which makes it one), or it is the
@@ -72,12 +73,22 @@ The frame makes and opens the threads' messages; the page never holds a key or a
 
 ## R5. Turning it off
 
-- **Off** on the account page: the note is written again with `"on": false` (the newest wins), and this device's
-  frames stop at once.
-- **Elsewhere,** a frame reads the note when a page first asks, and again before each sign-in (R3), so a headset stops
-  at its next connection to the relay. Its open connection is the page's; a relay that asks again is refused.
+- **Off** on the account page: the note is written again with `"on": false` (the newest wins).
+- **Each frame** reads the note when a page first asks, again before each sign-in (R3), and after ten minutes. So
+  every device's next sign-in to the relay is refused at once, and its messages within ten minutes. Its open connection is the page's; a relay that asks again is refused.
 - **Signing the site out** (Sites you allowed, or the world's Sign out) ends it for that site too, as any grant.
 - **With no note, or one that can't be read,** it is off.
+
+## R5a. What a world sends (for the kit's Sessions tab)
+
+To BitLogin's signer frame, as every other ask (`{ nswp: "nswp-signer", v: 1, id, t, … }`):
+- `{ t: "sessionsAuth", relay, challenge }` → `{ t: "signed", event }`, the 22242 to send as `["AUTH", event]`.
+- `{ t: "sessionsSeal", to, text, replyTo? }` → `{ t: "sessionsSealed", message, seals: [toSession, toSelf] }`.
+- `{ t: "sessionsOpen", event }` → `{ t: "sessionsMessage", message }`, or `{ t: "refused", why: "not-sessions" }`
+  for a wrap that isn't of the threads. A reply opened before its session's announcement is refused: open the
+  announcements first, or ask again.
+- Anything refused otherwise is `{ t: "refused" }`, with nothing said of why: the relay isn't set, is off, isn't this
+  site's, or a count was reached.
 
 ## R6. Tests
 

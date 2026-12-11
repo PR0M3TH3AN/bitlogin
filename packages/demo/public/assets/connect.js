@@ -1085,7 +1085,47 @@ const offerAcross = async () => {
     bringUpToDate("account");
   };
 };
+/**
+ * Your sessions relay (docs/sessions-relay.md): shown at BitLogin's own address only, to someone signed in. Set or
+ * turned off here, and nowhere else; the worker checks the address again, and keeps it with the account.
+ */
+const drawSessionsRelay = async () => {
+  const box = $("sessions-relay");
+  box.hidden = true;
+  if (!atOwnAddress) return;
+  const own = await theWorker().catch(() => null);
+  // The page's worker takes up the session the browser keeps here, as a door does (prepare); signed out, no box.
+  const restored = own ? await own.restore().catch(() => null) : null;
+  const setting = restored ? await own.sessionsRelayLoad().catch(() => null) : null;
+  if (!setting) return;
+  const show = (s, said = "") => {
+    $("sessions-relay-now").textContent = s.on ? `On, for ${s.relay}. Worlds at ${s.relay.replace(/^wss:\/\/([^/]+).*$/u, "https://$1")} can use it.` : s.relay ? `Off. It was ${s.relay}.` : "Not set.";
+    $("sessions-relay-off").hidden = !s.on;
+    if (!$("sessions-relay-url").value && s.relay) $("sessions-relay-url").value = s.relay;
+    $("sessions-relay-said").textContent = said;
+  };
+  show(setting);
+  box.hidden = false;
+  const save = async (change) => {
+    $("sessions-relay-set").disabled = $("sessions-relay-off").disabled = true;
+    try {
+      const s = await own.sessionsRelaySave(change);
+      show(s, s.saved ? "Saved with your account." : "Saved on this device. It goes to your other devices once a relay takes it: open this page again later.");
+    } catch (err) {
+      $("sessions-relay-said").textContent = err instanceof Error && err.message ? err.message : "That didn't work. Nothing changed.";
+    } finally {
+      $("sessions-relay-set").disabled = $("sessions-relay-off").disabled = false;
+    }
+  };
+  box.onsubmit = (e) => {
+    e.preventDefault();
+    void save({ relay: $("sessions-relay-url").value.trim() });
+  };
+  $("sessions-relay-off").onclick = () => void save({ on: false });
+};
+
 const showAccount = () => {
+  void drawSessionsRelay();
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests"]) $(id).hidden = true;
   void offerAcross();
   void offerBring();
@@ -1098,6 +1138,7 @@ const showAccount = () => {
     if (inPanel || atOwnAddress) widget.setAttribute("fresh-secrets", "");
     widget.addEventListener("bitlogin-logout", (e) => {
       who = null;
+      $("sessions-relay").hidden = true;
       startOver();
       // Signed out by clearing (2026-12-03): the panel's worker says so itself, and it and the frame are kept a few
       // minutes, for sats a wallet already holds from a mint.
@@ -1115,6 +1156,7 @@ const showAccount = () => {
       securingGuest = false;
       $("guest").hidden = true;
       startOver();
+      void drawSessionsRelay();
     });
     $("account-slot").replaceChildren(widget);
   }
