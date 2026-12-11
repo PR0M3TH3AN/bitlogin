@@ -28,7 +28,9 @@ describe("the notice on the phone", () => {
     expect(wrap.pubkey).not.toBe(me);
     expect(wrap.tags).toEqual([["p", me]]);
     expect(wrap.created_at).toBeLessThanOrEqual(now);
-    expect(wrap.content).not.toContain("500");
+    // The words, not a bare "500": random base64 holds "500" now and then (once in about 200 runs, 2026-12-11).
+    expect(wrap.content).not.toContain("paid 500 sats");
+    expect(wrap.content).not.toContain("grove.bitblocks.network");
     const seal = JSON.parse(account.nip44Decrypt(wrap.pubkey, wrap.content));
     expect(seal.kind).toBe(13);
     expect(seal.pubkey).toBe(me);
