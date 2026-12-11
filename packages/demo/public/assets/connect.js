@@ -10,6 +10,8 @@
 // the client's frames, not the opener's, and tells the client when it is done instead of closing a window. The client
 // is told nothing else: no key, no name, no account.
 import {
+  ACCOUNT_NAME,
+  inHeadsetBrowser,
   PANEL_CLIENTS,
   panelClientAllowed,
   panelMessage,
@@ -52,9 +54,13 @@ const readWho = async () => readCachedSession({ indexedDB: (await grantedStorage
 const $ = (id) => document.getElementById(id);
 /** Whether this is the panel, by its own address. /connect/ itself may never be framed. */
 const inPanel = location.pathname.includes("/connect/panel/");
+// In a headset's browser (docs/sign-in-window.md SW21): BitBrowser shows this window as a panel over the world, read
+// from about a metre away and typed into on the headset's keyboard. Larger, and the sign-in opens at the password.
+const inHeadset = inHeadsetBrowser(navigator.userAgent);
+if (inHeadset) document.documentElement.classList.add("headset");
 /**
  * Opened by its own address (docs/account-at-its-own-address.md): at the top, with no site having opened it. Then it
- * is "Your BitLogin account", the panel's own account page, at bitlogin.network itself.
+ * is "My account" (ACCOUNT_NAME), the panel's own account page, at bitlogin.network itself.
  */
 const atOwnAddress = !inPanel && window.parent === window && !window.opener;
 /** Whether the page that opened this window is BitLogin's own panel: only this origin's own page can be read so. */
@@ -816,14 +822,59 @@ const signIn = () => {
   toClient({ t: "size", size: "tall" });
   // The ordinary widget, on BitLogin's own page: the one place a password is typed.
   const widget = makeWidget();
+  // In a headset: at the password form, focused, so the keyboard is up at once; a passkey only where the platform says.
+  if (inHeadset) widget.setAttribute("start", "sign-in");
   widget.addEventListener("bitlogin-login", async () => {
     who = await readWho();
     if (!who) return;
     widget.remove();
+    $("bring-signin").hidden = true;
     ask();
   });
   // One widget at a time: this can be reached more than once in a window's life.
   $("widget-slot").replaceChildren(widget);
+  offerBringInWindow(() => {
+    widget.remove();
+    ask();
+  });
+  offerSecureGuest(widget);
+};
+
+/**
+ * The world's visitor is its family's guest (docs/guest-accounts.md G6a, 2026-12-10): secure that guest here, keeping
+ * its key and everything it has. This window's storage isn't the world's BitLogin frame's, where the guest is kept, so
+ * the frame seals the guest's phrase to a one-time key of this page's worker (guestSeal, asked only by the BitLogin
+ * window that said hello to it). The phrase never passes through the world's page, and no page reads it: the worker
+ * keeps it for the sign-up, as a phone keeps a headset's. Then the ordinary sign-up, and Allow hands the account, the
+ * same key, to the frame, which forgets the guest. Opened at #secure, it starts at once.
+ */
+const offerSecureGuest = (widget) => {
+  $("secure-guest").hidden = true;
+  if (inPanel || who || !found?.guest || typeof found.sealGuest !== "function") return;
+  $("secure-guest-none").hidden = true;
+  $("secure-guest").hidden = false;
+  const go = async () => {
+    $("secure-guest-go").disabled = true;
+    // A worker of its own for this, gone after: the page's own one is made once someone is signed in, and one made now
+    // would stay signed out. The phrase is kept in this browser's storage, where the widget's sign-up reads it.
+    let here = null;
+    try {
+      here = await createHeadlessSigner(relays);
+      const sealed = await found.sealGuest(await here.windowGuestReady());
+      if (!sealed) throw new Error("Not sealed.");
+      await here.windowGuestOpen(sealed);
+      $("secure-guest").hidden = true;
+      $("bring-signin").hidden = true;
+      widget.securePaired();
+    } catch {
+      $("secure-guest-none").hidden = false;
+    } finally {
+      here?.destroy();
+      $("secure-guest-go").disabled = false;
+    }
+  };
+  $("secure-guest-go").onclick = go;
+  if (location.hash === "#secure") void go();
 };
 
 /** The ordinary widget, with the relays this page was given, where it names any. */
@@ -831,6 +882,7 @@ const makeWidget = () => {
   const widget = document.createElement("bitlogin-auth");
   // In the panel the widget is dark, as the panel is, whatever the browser's theme.
   if (inPanel) widget.dataset.theme = "dark";
+  if (inHeadset) widget.dataset.headset = "";
   if (relays.vaultRelays.length) widget.setAttribute("vault-relays", relays.vaultRelays.join(","));
   if (relays.discoveryRelays.length) widget.setAttribute("discovery-relays", relays.discoveryRelays.join(","));
   return widget;
@@ -838,7 +890,7 @@ const makeWidget = () => {
 
 /**
  * Everything else BitLogin does, in the panel (§SW19.4): the whole widget, as the account page has it, so nothing
- * needs a window of its own. Opened from "Account and more", or by a client that asked for it.
+ * needs a window of its own. Opened from the panel's "My account", or by a client that asked for it.
  */
 /**
  * Carry the sign-in kept on this panel's own store onto BitLogin's own storage (SA6), sealed from one of BitLogin's
@@ -899,52 +951,90 @@ const carryAtLoad = async () => {
 const BRING = "bitlogin-bring";
 const BRUNG = "bitlogin:brought:v1";
 const bringFromAddress = () => (location.origin === "https://login.bitportal.network" ? "https://bitlogin.network" : document.documentElement.dataset.bringFrom || "");
+/**
+ * The press that brings the account (`ids` names its box): true once brought. Shared by the panel's account screen
+ * and, for BitBrowser (2026-12-10, the orchestrator's), the sign-in window's first screen at login.bitportal.network.
+ */
+const bringAtPress = async (from, ids) => {
+  // Opened first, inside the press: a window opens only there.
+  const win = window.open(`${from}/connect/#bring`, "bitlogin-bring", "popup,width=460,height=660");
+  if (!win) {
+    $(ids.none).hidden = false;
+    return false;
+  }
+  const own = await theWorker();
+  const to = await own.moveReady().catch(() => null);
+  if (!to) {
+    win.close();
+    $(ids.box).hidden = true;
+    return false;
+  }
+  const sealed = await new Promise((done) => {
+    const end = (value) => {
+      clearInterval(watch);
+      removeEventListener("message", on);
+      done(value);
+    };
+    const on = (e) => {
+      if (e.source !== win || e.origin !== from || !e.data || e.data.bitlogin !== BRING) return;
+      if (e.data.t === "ready") return void win.postMessage({ bitlogin: BRING, t: "to", to }, from);
+      end(e.data.t === "sealed" ? e.data.sealed : null);
+    };
+    addEventListener("message", on);
+    // Closed before it answered: nothing brought.
+    const watch = setInterval(() => win.closed && end(null), 500);
+  });
+  if (!sealed) {
+    $(ids.none).hidden = false;
+    return false;
+  }
+  try {
+    await own.moveOpen(sealed);
+    localStorage.setItem(BRUNG, String(Math.floor(Date.now() / 1000)));
+  } catch {
+    $(ids.none).hidden = false;
+    return false;
+  }
+  return true;
+};
+/** Whether the bring is offered here: at the new address, never brought before, with storage of its own. */
+const bringOffered = () => {
+  if (!bringFromAddress()) return false;
+  try {
+    return !localStorage.getItem(BRUNG);
+  } catch {
+    return false;
+  }
+};
 const offerBring = async () => {
   $("bring").hidden = true;
-  const from = bringFromAddress();
-  if (!inPanel || !from || who) return;
-  try {
-    if (localStorage.getItem(BRUNG)) return;
-  } catch {
-    return;
-  }
+  if (!inPanel || who || !bringOffered()) return;
   $("bring-none").hidden = true;
   $("bring").hidden = false;
   $("bring-go").onclick = async () => {
-    // Opened first, inside the press: a window opens only there.
-    const win = window.open(`${from}/connect/#bring`, "bitlogin-bring", "popup,width=460,height=660");
-    if (!win) return void ($("bring-none").hidden = false);
-    const own = await theWorker();
-    const to = await own.moveReady().catch(() => null);
-    if (!to) {
-      win.close();
-      $("bring").hidden = true;
-      return;
-    }
-    const sealed = await new Promise((done) => {
-      const end = (value) => {
-        clearInterval(watch);
-        removeEventListener("message", on);
-        done(value);
-      };
-      const on = (e) => {
-        if (e.source !== win || e.origin !== from || !e.data || e.data.bitlogin !== BRING) return;
-        if (e.data.t === "ready") return void win.postMessage({ bitlogin: BRING, t: "to", to }, from);
-        end(e.data.t === "sealed" ? e.data.sealed : null);
-      };
-      addEventListener("message", on);
-      // Closed before it answered: nothing brought.
-      const watch = setInterval(() => win.closed && end(null), 500);
-    });
-    if (!sealed) return void ($("bring-none").hidden = false);
-    try {
-      await own.moveOpen(sealed);
-      localStorage.setItem(BRUNG, String(Math.floor(Date.now() / 1000)));
-    } catch {
-      return void ($("bring-none").hidden = false);
-    }
     // Loaded again, the panel takes up what was brought, signed in as before.
-    bringUpToDate("account");
+    if (await bringAtPress(bringFromAddress(), { box: "bring", none: "bring-none" })) bringUpToDate("account");
+  };
+};
+/**
+ * The sign-in window's own offer (2026-12-10, for BitBrowser, which signs in through this window and never the panel):
+ * "Already have a BitLogin account?", as the panel says it. Brought, the window goes on to the site's question, signed
+ * in as that account, as after a sign-in here.
+ */
+const offerBringInWindow = (signedIn) => {
+  $("bring-signin").hidden = true;
+  if (inPanel || who || !bringOffered()) return;
+  $("bring-signin-none").hidden = true;
+  $("bring-signin").hidden = false;
+  $("bring-signin-go").onclick = async () => {
+    $("bring-signin-go").disabled = true;
+    const brought = await bringAtPress(bringFromAddress(), { box: "bring-signin", none: "bring-signin-none" });
+    $("bring-signin-go").disabled = false;
+    if (!brought) return;
+    who = await readWho();
+    if (!who) return void ($("bring-signin-none").hidden = false);
+    $("bring-signin").hidden = true;
+    signedIn();
   };
 };
 /** At bitlogin.network, opened by the panel's press: what is kept here, sealed for that panel's address alone. */
@@ -1644,7 +1734,7 @@ if (inPanel) {
     await first;
   }
 } else if (atOwnAddress) {
-  document.title = "BitLogin — your account";
+  document.title = `BitLogin — ${ACCOUNT_NAME}`;
   for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
   const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);
   // A link to a door from a page already open here changes only the address: the door opens all the same.

@@ -58,6 +58,34 @@ export function passkeySupported(w: { PublicKeyCredential?: unknown } = window):
   return typeof w.PublicKeyCredential === "function";
 }
 
+interface PasskeyCapabilityQueries {
+  getClientCapabilities?: () => Promise<Record<string, boolean | undefined>>;
+  isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean>;
+}
+
+/**
+ * Whether the platform says a passkey can be used here at all (2026-12-10, a headset): a passkey of this device, or one
+ * on a phone nearby. A Quest has no Google Play services, so a passkey prompt there finds nothing, and a visitor who
+ * pressed it would wait for nothing. Asked of the browser without a ceremony, so nothing is shown. False where the
+ * browser can't say, or says no. Where it says yes, the passkey may still lack PRF; that surfaces at the ceremony.
+ */
+export async function passkeyAvailable(w: { PublicKeyCredential?: unknown } = window): Promise<boolean> {
+  if (!passkeySupported(w)) return false;
+  const credential = w.PublicKeyCredential as PasskeyCapabilityQueries;
+  try {
+    if (typeof credential.getClientCapabilities === "function") {
+      const capabilities = await credential.getClientCapabilities();
+      return capabilities.passkeyPlatformAuthenticator === true || capabilities.hybridTransport === true;
+    }
+    if (typeof credential.isUserVerifyingPlatformAuthenticatorAvailable === "function") {
+      return (await credential.isUserVerifyingPlatformAuthenticatorAvailable()) === true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 /** Options for the sign-in ceremony: discoverable credential, user
  *  verification required, PRF evaluated in the same step.
  *

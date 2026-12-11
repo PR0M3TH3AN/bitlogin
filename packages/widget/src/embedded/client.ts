@@ -30,6 +30,8 @@ import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
 import { buyingOpenAt, isLocalAddress } from "./permissions.js";
+/** The account page's name and its button, for a world's own menu to say what BitLogin's pages say. */
+export { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 
 export interface BitLoginClientOptions {
   /** The sign-in address: an origin, such as "https://bitlogin.network". */

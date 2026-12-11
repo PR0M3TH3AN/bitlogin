@@ -6,6 +6,29 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-11
+
+- **BitLogin's sign-in window works as a panel in a headset's browser** (docs/sign-in-window.md SW21): larger type and
+  targets; the password form first with its field focused where nobody is signed in; a passkey offered only where the
+  platform says one can be used (a Quest has none). A desk's window is unchanged.
+- **New on `<bitlogin-auth>`:** `start="sign-in"` opens at the password form, focused, and offers a passkey only where
+  the platform has one. **New export** `inHeadsetBrowser(userAgent)` in `bitlogin-window.js`.
+- **A world's guest can be secured in BitLogin's window, with no phone** (docs/guest-accounts.md G6a). Opened by a
+  world whose visitor is its family's guest, the window offers "Secure this account"; opened at `/connect/#secure`, it
+  starts at once. The world's BitLogin frame seals the guest to the window, and nothing passes through the world's
+  page. The account keeps the guest's key, so every world keeps who they are. Nothing is made until the visitor goes on.
+
+## 2026-12-10
+
+- **"My account"** (the owner: "\"Try it\" is probably not a good name any more. Maybe like \"My account\""). The
+  site's menu on every page, the home page's button ("Open my account"), the account page's title and the panel's
+  door to it (it said "Account and more") all say it. **New exports** `ACCOUNT_NAME` and `ACCOUNT_OPEN`, in
+  `bitlogin-client.js` and `bitlogin-window.js`, so a world's own menu can say the same words.
+- The ecash wallet's mint trial says "Test this mint" (it said "Try it").
+- **bitlogin.network's home page and integration guide** say what an account does today: guests, passkeys, a headset
+  signed in from a phone, the account page, several accounts, Files and the wallet (Experimental), and
+  login.bitportal.network. The guide leads with BitLogin's own window (`createBitLoginClient`).
+
 ## 2026-12-07
 
 - **Signing out of a site answers only once its grant is forgotten.** `lock`

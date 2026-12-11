@@ -20,9 +20,13 @@ describe("the worker's lanes", () => {
     expect(await keepLane(deps, KEYSET, { lane: 4, next: laneStart(4) + 3 })).toEqual({ lane: 4, next: laneStart(4) + 10 });
     expect(await keepLane(deps, KEYSET, { lane: 9, next: laneStart(9) + 50 })).toEqual({ lane: 4, next: laneStart(4) + 10 });
     expect(await keepLane(deps, KEYSET, { lane: 4, next: laneStart(4) + 11 })).toEqual({ lane: 4, next: laneStart(4) + 11 });
-    // Nothing in the clear: the stored value reads as nothing.
-    const raw = await deps.store.get(`bitlogin:ecash-lane:v1:${deps.signer.getPublicKey()}:${KEYSET}`);
-    expect(raw).not.toMatch(/lane|next|\d{6}/u);
+    // Nothing in the clear: the stored value is only sealed text, and opens to what was kept.
+    // Base64 has no quotes, braces or colons, so no JSON can hide in it. Random base64 can spell
+    // "lane" or six digits, so those are not what's checked.
+    const me = deps.signer.getPublicKey();
+    const raw = await deps.store.get(`bitlogin:ecash-lane:v1:${me}:${KEYSET}`);
+    expect(raw).toMatch(/^[A-Za-z0-9+/]+={0,2}$/u);
+    expect(deps.signer.nip44Decrypt(me, raw!)).toBe(JSON.stringify({ lane: 4, next: laneStart(4) + 11 }));
   });
 
   it("are another account's own, and refuse what isn't a keyset or a lane", async () => {

@@ -159,6 +159,13 @@ export interface HeadlessSigner {
   carrySeal(site: string, to: string): Promise<{ senderPublicKey: string; payload: string }>;
   /** The new side: open it with the one-time key and keep the guest. Its public key. */
   carryOpen(site: string, sealed: { senderPublicKey: string; payload: string }): Promise<string>;
+  /**
+   * BitLogin's own window, opened by a world whose visitor is its family's guest (docs/guest-accounts.md G6a): a
+   * one-time key for the world's BitLogin frame to seal the guest to.
+   */
+  windowGuestReady(): Promise<string>;
+  /** That guest, opened here and kept for the sign-up that secures it (the widget's `securePaired`). Its public key. */
+  windowGuestOpen(sealed: { senderPublicKey: string; payload: string }): Promise<string>;
   /** BitLogin's own page only: the account's newest look, as relays hold it (docs/look-signed-once.md). */
   lookCurrent(): Promise<{ event: NostrEvent | null; answered: boolean }>;
   /** BitLogin's own page only: sign a look note exactly as BitLogin built it, and publish it. */
@@ -502,6 +509,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async carryOpen(site, sealed) {
       return (await client.carryOpen(site, sealed)).pubkey;
+    },
+    async windowGuestReady() {
+      return (await client.windowGuestReady()).to;
+    },
+    async windowGuestOpen(sealed) {
+      return (await client.windowGuestOpen(sealed)).pubkey;
     },
     async lookCurrent() {
       await requirePubkey();

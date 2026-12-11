@@ -88,6 +88,34 @@ phrase like any account, and nothing else: no login name, no password, no passke
 - A guest never secured is kept as long as the browser keeps it; nothing is published for it that BitLogin
   would have to forget.
 
+## G6a. Securing it in BitLogin's own window (built on `beta`, 2026-12-10)
+
+Asked by the orchestrator for NSWP 1496: in BitBrowser in a headset, the kit opens BitLogin's ordinary window for Sign
+In; a guest's "Create an account" should keep the guest's things there too, with no phone. G7's last line said why it
+couldn't: the window is a top-level page at bitlogin.network, and its storage isn't the world's BitLogin frame's, where
+the guest is kept.
+
+**How (BitLogin's design: the frame hands the guest across, sealed, to the window's own worker).**
+- The window finds the world's BitLogin frame through its opener, as for every Allow. The frame says the visitor is
+  its family's guest (`guest` in its hello).
+- At the guest's press on "Secure this account", or at once where the window was opened at `/connect/#secure`, the
+  window's worker makes a one-time key (`windowGuestReady`, ten minutes, kept sealed with this browser's own key).
+- The window asks the frame to seal the guest's phrase to that key (`guestSeal`, the message the headset page already
+  uses for a phone). The frame answers only the BitLogin window that said hello to it, for the site it is really in,
+  at the pairing's pace. A world can't ask: it can't send a message from BitLogin's origin, and it never sees what
+  passes between BitLogin's two pages.
+- The window's worker opens it with the key, taken once, and keeps the phrase as a phone keeps a headset's
+  (`windowGuestOpen`, then the widget's `securePaired`). No page reads it.
+- Then the ordinary sign-up from that phrase: a login name, a generated password, the recovery phrase. The account has
+  the guest's key.
+- Allow hands the account to the frame, as any Allow does. The frame sees its own guest's key arrive as an account
+  and forgets the guest (`handoffAccept`). Every world keeps who they are and everything they have.
+
+**The kit's side** is one line: open `<sign-in address>/connect/#secure` for a guest's "Create an account" where windows
+are shown in VR. Without `#secure`, the window offers "Secure this account" above its sign-in.
+
+**Not changed:** the panel's "Secure this account" (G6); the phone's way for a browser that can't show a window in VR.
+
 ## G7. What a world is told
 
 - `state`: `{ unlocked: true, pubkey, guest: true }`.

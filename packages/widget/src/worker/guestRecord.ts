@@ -264,3 +264,35 @@ export async function keepGuestApart(store: GuestStore, familyInput: string, phr
   await store.set(`${APART_PREFIX}${family}:${pubkey}`, await sealHere(store, { family, phrase }));
   return pubkey;
 }
+
+/**
+ * BitLogin's own sign-in window, opened by a world whose visitor is its family's guest (2026-12-10, a headset in
+ * BitBrowser): a one-time key of the window's own, kept ten minutes, for the world's BitLogin frame to seal the guest's
+ * phrase to (guestSeal). The window's storage is not the frame's, so this is how the guest reaches the sign-up there.
+ */
+const WINDOW_GUEST_KEY = "bitlogin:window-guest-key:v1";
+export async function keepWindowGuestKey(store: GuestStore, nowSeconds: number): Promise<string> {
+  if (typeof store.getOrCreateDeviceKey !== "function") throw new Error("No storage here to keep a guest in.");
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const hex = Array.from(secret, (b) => b.toString(16).padStart(2, "0")).join("");
+    const pubkey = getPublicKeyHex(secret);
+    await store.set(WINDOW_GUEST_KEY, await sealHere(store, { key: hex, at: Math.floor(nowSeconds) }));
+    return pubkey;
+  } finally {
+    wipe(secret);
+  }
+}
+/** The one-time key, taken once: gone after this call whatever it finds, and null after ten minutes. */
+export async function takeWindowGuestKey(store: GuestStore, nowSeconds: number): Promise<Uint8Array | null> {
+  try {
+    const p = (await openHere(store, await store.get(WINDOW_GUEST_KEY))) as { key?: unknown; at?: unknown } | null;
+    if (!p || typeof p.key !== "string" || !/^[0-9a-f]{64}$/u.test(p.key) || typeof p.at !== "number") return null;
+    if (nowSeconds - p.at > CARRY_TTL_SEC || nowSeconds < p.at - 60) return null;
+    return Uint8Array.from(p.key.match(/.{2}/gu)!, (pair) => Number.parseInt(pair, 16));
+  } catch {
+    return null;
+  } finally {
+    await store.delete(WINDOW_GUEST_KEY).catch(() => {});
+  }
+}

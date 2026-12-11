@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { makePairSalt, pairHint, pairSecret, deviceLabel, makeCode, normalizeCode, numberChoices, PAIR_KIND, PAIRING_PAUSED, pairingPaused, PAUSED_WORDS, pairUrl, readOffer } from "./pair.js";
+import { makePairSalt, pairHint, pairSecret, deviceLabel, makeCode, normalizeCode, numberChoices, PAIR_KIND, PAIRING_PAUSED, pairingPaused, PAUSED_WORDS, pairUrl, readOffer, phoneAddress, headsetPairUrl, headsetPagesFor, readPairLink } from "./pair.js";
 import { isTakenBack, mergeTakenBack, NOTHING_TAKEN_BACK, readTakenBack, takeBack, writeTakenBack } from "./takeBack.js";
 
 const SITE = "https://portal.bitblocks.network";
@@ -161,5 +161,36 @@ describe("pairing, paused (the owner's \"Yes, pause it now\", 2026-11-25)", () =
     const signer = readFileSync(new URL("./signer.ts", import.meta.url), "utf8");
     const at = signer.indexOf('if (ask.t === "pair") {');
     expect(signer.slice(at, at + 400)).toContain('if (PAIRING_PAUSED) return say({ t: "pairing-expired", id: ask.id, why: "paused" });');
+  });
+});
+
+describe("the headset page at login.bitportal.network sends the phone to bitlogin.network (2026-12-10)", () => {
+  const OLD = "https://bitlogin.network";
+  const NEW = "https://login.bitportal.network";
+  it("sends the phone where the accounts are, and names the headset page's own address after the code", () => {
+    expect(phoneAddress(NEW)).toBe(OLD);
+    expect(phoneAddress(OLD)).toBe(OLD);
+    expect(headsetPairUrl(OLD, "K7QF-3MPX")).toBe(`${OLD}/pair/#K7QF-3MPX`);
+    expect(headsetPairUrl(NEW, "K7QF-3MPX")).toBe(`${OLD}/pair/#K7QF-3MPX@${NEW}`);
+    // A local copy names its phone's address on its page; nothing else is taken.
+    expect(phoneAddress("http://127.0.0.1:4000", "http://127.0.0.1:4001")).toBe("http://127.0.0.1:4001");
+    expect(phoneAddress("http://127.0.0.1:4000", "https://evil.example")).toBe("http://127.0.0.1:4000");
+    expect(phoneAddress(OLD, "http://127.0.0.1:4001")).toBe(OLD);
+    expect(phoneAddress("https://evil.example", OLD)).toBe("https://evil.example");
+  });
+  it("believes a link's address only where it is one of BitLogin's headset pages this phone takes codes from", () => {
+    expect(headsetPagesFor(OLD)).toEqual([OLD, NEW]);
+    expect(headsetPagesFor(NEW)).toEqual([NEW]);
+    expect(readPairLink(`#K7QF-3MPX@${NEW}`, OLD)).toEqual({ code: "K7QF-3MPX", page: NEW });
+    expect(readPairLink("#K7QF-3MPX", OLD)).toEqual({ code: "K7QF-3MPX", page: OLD });
+    expect(readPairLink(`#${encodeURIComponent(`k7qf 3mpx@${NEW}`)}`, OLD)).toEqual({ code: "K7QF-3MPX", page: NEW });
+    // Named but not BitLogin's: the code still, and the phone's own address is what it names.
+    expect(readPairLink("#K7QF-3MPX@https://bitlogin.network.evil.example", OLD)).toEqual({ code: "K7QF-3MPX", page: OLD });
+    expect(readPairLink(`#K7QF-3MPX@${NEW}/x`, OLD)).toEqual({ code: "K7QF-3MPX", page: OLD });
+    expect(readPairLink(`#K7QF-3MPX@${NEW}`, "https://bitlogin-beta.vercel.app")).toEqual({ code: "K7QF-3MPX", page: "https://bitlogin-beta.vercel.app" });
+    expect(readPairLink("#%E0%A4%A", OLD)).toEqual({ code: "", page: OLD });
+    expect(readPairLink("", OLD)).toEqual({ code: "", page: OLD });
+    // Local copies take each other's.
+    expect(readPairLink("#K7QF-3MPX@http://127.0.0.1:4000", "http://127.0.0.1:4001")).toEqual({ code: "K7QF-3MPX", page: "http://127.0.0.1:4000" });
   });
 });
