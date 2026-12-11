@@ -43,6 +43,9 @@ page `/pair`), with number matching, the warning on a code from a link, and what
 
 For NSWP `docs/backlog/sign-in-inside-a-headset.md`, way 2 (the owner's "yeah lets build that").
 
+**Proposed (2026-12-11):** the phone shows the code and the headset reads it with its cameras, with the typed code
+kept as the fallback, and a hand-off sealed again to a signer frame made anew mid-sign-in: `docs/phone-shows-the-code.md`.
+
 Where it is: `embedded/pair.ts` (the code, the offer, the label, the numbers), `worker/pairing.ts` (both sides over
 relays), the worker's `pairBegin`, `pairPoll`, `pairCancel` (a headset's signer) and `pairFind`, `pairFound`, `pairEnd`,
 `pairAnswer` (BitLogin's own `/pair/`, never a signer), the signer page's `pair` and `pairCancel`, `client.pair()`, and
