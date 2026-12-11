@@ -64,9 +64,14 @@ function startServer(relayList: string): Promise<{ server: Server; origin: strin
 }
 
 /** A world as a kit-built one makes its client: an application's set, and "Sign In using Phone" from the press. */
-const worldPage = (origin: string) => `<!doctype html><meta charset="utf-8"><title>a world</title>
+const worldPage = (origin: string, worldSigner = false) => `<!doctype html><meta charset="utf-8"><title>a world</title>
 <button id="phone">Sign In using Phone</button>
+${worldSigner ? `<iframe id="world-signer" src="${origin}/signer/" style="width:1px;height:1px;border:0"></iframe>` : ""}
 <script type="module">
+  // A second signer, as BitPortal's kit makes beside the application's client (createWorldSigner): no set of its own.
+  // Signed in, it says so to this page.
+  const ws = document.getElementById("world-signer");
+  if (ws) addEventListener("message", (e) => { if (e.source === ws.contentWindow && e.data && e.data.t === "state" && e.data.unlocked) window.marks.worldSigner ??= e.data.pubkey; });
   import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
   window.marks = {};
   const c = createBitLoginClient({ at: "${origin}", permissions: { name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] } });
@@ -111,6 +116,8 @@ interface Scenario {
   frameAnew?: boolean;
   /** The world's "taken" is lost on the way back once: the page asks again, and must be told, not have it opened twice. */
   lostDone?: boolean;
+  /** Two signers in the world, as BitPortal's: its application's client, and the kit's world signer with no set. */
+  twoFrames?: boolean;
 }
 const SCENARIOS: Record<string, Scenario> = {
   base: {},
@@ -128,7 +135,8 @@ const SCENARIOS: Record<string, Scenario> = {
   phoneOut: { phoneOut: true },
   refuse: { refuse: true },
   frameAnew: { frameAnew: true },
-  lostDone: { lostDone: true }
+  lostDone: { lostDone: true },
+  twoFrames: { twoFrames: true }
 };
 
 interface Run {
@@ -204,6 +212,8 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
     for (const relay of relays) for (const socket of (relay as unknown as { wss: { clients: Set<{ terminate(): void }> } }).wss.clients) socket.terminate();
   };
 
+  /** Thrown to end a run early that reached all it set out to: not a stop. */
+  const DONE = Symbol("done");
   async function run(scen: string): Promise<Run> {
     const o = SCENARIOS[scen]!;
     setRelays(o);
@@ -333,7 +343,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           const file = join(DIST, normalize(url.pathname));
           return route.fulfill({ status: 200, contentType: MIME[extname(file)] ?? "text/plain", headers: { "cache-control": "no-store" }, body: await readFile(file) });
         }
-        return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(origin) });
+        return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(origin, o.twoFrames) });
       });
       const page = await headset.newPage();
       await page.goto(`${host}/`);
@@ -447,6 +457,17 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         notes.push(`world: ${JSON.stringify(await page.evaluate(() => ({ state: (window as any).marks.state ?? null })).catch(() => null))}`);
         throw 0;
       }
+      if (o.twoFrames) {
+        // The headset is signed in through the world's own signer, the one without a set: the frame the page chose, whose
+        // key the phone sealed to. A grant sealed to one frame and sent to the other would be refused.
+        if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.worldSigner, null, { timeout: 20_000 })))) {
+          await said(hs, "headset");
+          throw 0;
+        }
+        notes.push("the world signer (no set) is signed in");
+        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
+        throw DONE;
+      }
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
       if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
         notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
@@ -469,8 +490,10 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       world = `${m.how}; done said ${m.ok}`;
       await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
     } catch (e) {
-      if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);
-      stoppedAt ||= "error";
+      if (e !== DONE) {
+        if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);
+        stoppedAt ||= "error";
+      }
     } finally {
       await pair?.close().catch(() => {});
       for (const c of phoneOutContexts.splice(0)) await c.close().catch(() => {});
@@ -515,6 +538,10 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       // grant is opened once: a second opening would fail and lock the account it had just signed in (2026-12-11).
       const lost = await run("lostDone");
       expect(lost, JSON.stringify(lost)).toMatchObject({ ok: true, world: "signedIn; done said true" });
+      // Two signers in the world, as BitPortal's room has: the grant is sealed to, and taken by, the one the page chose.
+      const two = await run("twoFrames");
+      expect(two, JSON.stringify(two)).toMatchObject({ ok: true });
+      expect(two.notes).toContain("the world signer (no set) is signed in");
     },
     480_000
   );
