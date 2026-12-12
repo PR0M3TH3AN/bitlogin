@@ -5979,6 +5979,111 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     300_000
   );
 
+  it(
+    "Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, even with its signer made anew as the press opens BitLogin's page (2026-12-11)",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      vrWayOn = true;
+      // The world says nothing to its signer until the press, as one just loaded again: the press opens BitLogin's page
+      // at once, and the world asks for its guest and then its set only after, so the page's first hello can reach the
+      // signer before the world has said what it wants.
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<button id="create">Create an account using Phone</button>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN) window.heard.push(e.data); });
+  window.ask = (message, wait = 8000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+  window.askAll = async () => {
+    const guest = await window.ask({ t: "want", family: "https://*.bitblocks.network", guest: true });
+    await window.ask({ t: "want", permissions: { sign: [1, 7] } });
+    return guest;
+  };
+  document.getElementById("create").onclick = () => {
+    window.opened = window.open(SIGNIN + "/headset/#create", "bitlogin-headset", "popup");
+    window.asked = new Promise((done) => setTimeout(() => window.askAll().then(done), 400));
+  };
+</script>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        // The headset: a world of a family BitLogin knows, and its visitor a guest.
+        const headset = await browser.newContext();
+        await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
+        const world = await headset.newPage();
+        await world.goto("https://w6.bitblocks.network/");
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#create").click()]);
+        const guest = await world.evaluate(() => (window as any).asked);
+        expect(guest).toMatchObject({ unlocked: true, guest: true });
+        await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 }).catch(async () => { throw new Error(`no code: ${await page.locator("#said").textContent()}`); });
+        expect(await page.locator("#title").textContent()).toBe("Finish on your phone");
+        expect(await page.locator("#lead").textContent()).toContain("back into VR");
+        const code = ((await page.locator("#code").textContent()) ?? "").trim();
+
+        // The phone: nobody signed in. The address-bar question, then the number, which only the headset's page shows.
+        const phone = await browser.newContext();
+        const pair = await phone.newPage();
+        await pair.goto(`${origin}/pair/#${code}`);
+        await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+        await pair.waitForTimeout(1000);
+        await pair.locator("#holding-yes").click();
+        await pair.locator("#step-type").waitFor({ state: "visible", timeout: 60_000 });
+        await page.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await page.locator("#number-words").textContent()).toBe("Type this number on your phone:");
+        const number = ((await page.locator("#number").textContent()) ?? "").trim();
+        // The number went over no relay, and the world heard nothing of it or of the code.
+        expect(JSON.stringify(await world.evaluate(() => (window as any).heard))).not.toContain(code);
+        await pair.waitForTimeout(1000);
+        await pair.locator("#typed").fill(number);
+        await pair.locator('#step-type button[type="submit"]').click();
+        await pair.locator("#step-create").waitFor({ state: "visible", timeout: 40_000 }).catch(async () => { throw new Error(`no create step: phone "${await pair.locator("#said").textContent()}" headset "${await page.locator("#said").textContent()}"`); });
+        expect(await pair.locator("#step-create").textContent()).toContain("It keeps the headset's guest account: the same key, and everything it has.");
+        await page.locator("#said").filter({ hasText: "Finish on your phone" }).waitFor({ timeout: 30_000 });
+        await pair.waitForTimeout(1000);
+        await pair.locator("#create-yes").click();
+        // The ordinary sign-up, on the phone: a login name, a generated password, the phrase shown and checked.
+        const widget = pair.locator("bitlogin-auth");
+        await startPasswordSignUp(widget, `fromvr-${Date.now().toString(36)}`);
+        await completeRecoveryCeremony(widget);
+        // Then the headset is signed in as it, as any headset is.
+        await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 120_000 });
+        // The world's set, shown on the phone before its press: that press is the Allow.
+        expect(await pair.locator("#ask-app").isVisible()).toBe(true);
+        await pair.waitForTimeout(1000);
+        await pair.locator("#vr-out").click();
+        await pair.locator("#ask-family").click();
+        await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
+        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        await pressBackIntoVr(page, 30_000);
+
+        // The world: the same key, an account now, and no longer a guest. Loaded again, the same.
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked && !m.guest), null, { timeout: 30_000 });
+        const now = await world.evaluate(() => (window as any).ask({ t: "state" }));
+        expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        expect(now.guest).toBeUndefined();
+        await world.reload();
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        await world.evaluate(() => (window as any).askAll());
+        const again = await world.evaluate(() => (window as any).ask({ t: "state" }));
+        expect(again).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        expect(again.guest).toBeUndefined();
+      } finally {
+        vrWayOn = false;
+        for (const relay of relays) relay.keepsEphemeral = true;
+        await browser.close();
+      }
+    },
+    300_000
+  );
+
   // The two real halves together (asked by the orchestrator, 2026-11-30): BitLogin's own signer and worker, and the
   // kit's own built signer client (NSWP's `createWorldSigner`), which until now had each met only a stand-in of the
   // other. Opt-in, as the kit is another repository's: bundle its SDK from a checkout of your own and name the file.

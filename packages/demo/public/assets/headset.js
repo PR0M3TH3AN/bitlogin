@@ -138,7 +138,7 @@ const begin = async () => {
     worker ??= await createHeadlessSigner(relays);
     // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
     // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
-    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, creating ? undefined : (found.wants ?? undefined));
+    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, found.wants ?? undefined);
     const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
     $("qr").replaceChildren(document.importNode(svg, true));

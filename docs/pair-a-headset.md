@@ -83,6 +83,11 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   the browser, the set is the world's own and held to the same rules, the press guard is the same, and a take-back
   ends it as any grant. Why this is no wider than an Allow in the headset: the same site, the same set, shown in the
   same words, pressed by the same person, on the phone they made the account on.
+- **A world's signer made a moment ago (2026-12-11):** a frame may hear the headset page's hello before its world's
+  `want` (the world reloaded, or the page opened as the world came up), and its answer would carry no set. A hello is
+  therefore answered only once the world has said `want` (or `want` with `more`, which says no set is coming), or 1.5 s
+  after the world first spoke to the frame (after the hello, where it has not spoken yet). Past that, the offer
+  carries no set: the world is signed in as a site, and asks for its set in the headset, as before.
 
 ## P2. The two notes, over relays
 

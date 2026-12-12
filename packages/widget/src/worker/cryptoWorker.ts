@@ -1994,7 +1994,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       pageOffer?.cancel();
       // What the world's application asks for, read again here, and only a set this site may hold: the phone shows it
       // and allows it in its one Allow (2026-12-07).
-      const asked = p.wants === undefined || p.create === true ? null : readPermissions(p.wants);
+      // A creating offer carries the set too (docs/pair-a-headset.md P1, 2026-12-11): allowed on the phone, once the account is made.
+      const asked = p.wants === undefined ? null : readPermissions(p.wants);
       const wants = asked && mayHold(site, asked) ? asked : undefined;
       pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to, ...(p.create === true ? { create: true } : {}), ...(wants ? { wants } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
