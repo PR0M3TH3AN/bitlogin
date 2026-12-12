@@ -15,9 +15,22 @@ that consumes both.
 
 ```bash
 npm install
-npm test           # runs @bitlogin/core's vitest suite
-npm run typecheck  # tsc -b for core, tsc --noEmit for widget
-npm run build      # builds core, then widget
+npm run build:demo # builds core, the widget, then the demo site (packages/demo/dist)
+npm run typecheck  # tsc -b --noEmit for core, tsc --noEmit for widget
+npm test           # vitest run: every package's tests, unit and e2e
+```
+
+`npm test` runs every `*.test.ts` under `packages/*/src`, including the browser
+tests (`*.e2e.test.ts` in `packages/widget/src/e2e`). Those drive Playwright's
+Chromium (some also WebKit and Firefox) against the built site in
+`packages/demo/dist`, so run `npm run build:demo` first: without it they fail
+at their first page. A browser test skips itself where Playwright's browser
+isn't installed (`npx playwright install chromium webkit firefox`). GitHub's
+checks install none, so there every browser test is skipped: **browser e2e
+runs only on a maintainer's machine.** To run the unit tests alone:
+
+```bash
+npx vitest run --exclude '**/*.e2e.test.ts'
 ```
 
 If you edit `packages/core` and a downstream typecheck seems stale (TS
@@ -43,11 +56,26 @@ instances in `beforeEach`, close them in `afterEach` (registration/login
 require a 2-of-N acknowledgement quorum by default, so a single mock relay
 will fail every write).
 
-For widget/UI changes, there's no equivalent automated browser suite yet —
-verify manually against the built widget in a real browser (Chromium is
-fine) pointed at a locally started `MockRelay` instance via the
-`vault-relays`/`discovery-relays` attributes, since real relays aren't
-reachable from most contributor sandboxes either.
+For widget/UI changes there is a browser suite, `packages/widget/src/e2e`.
+Each file serves the built site through Playwright routes and starts its own
+`MockRelay` instances. Two things keep it on those stand-in relays:
+
+- **Every browser reaches the stand-ins only.** `standIns.setup.ts` (vitest
+  `setupFiles`) wraps Playwright's launchers for every e2e file
+  (`packages/widget/src/e2e/standIns.ts`). In Chromium no name resolves
+  except loopback and the names a file maps to loopback itself; in WebKit and
+  Firefox everything but loopback goes to a proxy that isn't there; and a
+  WebSocket to any other relay fails the test. Launch browsers with
+  `playwright.<engine>.launch(…)` and make contexts from them: the other ways
+  in (`launchPersistentContext`, `connect`, `connectOverCDP`) throw, and
+  `standIns.test.ts` checks that every e2e file goes through the guard.
+- **Give the stand-ins to the widget, not only the page.** BitLogin's own
+  pages read relays from `data-vault-relays`/`data-discovery-relays` on
+  `<html>`, but `demo.html`'s `<bitlogin-auth>` reads its own
+  `vault-relays`/`discovery-relays` attributes. A test that signs up on
+  `demo.html` must set those on the element too; two tests once missed it
+  and published throwaway accounts to the built-in public relays, which is
+  why the guard exists.
 
 ## The spec is canonical
 
@@ -154,6 +182,16 @@ to it reaches everyone who uses it, at once. So there are two channels.
 
 - Run `npm test` and `npm run typecheck` before opening a PR; both must
   pass.
+- **The full gate** is `bash scripts/full-check.sh <log file>`: `build:demo`,
+  `typecheck`, `npm test` with the browser tests, `npm run security:semgrep`
+  (the repository's own rules, `.semgrep.yml`), and the pinned community
+  Semgrep set CI blocks on
+  (`semgrep scan --config "$(scripts/semgrep-rules.sh)" --error --timeout 0 packages`).
+  Its exit code is the first failing step's, and the log has everything. It
+  waits for the machine's heavy-run lock (`scripts/heavy.sh`), which is shared
+  with the maintainer's other projects. Run it on the head of every release
+  pull request. The repository's own rules alone are not the CI scan: run
+  both.
 - Keep the description focused on *why*, not a restatement of the diff.
 - Small, focused PRs review faster than one that bundles unrelated changes.
 

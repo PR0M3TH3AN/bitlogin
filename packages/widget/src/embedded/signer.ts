@@ -827,6 +827,29 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
     }
 
+    if (ask.t === "sessionsAuth" || ask.t === "sessionsSeal" || ask.t === "sessionsOpen") {
+      // Your sessions relay (docs/sessions-relay.md): never for an application's set. The worker holds the rest: the
+      // relay set with the account, and this site being that relay's own address, read again before each sign-in.
+      if (app) return refuse();
+      try {
+        if (ask.t === "sessionsAuth") {
+          const auth = await headless.sessionsAuth(ask.relay, ask.challenge);
+          if (auth.pubkey !== pubkey || auth.kind !== 22242) return refuse();
+          return say({ t: "signed", id: ask.id, event: auth });
+        }
+        if (ask.t === "sessionsSeal") {
+          const sealed = await headless.sessionsSeal(ask.to, ask.text, ask.replyTo);
+          if (sealed.message.pubkey !== pubkey || sealed.seals.some((seal) => seal.pubkey !== pubkey)) return refuse();
+          return say({ t: "sessionsSealed", id: ask.id, message: sealed.message, seals: sealed.seals });
+        }
+        const opened = await headless.sessionsOpen(ask.event);
+        if ("refused" in opened) return say({ t: "refused", id: ask.id, ...(opened.refused === "not-sessions" ? { why: "not-sessions" as const } : {}) });
+        return say({ t: "sessionsMessage", id: ask.id, message: opened.message });
+      } catch {
+        return refuse();
+      }
+    }
+
     if (ask.t === "pass") {
       // Not for an application: it is held to the set the user read. Counted apart from notes, so that signing
       // in does not use up a post. The worker builds all of it, for the site the hand-off was sealed for.

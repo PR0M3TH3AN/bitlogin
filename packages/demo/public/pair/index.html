@@ -14,7 +14,11 @@
 
 <nav class="nav">
   <a class="brand" href="../index.html"><img class="lockup" src="../assets/lockup.svg" alt="BitLogin" /></a>
-  <div class="links"><a href="../sites/">Sites you allowed</a></div>
+  <div class="links">
+    <a href="../index.html">Overview</a>
+    <a href="../docs.html">Integrate</a>
+    <a href="../connect/" data-bitlogin-name="account">My account</a>
+  </div>
 </nav>
 
 <main class="connect-main">
@@ -23,7 +27,7 @@
 
     <div id="step-out" hidden>
       <p>Sign in to BitLogin on this phone first, then come back to this page.</p>
-      <div class="cta-row"><a class="btn" href="../connect/">Sign in</a></div>
+      <div class="cta-row"><a class="btn primary" href="../connect/">Sign in</a></div>
     </div>
 
     <div id="step-holding" hidden>
@@ -38,7 +42,7 @@
     <form id="step-code" hidden>
       <p>Type the code your headset shows.</p>
       <p><input id="code" class="connect-input" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="12" placeholder="K7QF-3MPX" aria-label="The code your headset shows" /></p>
-      <div class="cta-row"><button id="find" class="btn" type="submit">Find the headset</button></div>
+      <div class="cta-row"><button id="find" class="btn primary" type="submit">Find the headset</button></div>
     </form>
 
     <div id="step-number" hidden>
@@ -51,7 +55,7 @@
       <p><strong>Type the number your headset shows.</strong></p>
       <p class="connect-small" id="type-where">It is on the bitlogin.network page on your headset, beside the code. You get one try.</p>
       <p><input id="typed" class="connect-input" autocomplete="off" inputmode="numeric" maxlength="2" placeholder="47" aria-label="The number your headset shows" /></p>
-      <div class="cta-row"><button class="btn" type="submit">Continue</button></div>
+      <div class="cta-row"><button class="btn primary" type="submit">Continue</button></div>
     </form>
 
     <div id="step-create" hidden>
@@ -60,7 +64,7 @@
       <p id="create-site"></p>
       <p class="connect-small">It keeps the headset's guest account: the same key, and everything it has. You choose a login name here, and save the password and the recovery phrase this phone shows you. This phone is signed in to the new account too.</p>
       <div class="cta-row">
-        <button id="create-yes" class="btn" type="button">Create the account</button>
+        <button id="create-yes" class="btn primary" type="button">Create the account</button>
         <button id="create-no" class="btn secondary" type="button">Not this one</button>
       </div>
     </div>
@@ -100,8 +104,8 @@
         <p id="vr-apps" class="connect-warning" aria-live="polite" hidden></p>
       </div>
       <div class="cta-row">
-        <button id="ask-family" class="btn" type="button" hidden></button>
-        <button id="ask-site-only" class="btn" type="button"></button>
+        <button id="ask-family" class="btn primary" type="button" hidden></button>
+        <button id="ask-site-only" class="btn primary" type="button"></button>
         <button id="ask-no" class="btn secondary" type="button">Not this one</button>
       </div>
       <p class="connect-small">Only sign in a headset you are holding.</p>

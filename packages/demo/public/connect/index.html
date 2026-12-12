@@ -523,7 +523,7 @@
     <div id="bring-signin" class="connect-known" hidden>
       <p>Already have a BitLogin account?</p>
       <p class="connect-small">Bring it here from bitlogin.network once, and you'll be signed in in every BitPortal world.</p>
-      <button id="bring-signin-go" class="btn" type="button">Bring my BitLogin account</button>
+      <button id="bring-signin-go" class="btn primary" type="button">Bring my BitLogin account</button>
       <p id="bring-signin-none" class="connect-small" hidden>Nothing was brought. You can sign in here instead.</p>
     </div>
     <div id="widget-slot"></div>
@@ -541,14 +541,14 @@
     <div id="bring" class="connect-known" data-panel-only hidden>
       <p>Already have a BitLogin account?</p>
       <p class="connect-small">Bring it here from bitlogin.network once, and you'll be signed in in every BitPortal world.</p>
-      <button id="bring-go" class="btn" type="button">Bring my BitLogin account</button>
+      <button id="bring-go" class="btn primary" type="button">Bring my BitLogin account</button>
       <p id="bring-none" class="connect-small" hidden>Nothing was brought. You can sign in here instead.</p>
     </div>
     <!-- BitLogin's own storage in every world (docs/storage-access.md, SA4 and SA8): asked only here, from a press. -->
     <div id="across" class="connect-known" data-panel-only hidden>
       <p>Stay signed in across worlds</p>
       <p class="connect-small">You'll be signed in as you in every world. Worlds still ask before doing anything as you.</p>
-      <button id="across-go" class="btn" type="button">Stay signed in across worlds</button>
+      <button id="across-go" class="btn primary" type="button">Stay signed in across worlds</button>
       <p id="across-no" class="connect-small" hidden>Your browser didn't allow it. Nothing changed.</p>
     </div>
     <p class="connect-small">Everything BitLogin does is here: your accounts, your password, your recovery phrase, your key, your connections and your lock.</p>
@@ -559,6 +559,19 @@
     <button id="open-library" class="ecash-door" type="button"><span class="ecash-door-name">Purchases <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Receipts for what you've bought in a world</span></button>
     <button id="open-ecash" class="ecash-door" type="button"><span class="ecash-door-name">Ecash wallet <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Sats you can spend in a world with one press</span></button>
     <p class="connect-small" data-own-only hidden>Your browser keeps this page and a world's BitLogin menu apart, so you may need to sign in to each. Your wallet, files and purchases are the same in both. <a href="../sites/">Sites you allowed</a></p>
+    <!-- Your sessions relay (docs/sessions-relay.md): set here only, at BitLogin's own address, signed in. -->
+    <form id="sessions-relay" class="sessions-relay" hidden>
+      <p>Your sessions relay <span class="exp-tag">Experimental</span></p>
+      <p class="connect-small">One relay on your own network, for talking to your Claude Code sessions from a world. Only a world served from that relay's own address can use it: BitLogin signs you in there and seals and opens its messages, and nothing else. It goes with your account to your other devices.</p>
+      <p id="sessions-relay-now" class="connect-small"></p>
+      <label class="connect-small" for="sessions-relay-url">The relay's address</label>
+      <input id="sessions-relay-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="wss://192.168.1.20:5173/sessions-relay" required />
+      <div class="cta-row">
+        <button id="sessions-relay-set" class="btn primary" type="submit">Use this relay</button>
+        <button id="sessions-relay-off" class="btn secondary" type="button" hidden>Turn off</button>
+      </div>
+      <p id="sessions-relay-said" class="connect-small" role="status"></p>
+    </form>
     <div id="account-slot"></div>
     <div class="cta-row"><button id="account-back" class="btn secondary" type="button">Back</button></div>
   </section>

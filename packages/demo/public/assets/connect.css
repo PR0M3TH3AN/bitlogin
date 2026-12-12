@@ -29,6 +29,8 @@
 .connect-account-row:hover { border-color: var(--fg); }
 .connect-account-row span.text { display: grid; min-width: 0; overflow-wrap: anywhere; }
 #widget-slot { margin: 1rem 0 .4rem; }
+/* The widget fills its card like the tiles and buttons around it (it is 380px wide by default). */
+#widget-slot bitlogin-auth, #account-slot bitlogin-auth { --bl-max-width: 100%; display: block; }
 
 /* What an application asks that deserves a second look (docs/sign-in-window.md §SW9.7). */
 .connect-warning {
@@ -46,6 +48,13 @@
   border-radius: 10px;
   background: rgba(22, 163, 74, 0.14);
 }
+
+/* Your sessions relay (docs/sessions-relay.md), on the account page at BitLogin's own address. */
+.sessions-relay { display: grid; gap: .45rem; margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.sessions-relay p { margin: 0; }
+.sessions-relay input { width: 100%; padding: .65rem .75rem; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--ink-softer); color: var(--fg); font: inherit; }
+.sessions-relay input:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.sessions-relay .cta-row { margin: .2rem 0 0; }
 
 .connect-remember { display: flex; align-items: center; gap: .5rem; margin: .8rem 0 .2rem; font-size: .95rem; }
 .connect-remember input { width: 1.05rem; height: 1.05rem; }

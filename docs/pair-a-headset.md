@@ -43,6 +43,9 @@ page `/pair`), with number matching, the warning on a code from a link, and what
 
 For NSWP `docs/backlog/sign-in-inside-a-headset.md`, way 2 (the owner's "yeah lets build that").
 
+**Proposed (2026-12-11):** the phone shows the code and the headset reads it with its cameras, with the typed code
+kept as the fallback, and a hand-off sealed again to a signer frame made anew mid-sign-in: `docs/phone-shows-the-code.md`.
+
 Where it is: `embedded/pair.ts` (the code, the offer, the label, the numbers), `worker/pairing.ts` (both sides over
 relays), the worker's `pairBegin`, `pairPoll`, `pairCancel` (a headset's signer) and `pairFind`, `pairFound`, `pairEnd`,
 `pairAnswer` (BitLogin's own `/pair/`, never a signer), the signer page's `pair` and `pairCancel`, `client.pair()`, and
@@ -66,8 +69,17 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   "Sign in this headset?" screen before the press. That press is the Allow: the hand-off carries the set, exactly as
   Allow in the window does, and the world ends signed in, with nothing left to allow in the headset. Until then a
   pairing gave the site only, and the person allowed the set a second time inside the headset. An offer with no
-  world's signer (`to`), or one creating an account, carries no set. Way 2 gives none: an application asks for its set
-  in its own Allow later.
+  world's signer (`to`) carries no set. Way 2 gives none: an application asks for its set in its own Allow later.
+- **Creating an account carries the set too (the orchestrator, for the owner, 2026-12-11: "one sign-in that works,
+  with no extra prompts in a headset").** Until then an offer creating an account (`create`) carried no set. The owner
+  made an account from the phone in BitBrowser at Cyberspace, and the world was left signed in as a site with
+  `needsMore`, so BitPortal showed nobody until an Allow in the headset he never reached. Now the headset page carries
+  the world's `wants` into a creating offer as into any Way 1 offer. The phone reads it again (`mayHold`), and shows
+  it on the question it asks once the account is made (step 9 of "Make an account from the phone"). That press is the
+  Allow, and the hand-off carries the set. Nothing else changes: the site is the address the world's signer reads from
+  the browser, the set is the world's own and held to the same rules, the press guard is the same, and a take-back
+  ends it as any grant. Why this is no wider than an Allow in the headset: the same site, the same set, shown in the
+  same words, pressed by the same person, on the phone they made the account on.
 
 ## P2. The two notes, over relays
 
@@ -257,8 +269,9 @@ number is the headset's own.
 8. The phone asks "Create an account for this headset?", then runs the ordinary sign-up: a login name, a generated
    password, and the phrase shown and checked. The account is made from the guest's phrase (`register` with
    `fromPaired`), so its key is the guest's. The kept phrase is then forgotten.
-9. The phone then asks what it asks for any headset (this site or its family, and how the headset uses BitLogin in VR)
-   and sends the hand-off. It is answered only by the account made from that guest.
+9. The phone then asks what it asks for any headset (this site or its family, how the headset uses BitLogin in VR,
+   and, where the world asked for one, every item of its application's set, P1) and sends the hand-off, carrying the
+   set. It is answered only by the account made from that guest.
 10. The headset's signer takes the hand-off: the same key, an account now. Its copy of the guest's phrase is forgotten.
     The headset's page waits twenty minutes for this, once the number was typed.
 

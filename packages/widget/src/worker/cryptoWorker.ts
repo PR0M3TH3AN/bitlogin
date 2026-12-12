@@ -74,6 +74,7 @@ import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prep
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
+import { buildRelayAuth, KnownSessions, loadSessionsRelay, openFromSession, saveSessionsRelay, sealToSession, SESSIONS_AUTH_LIMITS, SESSIONS_OPEN_LIMITS, SESSIONS_SEND_LIMITS, sessionsRelaySite, type SessionsRelaySetting } from "./sessionsRelay.js";
 import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, type WorldMore } from "../embedded/follows.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
@@ -529,6 +530,23 @@ const BAG_KEPT = "bitlogin:bag-kept:v1:";
 /** When one world added to a bag in the last day: by site. */
 const BAG_DAY = "bitlogin:bag-day:v1:";
 const worldCounts = new Map<string, number[]>();
+/** Your sessions relay (docs/sessions-relay.md): the sessions heard announce themselves here, for the visit. */
+const knownSessions = new KnownSessions();
+/** The setting as last read, and when: read again before each sign-in, and after ten minutes. */
+let sessionsSetting: { of: string; setting: SessionsRelaySetting; at: number } | null = null;
+async function sessionsSettingFor(signer: NostrSigner, fresh: boolean): Promise<SessionsRelaySetting> {
+  const me = signer.getPublicKey();
+  if (!fresh && sessionsSetting && sessionsSetting.of === me && Date.now() - sessionsSetting.at < 600_000) return sessionsSetting.setting;
+  const pool = readPool([...vaultRelayUrls].slice(0, 8));
+  try {
+    const setting = await loadSessionsRelay({ signer, store, relays: pool }).catch(() => ({ relay: "", on: false, at: 0 }));
+    if (sessionsSetting?.of !== me) knownSessions.clear();
+    sessionsSetting = { of: me, setting, at: Date.now() };
+    return setting;
+  } finally {
+    pool.closeAll();
+  }
+}
 async function takeWorldCount(what: string, site: string, limits: { burst: number; perMs: number; hourly: number }, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
   const key = `${WORLD_COUNTS}${what}:${site}`;
   let already = worldCounts.get(key);
@@ -3051,6 +3069,44 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return signer.signEvent(list);
     }
 
+    // ---- Your sessions relay (docs/sessions-relay.md). For a world served from the relay's own address only: the
+    // setting is the account's, read from the vault relays (again before each sign-in), and an application's set is
+    // refused, as requireWorld refuses it.
+    case "sessionsAuth":
+    case "sessionsSeal":
+    case "sessionsOpen": {
+      const { signer, site } = requireWorld();
+      const setting = await sessionsSettingFor(signer, action === "sessionsAuth");
+      if (!setting.on || sessionsRelaySite(setting.relay) !== site) throw new Error("refused");
+      if (action === "sessionsAuth") {
+        const auth = buildRelayAuth(setting.relay, payload as { relay?: unknown; challenge?: unknown } as { relay: unknown; challenge: unknown }, Date.now() / 1000);
+        if (!auth || !(await takeWorldCount("sessions-auth", site, SESSIONS_AUTH_LIMITS))) throw new Error("refused");
+        return signer.signEvent(auth);
+      }
+      if (action === "sessionsSeal") {
+        const p = payload as { to?: unknown; text?: unknown; replyTo?: unknown };
+        const sealed = sealToSession(signer, knownSessions, { to: p.to, text: p.text, ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}), nowSeconds: Date.now() / 1000 });
+        if (!sealed || !(await takeWorldCount("sessions-seal", site, SESSIONS_SEND_LIMITS))) throw new Error("refused");
+        return sealed;
+      }
+      if (!(await takeWorldCount("sessions-open", site, SESSIONS_OPEN_LIMITS, false))) throw new Error("refused");
+      return openFromSession(signer, knownSessions, (payload as { event?: unknown }).event);
+    }
+    case "sessionsRelayLoad":
+    case "sessionsRelaySave": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
+      requireSignInAddress();
+      const pool = storePool([...vaultRelayUrls].slice(0, 8));
+      try {
+        const deps = { signer, store, relays: pool };
+        if (action === "sessionsRelayLoad") return await loadSessionsRelay(deps);
+        return await saveSessionsRelay(deps, (payload ?? {}) as { relay?: unknown; on?: unknown });
+      } finally {
+        pool.closeAll();
+      }
+    }
+
     // ---- What an approved application may ask beyond signing (§SW9.5). Refused without a permission set.
 
     case "appEncrypt": {
@@ -4192,7 +4248,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
-  "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach",
+  "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",

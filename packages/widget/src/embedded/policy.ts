@@ -25,6 +25,7 @@ import { itemCoordinate, type BagRefusal } from "./bag.js";
 import { readFamily } from "./family.js";
 export { WORLD_MORE } from "./follows.js";
 import { cleanMessage, type ReadMessage, type WrittenMessage } from "./messages.js";
+import type { SessionsMessage } from "../worker/sessionsRelay.js";
 import { cleanBoard, cleanBoardTitle, cleanScore, worldCoordinate } from "./scores.js";
 import { cleanAchievementId, cleanTitle } from "./achievements.js";
 
@@ -317,6 +318,13 @@ export type SignerRequest =
   | { t: "seal"; id: string; to: string; text: string }
   /** Open this wrap (kind 1059), which a relay gave me. */
   | { t: "unwrap"; id: string; event: unknown }
+  /**
+   * Your sessions relay (docs/sessions-relay.md), for a world served from the relay's own address only: its sign-in
+   * (the signer builds the 22242 from these two), a message to a session that announced itself, and a wrap opened.
+   */
+  | { t: "sessionsAuth"; id: string; relay: string; challenge: string }
+  | { t: "sessionsSeal"; id: string; to: string; text: string; replyTo?: string }
+  | { t: "sessionsOpen"; id: string; event: unknown }
   /** Sign the list of where their messages reach them, naming these relays. */
   | { t: "reach"; id: string; relays: string[] }
   | { t: "encrypt"; id: string; peer: string; text: string; scheme: "nip44" | "nip04" }
@@ -400,13 +408,17 @@ export type SignerReply =
   | { t: "text"; id: string; text: string }
   /** Answers `seal`: the message as written (never signed), and its two seals: for the reader, then for the writer. */
   | { t: "sealed"; id: string; message: WrittenMessage; seals: [NostrEvent, NostrEvent] }
+  /** Answers `sessionsSeal`: the message as written (never signed), and its two seals: for the session, then for the writer. */
+  | { t: "sessionsSealed"; id: string; message: SessionsMessage; seals: [NostrEvent, NostrEvent] }
+  /** Answers `sessionsOpen`: a message of the threads. Anything else is refused, with `why: "not-sessions"` where it was a wrap but not theirs. */
+  | { t: "sessionsMessage"; id: string; message: SessionsMessage }
   /** Answers `unwrap`: the message that was inside. */
   | { t: "message"; id: string; message: ReadMessage }
   /** Answers `find`: the `d` of this world's save in that slot. */
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | CarryRefusal }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | CarryRefusal | "not-sessions" }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -514,6 +526,11 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   }
   if (d.t === "seal" && typeof d.to === "string" && HEX64.test(d.to) && cleanMessage(d.text)) return { t: "seal", id: d.id, to: d.to, text: cleanMessage(d.text) };
   if (d.t === "unwrap" && d.event && typeof d.event === "object") return { t: "unwrap", id: d.id, event: d.event };
+  if (d.t === "sessionsAuth" && typeof d.relay === "string" && d.relay.length <= 300 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
+    return { t: "sessionsAuth", id: d.id, relay: d.relay, challenge: d.challenge };
+  if (d.t === "sessionsSeal" && typeof d.to === "string" && HEX64.test(d.to) && typeof d.text === "string" && d.text.trim() !== "" && d.text.length <= 64_000 && (d.replyTo === undefined || (typeof d.replyTo === "string" && HEX64.test(d.replyTo))))
+    return { t: "sessionsSeal", id: d.id, to: d.to, text: d.text, ...(typeof d.replyTo === "string" ? { replyTo: d.replyTo } : {}) };
+  if (d.t === "sessionsOpen" && d.event && typeof d.event === "object") return { t: "sessionsOpen", id: d.id, event: d.event };
   if (d.t === "reach" && Array.isArray(d.relays) && d.relays.length <= 8 && d.relays.every((r) => typeof r === "string" && r.length <= 200)) return { t: "reach", id: d.id, relays: d.relays as string[] };
   if (d.t === "want") {
     const permissions = readPermissions(d.permissions);

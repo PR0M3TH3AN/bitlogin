@@ -46,7 +46,7 @@ import type {
   WorldAchievePayload,
   WorldSealPayload,
   WorldUnwrapPayload,
-  WorldReachPayload,
+  WorldReachPayload, SessionsAuthPayload, SessionsSealPayload, SessionsOpenPayload,
   SignerKeepPayload,
   TakeBackPayload,
   SignerSitePayload,
@@ -86,7 +86,7 @@ const LOOKS_ONLY = new Set<WorkerAction>(["ecashPeek", "drivePeek", "receiptsPee
  * (docs/storage-access.md, SA2), a SharedWorker started from that handle, by a name no other frame uses, so it is this
  * frame's alone, exactly as a dedicated one is (SA3, step 1).
  */
-interface Channel {
+export interface Channel {
   post(message: unknown): void;
   listen(on: (event: MessageEvent) => void): void;
   failed(on: () => void, unreadable: () => void): void;
@@ -153,6 +153,64 @@ function onHandle(handle: StorageHandle, url: URL): Channel {
   };
 }
 
+/**
+ * A worker on the handle, or, if it never starts, a dedicated one (2026-12-11). In Chrome with third-party cookies
+ * allowed, a frame is given the handle with no press; where the handle's SharedWorker then failed to load (in the
+ * NSWP builder's trial, a fetch its test routing didn't serve), the frame kept the dead worker and never answered a
+ * hello: "No BitLogin signer was found". Now the first worker is asked at once whether it started (an unknown action,
+ * which a worker answers at once, outside its queue). Until it answers, what is posted is kept; if it fails first, the
+ * frame goes on with a dedicated worker, as where no handle is given, and everything kept is posted there. A worker
+ * that has answered is never swapped: its failure then fails the calls, as before.
+ */
+export const STARTED_PROBE = { id: "bitlogin-worker-started", action: "bitlogin-worker-started" } as const;
+export function orElse(first: Channel, then: () => Channel, settled: (kept: boolean) => void): Channel {
+  let now = first;
+  let proven = false;
+  let waiting: unknown[] = [];
+  let on: ((event: MessageEvent) => void) | null = null;
+  let failOn: (() => void) | null = null;
+  let unreadableOn: (() => void) | null = null;
+  const swap = () => {
+    if (proven || now !== first) return;
+    first.end();
+    now = then();
+    settled(false);
+    if (on) now.listen(on);
+    if (failOn && unreadableOn) now.failed(failOn, unreadableOn);
+    for (const message of waiting.splice(0)) now.post(message);
+  };
+  first.failed(
+    () => (proven ? failOn?.() : swap()),
+    () => unreadableOn?.()
+  );
+  first.listen((event) => {
+    if (now !== first) return;
+    if (!proven) {
+      proven = true;
+      waiting = [];
+      settled(true);
+    }
+    on?.(event);
+  });
+  first.post(STARTED_PROBE);
+  return {
+    post: (message) => {
+      if (!proven && now === first) waiting.push(message);
+      now.post(message);
+    },
+    listen: (listener) => {
+      on = listener;
+      if (now !== first) now.listen(listener);
+    },
+    failed: (failure, unreadable) => {
+      failOn = failure;
+      unreadableOn = unreadable;
+      if (now !== first) now.failed(failure, unreadable);
+    },
+    end: () => now.end()
+  };
+}
+
 export class WorkerClient {
   /**
    * The worker, once it is known whether this frame has BitLogin's own storage: at once where that can't apply (not
@@ -204,16 +262,18 @@ export class WorkerClient {
       return;
     }
     const handled = grantedStorageHandle().catch(() => null);
-    this.onOwnStorage = handled.then((handle) => handle !== null);
+    let ownStorage!: (kept: boolean) => void;
+    this.onOwnStorage = new Promise<boolean>((done) => (ownStorage = done));
     void handled.then((handle) => {
       let channel: Channel | null = null;
       if (handle) {
         try {
-          channel = onHandle(handle, workerUrl);
+          channel = orElse(onHandle(handle, workerUrl), () => dedicated(workerUrl), ownStorage);
         } catch {
           /* a dedicated worker, as before */
         }
       }
+      if (!channel) ownStorage(false);
       this.attach(channel ?? dedicated(workerUrl));
     });
   }
@@ -478,6 +538,21 @@ export class WorkerClient {
   }
   worldUnwrap(payload: WorldUnwrapPayload) {
     return this.call("worldUnwrap", payload);
+  }
+  sessionsAuth(payload: SessionsAuthPayload) {
+    return this.call("sessionsAuth", payload);
+  }
+  sessionsSeal(payload: SessionsSealPayload) {
+    return this.call("sessionsSeal", payload);
+  }
+  sessionsOpen(payload: SessionsOpenPayload) {
+    return this.call("sessionsOpen", payload);
+  }
+  sessionsRelayLoad() {
+    return this.call("sessionsRelayLoad", {});
+  }
+  sessionsRelaySave(payload: { relay?: string; on?: boolean }) {
+    return this.call("sessionsRelaySave", payload);
   }
   worldReach(payload: WorldReachPayload) {
     return this.call("worldReach", payload);

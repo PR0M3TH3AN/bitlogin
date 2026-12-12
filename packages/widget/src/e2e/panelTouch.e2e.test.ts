@@ -193,12 +193,53 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         found.bringShown = await panel.locator("#bring-go").isVisible();
 
         // A tap in the first 0.9 s after a showing is held; one after it is not.
-        await page.evaluate(() => (window as any).say({ t: "hide" }));
-        await sleep(300);
-        await page.evaluate(() => (window as any).say({ t: "show", mode: "account" }));
-        await panel.locator(create).first().tap({ timeout: 2000 });
-        await sleep(300);
-        found.tapTooSoonHeld = await panel.locator(create).first().isVisible();
+        // The panel's page notes when each showing reached it and where and when each click landed (on the window,
+        // before the panel's own hold sees it). Only a tap on "Create account" landed under 0.6 s after the showing
+        // counts, so the 0.9 s is met with room to spare. A tap that landed later, or missed, says nothing about the
+        // hold: under load it happens (2026-12-11, Safari, load 7-14), and the step is made again from a fresh panel.
+        // A tap that met the window and went through still fails the test.
+        const watchTaps = () =>
+          frame.evaluate(() => {
+            const w = window as any;
+            w.__shows = [];
+            w.__taps = [];
+            addEventListener("message", (e) => {
+              if (e.data && e.data.t === "show") w.__shows.push(performance.now());
+            });
+            addEventListener(
+              "click",
+              (e) => {
+                const onCreate = e.composedPath().some((n) => n instanceof Element && n.getAttribute("data-action") === "goto-create");
+                w.__taps.push({ at: performance.now(), onCreate });
+              },
+              true
+            );
+          });
+        await watchTaps();
+        for (let attempt = 1; ; attempt++) {
+          await page.evaluate(() => (window as any).say({ t: "hide" }));
+          await sleep(300);
+          await page.evaluate(() => (window as any).say({ t: "show", mode: "account" }));
+          await frame.waitForFunction(() => (window as any).__shows.length > 0, undefined, { timeout: 30_000 });
+          await panel.locator(create).first().tap({ force: true, timeout: 2000 }).catch(() => {});
+          await sleep(300);
+          const tap = await frame.evaluate(() => {
+            const w = window as any;
+            const shown = w.__shows[w.__shows.length - 1] as number;
+            const landed = (w.__taps as { at: number; onCreate: boolean }[]).find((t) => t.at >= shown);
+            return landed ? { after: Math.round(landed.at - shown), onCreate: landed.onCreate } : null;
+          });
+          const held = await panel.locator(create).first().isVisible();
+          found.tooSoon = { attempt, tap, held };
+          if (tap && tap.onCreate && tap.after < 600) {
+            found.tapTooSoonHeld = held;
+            break;
+          }
+          if (attempt === 5) throw new Error(`no tap landed on "Create account" within 0.6 s of a showing in 5 tries: ${JSON.stringify(found.tooSoon)}`);
+          frame = await open("account", false);
+          await panel.locator(create).first().waitFor({ timeout: 60_000 });
+          await watchTaps();
+        }
         await sleep(1000);
         const widget = panel.locator("#account-slot bitlogin-auth");
         await widget.locator('[data-action="goto-create"]').tap();
@@ -290,10 +331,21 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         await sleep(1500);
         found.ask = await frame.evaluate(survey);
 
-        // The wallet, signed in: its first screen.
+        // The wallet, signed in: its first screen. It shows once the panel's worker has taken up the session, which the
+        // worker allows itself 60 s for (workerClient.ts CALL_TIMEOUT_MS), and the wallet's code is fetched. So the test
+        // waits as long as the panel itself would, plus 30 s, for the wallet or for the account page the panel falls
+        // back to, and then requires the wallet, saying what was shown instead (2026-12-11: a 60 s wait ran out first,
+        // under load).
         const walletShown = '[data-ecash="setup"], [data-ecash="home"]';
+        const walletAsked = Date.now();
         frame = await open("wallet", false);
-        await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+        await panel.locator(`${walletShown}, #account:not([hidden])`).filter({ visible: true }).first().waitFor({ timeout: 90_000 });
+        if (!(await panel.locator(walletShown).filter({ visible: true }).count())) await sleep(3000);
+        if (!(await panel.locator(walletShown).filter({ visible: true }).count())) {
+          found.walletStuckAt = (await frame.evaluate(() => ({ shown: Array.from(document.querySelectorAll("main > section:not([hidden]), main [id]:not([hidden])")).map((e) => e.id).filter(Boolean).slice(0, 12), status: document.getElementById("status")?.textContent?.trim().slice(0, 200) ?? "" })));
+          throw new Error(`the wallet didn't show: ${JSON.stringify(found.walletStuckAt)}`);
+        }
+        found.walletMs = Date.now() - walletAsked;
         await sleep(1500);
         found.wallet = await frame.evaluate(survey);
 

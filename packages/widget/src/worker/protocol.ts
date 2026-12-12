@@ -6,6 +6,7 @@ import type { PairOffer } from "../embedded/pair.js";
 import type { Profile } from "../embedded/profile.js";
 import type { WorldMore } from "../embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "../embedded/messages.js";
+import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./sessionsRelay.js";
 
 export interface WorkerRequest<TAction extends string = string, TPayload = unknown> {
   id: string;
@@ -322,6 +323,19 @@ export interface WorldSealResult {
   seals: [NostrEvent, NostrEvent];
 }
 export interface WorldUnwrapPayload {
+  event: unknown;
+}
+/** Your sessions relay (docs/sessions-relay.md): for a world served from the relay's own address, and nothing else. */
+export interface SessionsAuthPayload {
+  relay: string;
+  challenge: string;
+}
+export interface SessionsSealPayload {
+  to: string;
+  text: string;
+  replyTo?: string;
+}
+export interface SessionsOpenPayload {
   event: unknown;
 }
 export interface WorldReachPayload {
@@ -767,6 +781,12 @@ export type WorkerActionMap = {
   worldSeal: [WorldSealPayload, WorldSealResult];
   worldUnwrap: [WorldUnwrapPayload, { message: ReadMessage }];
   worldReach: [WorldReachPayload, NostrEvent];
+  sessionsAuth: [SessionsAuthPayload, NostrEvent];
+  sessionsSeal: [SessionsSealPayload, { message: SessionsMessage; seals: [NostrEvent, NostrEvent] }];
+  sessionsOpen: [SessionsOpenPayload, { message: SessionsMessage } | { refused: OpenRefusal }];
+  /** BitLogin's own account page only: the sessions relay set, or none. */
+  sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
+  sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];
   driveLoad: [Record<string, never>, DriveState];
   driveSave: [DriveSave, DriveState];
   /** A permission note for one file at one Blossom server (BUD-11), as the `Authorization` header carries it. */
