@@ -64,9 +64,14 @@ function startServer(relayList: string): Promise<{ server: Server; origin: strin
 }
 
 /** A world as a kit-built one makes its client: an application's set, and "Sign In using Phone" from the press. */
-const worldPage = (origin: string) => `<!doctype html><meta charset="utf-8"><title>a world</title>
+const worldPage = (origin: string, worldSigner = false) => `<!doctype html><meta charset="utf-8"><title>a world</title>
 <button id="phone">Sign In using Phone</button>
+${worldSigner ? `<iframe id="world-signer" src="${origin}/signer/" style="width:1px;height:1px;border:0"></iframe>` : ""}
 <script type="module">
+  // A second signer, as BitPortal's kit makes beside the application's client (createWorldSigner): no set of its own.
+  // Signed in, it says so to this page.
+  const ws = document.getElementById("world-signer");
+  if (ws) addEventListener("message", (e) => { if (e.source === ws.contentWindow && e.data && e.data.t === "state" && e.data.unlocked) window.marks.worldSigner ??= e.data.pubkey; });
   import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
   window.marks = {};
   const c = createBitLoginClient({ at: "${origin}", permissions: { name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] } });
@@ -105,6 +110,14 @@ interface Scenario {
   deafFrameMs?: number;
   /** A phone not signed in to BitLogin: it makes its account on the pairing page itself, and goes on with the code. */
   phoneOut?: boolean;
+  /** The world's signer can't open the grant (it arrives spoiled): it turns it down, and the headset page must end at once. */
+  refuse?: boolean;
+  /** The world's signer frame starts anew as the grant arrives, with a new key: the grant must not be sent to it. */
+  frameAnew?: boolean;
+  /** The world's "taken" is lost on the way back once: the page asks again, and must be told, not have it opened twice. */
+  lostDone?: boolean;
+  /** Two signers in the world, as BitPortal's: its application's client, and the kit's world signer with no set. */
+  twoFrames?: boolean;
 }
 const SCENARIOS: Record<string, Scenario> = {
   base: {},
@@ -119,7 +132,11 @@ const SCENARIOS: Record<string, Scenario> = {
   phoneBackground: { freezePhoneMs: 15_000 },
   slowFrame: { slowFrameMs: 500 },
   deafFrame: { deafFrameMs: 8000 },
-  phoneOut: { phoneOut: true }
+  phoneOut: { phoneOut: true },
+  refuse: { refuse: true },
+  frameAnew: { frameAnew: true },
+  lostDone: { lostDone: true },
+  twoFrames: { twoFrames: true }
 };
 
 interface Run {
@@ -195,6 +212,8 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
     for (const relay of relays) for (const socket of (relay as unknown as { wss: { clients: Set<{ terminate(): void }> } }).wss.clients) socket.terminate();
   };
 
+  /** Thrown to end a run early that reached all it set out to: not a stop. */
+  const DONE = Symbol("done");
   async function run(scen: string): Promise<Run> {
     const o = SCENARIOS[scen]!;
     setRelays(o);
@@ -248,6 +267,75 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
             );
         }, o.deafFrameMs);
       }
+      if (o.refuse) {
+        await headset.addInitScript(() => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          const add = window.addEventListener.bind(window);
+          (window as any).addEventListener = (type: string, listener: any, options?: any) =>
+            add(
+              type,
+              type === "message"
+                ? (e: MessageEvent) => {
+                    if (!(e.data && e.data.t === "grant" && e.data.sealed)) return listener(e);
+                    // The same grant, from the same window, but spoiled: it can't be opened.
+                    const data = { ...e.data, sealed: { ...e.data.sealed, payload: `x${String(e.data.sealed.payload).slice(1)}` } };
+                    listener(new MessageEvent("message", { data, origin: e.origin, source: e.source }));
+                  }
+                : listener,
+              options
+            );
+        });
+      }
+      if (o.frameAnew) {
+        await headset.addInitScript(() => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          const anew = sessionStorage.getItem("test-anew") === "1";
+          const add = window.addEventListener.bind(window);
+          (window as any).addEventListener = (type: string, listener: any, options?: any) =>
+            add(
+              type,
+              type === "message"
+                ? (e: MessageEvent) => {
+                    if (e.data && e.data.t === "grant") {
+                      if (anew) console.log("TEST: a grant reached the signer made anew");
+                      else {
+                        // The grant never reaches this frame: it starts anew instead, with a new key.
+                        sessionStorage.setItem("test-anew", "1");
+                        location.reload();
+                      }
+                      return;
+                    }
+                    listener(e);
+                  }
+                : listener,
+              options
+            );
+        });
+        headset.on("console", (m) => {
+          if (m.text().startsWith("TEST:")) notes.push(m.text());
+        });
+      }
+      if (o.lostDone) {
+        await headset.addInitScript(() => {
+          if (!location.pathname.startsWith("/headset/")) return;
+          let lost = false;
+          const add = window.addEventListener.bind(window);
+          (window as any).addEventListener = (type: string, listener: any, options?: any) =>
+            add(
+              type,
+              type === "message"
+                ? (e: MessageEvent) => {
+                    if (!lost && e.data && e.data.t === "done") {
+                      lost = true;
+                      return;
+                    }
+                    listener(e);
+                  }
+                : listener,
+              options
+            );
+        });
+      }
       await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, async (route) => {
         const url = new URL(route.request().url());
         // The world serves BitLogin's client from its own address, as a world vendors it.
@@ -255,7 +343,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           const file = join(DIST, normalize(url.pathname));
           return route.fulfill({ status: 200, contentType: MIME[extname(file)] ?? "text/plain", headers: { "cache-control": "no-store" }, body: await readFile(file) });
         }
-        return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(origin) });
+        return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(origin, o.twoFrames) });
       });
       const page = await headset.newPage();
       await page.goto(`${host}/`);
@@ -344,7 +432,9 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       // "Sent.", or already past it: on a loaded machine the headset can answer, and the phone say so, before this
       // looks (2026-12-09: the phone said "Signed in on the headset" and this waited 40 s for a "Sent." long gone).
       // What follows still holds the world, the window and the phone's last word to their own checks.
-      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the headset/u }).waitFor({ timeout: 40_000 })))) {
+      // "Sent." may be gone already: a world that turns the grant down answers within a second, and the phone then says
+      // so in its place (the desktop, 2026-12-11: 1 run in 3). Any of the phone's words after its press counts.
+      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the headset|didn't take it/u }).waitFor({ timeout: 40_000 })))) {
         await said(pair, "phone");
         throw 0;
       }
@@ -355,6 +445,30 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (o.closeBeforeYes) {
         await phoneEnds();
         throw 0;
+      }
+      if (o.refuse || o.frameAnew) {
+        // It ends, says what to do, and offers one press; the phone is told it didn't take.
+        if (!(await step("headsetEnded", hs!.locator("#again-button").filter({ hasText: "Show a new code" }).waitFor({ state: "visible", timeout: 70_000 })))) {
+          await said(hs, "headset");
+          throw 0;
+        }
+        await said(hs, "headset");
+        await phoneEnds();
+        await hs!.locator("#again-button").click();
+        await step("newCode", hs!.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).filter({ hasNotText: code }).waitFor({ timeout: 30_000 }));
+        notes.push(`world: ${JSON.stringify(await page.evaluate(() => ({ state: (window as any).marks.state ?? null })).catch(() => null))}`);
+        throw DONE;
+      }
+      if (o.twoFrames) {
+        // The headset is signed in through the world's own signer, the one without a set: the frame the page chose, whose
+        // key the phone sealed to. A grant sealed to one frame and sent to the other would be refused.
+        if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.worldSigner, null, { timeout: 20_000 })))) {
+          await said(hs, "headset");
+          throw 0;
+        }
+        notes.push("the world signer (no set) is signed in");
+        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
+        throw DONE;
       }
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
       if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
@@ -378,8 +492,10 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       world = `${m.how}; done said ${m.ok}`;
       await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
     } catch (e) {
-      if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);
-      stoppedAt ||= "error";
+      if (e !== DONE) {
+        if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);
+        stoppedAt ||= "error";
+      }
     } finally {
       await pair?.close().catch(() => {});
       for (const c of phoneOutContexts.splice(0)) await c.close().catch(() => {});
@@ -420,6 +536,36 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       // The world held back for 8 s while the page is in front: the page keeps looking, and finds it.
       const late = await run("deafFrame");
       expect(late, JSON.stringify(late)).toMatchObject({ ok: true });
+      // Its "taken" lost on the way back once: the page finds the same signer again and asks again, and is told. The
+      // grant is opened once: a second opening would fail and lock the account it had just signed in (2026-12-11).
+      const lost = await run("lostDone");
+      expect(lost, JSON.stringify(lost)).toMatchObject({ ok: true, world: "signedIn; done said true" });
+      // Two signers in the world, as BitPortal's room has: the grant is sealed to, and taken by, the one the page chose.
+      const two = await run("twoFrames");
+      expect(two, JSON.stringify(two)).toMatchObject({ ok: true });
+      expect(two.notes).toContain("the world signer (no set) is signed in");
+    },
+    480_000
+  );
+
+  it.skipIf(named.length > 0)(
+    "ends at once, says what to do and offers one press, where the world can't take the grant (2026-12-11)",
+    async () => {
+      // Turned down: no minute of waiting for an answer that can't change. The phone is told.
+      const refused = await run("refuse");
+      expect(refused.ms.headsetEnded, JSON.stringify(refused)).toBeGreaterThan(0);
+      expect(refused.ms.headsetEnded! - refused.ms.phoneSent!, JSON.stringify(refused)).toBeLessThan(10_000);
+      expect(refused.notes.join("\n")).toContain("couldn't use this sign-in");
+      expect(refused.notes.join("\n")).toContain("didn't take it");
+      expect(refused.ms.newCode, "one press shows a new code").toBeGreaterThan(0);
+      // The world's signer made anew, with a new key, while the grant was on its way: found again, it is sent nothing it
+      // can't open, and the page says so after one silent try, not after a minute.
+      const anew = await run("frameAnew");
+      expect(anew.ms.headsetEnded, JSON.stringify(anew)).toBeGreaterThan(0);
+      expect(anew.ms.headsetEnded! - anew.ms.phoneSent!, JSON.stringify(anew)).toBeLessThan(25_000);
+      expect(anew.notes.join("\n")).toContain("started over while you were signing in");
+      expect(anew.notes.join("\n")).not.toContain("TEST: a grant reached the signer made anew");
+      expect(anew.ms.newCode, "one press shows a new code").toBeGreaterThan(0);
     },
     360_000
   );
