@@ -19,7 +19,10 @@ as a window with its link back (`window.open("<signIn>/headset/", "bitlogin-head
 site is the browser's word and the phone seals the hand-off to that signer's one-time key (the offer's `to`). The page
 passes it on sealed (`grant`); the world hears `state`. The page says "You're signed in" and shows one large "Back
 into VR" button, which closes it and brings the world forward (2026-12-09: it used to close itself after 2 s, which
-read as a crash; `done` now settles at that press). The phone
+read as a crash; `done` now settles at that press). Where the world's signer took the grant but couldn't keep it (a
+browser that gives the world's frame no storage it keeps), its `done` says `forVisit`, and the page adds, plainly:
+"Signed in for this visit. This browser won't keep it: you'll sign in again next time." (the orchestrator,
+2026-12-11). The phone
 asks of every code, typed or scanned: "Is the code on a page whose address bar says bitlogin.network, on a headset
 you are holding?", and answers only an offer that names `to`. In-world `pair` stays paused. A hostile world gets what
 its own Allow would, for its own origin, in that browser; it can move the window it opened to a look-alike page,

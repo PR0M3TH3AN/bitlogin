@@ -118,6 +118,8 @@ interface Scenario {
   lostDone?: boolean;
   /** Two signers in the world, as BitPortal's: its application's client, and the kit's world signer with no set. */
   twoFrames?: boolean;
+  /** The world's signer can't keep what it takes (its worker can't write a site's grant): signed in for this visit only. */
+  unkept?: boolean;
 }
 const SCENARIOS: Record<string, Scenario> = {
   base: {},
@@ -136,7 +138,8 @@ const SCENARIOS: Record<string, Scenario> = {
   refuse: { refuse: true },
   frameAnew: { frameAnew: true },
   lostDone: { lostDone: true },
-  twoFrames: { twoFrames: true }
+  twoFrames: { twoFrames: true },
+  unkept: { unkept: true }
 };
 
 interface Run {
@@ -266,6 +269,26 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
               options
             );
         }, o.deafFrameMs);
+      }
+      if (o.unkept) {
+        // Only the world's signer frame's worker, unable to write a site's grant, as in a browser that gives an embedded
+        // page no storage it keeps (2026-12-11). The frame's own Worker marks its address; the route serves that one.
+        await headset.addInitScript(() => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          const Real = window.Worker;
+          (window as any).Worker = function (url: URL | string, options?: WorkerOptions) {
+            const marked = new URL(String(url), location.href);
+            marked.searchParams.set("unkept", "1");
+            return new Real(marked, options);
+          } as never;
+        });
+        await headset.route(/\/vendor\/bitlogin\/cryptoWorker\.js\?unkept=1$/u, async (route) => {
+          notes.push("the world's signer's worker can't keep a grant");
+          const res = await route.fetch();
+          // Everything works but writing a site's grant: the one thing a browser that keeps nothing would lose.
+          const refuse = `{ const P = "bitlogin:signer-grant:v1:"; const has = (a) => typeof a === "string" ? a.startsWith(P) : !!a && typeof a === "object" && Object.values(a).some((v) => typeof v === "string" && v.startsWith(P)); for (const name of ["put", "add"]) { const real = IDBObjectStore.prototype[name]; IDBObjectStore.prototype[name] = function (...args) { if (args.some(has)) throw new DOMException("The operation is insecure.", "SecurityError"); return real.apply(this, args); }; } }`;
+          return route.fulfill({ response: res, body: `${refuse}\n${await res.text()}` });
+        });
       }
       if (o.refuse) {
         await headset.addInitScript(() => {
@@ -470,6 +493,16 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
         throw DONE;
       }
+      if (o.unkept) {
+        // Signed in, and the headset page says it is for this visit only.
+        if (!(await step("visitSaid", hs!.locator("#said").filter({ hasText: "Signed in for this visit" }).waitFor({ timeout: 70_000 })))) {
+          await said(hs, "headset");
+          throw 0;
+        }
+        await said(hs, "headset");
+        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
+        throw DONE;
+      }
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
       if (!(await step("worldHeard", page.waitForFunction(() => (window as any).marks.state, null, { timeout: 20_000 })))) {
         notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
@@ -566,6 +599,10 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       expect(anew.notes.join("\n")).toContain("started over while you were signing in");
       expect(anew.notes.join("\n")).not.toContain("TEST: a grant reached the signer made anew");
       expect(anew.ms.newCode, "one press shows a new code").toBeGreaterThan(0);
+      // Taken, but the world's signer couldn't keep it: signed in for this visit, and the headset page says so plainly.
+      const unkept = await run("unkept");
+      expect(unkept.ms.visitSaid, JSON.stringify(unkept)).toBeGreaterThan(0);
+      expect(unkept.notes.join("\n")).toContain("This browser won't keep it");
     },
     360_000
   );

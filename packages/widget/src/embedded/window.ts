@@ -104,6 +104,11 @@ export interface FoundSigner {
    */
   tryPassOn(sealed: { senderPublicKey: string; payload: string }): Promise<"taken" | "refused" | "silent">;
   /**
+   * Once taken: true where the signer was asked to keep the grant and couldn't (a browser that gives the world's
+   * frame no storage it keeps), so it lasts for this visit only (2026-12-11). False otherwise, and before.
+   */
+  readonly forVisit: boolean;
+  /**
    * Say hello again, with this page's own word, wherever the signer may be (a world that went quiet may have been
    * held back, or reloaded). "same": the signer whose key is `recipient` answered, and a hand-off may go to it again;
    * "new": a signer answered with another key (the world made it anew, or another BitLogin page asked it since), and a
@@ -191,7 +196,8 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
   return new Promise((resolve) => {
     let frame: Window | null = null;
     let settled = false;
-    let onDone: ((ok: boolean) => void) | null = null;
+    let onDone: ((ok: boolean, forVisit: boolean) => void) | null = null;
+    let forVisit = false;
     let onSealed: ((sealed: { senderPublicKey: string; payload: string } | null) => void) | null = null;
     let onFrameAgain: ((source: Window, msg: { world: string; recipient: string; wants?: unknown }) => void) | null = null;
     /** Say hello to every frame of the opener. Only one of this origin's own can hear it. */
@@ -217,7 +223,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       if (e.origin !== me || !e.source || e.source === window) return;
       const msg = readHandoffMessage(e.data);
       if (!msg || msg.nonce !== nonce) return;
-      if (msg.t === "done" && frame && e.source === frame) return void onDone?.(msg.ok);
+      if (msg.t === "done" && frame && e.source === frame) return void onDone?.(msg.ok, msg.forVisit === true);
       if (msg.t === "guestSealed" && frame && e.source === frame) return void onSealed?.(msg.sealed);
       if (msg.t === "frame" && frame) return void onFrameAgain?.(e.source as Window, msg);
       if (msg.t !== "frame" || frame) return;
@@ -243,7 +249,10 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       /** One try at passing on a sealed hand-off: see FoundSigner.tryPassOn. */
       const tryPassOn = async (sealed: { senderPublicKey: string; payload: string }): Promise<"taken" | "refused" | "silent"> => {
         const answered = new Promise<"taken" | "refused" | "silent">((done) => {
-          onDone = (ok) => done(ok ? "taken" : "refused");
+          onDone = (ok, visit) => {
+            if (ok) forVisit = visit;
+            done(ok ? "taken" : "refused");
+          };
           setTimeout(() => done("silent"), 8000);
         });
         frame!.postMessage(handoffMessage({ t: "grant", nonce, world, sealed }), me);
@@ -302,6 +311,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           return (await tryPassOn(sealed)) === "taken";
         },
         tryPassOn,
+        get forVisit() {
+          return forVisit;
+        },
         findAgain(timeoutMs = 6000) {
           return new Promise<"same" | "new" | "none">((done) => {
             let other = false;

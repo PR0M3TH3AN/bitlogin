@@ -547,8 +547,9 @@ export type HandoffMessage =
    */
   | { t: "guestSeal"; nonce: string; world: string; to: string }
   | { t: "guestSealed"; nonce: string; sealed: { senderPublicKey: string; payload: string } | null }
-  /** Signer to window: it is unlocked, or it could not be. */
-  | { t: "done"; nonce: string; ok: boolean };
+  /** Signer to window: it is unlocked, or it could not be. `forVisit`: unlocked, but a grant asked to be kept couldn't
+   *  be (the browser gives this frame no storage it keeps): it ends with the page (2026-12-11). */
+  | { t: "done"; nonce: string; ok: boolean; forVisit?: true };
 
 /** What a site put to the person: a careful kind to sign, exactly as it would be signed, or the use of a wallet. */
 /** Why a `look` is refused, where a world can say something true (docs/look-signed-once.md). */
@@ -692,7 +693,7 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     if (s && (!hex(s.senderPublicKey) || typeof s.payload !== "string" || s.payload.length > 4000)) return null;
     return { t: "guestSealed", nonce: d.nonce, sealed: s ? { senderPublicKey: s.senderPublicKey as string, payload: s.payload as string } : null };
   }
-  if (d.t === "done" && typeof d.ok === "boolean") return { t: "done", nonce: d.nonce, ok: d.ok };
+  if (d.t === "done" && typeof d.ok === "boolean") return { t: "done", nonce: d.nonce, ok: d.ok, ...(d.ok && d.forVisit === true ? { forVisit: true as const } : {}) };
   return null;
 }
 
