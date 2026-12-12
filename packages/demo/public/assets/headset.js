@@ -224,7 +224,10 @@ const look = async () => {
       return;
     }
     $("title").textContent = "You're signed in";
-    say(creating ? "Signed in as your new account." : "");
+    // A grant this browser won't keep for the world (no storage for its frame): said plainly, so the next visit's
+    // sign-in is no surprise (the orchestrator, 2026-12-11).
+    const visitOnly = found.forVisit === true ? "Signed in for this visit. This browser won't keep it: you'll sign in again next time." : "";
+    say([creating ? "Signed in as your new account." : "", visitOnly].filter(Boolean).join(" "));
     showBack(told);
     return;
   }

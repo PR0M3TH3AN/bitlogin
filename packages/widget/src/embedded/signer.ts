@@ -173,7 +173,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    */
   let begun: { nonce: string; from: MessageEventSource; recipient: Promise<string> } | null = null;
   /** The hand-off last taken from a window, and how it went: the same one again is answered, not opened again. */
-  let taken: { from: MessageEventSource; nonce: string; payload: string; ok: Promise<boolean> } | null = null;
+  let taken: { from: MessageEventSource; nonce: string; payload: string; ok: Promise<{ ok: boolean; forVisit: boolean }> } | null = null;
+  /** The last hand-off taken up asked to be kept, and couldn't be: it is for this visit only (2026-12-11). */
+  let keptForVisit = false;
   /** The last window or panel of BitLogin's that said hello: the one that may hand over the person's receipts. */
   let lastWindow: { nonce: string; from: MessageEventSource } | null = null;
 
@@ -927,6 +929,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Way 2: never past the account's grant for the headset's own key.
     if (deviceGrant) until = Math.min(until, Number(deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
     remembered = got.remember === true && (await signer.keepSignerGrant({ site, until, ...(name ? { name } : {}) }).catch(() => false));
+    keptForVisit = got.remember === true && !remembered;
     // Another signer frame at this address takes up what is kept now (a sign-in for the family reaches both).
     tellBeside();
     if (!remembered) until = Math.min(until, Math.floor(Date.now() / 1000) + SIGN_LIMITS.visitSec);
@@ -1028,8 +1031,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // (a world held back answers late). It is told how that one went, and it is never opened twice: its key is gone
     // once used, and a second opening would fail and lock the account it just signed in.
     if (taken && taken.from === e.source && taken.nonce === msg.nonce && taken.payload === msg.sealed.payload) {
-      const ok = await taken.ok;
-      return back({ t: "done", nonce: msg.nonce, ok });
+      const how = await taken.ok;
+      return back({ t: "done", nonce: msg.nonce, ok: how.ok, ...(how.ok && how.forVisit ? { forVisit: true as const } : {}) });
     }
     // Only from the window that said hello, with the word it gave, and for the site this is really in.
     if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
@@ -1038,14 +1041,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       try {
         const signer = await load();
         await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
-        return true;
+        return { ok: true, forVisit: keptForVisit };
       } catch {
         void lock();
-        return false;
+        return { ok: false, forVisit: false };
       }
     })();
     taken = { from: e.source, nonce: msg.nonce, payload: msg.sealed.payload, ok };
-    back({ t: "done", nonce: msg.nonce, ok: await ok });
+    const how = await ok;
+    back({ t: "done", nonce: msg.nonce, ok: how.ok, ...(how.ok && how.forVisit ? { forVisit: true as const } : {}) });
     say(state());
   };
 
