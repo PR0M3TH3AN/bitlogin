@@ -299,7 +299,7 @@ const answer = async (asFamily) => {
       signedIn === true
         ? `Signed in on the headset at ${offer.site}. You can sign it out from Sites you allowed.`
         : signedIn === false
-          ? `The headset got it, but the world there didn't take it. Close the headset's BitLogin page, and press Sign In using Phone in the world again.`
+          ? `The headset got it, but the world there didn't take it. Press Show a new code on the headset, and scan the new one.`
           : `Sent, but the headset hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
     );
   } catch {

@@ -19,7 +19,10 @@ as a window with its link back (`window.open("<signIn>/headset/", "bitlogin-head
 site is the browser's word and the phone seals the hand-off to that signer's one-time key (the offer's `to`). The page
 passes it on sealed (`grant`); the world hears `state`. The page says "You're signed in" and shows one large "Back
 into VR" button, which closes it and brings the world forward (2026-12-09: it used to close itself after 2 s, which
-read as a crash; `done` now settles at that press). The phone
+read as a crash; `done` now settles at that press). Where the world's signer took the grant but couldn't keep it (a
+browser that gives the world's frame no storage it keeps), its `done` says `forVisit`, and the page adds, plainly:
+"Signed in for this visit. This browser won't keep it: you'll sign in again next time." (the orchestrator,
+2026-12-11). The phone
 asks of every code, typed or scanned: "Is the code on a page whose address bar says bitlogin.network, on a headset
 you are holding?", and answers only an offer that names `to`. In-world `pair` stays paused. A hostile world gets what
 its own Allow would, for its own origin, in that browser; it can move the window it opened to a look-alike page,
@@ -80,6 +83,21 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   the browser, the set is the world's own and held to the same rules, the press guard is the same, and a take-back
   ends it as any grant. Why this is no wider than an Allow in the headset: the same site, the same set, shown in the
   same words, pressed by the same person, on the phone they made the account on.
+- **Whose set, and a signer made a moment ago (2026-12-11):** the set is the application's, for its site, whichever of
+  the world's signers the headset takes. A page may hold two, as BitPortal's room does: the application's client, and
+  the world signer beside it with no set, which is the one the headset page takes. The offer carries the set said by
+  either, and the grant goes to the one taken: the client beside it takes up what is kept, and is signed in with its
+  set. A frame made anew may hear the headset page's hello before its world's `want`. So where no signer has said a
+  set yet, the headset page asks again, for up to 1.5 s, before the offer goes out. Past that, the offer carries no
+  set: the world is signed in as a site, and asks for its set in the headset, as before. It also waits, within the
+  same 1.5 s, while a frame of the page hasn't answered at all (a signer just made may not have); another site's
+  frame never answers, so a page with one waits the 1.5 s, and no longer.
+- **The key sealed to (2026-12-14, the desktop's gate at 521d2fd):** a signer frame gives one key per hello word, kept
+  in its worker. A frame whose world says its set after the hello reloads what it holds, and its worker goes, with the
+  key. The frame forgets that key with its worker, and gives a fresh one at the next hello; and the headset page asks
+  the chosen frame once more just before the offer goes out, and seals to the key it gives then. Before this, where an
+  application's client answered before the world signer and was chosen, the phone sealed to a key gone, and the world
+  "didn't take it".
 
 ## P2. The two notes, over relays
 

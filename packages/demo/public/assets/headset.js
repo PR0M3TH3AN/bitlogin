@@ -61,8 +61,12 @@ window.addEventListener("pagehide", stop);
  * world back while this page is in front, so the world's signer can be slow to answer; one try of 6 s used to end it.
  */
 const FIND_FOR_MS = 120_000;
-/** Times the grant is offered to the world's signer, 8 s each, before the page says it wasn't taken. */
-const PASS_TRIES = 8;
+/**
+ * How long the grant is offered to a world that doesn't answer (8 s a try), looking for its signer again before each
+ * try, before the page says so (2026-12-11). A refusal, or a world that reloaded, ends it at once: trying again can't
+ * help there, and a person shouldn't wait a minute to be told.
+ */
+const PASS_FOR_MS = 64_000;
 const FIND_AGAIN_MS = 1500;
 let findingSince = 0;
 let findAgain = null;
@@ -122,6 +126,9 @@ const begin = async () => {
   $("again-button").textContent = "Show a new code";
   $("site").textContent = found.site;
   $("site-line").hidden = false;
+  // Asked once more just before the offer (2026-12-11/14): the world's signer, its key now, and the application's set
+  // said by any of the world's signers. A frame just made is waited for, a moment; a world with no set, not at all.
+  const set = await found.worldSet();
   if (creating) {
     $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back into VR, signed in.";
     document.title = "BitLogin — finish on your phone";
@@ -134,7 +141,9 @@ const begin = async () => {
     worker ??= await createHeadlessSigner(relays);
     // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
     // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
-    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, creating ? undefined : (found.wants ?? undefined));
+    // The set is the application's, said by any of this world's signers (worldSet, above): the one a headset takes may
+    // be the world signer beside it, with none of its own (2026-12-11).
+    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined);
     const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
     $("qr").replaceChildren(document.importNode(svg, true));
@@ -191,18 +200,39 @@ const look = async () => {
     // To the world's own signer, by the hand-off, as Allow passes one. It checks the site and keeps the grant. A world
     // held back while this page is in front answers late: the page asks again, for about a minute, rather than drop
     // the grant (2026-12-07). Then the phone is told how it ended, so it says so rather than only "Sent.".
-    let ok = false;
-    for (let tries = 0; tries < PASS_TRIES && !ok; tries += 1) {
-      if (tries === 1) say("Waiting for the world to answer. If it is paused, go back to it for a moment; this page keeps trying.");
-      ok = await found.passOn(now.sealed).catch(() => false);
+    let how = await found.tryPassOn(now.sealed).catch(() => "silent");
+    const since = Date.now();
+    while (how === "silent" && Date.now() - since < PASS_FOR_MS) {
+      say("Waiting for the world to answer. If it is paused, go back to it for a moment; this page keeps trying.");
+      // The world may have been held back, or its signer may hold another key now (made anew, or asked by another
+      // BitLogin page since, such as a panel): it is looked for again first. The grant goes again only to the signer that
+      // still holds the key it was sealed to; any other can't open it, and is sent nothing.
+      const where = await found.findAgain().catch(() => "none");
+      if (where === "new") how = "reloaded";
+      else if (where === "same") how = await found.tryPassOn(now.sealed).catch(() => "silent");
     }
+    const ok = how === "taken";
     const told = worker.headsetTell(ok).catch(() => undefined);
     if (!ok) {
-      say("The world didn't take it. Close this page, and sign in again from the world.");
+      // Each way it can end says what to do, and one press starts again here: a new code for the phone, and the world's
+      // signer looked for afresh, since the one found may be gone or have used its key.
+      found = null;
+      $("again-button").textContent = "Show a new code";
+      $("again").hidden = false;
+      say(
+        how === "refused"
+          ? "The world couldn't use this sign-in, so nothing changed there. Press Show a new code, and scan it with your phone again."
+          : how === "reloaded"
+            ? "The world's BitLogin started over while you were signing in, so this sign-in can't reach it. Press Show a new code, and scan it with your phone again."
+            : "The world didn't answer. It may be paused: go back to it for a moment, then come back here, press Show a new code, and scan it with your phone again."
+      );
       return;
     }
     $("title").textContent = "You're signed in";
-    say(creating ? "Signed in as your new account." : "");
+    // A grant this browser won't keep for the world (no storage for its frame): said plainly, so the next visit's
+    // sign-in is no surprise (the orchestrator, 2026-12-11).
+    const visitOnly = found.forVisit === true ? "Signed in for this visit. This browser won't keep it: you'll sign in again next time." : "";
+    say([creating ? "Signed in as your new account." : "", visitOnly].filter(Boolean).join(" "));
     showBack(told);
     return;
   }

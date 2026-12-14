@@ -33,6 +33,12 @@ describe("what a site may put to the person (sign-in-window.md §SW20)", () => {
     const shape = handoffMessage({ t: "hello", nonce: NONCE });
     const answer = (m: Record<string, unknown>) => readHandoffMessage({ ...shape, t: "answer", world: SITE, ...m });
     expect(readHandoffMessage(shape)).toEqual({ t: "hello", nonce: NONCE });
+    // "done" says when a grant taken up couldn't be kept: for this visit only (2026-12-11). Never on a refusal.
+    const done = (m: Record<string, unknown>) => readHandoffMessage({ ...shape, t: "done", ...m });
+    expect(done({ ok: true })).toEqual({ t: "done", nonce: NONCE, ok: true });
+    expect(done({ ok: true, forVisit: true })).toEqual({ t: "done", nonce: NONCE, ok: true, forVisit: true });
+    expect(done({ ok: false, forVisit: true })).toEqual({ t: "done", nonce: NONCE, ok: false });
+    expect(done({ ok: true, forVisit: "yes" })).toEqual({ t: "done", nonce: NONCE, ok: true });
     expect(answer({})).toEqual({ t: "answer", nonce: NONCE, world: SITE });
     expect(answer({ wallet: uri })).toEqual({ t: "answer", nonce: NONCE, world: SITE, wallet: uri });
     expect(answer({ wallet: "https://evil.example" })).toBeNull();

@@ -84,6 +84,13 @@ export interface BitLoginClientState {
   banner?: string;
   /** When what they allowed stops, in seconds. */
   until?: number;
+  /**
+   * Whether this browser keeps what they allowed, with `signedIn`: true where it is kept, and they are signed in here
+   * again when the page next loads; false where it lasts this visit only (they unticked "remember", their lock is on,
+   * or this browser gave BitLogin nowhere to keep it). A site may use it to tell a sign-in for this visit from a kept
+   * one, without reading itself again. Absent from a signer too old to say.
+   */
+  remembered?: boolean;
   /** True when they allowed this site before, but for less than it now wants: they have to be asked again. */
   needsMore?: boolean;
   /**
@@ -330,6 +337,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       ...(enough && typeof d.about === "string" ? { about: d.about } : {}),
       ...(enough && typeof d.banner === "string" ? { banner: d.banner } : {}),
       ...(enough && typeof d.until === "number" ? { until: d.until } : {}),
+      ...(enough && typeof d.remembered === "boolean" ? { remembered: d.remembered } : {}),
       ...(unlocked && !enough ? { needsMore: true } : {}),
       ...(canAsk !== undefined ? { canAsk } : {}),
       ...(familyTaken !== undefined ? { familyTaken } : {}),

@@ -67,6 +67,7 @@ import {
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
 import { grantedStorageHandle } from "../storageAccess.js";
+import { createHelloKeys } from "./helloKey.js";
 
 
 /** Allow in VR's card (docs/vr-way.md): the window's own words for each part, in its groups. Never the world's. */
@@ -166,12 +167,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** The hand-off in flight: the window that asked, and the word it gave. */
   let asking: { nonce: string; from: MessageEventSource } | null = null;
   /**
-   * The one-time key begun for a window's hello, by its word (2026-12-07). A window says hello every 350 ms until it
-   * hears back, and keeps the first answer. Each hello used to begin a new key, letting the one before go: where a
-   * second hello came before the first answer (a slow frame, a headset's slower processor), the grant was sealed to a
-   * key no longer held, and refused. Every hello with one word now gets the one key.
+   * The one-time key begun for a window's hello, by its word (2026-12-07): every hello with one word gets the one key.
+   * Forgotten with the worker it lives in (2026-12-14, helloKey.ts): the next hello gets a fresh one.
    */
-  let begun: { nonce: string; from: MessageEventSource; recipient: Promise<string> } | null = null;
+  const helloKeys = createHelloKeys(() => load().then((signer) => signer.beginHandoff()));
+  /** The hand-off last taken from a window, and how it went: the same one again is answered, not opened again. */
+  let taken: { from: MessageEventSource; nonce: string; payload: string; ok: Promise<{ ok: boolean; forVisit: boolean }> } | null = null;
+  /** The last hand-off taken up asked to be kept, and couldn't be: it is for this visit only (2026-12-11). */
+  let keptForVisit = false;
   /** The last window or panel of BitLogin's that said hello: the one that may hand over the person's receipts. */
   let lastWindow: { nonce: string; from: MessageEventSource } | null = null;
 
@@ -252,6 +255,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     stopWatching();
     const was = headless;
     headless = null;
+    // A key given for a hello lived in that worker: gone with it, and a fresh one given at the next hello.
+    helloKeys.forget();
     pubkey = null;
     name = null;
     profile = null;
@@ -925,6 +930,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Way 2: never past the account's grant for the headset's own key.
     if (deviceGrant) until = Math.min(until, Number(deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
     remembered = got.remember === true && (await signer.keepSignerGrant({ site, until, ...(name ? { name } : {}) }).catch(() => false));
+    keptForVisit = got.remember === true && !remembered;
     // Another signer frame at this address takes up what is kept now (a sign-in for the family reaches both).
     tellBeside();
     if (!remembered) until = Math.min(until, Math.floor(Date.now() / 1000) + SIGN_LIMITS.visitSec);
@@ -941,15 +947,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!site) return;
       await remember();
       try {
-        if (!begun || begun.nonce !== msg.nonce || begun.from !== e.source) {
-          const recipient = load().then((signer) => signer.beginHandoff());
-          begun = { nonce: msg.nonce, from: e.source, recipient };
-          // A key that couldn't be begun is begun again at the next hello.
-          recipient.catch(() => {
-            if (begun?.recipient === recipient) begun = null;
-          });
-        }
-        const recipient = await begun.recipient;
+        const recipient = await helloKeys.for(msg.nonce, e.source);
         asking = { nonce: msg.nonce, from: e.source };
       lastWindow = asking;
         back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
@@ -1022,17 +1020,29 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return back({ t: "guestSealed", nonce: msg.nonce, sealed });
     }
     if (msg.t !== "grant") return;
+    // The same hand-off again, from the window that passed it on, with its word: a page that heard no answer asks again
+    // (a world held back answers late). It is told how that one went, and it is never opened twice: its key is gone
+    // once used, and a second opening would fail and lock the account it just signed in.
+    if (taken && taken.from === e.source && taken.nonce === msg.nonce && taken.payload === msg.sealed.payload) {
+      const how = await taken.ok;
+      return back({ t: "done", nonce: msg.nonce, ok: how.ok, ...(how.ok && how.forVisit ? { forVisit: true as const } : {}) });
+    }
     // Only from the window that said hello, with the word it gave, and for the site this is really in.
     if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
     asking = null;
-    try {
-      const signer = await load();
-      await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
-      back({ t: "done", nonce: msg.nonce, ok: true });
-    } catch {
-      void lock();
-      back({ t: "done", nonce: msg.nonce, ok: false });
-    }
+    const ok = (async () => {
+      try {
+        const signer = await load();
+        await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
+        return { ok: true, forVisit: keptForVisit };
+      } catch {
+        void lock();
+        return { ok: false, forVisit: false };
+      }
+    })();
+    taken = { from: e.source, nonce: msg.nonce, payload: msg.sealed.payload, ok };
+    const how = await ok;
+    back({ t: "done", nonce: msg.nonce, ok: how.ok, ...(how.ok && how.forVisit ? { forVisit: true as const } : {}) });
     say(state());
   };
 
