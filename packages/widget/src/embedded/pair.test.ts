@@ -68,6 +68,13 @@ describe("a pairing code", () => {
     // Way 1: an offer may name the world's signer's hand-off key, as \`to\`; one that isn't a key is left out.
     expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f", to: "dd".repeat(32) }) }), now)?.to).toBe("dd".repeat(32));
     expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f", to: "nope" }) }), now)?.to).toBeUndefined();
+    // The world's application set rides with `to`, on a creating offer too (2026-12-11); never without `to`.
+    const SET = { sign: [1, 7], read: [] };
+    const withSet = (extra: Record<string, unknown>) => readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f", wants: SET, ...extra }) }), now);
+    expect(withSet({ to: "dd".repeat(32) })?.wants).toBeTruthy();
+    expect(withSet({ to: "dd".repeat(32), create: true })).toMatchObject({ create: true, wants: expect.anything() });
+    expect(withSet({ create: true })?.wants).toBeUndefined();
+    expect(withSet({})?.wants).toBeUndefined();
     // An offer that lasts more than five minutes is not one.
     expect(readOffer(offer({ tags: [["nswp:pair", TAG], ["nswp:origin", SITE], ["expiration", String(now + 3600)]] }), now)).toBeNull();
   });

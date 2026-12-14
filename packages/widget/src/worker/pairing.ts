@@ -176,7 +176,7 @@ export async function startHeadsetPairing(opts: {
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to && !opts.create ? { wants: opts.wants } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };

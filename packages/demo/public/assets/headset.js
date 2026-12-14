@@ -138,7 +138,10 @@ const begin = async () => {
     worker ??= await createHeadlessSigner(relays);
     // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
     // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
-    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, creating ? undefined : (found.wants ?? undefined));
+    // The set is the application's, said by any of this world's signers: the one a headset takes may be the world
+    // signer beside it, with none of its own (2026-12-11). A frame just made is asked again, a moment, before the offer.
+    const set = await found.worldSet();
+    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined);
     const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
     $("qr").replaceChildren(document.importNode(svg, true));

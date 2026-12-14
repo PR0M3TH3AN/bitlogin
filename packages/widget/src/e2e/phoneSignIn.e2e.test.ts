@@ -490,6 +490,12 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           throw 0;
         }
         notes.push("the world signer (no set) is signed in");
+        // And the application's client beside it, with its set (2026-12-11): the offer carried the application's set,
+        // said by its client, though the grant went to the world signer. Not left "needsMore", as BitPortal's room was.
+        if (!(await step("appSignedIn", page.waitForFunction(() => (window as any).marks.how === "signedIn", null, { timeout: 20_000 })))) {
+          notes.push(`world: ${JSON.stringify(await page.evaluate(() => (window as any).marks).catch(() => null))}`);
+          throw 0;
+        }
         await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
         throw DONE;
       }
