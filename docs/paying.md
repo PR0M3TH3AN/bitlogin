@@ -377,20 +377,29 @@ settings. Nothing about signing in, or the account's own records, changes.
 
 Asked for by the owner on 2026-11-21: "build and test adjustable splits
 and leave it disabled for now." The rule is NSWP's (`protocol/10-identity.md`,
-"Shares"); `pay/shares.ts` is written from it and run against NSWP's own
-vectors (`pay/vectors/shares.json`, copied unchanged at NSWP f3ffc86), the
-same file the kit and BitUnlock are run against.
+"Shares"); `pay/shares.ts` is NSWP's own `packages/core/src/shares.ts`,
+the same code line for line, run against NSWP's own vectors
+(`pay/vectors/shares.json`), both taken unchanged at NSWP 6a472b3a
+(2026-12-14; last changed there 2026-12-03). That is the same file the kit
+and BitUnlock are run against, BitUnlock's own maker's note among its
+cases. Change the rule there, and take it again here.
 
 **Where it is open:** on a local copy only (`SHARES_OPEN_AT`, empty). On
 beta and at bitlogin.network a listing carrying any `nswp:share` tag is
 not shown for sale at all.
 
-**The rule.** A listing carries one `["nswp:share", <key or the word
-client>, <parts in 10000>, <a word>]` for each person its price is divided
-between: four at most, nobody twice, the seller among them, adding up to
-exactly 10000. Each person but the seller gets their parts, rounded down.
-The seller gets what is left, and the service's fee comes out of the
-seller's part only. No part under 10 sats.
+**The rule.** A listing carries one `["nswp:share", <a key, or the word
+client or place>, <parts in 10000>, <a word>]` for each person its price is
+divided between: four at most, nobody twice, the seller among them, adding
+up to exactly 10000. Each person but the listing's author gets their parts,
+rounded down. The author gets what is left, rounding included. The author is
+whoever signed the listing: the seller, on every listing sold by its own
+author, and the maker, where a platform sells a maker's own note
+(`nswp:platform`). The service's fee comes out of the seller's part only. No
+part under 10 sats. `client` is whichever client brought the buyer; `place`
+is the world the buyer stood in (a shop), where the selling service says it
+may be paid: never the buyer, the seller or the author. A share that isn't
+paid is the author's.
 
 **The client** is the page showing BitLogin's panel, and nothing else: the
 key in that page's own `/.well-known/nswp.json` `share`. In BitLogin's own
@@ -404,9 +413,12 @@ seller's word for it, the name in that person's own profile with their key
 shortened beside it, and its amount. One total, one press.
 
 **What is checked.** BitLogin divides the price itself and holds the
-service's plan to it. Exactly two plans are right: the division with the
-client paid, and the one with no client (the service pays only a key
-registered with it to be paid, which BitLogin can't know of the client).
+service's plan to it. The right plans are the divisions with the client
+paid or not (the service pays only a key registered with it to be paid,
+which BitLogin can't know of the client), and with the place paid or not.
+The place is a key only the service names, so a key the plan pays that the
+listing doesn't name is tried as the place, and the rule says whether it
+may be.
 Any other is refused before a word of it is shown: an amount the seller
 didn't write, a share left out or added, or one labelled for a key the
 seller didn't name. The service's fee is the one part taken from the plan,

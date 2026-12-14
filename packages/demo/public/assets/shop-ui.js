@@ -279,7 +279,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     plan ??= await client.quote(listing, key, clientKey);
     // The plan is held to what the seller wrote: an ordinary listing has no shares in it, and a shared one is divided
     // here by the rule and must match. Anything else is refused before a word of it is shown.
-    lib.holdToListing(plan, listing, { client: clientKey, fee: policies[at].fee });
+    lib.holdToListing(plan, listing, { client: clientKey, buyer: pubkey, fee: policies[at].fee });
     const shareNames = new Map();
     for (const leg of plan.legs) if (leg.role === "share") shareNames.set(leg.to, (await worker.pay.profile(leg.to).catch(() => ({ name: "" }))).name);
     const seller = await sellerSoon;

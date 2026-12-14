@@ -78,7 +78,7 @@ export interface Listing {
    */
   shared: boolean;
   /** Those shares, read by the rule (shares.ts): none for an ordinary listing, and null where they don't read, which is a listing that can't be sold. */
-  shares: Share[] | null;
+  shares: readonly Share[] | null;
 }
 
 /**
