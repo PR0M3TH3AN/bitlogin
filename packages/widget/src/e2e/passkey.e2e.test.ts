@@ -5984,32 +5984,37 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;
       vrWayOn = true;
-      // The world says nothing to its signer until the press, as one just loaded again: the press opens BitLogin's page
-      // at once, and the world asks for its guest and then its set only after, so the page's first hello can reach the
-      // signer before the world has said what it wants.
+      // BitPortal's room: the kit's world signer, whose visitor is its guest before the press, and the application's own
+      // client beside it, at the same address. The client is made anew (as a world loaded again makes it) and asks for
+      // the application's set only after the press opens BitLogin's page: the page's first hello reaches it before its
+      // world has said what it wants, and the page asks again before the offer goes out.
       const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
 <iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<iframe id="client" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-19px"></iframe>
 <button id="create">Create an account using Phone</button>
 <script type="module">
   const SIGNIN = "${origin}";
-  const frame = document.getElementById("signer");
+  const frames = { signer: document.getElementById("signer"), client: document.getElementById("client") };
   window.heard = [];
-  addEventListener("message", (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN) window.heard.push(e.data); });
-  window.ask = (message, wait = 8000) => new Promise((done) => {
+  window.heardClient = [];
+  addEventListener("message", (e) => {
+    if (e.origin !== SIGNIN) return;
+    if (e.source === frames.signer.contentWindow) window.heard.push(e.data);
+    if (e.source === frames.client.contentWindow) window.heardClient.push(e.data);
+  });
+  const askOf = (which) => (message, wait = 8000) => new Promise((done) => {
+    const frame = frames[which];
     const id = "q" + Math.random().toString(36).slice(2, 8);
     const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
     addEventListener("message", on);
     frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
     setTimeout(() => done({ t: "no answer" }), wait);
   });
-  window.askAll = async () => {
-    const guest = await window.ask({ t: "want", family: "https://*.bitblocks.network", guest: true });
-    await window.ask({ t: "want", permissions: { sign: [1, 7] } });
-    return guest;
-  };
+  window.ask = askOf("signer");
+  window.askClient = askOf("client");
   document.getElementById("create").onclick = () => {
     window.opened = window.open(SIGNIN + "/headset/#create", "bitlogin-headset", "popup");
-    window.asked = new Promise((done) => setTimeout(() => window.askAll().then(done), 400));
+    window.setAsked = new Promise((done) => setTimeout(() => window.askClient({ t: "want", permissions: { sign: [1, 7] } }).then(done), 400));
   };
 </script>`;
       const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
@@ -6019,10 +6024,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
         const world = await headset.newPage();
         await world.goto("https://w6.bitblocks.network/");
-        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
-        const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#create").click()]);
-        const guest = await world.evaluate(() => (window as any).asked);
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready") && (window as any).heardClient.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        const guest = await world.evaluate(() => (window as any).ask({ t: "want", family: "https://*.bitblocks.network", guest: true }));
         expect(guest).toMatchObject({ unlocked: true, guest: true });
+        const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#create").click()]);
+        expect(await world.evaluate(() => (window as any).setAsked)).toMatchObject({ taken: true });
         await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 }).catch(async () => { throw new Error(`no code: ${await page.locator("#said").textContent()}`); });
         expect(await page.locator("#title").textContent()).toBe("Finish on your phone");
         expect(await page.locator("#lead").textContent()).toContain("back into VR");
@@ -6061,20 +6067,23 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#vr-out").click();
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
-        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 }).catch(async () => { throw new Error(`no back button: headset "${await page.locator("#said").textContent()}" phone "${await pair.locator("#said").textContent()}" world ${JSON.stringify(await world.evaluate(() => (window as any).heard.slice(-4))).slice(0, 800)}`); });
         await pressBackIntoVr(page, 30_000);
 
-        // The world: the same key, an account now, and no longer a guest. Loaded again, the same.
+        // The world signer: the same key, an account now, and no longer a guest. The application's client beside it: the
+        // same key, with the application's set, allowed on the phone. Loaded again, the same.
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked && !m.guest), null, { timeout: 30_000 });
         const now = await world.evaluate(() => (window as any).ask({ t: "state" }));
-        expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(now.guest).toBeUndefined();
+        await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && m.permissions), null, { timeout: 30_000 }).catch(async () => { throw new Error(`client not signed in with its set: ${JSON.stringify(await world.evaluate(() => (window as any).heardClient.slice(-3))).slice(0, 800)}`); });
+        expect(await world.evaluate(() => (window as any).askClient({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
         await world.reload();
-        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
-        await world.evaluate(() => (window as any).askAll());
-        const again = await world.evaluate(() => (window as any).ask({ t: "state" }));
-        expect(again).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready") && (window as any).heardClient.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        const again = await world.evaluate(() => (window as any).ask({ t: "want", family: "https://*.bitblocks.network", guest: true }));
+        expect(again).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(again.guest).toBeUndefined();
+        expect(await world.evaluate(() => (window as any).askClient({ t: "want", permissions: { sign: [1, 7] } }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
       } finally {
         vrWayOn = false;
         for (const relay of relays) relay.keepsEphemeral = true;

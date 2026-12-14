@@ -92,8 +92,6 @@ export interface EmbeddedSignerOptions {
 const GUEST_LIMITS = { burst: 10, perMs: 60_000, hourly: 60 } as const;
 /** How long a signer frame keeps its worker after a sign-out by clearing: for sats a VR wallet already holds (2026-12-03). */
 const CLEARED_KEEP_MS = 5 * 60_000;
-/** How long a hello waits for the world's `want`, from when the world first spoke (see `wantOrGrace`). */
-const WANT_GRACE_MS = 1500;
 
 export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): EmbeddedSignerHandle {
   if (typeof window === "undefined" || window.parent === window) return { embedded: false, stop() {} };
@@ -126,28 +124,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let app: AppPermissions | null = null;
   /** What the site has said it wants, for the window to show the next time it is opened. Approves nothing. */
   let wanted: AppPermissions | null = null;
-  /**
-   * A frame made a moment ago may hear BitLogin's window before its world's `want` (a world reloaded, or the window
-   * opened as the world came up): its answer then carries no set, and the phone would allow none (2026-12-11). So a
-   * hello waits, until the world's `want` or this long after the world first spoke (or after the hello, where it has not
-   * spoken yet), before it is answered. Past it, the world is signed in as a site, and asks for its set in the headset,
-   * as before Way 1 carried it.
-   */
-  let spokeAt: number | null = null;
-  let wantHeard: () => void = () => {};
-  const wantOrGrace = (): Promise<void> => {
-    const left = WANT_GRACE_MS - (Date.now() - (spokeAt ?? Date.now()));
-    if (wanted || turnedDown || wantedMore.length || left <= 0) return Promise.resolve();
-    return new Promise((done) => {
-      const timer = setTimeout(done, left);
-      const before = wantHeard;
-      wantHeard = () => {
-        clearTimeout(timer);
-        before();
-        done();
-      };
-    });
-  };
   /** The site asked for a set it may not hold at this address. The window says so, so the user is not shown the
    *  plain question with no word that more was asked. */
   let turnedDown = false;
@@ -532,7 +508,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (from !== site) return;
     const ask = readSignerRequest(e.data);
     if (!ask) return;
-    spokeAt ??= Date.now();
     // Buying is not yet open at every address BitLogin runs at (permissions.ts). Where it isn't, `buy` is not a
     // request this signer knows, and gets no answer.
     if (ask.t === "buy" && !buyingOpenAt(me)) return;
@@ -554,9 +529,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "wantMore") {
       // Remembered for the window to show, in BitLogin's own words. It approves nothing.
       wantedMore = ask.more;
-      // A world that asks for more is not an application's client: no set is coming, so nothing more is waited for.
-      wantHeard();
-      wantHeard = () => {};
       return say(state(ask.id));
     }
     if (ask.t === "want") {
@@ -565,8 +537,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const taken = mayHold(site, ask.permissions);
       wanted = taken ? ask.permissions : null;
       turnedDown = !taken;
-      wantHeard();
-      wantHeard = () => {};
       // The page is an application's own client: from here this frame may take up the address's own set, where one
       // was allowed. Until it said so, it was a site of the family, as any frame here that declares nothing stays.
       if (taken && !declares) {
@@ -975,7 +945,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Not yet known which site this is in (it hasn't spoken): the window is left to ask again.
       if (!site) return;
       await remember();
-      await wantOrGrace();
       try {
         if (!begun || begun.nonce !== msg.nonce || begun.from !== e.source) {
           const recipient = load().then((signer) => signer.beginHandoff());
