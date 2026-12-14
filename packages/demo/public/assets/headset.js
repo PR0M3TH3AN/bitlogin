@@ -126,6 +126,9 @@ const begin = async () => {
   $("again-button").textContent = "Show a new code";
   $("site").textContent = found.site;
   $("site-line").hidden = false;
+  // Asked once more just before the offer (2026-12-11/14): the world's signer, its key now, and the application's set
+  // said by any of the world's signers. A frame just made is waited for, a moment; a world with no set, not at all.
+  const set = await found.worldSet();
   if (creating) {
     $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back into VR, signed in.";
     document.title = "BitLogin — finish on your phone";
@@ -138,9 +141,8 @@ const begin = async () => {
     worker ??= await createHeadlessSigner(relays);
     // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
     // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
-    // The set is the application's, said by any of this world's signers: the one a headset takes may be the world
-    // signer beside it, with none of its own (2026-12-11). A frame just made is asked again, a moment, before the offer.
-    const set = await found.worldSet();
+    // The set is the application's, said by any of this world's signers (worldSet, above): the one a headset takes may
+    // be the world signer beside it, with none of its own (2026-12-11).
     const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined);
     const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;

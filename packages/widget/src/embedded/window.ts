@@ -258,7 +258,19 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       clearInterval(again);
       clearTimeout(giveUp);
       settled = true;
-      const { world, recipient } = msg;
+      const { world } = msg;
+      // The frame's key: what it said at first, and what it says now where it was asked again before anything was sealed
+      // to it (worldSet). A frame whose worker went, between the two, gives a fresh one (helloKey.ts).
+      let recipient = msg.recipient;
+      /** What the chosen frame said last: its guest and its VR are read from it. */
+      let chosen = msg;
+      /**
+       * Prefer "world", where the frame chosen hasn't said it is the world's (no family) and another of this world's
+       * frames, with no set, has: that one is the world signer, answering late (2026-12-14, the forced order: an
+       * application's client made anew answered first, was chosen, and had no guest to secure). Only before anything is
+       * sealed: worldSet, just before the offer.
+       */
+      const worldSignerInstead = (m: FrameSaid & { recipient?: string }) => opts.prefer === "world" && !chosen.family && m.world === world && !m.wants && m.family === true;
       const tookWants = !!msg.wants;
       /** One try at passing on a sealed hand-off: see FoundSigner.tryPassOn. */
       const tryPassOn = async (sealed: { senderPublicKey: string; payload: string }): Promise<"taken" | "refused" | "silent"> => {
@@ -310,9 +322,15 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           window.removeEventListener("message", onMessage);
           return ok;
         },
-        recipient,
-        guest: msg.guest === true,
-        vr: msg.vr === true,
+        get recipient() {
+          return recipient;
+        },
+        get guest() {
+          return chosen.guest === true;
+        },
+        get vr() {
+          return chosen.vr === true;
+        },
         sealGuest(to) {
           const answered = new Promise<{ senderPublicKey: string; payload: string } | null>((done) => {
             onSealed = done;
@@ -326,22 +344,51 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         },
         tryPassOn,
         worldSet(timeoutMs = 1500) {
-          // What each frame said last, by frame (`heard`): an answer to a hello asked again replaces its frame's first.
-          const now = worldSetNow(world, [...heard.values()]);
-          if (now.t !== "wait") return Promise.resolve(now.t === "set" ? now.set : null);
+          // Asked once more before an offer is sealed to the chosen frame (2026-12-14): its key now, which a frame whose
+          // worker went since its first answer gave anew. Then the set, from what each frame said last (`heard`): said
+          // by any of this world's signers. Where one has said nothing yet, asked again until it says, or until
+          // `timeoutMs`; never longer than it takes.
           return new Promise<AppPermissions | null>((done) => {
+            let fresh = false;
+            // A world signer heard since the choice, after it: taken now, and asked for its key below.
+            for (const [source, m] of heard) {
+              if (source !== frame && worldSignerInstead(m)) {
+                frame = source;
+                chosen = m as typeof chosen;
+                break;
+              }
+            }
             const end = (set: AppPermissions | null) => {
               onFrameAgain = null;
               clearInterval(ask);
               clearTimeout(stop);
               done(set);
             };
-            onFrameAgain = () => {
-              const next = worldSetNow(world, [...heard.values()]);
-              // Asked no longer than it takes: at the first set said, or once every signer has said it has none.
+            const decide = () => {
+              if (!fresh) return;
+              const next = worldSetNow(world, [...heard.values()], unheard());
               if (next.t !== "wait") end(next.t === "set" ? next.set : null);
             };
-            // The same word as before: a frame asked again keeps the key it gave, so nothing sealed to it is lost.
+            /** The page's frames that have not answered at all. */
+            const unheard = () => {
+              try {
+                return candidates().filter((candidate) => !heard.has(candidate)).length;
+              } catch {
+                return 0;
+              }
+            };
+            onFrameAgain = (source, again) => {
+              if (source !== frame && worldSignerInstead(again as FrameSaid)) {
+                frame = source;
+                fresh = false;
+              }
+              if (source === frame && again.world === world) {
+                recipient = again.recipient;
+                chosen = again as typeof chosen;
+                fresh = true;
+              }
+              decide();
+            };
             const call = () => {
               try {
                 for (const candidate of candidates()) candidate.postMessage(handoffMessage({ t: "hello", nonce }), me);
@@ -350,7 +397,11 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
               }
             };
             const ask = setInterval(call, 350);
-            const stop = setTimeout(() => end(null), timeoutMs);
+            // Past the time given: the set as it stands, sealed to the key last heard.
+            const stop = setTimeout(() => {
+              const now = worldSetNow(world, [...heard.values()]);
+              end(now.t === "set" ? now.set : null);
+            }, timeoutMs);
             call();
           });
         },
