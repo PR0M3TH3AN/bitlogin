@@ -26,11 +26,16 @@ export interface FrameSaid {
  */
 export type WorldSetNow = { readonly t: "set"; readonly set: AppPermissions } | { readonly t: "wait" } | { readonly t: "none" };
 
-export function worldSetNow(world: string, answers: readonly FrameSaid[]): WorldSetNow {
+/**
+ * `unheard`: how many of the page's frames have not answered at all yet. A signer just made may not have (2026-12-14,
+ * the forced order: a client whose answers came late was not counted, and nothing was waited for). Another site's frame
+ * never answers, so a page with one waits the time given, and no longer.
+ */
+export function worldSetNow(world: string, answers: readonly FrameSaid[], unheard = 0): WorldSetNow {
   const ours = answers.filter((a) => a.world === world);
   for (const a of ours) if (a.wants && mayHold(world, a.wants)) return { t: "set", set: a.wants };
   // A guest is not a word from the world: every frame at this address takes up the site's guest kept here, whether or
   // not its world has spoken to it. What the world said is its family, what more it may do, or a set.
   const silent = ours.some((a) => !a.wants && !a.family && !a.turnedDown && !(a.more?.length) && !(a.has?.length));
-  return silent ? { t: "wait" } : { t: "none" };
+  return silent || unheard > 0 ? { t: "wait" } : { t: "none" };
 }

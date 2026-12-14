@@ -5979,8 +5979,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     300_000
   );
 
+  // Each order the two signers' answers can reach BitLogin's page in, forced (2026-12-14, the desktop's gate at 521d2fd:
+  // the client's first, so the page took it, and its key went with the worker it reloaded once its set was said).
+  for (const first of ["client", "world"] as const)
   it(
-    "Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, even with its signer made anew as the press opens BitLogin's page (2026-12-11)",
+    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)`,
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;
       vrWayOn = true;
@@ -5989,8 +5992,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       // the application's set only after the press opens BitLogin's page: the page's first hello reaches it before its
       // world has said what it wants, and the page asks again before the offer goes out.
       const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
-<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
-<iframe id="client" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-19px"></iframe>
+<iframe id="signer" name="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<iframe id="client" name="client" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-19px"></iframe>
 <button id="create">Create an account using Phone</button>
 <script type="module">
   const SIGNIN = "${origin}";
@@ -6021,6 +6024,24 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       try {
         // The headset: a world of a family BitLogin knows, and its visitor a guest.
         const headset = await browser.newContext();
+        // The order forced: the other frame's answers to BitLogin's page's first hellos are held back 900 ms, so it
+        // misses the moment the page gives a second signer. Only in this test's browser, and only for a hello.
+        await headset.addInitScript((slow: string) => {
+          if (window.name !== slow || !location.pathname.startsWith("/signer/")) return;
+          let firstHello = 0;
+          const add = window.addEventListener.bind(window);
+          window.addEventListener = ((type: string, fn: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) => {
+            if (type !== "message" || typeof fn !== "function") return add(type, fn, o);
+            return add(type, (e: Event) => {
+              const d = (e as MessageEvent).data;
+              if (d && d.nswp === "nswp-handoff" && d.t === "hello") {
+                firstHello ||= Date.now();
+                if (Date.now() - firstHello < 700) return void setTimeout(() => fn(e), 900);
+              }
+              fn(e);
+            }, o);
+          }) as typeof window.addEventListener;
+        }, first === "client" ? "signer" : "client");
         await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
         const world = await headset.newPage();
         await world.goto("https://w6.bitblocks.network/");

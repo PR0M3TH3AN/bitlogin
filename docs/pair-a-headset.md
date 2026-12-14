@@ -89,7 +89,15 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   either, and the grant goes to the one taken: the client beside it takes up what is kept, and is signed in with its
   set. A frame made anew may hear the headset page's hello before its world's `want`. So where no signer has said a
   set yet, the headset page asks again, for up to 1.5 s, before the offer goes out. Past that, the offer carries no
-  set: the world is signed in as a site, and asks for its set in the headset, as before.
+  set: the world is signed in as a site, and asks for its set in the headset, as before. It also waits, within the
+  same 1.5 s, while a frame of the page hasn't answered at all (a signer just made may not have); another site's
+  frame never answers, so a page with one waits the 1.5 s, and no longer.
+- **The key sealed to (2026-12-14, the desktop's gate at 521d2fd):** a signer frame gives one key per hello word, kept
+  in its worker. A frame whose world says its set after the hello reloads what it holds, and its worker goes, with the
+  key. The frame forgets that key with its worker, and gives a fresh one at the next hello; and the headset page asks
+  the chosen frame once more just before the offer goes out, and seals to the key it gives then. Before this, where an
+  application's client answered before the world signer and was chosen, the phone sealed to a key gone, and the world
+  "didn't take it".
 
 ## P2. The two notes, over relays
 

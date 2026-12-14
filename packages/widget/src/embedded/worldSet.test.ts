@@ -35,6 +35,14 @@ describe("the set a headset's offer carries (docs/pair-a-headset.md P1, 2026-12-
     expect(worldSetNow(WORLD, [{ world: WORLD, family: true }, { world: WORLD, more: ["messages"] }])).toEqual({ t: "none" });
   });
 
+  it("waits while a frame of the page hasn't answered at all, as a signer just made may not have (2026-12-14)", () => {
+    expect(worldSetNow(WORLD, [{ world: WORLD, family: true }], 1)).toEqual({ t: "wait" });
+    // Every frame answered, and none has a set: nothing is coming.
+    expect(worldSetNow(WORLD, [{ world: WORLD, family: true }], 0)).toEqual({ t: "none" });
+    // A set said is the answer, whatever hasn't answered yet.
+    expect(worldSetNow(WORLD, [{ world: WORLD, family: true }, { world: WORLD, wants: SET }], 2)).toEqual({ t: "set", set: SET });
+  });
+
   it("carries no set this site may not hold", () => {
     // A kind BitLogin keeps for one named address, asked for by a world elsewhere.
     const reserved = readPermissions({ sign: [27300] })!;
