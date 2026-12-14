@@ -506,6 +506,11 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           throw 0;
         }
         await said(hs, "headset");
+        // And the world's client says so too: signed in, not kept (2026-12-11, the orchestrator).
+        if (!(await step("visitOnlyState", page.waitForFunction(() => { const s = (window as any).client.state(); return s.signedIn && s.remembered === false; }, null, { timeout: 20_000 })))) {
+          notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
+          throw 0;
+        }
         await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
         throw DONE;
       }
@@ -514,6 +519,11 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
         await said(hs, "headset");
         notes.push(`headset code step shown: ${await hs!.locator("#step-code").isVisible().catch(() => "?")}, number line: ${await hs!.locator("#number-line").isVisible().catch(() => "?")}`);
+        throw 0;
+      }
+      // A sign-in from the phone is kept here: the client says so (`remembered`), where it is signed in.
+      if (!(await step("keptState", page.waitForFunction(() => { const s = (window as any).client.state(); return !s.signedIn || s.remembered === true; }, null, { timeout: 20_000 })))) {
+        notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
         throw 0;
       }
       // Signed in: "Back into VR", pressed as a person does.
