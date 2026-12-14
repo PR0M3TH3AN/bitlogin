@@ -232,6 +232,11 @@ It also has `nip44` and `nip04` (`encrypt`, `decrypt`), `decryptEvent`,
 chunks, so an application vendors BitLogin's whole build folder, as it does
 today. If an application later wants more than the user approved, `state()`
 says `needsMore` and it is not signed in until they are asked again.
+Signed in, `state().remembered` says whether this browser keeps it (true:
+signed in again when the page next loads) or it lasts this visit only
+(false: "remember" unticked, the lock on, or nowhere to keep it). It is
+absent from a signer too old to say (2026-12-14, the orchestrator: so a site
+like BitPortal can tell the two apart without reading itself again).
 
 # SW9. Applications (built on `beta`; not on `main`)
 
