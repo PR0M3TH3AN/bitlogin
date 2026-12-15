@@ -1,0 +1,7 @@
+{
+  "note": "Vercel project for bitlogin.network (not secrets). Deploy with `npm run deploy:production` or `npm run deploy:preview`.",
+  "orgId": "team_qGxY9CogxTxoSQFaQ31VEDKp",
+  "projectId": "prj_BdHy1WYatEVGzFUvSw85uapvoEJb",
+  "projectName": "bitlogin",
+  "url": "https://bitlogin.network/"
+}

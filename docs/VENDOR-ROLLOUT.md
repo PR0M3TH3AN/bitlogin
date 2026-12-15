@@ -32,8 +32,11 @@ Each time `main` moves (added 2026-11-23, after BitPortal found the
    machine, across every project). A browser-test run made by hand goes
    through it too: `sh scripts/heavy.sh npx vitest run <file>`.
 1. Merge to `main` only on the owner's word, with the PR's head pinned.
-2. In `~/Documents/GitHub/bitlogin-main` (a worktree on `main`), once the
-   merge's deployment is live: `git pull --ff-only`, then `npm run release`.
+2. In `~/Documents/GitHub/bitlogin-main` (a worktree on `main`): `git pull --ff-only`, then
+   `npm run deploy:production`. Since 2026-12-15 a merge deploys nothing by itself: Vercel builds nothing (the
+   owner: "We should always build the sites ourselves. And send vercel only the publish version."). The script
+   builds here and sends the built files with `vercel deploy --prebuilt` (`scripts/deploy.sh`). Once it says
+   DEPLOYED, `npm run release`.
    That one command (`scripts/release.sh`, under the heavy lock):
    - installs `node_modules` afresh with `npm ci`, every package checked
      against the lockfile's integrity hash. Never a look at an install that
