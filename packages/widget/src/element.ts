@@ -34,6 +34,7 @@ import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
 import { isSignInAddress } from "./embedded/permissions.js";
+import { readQrText, showQrNumber } from "./embedded/pairQr.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
 const withStoresLine = (message: string): string => {
@@ -136,7 +137,11 @@ export class BitLoginAuthElement extends HTMLElement {
   /** In a headset (a headset's browser, or one that says it can run VR), the phone is the first way offered. */
   private phoneFirst = typeof navigator !== "undefined" && inHeadsetBrowser(navigator.userAgent);
   /** The code this page shows for the phone, its QR's address, and the number the phone asks, once it asks. */
-  private phoneOffer: { code: string; url: string; minutes: number; number?: number } | null = null;
+  private phoneOffer: { code: string; url: string; minutes: number; number?: number; /** Answering the phone's QR (Q3): no code shown, a four-digit number. */ scanned?: true } | null = null;
+  /** The scan press is up (docs/phone-shows-the-code.md Q2), and nothing is under way. */
+  private phoneScanReady = false;
+  /** The person asked for the typed code instead of the scan, on this screen. */
+  private phoneTyped = false;
   private phoneSaid = "";
   private phoneTimer: ReturnType<typeof setTimeout> | null = null;
   /** Each start of the phone's code: an older one's answer is never taken once another has begun. */
@@ -1343,6 +1348,18 @@ export class BitLoginAuthElement extends HTMLElement {
       case "goto-phone":
         if (!this.phoneHere) return;
         this.goto("phone");
+        // Where the browser gives this page a scan, the phone shows the code and this page reads it; else the typed code.
+        if (this.scanHere && !this.phoneTyped) {
+          this.phoneSaid = "";
+          this.phoneScanReady = true;
+          this.render();
+        } else void this.startPhone();
+        return;
+      case "phone-scan":
+        if (this.phoneHere && this.scanHere && this.phoneScanReady) void this.scanPhone();
+        return;
+      case "phone-typed":
+        this.phoneTyped = true;
         void this.startPhone();
         return;
       case "goto-bunker":
@@ -1929,29 +1946,58 @@ export class BitLoginAuthElement extends HTMLElement {
    * answer. The phone seals its answer to a one-time key made in this page's own worker (handoffBegin), and only that
    * worker can open it. The number the phone asks is shown here only.
    */
-  private async startPhone(): Promise<void> {
+  /**
+   * Whether the browser gives this page the scan (docs/phone-shows-the-code.md Q2): BitLogin's own page, top-level, at
+   * one of its sign-in addresses, with `window.nswp.scanCode`. The scan is taken from that call alone, after a press
+   * here, never from a message, which a page that opened this one could send.
+   */
+  private get scanHere(): boolean {
+    return window.top === window && typeof (window as { nswp?: { scanCode?: unknown } }).nswp?.scanCode === "function" && isSignInAddress(location.origin);
+  }
+
+  /** Scan the phone's code, then answer it: no code shown here, a four-digit number to tap on the phone. */
+  private async scanPhone(): Promise<void> {
+    this.phoneScanReady = false;
+    this.phoneSaid = "";
+    this.render();
+    let text: unknown = null;
+    try {
+      text = await (window as unknown as { nswp: { scanCode(): Promise<unknown> } }).nswp.scanCode();
+    } catch {
+      text = null;
+    }
+    if (this.screen !== "phone") return;
+    if (typeof text !== "string" || !readQrText(text)) {
+      this.phoneScanReady = true;
+      this.phoneSaid = typeof text !== "string" ? "No code was read. Hold your phone's code in view, and press again." : "That isn't a BitLogin code. On your phone, open bitlogin.network/pair and press Show a code for the headset to scan.";
+      this.render();
+      return;
+    }
+    await this.startPhone(text);
+  }
+
+  private async startPhone(scanned?: string): Promise<void> {
     this.stopPhone();
     const run = ++this.phoneRun;
     this.phoneOffer = null;
+    this.phoneScanReady = false;
     this.phoneSaid = "";
     this.render();
     try {
       const { recipientPublicKey } = await this.worker.handoffBegin();
       // The whole account, for this page alone (docs/phone-shows-the-code.md W2): no world's key, and this page's own
       // worker's key as the one the account is sealed to.
-      const offer = await this.worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, recipientPublicKey);
+      const offer = await this.worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, recipientPublicKey, scanned);
       if (run !== this.phoneRun || this.screen !== "phone") return void this.worker.headsetCancel().catch(() => undefined);
       const pairAt = document.documentElement.dataset.pairAt;
-      this.phoneOffer = {
-        code: offer.code,
-        url: headsetPairUrl(location.origin, offer.code, pairAt),
-        minutes: Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60))
-      };
+      const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));
+      this.phoneOffer = scanned !== undefined ? { code: "", url: "", minutes, scanned: true } : { code: offer.code, url: headsetPairUrl(location.origin, offer.code, pairAt), minutes };
       this.render();
       this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
     } catch {
       if (run !== this.phoneRun) return;
-      this.phoneSaid = "That didn't work. Check this device is online, then show a new code.";
+      this.phoneSaid = scanned !== undefined ? "That didn't work. Check this device is online, then scan again." : "That didn't work. Check this device is online, then show a new code.";
+      if (scanned !== undefined) this.phoneScanReady = true;
       this.render();
     }
   }
@@ -2982,7 +3028,16 @@ export class BitLoginAuthElement extends HTMLElement {
       case "phone": {
         const offer = this.phoneOffer;
         const said = this.phoneSaid ? `<p class="sub" role="status">${escapeHtml(this.phoneSaid)}</p>` : "";
-        const body = offer
+        const body = offer?.scanned
+          ? offer.number !== undefined
+            ? `<p class="phone-number">Tap <strong data-phone-number>${showQrNumber(offer.number)}</strong> on your phone.</p>
+               <p class="small">Then your phone asks whether to sign this device in. Nothing is typed here.</p>`
+            : `<p class="sub"><span class="spinner"></span>Your phone shows a number in a moment.</p>`
+          : this.phoneScanReady
+            ? `<p class="sub">Show this device the code on your phone. On your phone, open <strong>${escapeHtml(new URL(phoneAddress(location.origin, document.documentElement.dataset.pairAt)).host)}/pair</strong> and press Show a code for the headset to scan.</p>
+               <button class="primary" type="button" data-action="phone-scan">Scan your phone's code</button>
+               <button class="secondary" type="button" data-action="phone-typed">Can't scan? Show a code to type instead</button>`
+          : offer
           ? `<p class="sub">On your phone, scan this, or open <strong>${escapeHtml(new URL(offer.url).host)}/pair</strong> and type the code.</p>
              <div class="qr-wrap" aria-hidden="true" data-phone-url="${escapeHtml(offer.url)}">${qrSvgIfReady(offer.url, "A QR code for your phone", () => this.render()) ?? '<span class="spinner"></span>'}</div>
              <p class="phone-code" data-phone-code aria-label="The code">${escapeHtml(offer.code)}</p>

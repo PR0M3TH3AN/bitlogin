@@ -5,6 +5,7 @@
  */
 import { labelSalt } from "@bitlogin/core/crypto";
 import { cleanOrigin } from "./policy.js";
+import { QR_TTL_SEC } from "./pairQr.js";
 import { heldAsLocal, isLocalAddress, mayHold, readPermissions, RESERVED_KINDS, type AppPermissions } from "./permissions.js";
 import { MOVE_FROM, MOVE_TO } from "../worker/move.js";
 
@@ -166,6 +167,8 @@ export interface PairOffer {
    */
   account?: string;
   page?: string;
+  /** Found by the phone's own QR, not by a code (docs/phone-shows-the-code.md Q3): its number has four digits. */
+  qr?: true;
   /**
    * What the world's application asks for beyond a note and a reaction, as its signer told BitLogin's headset page
    * (2026-12-07, the owner: "one approval on the phone"). Shown on the phone, every item in words, and allowed there in
@@ -221,6 +224,54 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   // searched: it is no offer.
   if (!salt || !hint) return null;
   return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}), ...(account && page && !create ? { account, page } : {}), ...(wants && to ? { wants } : {}), ...(wants && to && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {}) };
+}
+
+/**
+ * A device's answer to this phone's QR (docs/phone-shows-the-code.md Q3), its sealed content already opened with the
+ * phone's key: read as an offer, as `readOffer` reads one, with `qr` set. Null where it isn't one: another QR's secret,
+ * out of date, or naming no signer's key and no account. Whether the account's page is one of BitLogin's is the phone's
+ * check, asked in words (W2), as for a typed code.
+ */
+export function readQrAnswer(event: unknown, plain: string, secret: string, nowSeconds: number): PairOffer | null {
+  const e = event as { id?: unknown; kind?: unknown; pubkey?: unknown; tags?: unknown; created_at?: unknown } | null;
+  if (!e || e.kind !== PAIR_KIND || typeof e.id !== "string" || typeof e.pubkey !== "string" || !HEX64.test(e.pubkey)) return null;
+  const expires = Number(tag(e.tags, "expiration"));
+  if (!Number.isSafeInteger(expires) || expires <= nowSeconds || expires > nowSeconds + QR_TTL_SEC + 30) return null;
+  let content: { s?: unknown; site?: unknown; device?: unknown; to?: unknown; wants?: unknown; account?: unknown; page?: unknown };
+  try {
+    content = JSON.parse(plain) as typeof content;
+  } catch {
+    return null;
+  }
+  if (!content || typeof content !== "object" || content.s !== secret) return null;
+  const site = cleanOrigin(content.site);
+  if (!site || site !== content.site) return null;
+  const to = typeof content.to === "string" && HEX64.test(content.to) ? content.to : undefined;
+  const both = typeof content.account === "string" && HEX64.test(content.account) && typeof content.page === "string" && cleanOrigin(content.page) === content.page;
+  const account = both ? (content.account as string) : undefined;
+  const page = both ? (content.page as string) : undefined;
+  // A signer's key, or the account alone for the asking page's own address.
+  if (!to && !(account && page === site)) return null;
+  const said = content.device;
+  const device = typeof said === "string" && said.length > 0 && said.length <= 48 && /^[\p{L}\p{N} ._()-]+$/u.test(said) ? said : "a device";
+  const set = to && content.wants !== undefined ? readPermissions(content.wants) : null;
+  const wants = set && mayHold(site, set) ? set : undefined;
+  return {
+    id: e.id,
+    key: e.pubkey,
+    hash: "",
+    salt: "",
+    hint: "",
+    at: typeof e.created_at === "number" ? e.created_at : 0,
+    site,
+    device,
+    expires,
+    qr: true,
+    ...(to ? { to } : {}),
+    ...(account && page ? { account, page } : {}),
+    ...(wants ? { wants } : {}),
+    ...(wants && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {})
+  };
 }
 
 /** What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it. */

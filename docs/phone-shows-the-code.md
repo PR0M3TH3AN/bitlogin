@@ -1,6 +1,7 @@
 # The phone shows the code, the headset reads it
 
-**Date:** 2026-12-11. **Status:** decided, and the owner said build it (2026-12-14); widened on 2026-12-15 to the whole account and the scan outside VR (last section); not built yet. Asked for by the owner through the orchestrator ("the phone
+**Date:** 2026-12-11. **Status:** decided, and the owner said build it (2026-12-14); widened on 2026-12-15 to the whole account and the scan outside VR (last section). Q1–Q5 built on 2026-12-15 (see
+"As built, the QR" at the end); `reseal` (Q6) not yet. Asked for by the owner through the orchestrator ("the phone
 shows a QR code, and the headset reads it with its own cameras … no code to read off the headset and nothing to
 type"). The camera side is BitBrowser's: its patch hands the scanned text to the page. Everything here is BitLogin's
 side. Builds on `docs/pair-a-headset.md` (Way 1), whose notes, hand-off and words it reuses where it can. When it is
@@ -366,8 +367,56 @@ only in that page's worker). Its plain text:
 
 1. The typed-code account hand-off (W1–W6) on `/connect/` and `/headset/`, and "Sign in using phone" turned on at
    the live addresses with it. Built, 2026-12-15.
-2. The phone's `/pair/` QR (Q1, Q3, Q4), serving both kinds.
-3. The scan on `/headset/` and `/connect/` (Q2–Q5), on the stand-in `scanCode`, then BitBrowser's real one.
+2. The phone's `/pair/` QR (Q1, Q3, Q4), serving both kinds. Built, 2026-12-15.
+3. The scan on `/headset/` and `/connect/` (Q2–Q5), on the stand-in `scanCode`. Built, 2026-12-15; BitBrowser's real
+   one next.
 4. `reseal` (Q6).
 
 Main is the owner's word, as always.
+
+## As built, the QR (2026-12-15)
+
+**Wire, as Q1–Q5, with these details:**
+- The QR: `<the phone's BitLogin address>/headset/#q1.<P>.<s>` (`embedded/pairQr.ts`, `qrText`/`readQrText`).
+- The answer's tag: `["nswp:pairq", hex(SHA-256("bitlogin-pairq" || s)[0..16])]`. Its sealed content: `s`, `site`,
+  `device`, and `to` (with `wants`) for a world, `account` and `page` for the whole account, or both. The account
+  alone is only for the scanning page's own address (`page === site`).
+- `found` is `{ "n": <16 random bytes, hex> }`. The number is the first four bytes of SHA-256("bitlogin-pair-check" ||
+  s || P || H || K || n), as a big-endian integer, mod 10000. K is the world signer's key `R`, or the page's own key
+  where the account is asked for alone. It is shown as four digits.
+- The answer to the phone's tap is Way 1's note, unchanged: the site's sealed hand-off and/or `account`. The login
+  name (Q5) isn't sent: the session holds none to send, and the world's own "Signing in as" check stays as Way 1.
+
+**Code:**
+- `worker/pairing.ts`:
+  - `startHeadsetPairing({ qr })` answers instead of offering, and works the number out from `n`. It hears only `P`,
+    and never with `create`.
+  - `phonePairing().qrShow(at)` / `qrPoll()` listen under the tag for 3 minutes. After the first answer they settle
+    for 2 s: one device is `found`, two or more is `two`.
+- The worker:
+  - `headsetBegin({ scanned })` is taken only at a sign-in address and reads the text as Q1's or refuses it;
+  - `pairQrShow`/`pairQrPoll` on the phone; `pairFound`, `pairAnswer`, `pairEnd` and `pairOutcome` as for a code.
+- `/pair/`: "Show a code for the headset to scan", the QR while the page is in front, then the same number, question
+  and answer as a typed code. Two answers end it.
+- `/headset/` and `/connect/`:
+  - "Scan your phone's code" is offered where `window.top === window`, `window.nswp.scanCode` is a function and the
+    page is at a sign-in address. Otherwise the typed code, as before.
+  - "Can't scan? Show a code to type instead" is one press away.
+  - `null` from the scan, or text that isn't Q1's, puts the press back with words.
+
+**Tests:**
+- `embedded/pairQr.test.ts`: the QR text and what isn't one, the tag, the number, the three choices, the answer read.
+- `e2e/pairing.e2e.test.ts`, over stand-in relays:
+  - a world and the whole account from one QR, with the same four digits on both sides;
+  - two answers both refused, and both told;
+  - no answer heard without the secret, or for a QR shown before;
+  - a wrong number ends both sides;
+  - create refused.
+- `e2e/passkey.e2e.test.ts` ("The phone shows the code, and BitLogin's own page reads it"), with
+  `window.nswp.scanCode` stood in:
+  - the scan on `/headset/` signs the world and the headset's BitLogin in;
+  - `null` and foreign text put the press back;
+  - a code posted by the opener is ignored;
+  - `/connect/` signs in as the whole account;
+  - "Can't scan?" shows the typed code.
+

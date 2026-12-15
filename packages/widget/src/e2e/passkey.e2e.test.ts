@@ -5433,6 +5433,164 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
+    "The phone shows the code, and BitLogin's own page reads it (docs/phone-shows-the-code.md Q1–Q5, Q9), with the browser's scan stood in: on /headset/ one scan signs the world in and BitLogin on the headset as the whole account, four digits on both screens; no code read, or text that isn't a BitLogin code, puts the press back; a code posted by the opener is ignored; on /connect/ the scan signs the page in as the whole account, and the typed code stays one press away",
+    async () => {
+      for (const relay of relays) relay.keepsEphemeral = false;
+      const QUEST = "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/35.1 Chrome/126.0 VR Safari/537.36";
+      // BitBrowser's own stand-in for its scan (Q9): the text the test puts there, or null, as a cancelled scan gives.
+      const standIn = () => {
+        (window as any).nswp = { scanCode: async () => (window as any).__qr ?? null };
+      };
+      const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${origin}/signer/index.html" style="width:1px;height:1px;border:0;position:absolute;left:-9px"></iframe>
+<button id="phone">Sign In using Phone</button>
+<script type="module">
+  const SIGNIN = "${origin}";
+  const frame = document.getElementById("signer");
+  window.heard = [];
+  addEventListener("message", (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN) window.heard.push(e.data); });
+  document.getElementById("phone").onclick = () => { window.opened = window.open(SIGNIN + "/headset/", "bitlogin-headset", "popup"); };
+  window.ask = (message, wait = 4000) => new Promise((done) => {
+    const id = "q" + Math.random().toString(36).slice(2, 8);
+    const on = (e) => { if (e.source === frame.contentWindow && e.origin === SIGNIN && e.data && e.data.id === id) { removeEventListener("message", on); done(e.data); } };
+    addEventListener("message", on);
+    frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...message }, SIGNIN);
+    setTimeout(() => done({ t: "no answer" }), wait);
+  });
+</script>`;
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        // The phone, signed in.
+        const phone = await browser.newContext();
+        const account = await phone.newPage();
+        await account.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
+        const made = account.locator("bitlogin-auth");
+        await made.locator('[data-action="goto-create"]').click();
+        await startPasswordSignUp(made, `qr-${Date.now().toString(36)}`);
+        await completeRecoveryCeremony(made);
+        await made.locator(".pubkey").waitFor({ timeout: 120_000 });
+        const npub = ((await made.locator(".pubkey").textContent()) ?? "").trim();
+        /** The phone's /pair/: Show a code for the headset to scan, and the QR's text. */
+        const showQr = async () => {
+          const pair = await phone.newPage();
+          await pair.goto(`${origin}/pair/`);
+          await pair.locator("#show-qr").waitFor({ state: "visible", timeout: 30_000 });
+          await pair.locator("#show-qr").click();
+          await pair.locator("#step-qr").waitFor({ state: "visible", timeout: 60_000 });
+          expect(await pair.locator("#qr-box svg").count()).toBe(1);
+          const text = (await pair.locator("#qr-box").getAttribute("data-qr")) ?? "";
+          expect(text.startsWith(`${origin}/headset/#q1.`)).toBe(true);
+          expect(text.slice(`${origin}/headset/#q1.`.length)).toMatch(/^[0-9a-f]{64}\.[A-Za-z0-9_-]{22}$/u);
+          return { pair, text };
+        };
+
+        // The headset, with the browser's scan: a world, nobody signed in, and its press.
+        const headset = await browser.newContext({ userAgent: QUEST });
+        await headset.addInitScript(standIn);
+        await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
+        const world = await headset.newPage();
+        await world.goto("https://w1.bitblocks.network/");
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
+        const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#phone").click()]);
+        // The page leads with the scan, and shows no code to type until asked (Q7).
+        await page.locator("#step-scan").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await page.locator("#step-code").isVisible()).toBe(false);
+        expect(await page.locator("#site").textContent()).toBe("https://w1.bitblocks.network");
+        // No code read: the press is back, said plainly. Text that isn't a BitLogin code: not acted on.
+        await page.locator("#scan-button").click();
+        await page.locator("#said").filter({ hasText: "No code was read. Hold your phone's code in view, and press again." }).waitFor({ timeout: 30_000 });
+        expect(await page.locator("#step-scan").isVisible()).toBe(true);
+        await page.evaluate(() => ((window as any).__qr = "https://evil.example/headset/#q1.nothing"));
+        await page.locator("#scan-button").click();
+        await page.locator("#said").filter({ hasText: "That isn't a BitLogin code." }).waitFor({ timeout: 30_000 });
+
+        const first = await showQr();
+        // A code posted by the world that opened the page is never taken as a scan (Q2).
+        // Sent to BitLogin's own origin, as a world that knows where it opened the page would.
+        await world.evaluate(([text, to]) => (window as any).opened.postMessage(text, to), [first.text, origin] as const);
+        await world.evaluate(([text, to]) => (window as any).opened.postMessage({ nswp: "scan", text }, to), [first.text, origin] as const);
+        await page.waitForTimeout(2000);
+        expect(await page.locator("#scan-number-line").isVisible()).toBe(false);
+        expect(await first.pair.locator("#step-qr").isVisible()).toBe(true);
+
+        // The scan: four digits on the headset, the same among three on the phone.
+        await page.evaluate((text) => ((window as any).__qr = text), first.text);
+        await page.locator("#scan-button").click();
+        await page.locator("#scan-number-line").waitFor({ state: "visible", timeout: 60_000 });
+        const number = ((await page.locator("#scan-number").textContent()) ?? "").trim();
+        expect(number).toMatch(/^[0-9]{4}$/u);
+        await first.pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+        const choices = await first.pair.locator("#numbers button").allTextContents();
+        expect(choices).toHaveLength(3);
+        expect(choices).toContain(number);
+        for (const choice of choices) expect(choice).toMatch(/^[0-9]{4}$/u);
+        await first.pair.waitForTimeout(1000);
+        await first.pair.locator("#numbers button", { hasText: number }).click();
+        await first.pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await first.pair.locator("#ask-title").textContent()).toBe("Sign in this headset?");
+        expect(await first.pair.locator("#ask-site").textContent()).toBe("at https://w1.bitblocks.network");
+        expect(await first.pair.locator("#ask-account").isVisible()).toBe(true);
+        expect(await first.pair.locator("#ask-code").textContent()).toBe("");
+        await first.pair.waitForTimeout(1000);
+        await first.pair.locator("#vr-out").click();
+        await first.pair.locator("#ask-site-only").click();
+        await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await page.locator("#said").textContent()).toContain("BitLogin on this headset is signed in too.");
+        await first.pair.locator("#said").filter({ hasText: "Signed in on the headset at https://w1.bitblocks.network." }).waitFor({ timeout: 60_000 });
+        await pressBackIntoVr(page, 30_000);
+        await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
+        const state = await world.evaluate(() => (window as any).ask({ t: "state" }));
+        expect(encodeNpub(state.pubkey)).toBe(npub);
+        const headsetOwn = await headset.newPage();
+        await headsetOwn.goto(`${origin}/connect/`);
+        await headsetOwn.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 60_000 });
+        expect(((await headsetOwn.locator("#account-slot bitlogin-auth .pubkey").textContent()) ?? "").trim()).toBe(npub);
+
+        // /connect/ on a computer with the scan: the typed code is one press away.
+        const typed = await browser.newContext();
+        await typed.addInitScript(standIn);
+        const typedPage = await typed.newPage();
+        await typedPage.goto(`${origin}/connect/`);
+        const typedWidget = typedPage.locator("#account-slot bitlogin-auth");
+        await typedWidget.locator('[data-action="goto-phone"]').click();
+        await typedWidget.locator('[data-action="phone-typed"]').click();
+        await typedWidget.locator("[data-phone-code]").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
+        await typed.close();
+
+        // And the scan there: the whole account, signed in.
+        const desk = await browser.newContext();
+        await desk.addInitScript(standIn);
+        const deskPage = await desk.newPage();
+        await deskPage.goto(`${origin}/connect/`);
+        const widget = deskPage.locator("#account-slot bitlogin-auth");
+        await widget.locator('[data-action="goto-phone"]').click();
+        await widget.locator('[data-action="phone-scan"]').waitFor({ state: "visible", timeout: 30_000 });
+        const second = await showQr();
+        await deskPage.evaluate((text) => ((window as any).__qr = text), second.text);
+        await widget.locator('[data-action="phone-scan"]').click();
+        const numberAt = widget.locator("[data-phone-number]");
+        await numberAt.waitFor({ state: "visible", timeout: 60_000 });
+        const deskNumber = ((await numberAt.textContent()) ?? "").trim();
+        expect(deskNumber).toMatch(/^[0-9]{4}$/u);
+        await second.pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+        await second.pair.waitForTimeout(1000);
+        await second.pair.locator("#numbers button", { hasText: deskNumber }).click();
+        await second.pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await second.pair.locator("#ask-title").textContent()).toBe("Sign this device in to your whole BitLogin account?");
+        await second.pair.waitForTimeout(1000);
+        await second.pair.locator("#ask-site-only").click();
+        await widget.locator(".pubkey").waitFor({ timeout: 60_000 });
+        expect(((await widget.locator(".pubkey").textContent()) ?? "").trim()).toBe(npub);
+        await second.pair.locator("#said").filter({ hasText: "Signed in on that device, as your whole account." }).waitFor({ timeout: 60_000 });
+      } finally {
+        for (const relay of relays) relay.keepsEphemeral = true;
+        await browser.close();
+      }
+    },
+    300_000
+  );
+
+  it(
     "BitPortal's switch (2026-12-10): a headset at a bitportal.network world signs in from the phone through login.bitportal.network's /headset/, with the phone's existing account at bitlogin.network, and each page names the address it is at; the sign-in window there offers to bring the account",
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;

@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, headsetPairUrl, phoneAddress, renderQrSvg, VR_CHOICES, VR_WAY } from "../vendor/bitlogin/bitlogin-window.js";
+import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, phoneAddress, readQrText, renderQrSvg, showQrNumber, VR_CHOICES, VR_WAY } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +29,7 @@ const phoneAt = phoneAddress(location.origin, document.documentElement.dataset.p
 if (phoneAt !== location.origin) {
   $("check").querySelector("strong").textContent = `Check that the address bar says ${location.host}.`;
   $("phone-at").textContent = `${new URL(phoneAt).host}/pair`;
+  $("scan-phone-at").textContent = `${new URL(phoneAt).host}/pair`;
 }
 
 // The first line is the trust: said again whenever this page is looked at again, as a world may have moved it.
@@ -45,6 +46,16 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 const creating = location.hash === "#create";
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 let handedOver = false;
+
+// The phone shows the code, and this page reads it (docs/phone-shows-the-code.md Q2): only where the browser gives
+// this page, top-level at one of BitLogin's sign-in addresses, its scan, and never for Create (a typed code only).
+// Where it doesn't, the typed code, as before (Q7). The scan is taken from the browser's own call, after a press here,
+// and never from a message: the world that opened this page can send those.
+const scanHere = () => !creating && window.top === window && typeof window.nswp?.scanCode === "function" && isSignInAddress(location.origin);
+/** Whether the person asked for the typed code instead of the scan. */
+let typedInstead = false;
+/** Whether the offer under way answers a QR: its number has four digits. */
+let scanned = false;
 
 let worker = null;
 let found = null;
@@ -107,6 +118,7 @@ const begin = async () => {
   $("again").hidden = true;
   $("back").hidden = true;
   $("step-code").hidden = true;
+  $("step-scan").hidden = true;
   say("Finding the world you came from.");
   findingSince ||= Date.now();
   // Where the page has two signers (an application's client and a family site's beside it), the family site's: a
@@ -137,6 +149,14 @@ const begin = async () => {
     if (!found.guest) return say("There is no guest account here to secure. Go back to the world and press Sign In using Phone, or make an account at bitlogin.network on your phone first.");
   }
   handedOver = false;
+  scanned = false;
+  $("scan-number-line").hidden = true;
+  if (scanHere() && !typedInstead) {
+    $("step-scan").hidden = false;
+    $("scan-button").disabled = false;
+    say("");
+    return;
+  }
   try {
     worker ??= await createHeadlessSigner(relays);
     // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
@@ -179,7 +199,11 @@ const look = async () => {
   } catch {
     now = { status: "ended" };
   }
-  if (now.status === "found" && now.number !== undefined) {
+  if (now.status === "found" && now.number !== undefined && scanned) {
+    $("scan-number").textContent = showQrNumber(now.number);
+    $("scan-number-line").hidden = false;
+    say("");
+  } else if (now.status === "found" && now.number !== undefined) {
     $("number").textContent = String(now.number);
     $("number-line").hidden = false;
   }
@@ -200,6 +224,7 @@ const look = async () => {
   }
   if (now.status === "paired" && now.sealed) {
     $("step-code").hidden = true;
+    $("scan-number-line").hidden = true;
     say("Signing in.");
     // To the world's own signer, by the hand-off, as Allow passes one. It checks the site and keeps the grant. A world
     // held back while this page is in front answers late: the page asks again, for about a minute, rather than drop
@@ -254,12 +279,48 @@ const look = async () => {
   }
   if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
     $("step-code").hidden = true;
+    $("scan-number-line").hidden = true;
     say(now.status === "expired" ? (creating ? "This ran out of time. Your guest account is as it was." : "The code ran out. Nothing was signed in.") : creating ? "The phone said no, or the number typed there wasn't this page's. Your guest account is as it was." : "The phone said no, so nothing was signed in.");
     $("again").hidden = false;
     return;
   }
   polling = setTimeout(look, 700);
 };
+
+$("scan-button").addEventListener("click", async () => {
+  if (!found || !scanHere()) return;
+  $("scan-button").disabled = true;
+  let text = null;
+  try {
+    text = await window.nswp.scanCode();
+  } catch {
+    text = null;
+  }
+  $("scan-button").disabled = false;
+  if (typeof text !== "string") return say("No code was read. Hold your phone's code in view, and press again.");
+  if (!readQrText(text)) return say("That isn't a BitLogin code. On your phone, open bitlogin.network/pair and press Show a code for the headset to scan.");
+  $("step-scan").hidden = true;
+  say("Answering your phone.");
+  try {
+    worker ??= await createHeadlessSigner(relays);
+    // Settled just before the answer (184, 186): the world's signer's key now, and its application's set.
+    const set = await found.worldSet();
+    // One scan does both: the world's grant, and BitLogin on this headset as the whole account (W1).
+    const accountKey = await worker.beginHandoff();
+    await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text);
+    scanned = true;
+    say("Your phone shows a number in a moment.");
+    look();
+  } catch {
+    $("step-scan").hidden = false;
+    say("That didn't work. Check this headset is online, then scan again.");
+  }
+});
+$("scan-typed").addEventListener("click", () => {
+  typedInstead = true;
+  $("step-scan").hidden = true;
+  void begin();
+});
 
 $("again-button").addEventListener("click", () => {
   stop();

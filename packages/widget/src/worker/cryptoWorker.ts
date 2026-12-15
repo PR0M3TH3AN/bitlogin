@@ -145,6 +145,7 @@ import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
 import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
 import { sealAccount, readAccount } from "./accountHandoff.js";
+import { readQrText } from "../embedded/pairQr.js";
 import type {
   WorkerRequest,
   WorldSavePayload,
@@ -1987,8 +1988,18 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; account?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; account?: unknown; scanned?: unknown };
       if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
+      // The phone showed the code, and this page read it (docs/phone-shows-the-code.md Q2): only BitLogin's own page,
+      // at one of its sign-in addresses, answers a QR. What isn't Q1's address is said plainly and not acted on.
+      let qr: { phoneKey: string; secret: string } | undefined;
+      if (p.scanned !== undefined) {
+        if (!isSignInAddress(selfOrigin())) throw new Error("That is done at BitLogin's own address.");
+        if (p.create === true) throw new Error("An account is made from a typed code only.");
+        const read = readQrText(p.scanned);
+        if (!read) throw new Error("That isn't a BitLogin code.");
+        qr = { phoneKey: read.phoneKey, secret: read.secret };
+      }
       const site = grantSite(p.site);
       if (!site) throw new Error("That is not a site.");
       // The whole account (docs/phone-shows-the-code.md W2): asked only by BitLogin's own page, at one of its sign-in
@@ -2010,7 +2021,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // A creating offer carries the set too (docs/pair-a-headset.md P1, 2026-12-11): allowed on the phone, once the account is made.
       const asked = p.wants === undefined ? null : readPermissions(p.wants);
       const wants = asked && mayHold(site, asked) ? asked : undefined;
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(account ? { account } : {}) });
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(account ? { account } : {}), ...(qr ? { qr } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {
@@ -2168,6 +2179,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const offers = await phonePaired.phone.find(String((payload as { code?: unknown }).code ?? ""));
       for (const offer of offers) phonePaired.offers.set(offer.id, offer);
       return { offers };
+    }
+    // The phone shows the code (docs/phone-shows-the-code.md Q1, Q3): a QR for this phone's own address, and what
+    // answered it. One device answering is found as a typed code's offer is, and goes on the same way: its number
+    // (four digits, Q4), the question, the answer. Two or more are all refused, and told so.
+    case "pairQrShow": {
+      phonePaired?.phone.stop();
+      phonePaired = { phone: phonePairing({ relayUrls: vaultRelayUrls }), offers: new Map(), numbers: new Map() };
+      return phonePaired.phone.qrShow(selfOrigin());
+    }
+    case "pairQrPoll": {
+      if (!phonePaired) return { status: "expired" };
+      const { phone, offers } = phonePaired;
+      const heard = phone.qrPoll();
+      if (heard.status === "found" && heard.offers?.[0]) {
+        offers.set(heard.offers[0].id, heard.offers[0]);
+        return { status: "found", offers: heard.offers };
+      }
+      if (heard.status === "two") {
+        phonePaired = null;
+        for (const offer of heard.offers ?? []) await phone.end(offer).catch(() => {});
+        phone.stop();
+      }
+      return { status: heard.status };
     }
     case "pairFound":
     case "pairEnd": {
@@ -4369,7 +4403,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
