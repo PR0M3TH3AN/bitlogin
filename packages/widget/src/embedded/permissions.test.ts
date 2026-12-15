@@ -502,3 +502,25 @@ describe("where buying is open (docs/paying.md PY11)", () => {
     expect(buyingOpenAt(undefined)).toBe(false);
   });
 });
+
+describe("signing in to relays for an application (NIP-42, kind 22242; BitPortal's Agents panel, 2026-12-15)", () => {
+  // The owner, through the orchestrator: "Yes please cover as much as possible". BitPortal names 22242 in its set, so
+  // its Agents panel can answer relays that ask it to sign in. A set that names it is signed for, as any kind in it;
+  // a site with no set never is (policy.ts NEVER_KINDS).
+  const withAuth = readPermissions({ sign: [1, 22242] })!;
+
+  it("is a kind an application may ask for, shown with the kinds that deserve a second look", () => {
+    expect(withAuth).not.toBeNull();
+    expect(NEVER_FOR_APPS).not.toContain(22242);
+    expect(mayHold("https://bitportal.network", withAuth)).toBe(true);
+    expect(describePermissions(withAuth, SITE).sensitive.join(" ")).toContain("sign in to relays as you");
+    // Answered on timers, as relays ask: counted with the quiet ones.
+    expect(limitClass(22242)).toBe("quiet");
+  });
+
+  it("is signed with exactly the relay's tags and the site's mark, and never without the set", () => {
+    const auth = { kind: 22242, content: "", tags: [["relay", "wss://relay.example"], ["challenge", "abc123"]] };
+    expect(prepareForApp(withAuth, auth, SITE, NOW)).toEqual({ kind: 22242, created_at: NOW, content: "", tags: [["relay", "wss://relay.example"], ["challenge", "abc123"], [APP_SITE_TAG, SITE]] });
+    expect(prepareForApp(readPermissions({ sign: [1] })!, auth, SITE, NOW)).toBeNull();
+  });
+});
