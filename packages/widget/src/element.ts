@@ -31,6 +31,9 @@ import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker
 import type { Profile } from "./embedded/profile.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
+import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
+import { inHeadsetBrowser } from "./embedded/headset.js";
+import { isLocalAddress, isSignInAddress } from "./embedded/permissions.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
 const withStoresLine = (message: string): string => {
@@ -71,7 +74,8 @@ type Screen =
   | "vault-manage"
   | "vault-offer"
   | "unlock"
-  | "lock-settings";
+  | "lock-settings"
+  | "phone";
 
 interface ConfirmSlot {
   index: number;
@@ -87,6 +91,9 @@ const OPTION_ICONS = {
   recover: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5v5h5"/><path d="M4.2 14a8 8 0 1 0 1.9-8.3L2.5 10"/></svg>`,
   passkey: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5c-3 0-5.5 2.4-5.5 5.4v2.3c0 3.4-.7 5.3-1.6 6.8"/><path d="M12 7.2a2.9 2.9 0 0 0-2.9 2.9v2.1c0 2.6-.5 4.6-1.3 6.3"/><path d="M12 10.5v2.2c0 2.7-.4 4.9-1.1 6.8"/><path d="M15 9.6c.3.7.4 1.5.4 2.4 0 2.9-.3 5.3-.9 7.3"/><path d="M17.5 8.9c.6 3.4.4 7.1-.4 10.2"/></svg>`
 } as const;
+
+/** "Sign in using phone" at BitLogin's live addresses: on with the whole account's hand-off, in a change of its own. */
+const PHONE_SIGN_IN = false;
 
 const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
 
@@ -120,6 +127,29 @@ export class BitLoginAuthElement extends HTMLElement {
   /** Welcome-screen disclosure for non-primary sign-in paths; survives
    *  re-renders so an open menu doesn't snap shut on an error render. */
   private moreOptionsOpen = false;
+  /**
+   * "Sign in using phone" (NSWP docs/backlog/phone-sign-in-reliable.md; the owner, 2026-12-15): offered only where
+   * BitLogin's own account page asks for it (`phone-sign-in`), at one of BitLogin's own addresses, as the phone's
+   * /pair/ takes codes only from those. The same words as the kit's menu row, so it reads as one feature.
+   */
+  private get phoneHere(): boolean {
+    return this.hasAttribute("phone-sign-in") && isSignInAddress(location.origin);
+  }
+  /**
+   * The press itself, off at BitLogin's live addresses until the phone can hand this page the whole account (the
+   * owner's "The whole account", 2026-12-15; its own change). A local copy has it, for tests.
+   */
+  private get phoneSignInHere(): boolean {
+    return this.phoneHere && (PHONE_SIGN_IN || isLocalAddress(location.origin));
+  }
+  /** In a headset (a headset's browser, or one that says it can run VR), the phone is the first way offered. */
+  private phoneFirst = typeof navigator !== "undefined" && inHeadsetBrowser(navigator.userAgent);
+  /** The code this page shows for the phone, its QR's address, and the number the phone asks, once it asks. */
+  private phoneOffer: { code: string; url: string; minutes: number; number?: number } | null = null;
+  private phoneSaid = "";
+  private phoneTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Each start of the phone's code: an older one's answer is never taken once another has begun. */
+  private phoneRun = 0;
   /**
    * `start="sign-in"` (2026-12-10, BitLogin's window as a panel in a headset): open at the password form, its first
    * field focused, where nobody is signed in and no account is kept here; offer a passkey only where the platform says
@@ -338,6 +368,19 @@ export class BitLoginAuthElement extends HTMLElement {
       .configure({ vaultRelayUrls: this.vaultRelayUrls, discoveryRelayUrls: this.discoveryRelayUrls, ...(isOwnBitLoginPage() ? { ownPage: true } : {}) })
       .then(() => this.tryRestoreSession());
 
+    // A browser that can run VR is a headset's, for which way comes first: asked once, quietly (it needs no permission).
+    if (this.phoneSignInHere && !this.phoneFirst) {
+      const xr = (navigator as Navigator & { xr?: { isSessionSupported?: (mode: string) => Promise<boolean> } }).xr;
+      void xr?.isSessionSupported?.("immersive-vr").then(
+        (vr) => {
+          if (vr && !this.phoneFirst) {
+            this.phoneFirst = true;
+            if (this.screen === "welcome" || this.screen === "login") this.render();
+          }
+        },
+        () => undefined
+      );
+    }
     this.root.addEventListener("click", (e) => this.onClick(e));
     this.root.addEventListener("submit", (e) => this.onSubmit(e));
     this.root.addEventListener("change", (e) => void this.onFileChange(e));
@@ -365,6 +408,7 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   disconnectedCallback(): void {
+    this.stopPhone();
     if (this.lockWatch !== null) clearInterval(this.lockWatch);
     this.lockWatch = null;
     this.stopTakeBackChecks();
@@ -1058,6 +1102,7 @@ export class BitLoginAuthElement extends HTMLElement {
     // two screens that display it is showing.
     if (screen !== "export" && screen !== "save-key") this.exportedNsec = "";
     if (screen !== "export") this.revealNeedsProof = false;
+    if (screen !== "phone") this.stopPhone();
     this.screen = screen;
     this.errorMessage = undefined;
     this.credentialUnmade = null;
@@ -1298,6 +1343,16 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.handleExtensionSignIn();
       case "extension-continue":
         this.handleExtensionConfirm();
+        return;
+      case "goto-pair":
+        // This phone (or computer) answers another device's "Sign in using phone" at BitLogin's /pair/, where the
+        // accounts people have are kept (bitlogin.network, also from login.bitportal.network).
+        window.location.assign(new URL("/pair/", phoneAddress(location.origin, document.documentElement.dataset.pairAt)).href);
+        return;
+      case "goto-phone":
+        if (!this.phoneSignInHere) return;
+        this.goto("phone");
+        void this.startPhone();
         return;
       case "goto-bunker":
         this.pendingBunker = null;
@@ -1942,6 +1997,93 @@ export class BitLoginAuthElement extends HTMLElement {
    * the secret. Runs alongside the paste form -- whichever leg completes first
    * wins, and the worker refuses a superseded listen.
    */
+  /**
+   * "Sign in using phone": the same code and QR as BitLogin's /headset/ page, shown here, for the phone's /pair/ to
+   * answer. The phone seals its answer to a one-time key made in this page's own worker (handoffBegin), and only that
+   * worker can open it. The number the phone asks is shown here only.
+   */
+  private async startPhone(): Promise<void> {
+    this.stopPhone();
+    const run = ++this.phoneRun;
+    this.phoneOffer = null;
+    this.phoneSaid = "";
+    this.render();
+    try {
+      const { recipientPublicKey } = await this.worker.handoffBegin();
+      const offer = await this.worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), recipientPublicKey);
+      if (run !== this.phoneRun || this.screen !== "phone") return void this.worker.headsetCancel().catch(() => undefined);
+      const pairAt = document.documentElement.dataset.pairAt;
+      this.phoneOffer = {
+        code: offer.code,
+        url: headsetPairUrl(location.origin, offer.code, pairAt),
+        minutes: Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60))
+      };
+      this.render();
+      this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
+    } catch {
+      if (run !== this.phoneRun) return;
+      this.phoneSaid = "That didn't work. Check this device is online, then show a new code.";
+      this.render();
+    }
+  }
+
+  private async pollPhone(run: number): Promise<void> {
+    this.phoneTimer = null;
+    if (run !== this.phoneRun || this.screen !== "phone") return;
+    let now: Awaited<ReturnType<WorkerClient["headsetPoll"]>>;
+    try {
+      now = await this.worker.headsetPoll();
+    } catch {
+      now = { status: "ended" };
+    }
+    if (run !== this.phoneRun || this.screen !== "phone") return;
+    if (now.status === "found" && now.number !== undefined && this.phoneOffer && this.phoneOffer.number !== now.number) {
+      this.phoneOffer = { ...this.phoneOffer, number: now.number };
+      this.render();
+    }
+    if (now.status === "paired" && now.sealed) {
+      this.phoneOffer = null;
+      this.phoneSaid = "Signing in.";
+      this.render();
+      let signedIn = false;
+      try {
+        signedIn = await this.takePhoneSignIn(now.sealed);
+      } finally {
+        // The phone is told how it ended, so it says "Signed in" rather than only "Sent.".
+        void this.worker.headsetTell(signedIn).catch(() => undefined);
+      }
+      if (!signedIn && run === this.phoneRun) {
+        this.phoneSaid = "This device couldn't use that sign-in, so nothing changed. Show a new code, and scan it with your phone again.";
+        this.render();
+      }
+      return;
+    }
+    if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
+      this.phoneOffer = null;
+      this.phoneSaid = now.status === "expired" ? "The code ran out. Nothing was signed in." : "The phone said no, so nothing was signed in.";
+      this.render();
+      return;
+    }
+    this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
+  }
+
+  /**
+   * The phone's answer, taken in by this page's worker. Held until the owner says what a phone gives BitLogin's own
+   * page (the whole account, or a site's signing only): until then nothing is opened, and the phone is told so.
+   */
+  private async takePhoneSignIn(_sealed: { senderPublicKey: string; payload: string }): Promise<boolean> {
+    return false;
+  }
+
+  /** The code is dropped here and in the worker: leaving the screen, a new code, or the element going. */
+  private stopPhone(): void {
+    if (this.phoneTimer !== null) clearTimeout(this.phoneTimer);
+    this.phoneTimer = null;
+    if (this.phoneOffer) void this.worker.headsetCancel().catch(() => undefined);
+    this.phoneRun++;
+    this.phoneOffer = null;
+  }
+
   private async startNostrconnect(): Promise<void> {
     try {
       const { uri } = await this.worker.nip46NostrconnectStart({
@@ -2771,7 +2913,9 @@ export class BitLoginAuthElement extends HTMLElement {
                  <div class="divider"></div>`
               : ""
           }
-          <button class="primary" data-action="goto-login">Sign in</button>
+          ${this.phoneSignInHere && this.phoneFirst ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
+          <button class="${this.phoneSignInHere && this.phoneFirst ? "secondary" : "primary"}" data-action="goto-login">Sign in</button>
+          ${this.phoneSignInHere && !this.phoneFirst ? `<button class="secondary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
           <button class="secondary" data-action="goto-create">Create account</button>
           <button class="options-toggle ${this.moreOptionsOpen ? "open" : ""}" type="button" data-action="toggle-more" aria-expanded="${this.moreOptionsOpen}">
             More sign-in options ${CHEVRON_DOWN}
@@ -2813,6 +2957,26 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderError()}
           <button class="primary" type="button" data-action="extension-continue">This is me — continue</button>
         `;
+
+      case "phone": {
+        const offer = this.phoneOffer;
+        const said = this.phoneSaid ? `<p class="sub" role="status">${escapeHtml(this.phoneSaid)}</p>` : "";
+        const body = offer
+          ? `<p class="sub">On your phone, scan this, or open <strong>${escapeHtml(new URL(offer.url).host)}/pair</strong> and type the code.</p>
+             <div class="qr-wrap" aria-hidden="true" data-phone-url="${escapeHtml(offer.url)}">${qrSvgIfReady(offer.url, "A QR code for your phone", () => this.render()) ?? '<span class="spinner"></span>'}</div>
+             <p class="phone-code" data-phone-code aria-label="The code">${escapeHtml(offer.code)}</p>
+             ${offer.number !== undefined ? `<p class="phone-number">Your phone asks: <strong data-phone-number>${offer.number}</strong></p>` : ""}
+             <p class="small">The code lasts ${offer.minutes} minutes and works once. Your phone has to be signed in to BitLogin.</p>`
+          : this.phoneSaid
+            ? `<button class="secondary" type="button" data-action="goto-phone">Show a new code</button>`
+            : `<p class="sub"><span class="spinner"></span>Making a code for your phone…</p>`;
+        return `
+          ${this.renderScreenHead("Sign in using phone", this.startAtSignIn ? "goto-login" : "goto-welcome")}
+          ${said}
+          ${body}
+          <p class="small">Check that the address bar says ${escapeHtml(location.host)}. Nothing is typed on this device.</p>
+        `;
+      }
 
       case "bunker-connect": {
         // The auth URL is validated https-only in core (sanitizeAuthUrl);
@@ -3025,6 +3189,13 @@ export class BitLoginAuthElement extends HTMLElement {
         return `
           ${this.renderScreenHead("Sign in")}
           ${this.renderError()}
+          ${
+            this.phoneSignInHere && this.phoneFirst
+              ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>
+                 <p class="small">Nothing to type here: your phone signs this headset in.</p>
+                 <div class="divider"></div>`
+              : ""
+          }
           <form data-form="login" autocomplete="on">
             <label for="loginName">Login name</label>
             <input type="text" name="loginName" id="loginName" autocomplete="username" autocapitalize="none" spellcheck="false" required />
@@ -3037,6 +3208,7 @@ export class BitLoginAuthElement extends HTMLElement {
               ${this.busy ? '<span class="spinner"></span>Signing in…' : "Sign in"}
             </button>
           </form>
+          ${this.phoneSignInHere && !this.phoneFirst ? `<button class="secondary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
           ${
             this.startAtSignIn
               ? `<button class="secondary" type="button" data-action="goto-passkey" data-passkey-here ${this.passkeyHere === true ? "" : "hidden"}>Use a passkey instead</button>
@@ -3145,6 +3317,7 @@ export class BitLoginAuthElement extends HTMLElement {
           method !== "bitlogin"
             ? `<p class="small">${altNote} Wallet connections, password rotation, and identity export are features of BitLogin accounts — create one to get your settings on every device.</p>`
             : `
+          ${this.phoneHere ? `<button class="secondary" type="button" data-action="goto-pair">Sign in another device</button>` : ""}
           <button class="secondary" type="button" data-action="goto-vault-manage">Wallet connections</button>
           <button class="secondary" type="button" data-action="goto-health">Check account backup health</button>
           <button class="secondary" type="button" data-action="goto-change-password">Rotate password</button>

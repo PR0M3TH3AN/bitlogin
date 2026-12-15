@@ -883,6 +883,8 @@ const makeWidget = () => {
   // In the panel the widget is dark, as the panel is, whatever the browser's theme.
   if (inPanel) widget.dataset.theme = "dark";
   if (inHeadset) widget.dataset.headset = "";
+  // "Sign in using phone" beside the password, and "Sign in another device" once signed in (2026-12-15).
+  widget.setAttribute("phone-sign-in", "");
   if (relays.vaultRelays.length) widget.setAttribute("vault-relays", relays.vaultRelays.join(","));
   if (relays.discoveryRelays.length) widget.setAttribute("discovery-relays", relays.discoveryRelays.join(","));
   return widget;
