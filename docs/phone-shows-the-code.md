@@ -1,6 +1,6 @@
 # The phone shows the code, the headset reads it
 
-**Date:** 2026-12-11. **Status:** decided, and the owner said build it (2026-12-14, last section); not built yet. Asked for by the owner through the orchestrator ("the phone
+**Date:** 2026-12-11. **Status:** decided, and the owner said build it (2026-12-14); widened on 2026-12-15 to the whole account and the scan outside VR (last section); not built yet. Asked for by the owner through the orchestrator ("the phone
 shows a QR code, and the headset reads it with its own cameras … no code to read off the headset and nothing to
 type"). The camera side is BitBrowser's: its patch hands the scanned text to the page. Everything here is BitLogin's
 side. Builds on `docs/pair-a-headset.md` (Way 1), whose notes, hand-off and words it reuses where it can. When it is
@@ -189,3 +189,147 @@ decision for the owner, with that threat answered first.
    `window.nswp.scanCode` (Q9).
 3. `reseal` (Q6), for both the QR and the typed code.
 Each is a PR into beta. Main is the owner's word, as always.
+
+## Since 12-15: the whole account, and the scan outside VR
+
+**Asked:** the owner, word for word, choosing what a phone gives BitLogin's own page: "The whole account". Of the
+whole loop (sign in on the phone, the headset scans its QR in BitBrowser or any world, and everything in BitPortal
+knows you): "This interaction is probably the most important thing in the entire ecosystem stack". The orchestrator:
+write this now, not after BitBrowser's camera spike. If the camera can't run during VR, the same QR is scanned just
+outside it.
+
+**Two things one phone can give, by one QR or one typed code.** Which one is decided by the page that answers. It is
+never decided by the QR, which carries no account and no kind (Q1 unchanged).
+- **A site's grant** (Way 1's P1, Q5 here): a world's press opens BitLogin's `/headset/`. The answer names the world
+  signer's one-time key `R` and the site its opener has. The phone asks "Sign in this headset?". It seals what Allow
+  seals.
+- **The whole account** (new, W1–W6 below): BitLogin's own account page, `/connect/`, at one of its sign-in addresses,
+  from "Sign in using phone" (`docs/pair-a-headset.md`, "Sign in using phone, on BitLogin's own account page"). The
+  answer names that page's own worker's one-time key and the page's own address. The phone asks "Sign this device in
+  to your whole BitLogin account?". It seals what a password sign-in opens.
+
+### W1. What is sealed
+
+The account hand-off, NIP-44 from a throwaway sender to the asking page's one-time key (`handoffBegin`'s key, held
+only in that page's worker). Its plain text:
+
+```json
+{ "purpose": "bitlogin:account-handoff:v1", "site": "<the asking page's origin>", "at": <seconds>,
+  "key": "<everyday key, hex>", "accountId": "…", "recoveryPublicKey": "…",
+  "activeCredentialEvent": { … }, "activeRecoveryEvent": { … },
+  "vaultRoot": "<hex, where the account has one>", "vaultEnabled": true, "everydayKeyDerived": true }
+```
+
+- The fields are what BitLogin already moves between its own workers when a panel's sign-in is brought onto its own
+  storage (`liftSessionSeal`/`liftSessionOpen`). Nothing is added: no password, no recovery phrase, no passkey.
+- With these, the device is signed in exactly as after typing the password: the wallet, files, the phrase where a
+  password session shows it, export with its proof, and Allow for other sites. Changing the password still asks for
+  the current one, as now.
+- `purpose` keeps it from being read as a site's hand-off, and a site's hand-off from being read as this. Each opener
+  refuses the other's.
+
+### W2. Who may ask for it
+
+- **Only BitLogin's own account page asks**, from the person's press of "Sign in using phone". The signer page in a
+  world's frame never asks. Its code has no such call, and the worker refuses an account offer in a session that
+  arrived by a hand-off.
+- **The site is the asking page's own address**, and one of BitLogin's sign-in addresses (`isSignInAddress`:
+  bitlogin.network, login.bitportal.network, the beta address; a local address for tests). The offer (typed code) or
+  the answer (QR, Q3) carries `"account": true` and that `site`.
+- **The phone refuses** an account offer whose site isn't a sign-in address. Before anything else it asks the address
+  question, naming that site.
+- **The opening worker refuses** a hand-off whose `site` isn't its own origin, or whose `purpose` isn't this one.
+
+### W3. The checks, the same as a site's
+
+- **Address:** the phone asks, first, "Is the code on a page whose address bar says <site's host>, on a device you
+  are holding?" (typed code). For the QR, the device's page names its own address, and the phone shows it with the
+  number.
+- **Number:** for a typed code, three numbers on the phone, the one the device shows tapped (P4a). For the QR, Q4's
+  four digits, tapped among three. A wrong tap ends it on both sides, and nothing is sent.
+- **One answer:** two devices answering one code or QR are both refused (P7, Q3).
+- **Then the question:** "Sign this device in to your whole BitLogin account?", with the device's label, the
+  address, and two lines:
+  - "It can do everything you can do here: your wallet, files, and signing in to sites."
+  - "It stays signed in until you sign out on it."
+  The press is the yes. There is no second press on the device.
+
+### W4. What the phone needs
+
+- A full session: signed in with a password, a passkey or the phrase. It must not be a session that arrived by a
+  hand-off, an extension or a remote signer, and it must not be a device key. Otherwise it says "Sign in to BitLogin on
+  this phone with your password first", and nothing is sent.
+- **With the phone's lock on:** the phone asks for its PIN before the question, as it does to open what it keeps.
+- The phone keeps a line in its device list: "<label>, signed in to your whole account, <date>". This is for the
+  person to read. It cannot sign that device out (W6).
+
+### W5. On the device
+
+- The page's worker opens it into a full session, as a password sign-in does, and keeps it as one is kept, under the
+  same lock rules. Where someone is already signed in here, the account is kept beside them, as another account on
+  this device (`docs/account-switching.md`), never in their place.
+- **The page then says who it is** ("Signed in as <login name>") and carries on where the person was:
+  - on the account page, the dashboard;
+  - in BitLogin's window for a site, that site's Allow;
+  - on a headset's `/headset/` page, opened by a world, see "The loop" below.
+- **The phone is told how it ended** (`tell`), so it says "Signed in on <label>" rather than "Sent.".
+
+### W6. Its cost, stated (the owner chose it knowing this)
+
+- **A fooled pairing gives the whole account.** Before, it gave one site's grant. The defences are the address
+  question, the number on both screens, and one answer only. The device-flow phish (someone talked into tapping a
+  number they read to them) is what they stand against.
+- **It can't be taken back from the phone.** A site's grant is ended by a take-back. A whole-account session is a
+  password sign-in: it ends when signed out on that device. Changing the password stops new sign-ins with the old
+  password, but the everyday key doesn't change, so it doesn't end a device already signed in. That is how a password
+  sign-in on a lost laptop is today, too (`docs/pair-a-headset.md` P5a for what a lost device needs).
+- **Relays see nothing new:** sealed notes between throwaway keys, as Q8.
+
+### The loop: phone signed in, the headset scans, BitPortal knows you
+
+1. In a world (BitBrowser or any browser), the person presses Sign In. The kit opens BitLogin's `/headset/` (as now).
+   Where `scanCode` exists, the page says "Show this headset the code on your phone", with one press.
+2. On the phone, `/pair/`: Sign in a headset. The phone shows the QR (Q1).
+3. The headset scans. The page answers for the world's signer (Q3–Q5): the world is signed in with its set, and, where
+   the person chose it on the phone, its family (BitPortal's worlds, `https://*.bitportal.network`). Every BitPortal
+   world then knows them without asking.
+4. The headset's own BitLogin is **not** signed in by that scan. The world's grant is the world's, as with Allow. To
+   sign the headset's BitLogin in to the whole account as well (its wallet, files and Allow in later windows), the
+   person uses "Sign in using phone" on BitLogin's account page, with the same QR from the phone.
+   **For the owner, not built:** whether one scan in a world should also give the headset's BitLogin the whole
+   account, after one more line on the phone's question. That would be two things in one press. Until the owner
+   decides, they stay two.
+
+### The scan outside VR
+
+- BitBrowser's spike asks whether the camera can run during VR. **Either way the build is the same:** the scan is
+  asked for by BitLogin's top-level page (`/headset/` or `/connect/`), from a press.
+  - Where the camera runs during VR, BitBrowser shows passthrough round the phone while the world stays behind it.
+  - Where it can't, the page is in the 2D browser, outside VR, as Way 1's page already is. The person scans there,
+    and "Back into VR" returns them, as now.
+- `scanCode` is given only to those two pages' top-level documents (Q2). `/connect/` is added to BitBrowser's list.
+  That is a change on BitBrowser's side, asked of it with this.
+- Where there is no `scanCode`, both pages show the typed code and its QR for the phone to scan (Q7), as built today.
+
+### Tests (stand-in relays only)
+
+- **The account hand-off:**
+  - it signs `/connect/` in as the phone's account, with the wallet and Allow working after;
+  - **a mismatched number** ends both sides with nothing sent;
+  - **a wrong address** (an account offer naming a site that isn't a sign-in address, or a `site` that isn't the
+    opener's origin) is refused by the phone and by the opener;
+  - a site's hand-off given to the account opener is refused, and the other way round;
+  - a phone with a hand-off or extension session refuses;
+  - an account already signed in here is kept, with the new one beside it.
+- **The QR (with `window.nswp.scanCode` stood in, Q9):** the same, from a scan on `/connect/`.
+- **The loop:** a scan on `/headset/` signs the world and its family in, and leaves the headset's BitLogin as it was.
+
+### Order of the build
+
+1. The typed-code account hand-off (W1–W6) on `/connect/`, and "Sign in using phone" turned on at the live addresses
+   with it. This is one PR into beta, from beta.
+2. The phone's `/pair/` QR (Q1, Q3, Q4), serving both kinds.
+3. The scan on `/headset/` and `/connect/` (Q2–Q5), on the stand-in `scanCode`, then BitBrowser's real one.
+4. `reseal` (Q6).
+
+Main is the owner's word, as always.
