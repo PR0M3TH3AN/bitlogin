@@ -1,6 +1,6 @@
 # The phone shows the code, the headset reads it
 
-**Date:** 2026-12-11. **Status:** proposed, its three choices decided (below); not built. Asked for by the owner through the orchestrator ("the phone
+**Date:** 2026-12-11. **Status:** decided, and the owner said build it (2026-12-14, last section); not built yet. Asked for by the owner through the orchestrator ("the phone
 shows a QR code, and the headset reads it with its own cameras … no code to read off the headset and nothing to
 type"). The camera side is BitBrowser's: its patch hands the scanned text to the page. Everything here is BitLogin's
 side. Builds on `docs/pair-a-headset.md` (Way 1), whose notes, hand-off and words it reuses where it can. When it is
@@ -141,3 +141,51 @@ The same `reseal` serves the typed-code way too, once the phone's worker keeps t
 2. **Reseal without a second press** (Q6): a restarting world shouldn't cost a scan. It can't widen anything.
 3. **BitBrowser's scan goes only to BitLogin's two addresses** (Q2), and BitLogin's page checks its own origin too.
    BitBrowser's scan channel is in Q2.
+
+## Since 12-11: what the build follows (2026-12-14)
+
+The owner said yes to building this ("Yes, build it", through the orchestrator, 2026-12-14). BitBrowser starts with its
+camera spike (`docs/qr-scan.md`: can the camera run while VR does). Q1–Q9 stand as written. This section adds what
+BitLogin learned since 12-11, and states two of Way 1's rules outright, so the build doesn't have to infer them.
+
+**Q1–Q2, Q7 unchanged.** What the QR carries is a throwaway key `P` and a one-pairing secret `s`, no account and no
+key of it. It is listened for 3 minutes and shown only while the phone's page is in front. The scan is
+`window.nswp.scanCode()`, only in BitLogin's own top-level `/headset/` page, after a press. Where there is no scanner,
+or the camera is refused, the typed code is unchanged.
+
+**The world's signer, its key and the set, settled just before the answer (184, 186).** In a room with two signers at
+BitLogin's address (an application's client and the world signer beside it, as BitPortal's), the page's first pick
+can be the wrong frame, and a frame's key goes with its worker when it reloads. So, as Way 1 now does, the headset page
+calls `found.worldSet()` after the scan and **before** it publishes Q3's answer:
+- `to` is the key the world signer gives at that moment, not the one from its first hello;
+- `wants` is the application's set said by **any** of this world's signers, waited for up to 1.5 s, and only where
+  `mayHold` allows it for this site;
+- the "Signing in as …" check and the guest check read the frame chosen last.
+A frame that reloads after the answer went out is Q6's `reseal`, as written.
+
+**One Allow.** The phone's "Sign in this headset?" press is the only Allow. It covers the site (or its family), the
+device and every item of the application's set, as Way 1's P1. The headset asks nothing more after it: the world ends
+signed in with the set, not "needs more". `reseal` (Q6) reuses that same Allow and can name only a new key.
+
+**No merging.** As Way 1 (P6): a QR sign-in is offered only where nobody is signed in on the headset, or a guest is.
+Where a guest is, the account signs in **instead** of the guest (an account wins over a guest, G7a). The guest is left
+as it was: never joined to the account, and nothing of it moves. An account already signed in on the headset is never
+replaced by a scan. The page says to sign out first.
+
+**Kept or for this visit (181, 185).** As Way 1: with the lock on, the sign-in is for the visit only, and
+`state().remembered` says which it is. The phone's words are the same as for the typed code.
+
+**Create an account using Phone stays on the typed code in this first version.** Create sends the other way: the
+guest's recovery phrase goes from the headset to the phone that answered. If a stranger holds up their own phone's QR,
+they would see the number themselves. The only defence then would be a person in VR reading a login name that doesn't
+exist yet. With the typed code, the headset shows its number and only a phone in front of the person can type it.
+The cost: a guest securing their account still reads a code off the headset. Moving create to the QR is a separate
+decision for the owner, with that threat answered first.
+
+**Order of the build, after BitBrowser's spike says the camera runs during VR:**
+1. The phone's `/pair/` "Sign in a headset" (Q1, Q3 listening, Q4 three numbers), on beta, behind the scan channel's
+   absence. Nothing changes for anyone until a browser offers `scanCode`.
+2. The headset page: press, scan, `worldSet`, answer, number, hand-off (Q2–Q5), with Chromium tests on the stand-in
+   `window.nswp.scanCode` (Q9).
+3. `reseal` (Q6), for both the QR and the typed code.
+Each is a PR into beta. Main is the owner's word, as always.
