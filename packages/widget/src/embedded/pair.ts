@@ -112,6 +112,13 @@ export function headsetPairUrl(here: string, code: string, named?: string): stri
 export const headsetPagesFor = (phone: string): readonly string[] => (phone === MOVE_FROM ? [MOVE_FROM, MOVE_TO] : [phone]);
 
 /**
+ * Whether an offer's `page`, which the whole account would be sealed to (docs/phone-shows-the-code.md W2), is one of
+ * BitLogin's pages this phone takes codes from. A local copy takes any local address, as for links.
+ */
+export const accountPageOk = (phone: string, page: unknown): boolean =>
+  typeof page === "string" && cleanOrigin(page) === page && (headsetPagesFor(phone).includes(page) || (isLocalAddress(phone) && isLocalAddress(page)));
+
+/**
  * A phone's link, read: the code, and the address of the headset page it came from where the link names one of
  * BitLogin's own that this phone takes codes from (`page`). Anything else named is not believed: `page` is then
  * this phone's own address, as before.
@@ -153,6 +160,13 @@ export interface PairOffer {
   /** The headset holds a guest, and asks for it to be secured as an account made on the phone. */
   create?: true;
   /**
+   * The whole account (docs/phone-shows-the-code.md W1–W6; the owner, 2026-12-15): the one-time key of the worker of
+   * BitLogin's own page that will open it, and that page's address (`page`). The phone seals the account only to a
+   * page at one of BitLogin's sign-in addresses, and that page opens it only at its own address.
+   */
+  account?: string;
+  page?: string;
+  /**
    * What the world's application asks for beyond a note and a reaction, as its signer told BitLogin's headset page
    * (2026-12-07, the owner: "one approval on the phone"). Shown on the phone, every item in words, and allowed there in
    * the one Allow: the world is then signed in with nothing more to press in the headset. Read again here, and only for
@@ -183,8 +197,15 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   let salt = "";
   let hint = "";
   let wants: AppPermissions | undefined;
+  let account: string | undefined;
+  let page: string | undefined;
   try {
-    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown; wants?: unknown };
+    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown; wants?: unknown; account?: unknown; page?: unknown };
+    // Read as said: whether the page is one of BitLogin's is the phone's check, refused there in words (W2).
+    if (typeof content.account === "string" && HEX64.test(content.account) && typeof content.page === "string" && cleanOrigin(content.page) === content.page) {
+      account = content.account;
+      page = content.page;
+    }
     create = content.create === true;
     if (typeof content.salt === "string" && /^[0-9a-f]{32}$/u.test(content.salt)) salt = content.salt;
     if (typeof content.hint === "string" && /^[0-9a-f]{2}$/u.test(content.hint)) hint = content.hint;
@@ -199,7 +220,7 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   // An offer with no salt or hint is of the kind before 2026-11-30, which named its code by a hash that could be
   // searched: it is no offer.
   if (!salt || !hint) return null;
-  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}), ...(wants && to ? { wants } : {}), ...(wants && to && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {}) };
+  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}), ...(account && page && !create ? { account, page } : {}), ...(wants && to ? { wants } : {}), ...(wants && to && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {}) };
 }
 
 /** What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it. */

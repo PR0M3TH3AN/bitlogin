@@ -3,7 +3,7 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -112,7 +112,13 @@ const find = async (code) => {
     if (offers.length > 1) return end("Two devices are showing that code. Start again on the headset.");
     offer = offers[0];
     // Only a code from BitLogin's own headset page, which names the world's signer: one a world drew is never answered.
-    if (!offer.to) return end("That code wasn't made by BitLogin's own page, so it can't be used. In the world, press Sign In using Phone, and use the code on the bitlogin.network page it opens.");
+    if (!offer.to && !offer.account) return end("That code wasn't made by BitLogin's own page, so it can't be used. In the world, press Sign In using Phone, and use the code on the bitlogin.network page it opens.");
+    // The whole account goes only to one of BitLogin's own pages (docs/phone-shows-the-code.md W2): any other address
+    // ends it here, before the number. The asker hears no number and no answer.
+    if (offer.account && !accountPageOk(location.origin, offer.page)) {
+      await worker.pairEnd(offer.id).catch(() => {});
+      return end("That code asks for your whole account for a page that isn't BitLogin's own, so nothing was sent. Only use a code shown on bitlogin.network.");
+    }
     if (offer.create) {
       // An account is never written over or joined to another: with one signed in here, this isn't done here.
       if (me) return end("This phone is signed in to BitLogin. Making the headset's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. If the account signed in here is the one you want on the headset, press Sign In using Phone on the headset instead. Nothing was changed.");
@@ -235,9 +241,19 @@ let family = "";
 const ask = () => {
   family = familyOf(offer.site);
   // Not with the lock on: then it is for the headset's visit only, and a family is never kept for a visit.
-  const offerFamily = !!family && knownFamily(family) && !lockOn;
-  $("ask-device").textContent = offer.device === "a device" ? "A headset" : `A headset (${offer.device})`;
-  $("ask-site").textContent = `at ${offer.site}`;
+  const offerFamily = !!family && knownFamily(family) && !lockOn && !(offer.account && !offer.to);
+  // The whole account, alone (BitLogin's own account page on another device) or beside a world's sign-in (one scan
+  // does both, 2026-12-15): said before the press, with what it can do and how long it lasts (W3).
+  const wholeOnly = !!offer.account && !offer.to;
+  const what = offer.device === "a device" || offer.device === "a browser" ? "" : ` (${offer.device})`;
+  $("ask-title").textContent = wholeOnly ? "Sign this device in to your whole BitLogin account?" : "Sign in this headset?";
+  $("ask-device").textContent = wholeOnly ? `A device${what}` : offer.device === "a device" ? "A headset" : `A headset (${offer.device})`;
+  $("ask-site").textContent = wholeOnly ? `at ${new URL(offer.page).host}` : `at ${offer.site}`;
+  $("ask-account").hidden = !offer.account;
+  $("ask-account-what").textContent = wholeOnly
+    ? "It can do everything you can do here: your wallet, files, and signing in to sites."
+    : `BitLogin on this headset (${new URL(offer.page ?? location.origin).host}) is signed in to your whole account too: your wallet, files, and signing in to sites.`;
+  $("ask-only").textContent = wholeOnly ? "Only sign in a device you are holding." : "Only sign in a headset you are holding.";
   $("ask-code").textContent = `Code ${shownCode}`;
   const known = knownAppName(offer.site);
   $("ask-lasts").textContent = [known ? `BitLogin knows this address: it is ${known}.` : "", lockOn ? "Your lock is on, so it stays signed in for this visit only." : ""].filter(Boolean).join(" ");
@@ -260,7 +276,7 @@ const ask = () => {
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
   // VR way: two presses of equal weight, no default. Sign-in waits until one is pressed.
-  const offerVr = vrOn && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
+  const offerVr = vrOn && !!offer.to && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
   vrChoice = offerVr ? null : "out";
   $("ask-vr").hidden = !offerVr;
   if (offerVr) {
@@ -280,7 +296,23 @@ const answer = async (asFamily) => {
   say("Signing the headset in.");
   try {
     const inVr = vrChoice === "inside";
-    const { device, deviceKey } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
+    const { device, deviceKey, account } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
+    // The whole account alone: nothing to record under Sites you allowed, which lists sites' grants. The device says
+    // whether it took it.
+    if (offer.account && !offer.to) {
+      say("Sent. Waiting for the device to say it's signed in.");
+      const signedIn = await worker.pairOutcome().catch(() => null);
+      return end(
+        signedIn === true
+          ? "Signed in on that device, as your whole account. To sign it out, sign out on it."
+          : signedIn === false
+            ? "The device got it, but couldn't use it. Show a new code on it, and scan the new one."
+            : "Sent, but the device hasn't said it's signed in. If it isn't, show a new code on it."
+      );
+    }
+    // Beside a world's sign-in: where this phone's account isn't a whole one (one handed over to it), the world is
+    // signed in and the headset's own BitLogin is not, said plainly below.
+    const notWhole = offer.account && account === false ? " BitLogin on the headset itself wasn't signed in: sign in to BitLogin on this phone with your password, then do this again for that." : "";
     const at = Math.floor(Date.now() / 1000);
     const remembered = !lockOn;
     // A headset signed in with the account's key stays, as any remembered site (2026-12-04); one with its own key
@@ -297,7 +329,7 @@ const answer = async (asFamily) => {
     const signedIn = await worker.pairOutcome().catch(() => null);
     end(
       signedIn === true
-        ? `Signed in on the headset at ${offer.site}. You can sign it out from Sites you allowed.`
+        ? `Signed in on the headset at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
         : signedIn === false
           ? `The headset got it, but the world there didn't take it. Press Show a new code on the headset, and scan the new one.`
           : `Sent, but the headset hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`

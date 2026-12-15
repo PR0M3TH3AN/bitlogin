@@ -293,12 +293,37 @@ only in that page's worker). Its plain text:
 3. The headset scans. The page answers for the world's signer (Q3–Q5): the world is signed in with its set, and, where
    the person chose it on the phone, its family (BitPortal's worlds, `https://*.bitportal.network`). Every BitPortal
    world then knows them without asking.
-4. The headset's own BitLogin is **not** signed in by that scan. The world's grant is the world's, as with Allow. To
-   sign the headset's BitLogin in to the whole account as well (its wallet, files and Allow in later windows), the
-   person uses "Sign in using phone" on BitLogin's account page, with the same QR from the phone.
-   **For the owner, not built:** whether one scan in a world should also give the headset's BitLogin the whole
-   account, after one more line on the phone's question. That would be two things in one press. Until the owner
-   decides, they stay two.
+4. **The same scan signs in BitLogin on the headset itself, with the whole account** (the orchestrator's decision on
+   the owner's standing word, 2026-12-15: he chose "The whole account", and "if Bitbrowser is logged in, everything
+   bitportal should be logged in automatically", which two scans would break):
+   - `/headset/`'s offer (or its Q3 answer) names both the world signer's key `R` (`to`) and its own worker's key and
+     address (`account`, `page`). The phone sends both seals in one answer note: the world's grant to `R`, the whole
+     account to the page.
+   - The whole-account seal goes only to BitLogin's own page (`/headset/` or `/connect/`), never to the world.
+   - The phone's question stays "Sign in this headset?", with one more line: "BitLogin on this headset
+     (<address>) is signed in to your whole account too: your wallet, files, and signing in to sites."
+   - The page passes the world its grant, then opens the account in its own worker (W5) and says "BitLogin on this
+     headset is signed in too." Someone else already signed in there keeps their place; the account is kept beside
+     them.
+   - **Where the phone's account isn't a whole one** (a session handed over to it), the world is signed in only, and
+     the phone says so: "BitLogin on the headset itself wasn't signed in: sign in to BitLogin on this phone with your
+     password, then do this again for that."
+   - Create an account using Phone is unchanged: it carries no account seal.
+
+**As built (typed code, 2026-12-15):**
+- `startHeadsetPairing({ account: { key, page } })`, and the offer's `account` and `page` (`readOffer`: read only
+  together, `page` only as an address, never with `create`).
+- The answer note: the site's sealed hand-off at the top level as before, with `account` beside it, or `account` alone.
+- The worker:
+  - `headsetBegin` takes `account`, only at a sign-in address, only this worker's own `handoffBegin` key, never in a
+    session handed over;
+  - `headsetPoll` returns it sealed;
+  - `pairAnswer` refuses an account offer whose `page` isn't a sign-in address before the number, and seals the
+    account (`worker/accountHandoff.ts`, `sealAccount`) only from a whole session;
+  - `accountAccept` opens it (`readAccount`: this purpose, this page's own address, every part present), and keeps it
+    as a password sign-in, beside anyone already here, or not at all where the device's lock is shut.
+- The phone's `/pair/` refuses an account page it doesn't take codes from (`accountPageOk`) before the number.
+- It skips Sites you allowed for an account alone; that list holds sites' grants.
 
 ### The scan outside VR
 
@@ -322,12 +347,25 @@ only in that page's worker). Its plain text:
   - a phone with a hand-off or extension session refuses;
   - an account already signed in here is kept, with the new one beside it.
 - **The QR (with `window.nswp.scanCode` stood in, Q9):** the same, from a scan on `/connect/`.
-- **The loop:** a scan on `/headset/` signs the world and its family in, and leaves the headset's BitLogin as it was.
+- **The loop:** a scan on `/headset/` signs the world in, and BitLogin on the headset as the whole account; with a
+  phone whose account isn't whole, the world only, said on the phone.
+
+**As built, typed code:**
+- `worker/accountHandoff.test.ts`: the seal's address, purpose and parts.
+- `embedded/pair.test.ts`: the offer's `account` and `page`, `accountPageOk`, and the address check before the
+  number and before any seal.
+- `e2e/pairing.e2e.test.ts`: the account beside the grant, or alone, over stand-in relays. An offer that didn't ask
+  keeps no account.
+- `e2e/passkey.e2e.test.ts`:
+  - `/connect/` signed in as the phone's whole account, kept after a reload, after a mismatched number ended the code
+    before;
+  - a wrong address refused by the phone before the number: the asker hears no number and no answer;
+  - Way 1 signing in the world and the headset's own BitLogin.
 
 ### Order of the build
 
-1. The typed-code account hand-off (W1–W6) on `/connect/`, and "Sign in using phone" turned on at the live addresses
-   with it. This is one PR into beta, from beta.
+1. The typed-code account hand-off (W1–W6) on `/connect/` and `/headset/`, and "Sign in using phone" turned on at
+   the live addresses with it. Built, 2026-12-15.
 2. The phone's `/pair/` QR (Q1, Q3, Q4), serving both kinds.
 3. The scan on `/headset/` and `/connect/` (Q2–Q5), on the stand-in `scanCode`, then BitBrowser's real one.
 4. `reseal` (Q6).

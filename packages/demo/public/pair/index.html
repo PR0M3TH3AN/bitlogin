@@ -74,9 +74,13 @@
     </div>
 
     <div id="step-ask" hidden>
-      <p><strong>Sign in this headset?</strong></p>
+      <p><strong id="ask-title">Sign in this headset?</strong></p>
       <p id="ask-device" class="connect-site"></p>
       <p id="ask-site"></p>
+      <ul id="ask-account" class="connect-warning" hidden>
+        <li id="ask-account-what">It can do everything you can do here: your wallet, files, and signing in to sites.</li>
+        <li>It stays signed in until you sign out on it.</li>
+      </ul>
       <p id="ask-code" class="connect-small"></p>
       <p id="ask-lasts" class="connect-small"></p>
       <div id="ask-app" hidden>
@@ -108,7 +112,7 @@
         <button id="ask-site-only" class="btn primary" type="button"></button>
         <button id="ask-no" class="btn secondary" type="button">Not this one</button>
       </div>
-      <p class="connect-small">Only sign in a headset you are holding.</p>
+      <p id="ask-only" class="connect-small">Only sign in a headset you are holding.</p>
     </div>
 
     <p id="said" class="connect-status" role="status" hidden></p>

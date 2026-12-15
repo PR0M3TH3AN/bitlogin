@@ -143,7 +143,11 @@ const begin = async () => {
     // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
     // The set is the application's, said by any of this world's signers (worldSet, above): the one a headset takes may
     // be the world signer beside it, with none of its own (2026-12-11).
-    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined);
+    // One scan does both (the orchestrator, on the owner's word, 2026-12-15): the world's sign-in, and BitLogin on this
+    // headset signed in to the whole account, sealed to this page's own worker's key (docs/phone-shows-the-code.md).
+    // Never with Create: that secures a guest, and the account is made on the phone.
+    const accountKey = creating ? undefined : await worker.beginHandoff();
+    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined, accountKey);
     const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
     const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
     $("qr").replaceChildren(document.importNode(svg, true));
@@ -228,11 +232,23 @@ const look = async () => {
       );
       return;
     }
+    // BitLogin on this headset, as the whole account, where the phone sent it: its wallet and files here, and Allow in
+    // BitLogin's window later, with nothing typed. Where it didn't (the phone's account was one handed to it), the
+    // world is signed in all the same.
+    const whole = now.account ? await worker.acceptAccount(now.account).catch(() => null) : null;
     $("title").textContent = "You're signed in";
     // A grant this browser won't keep for the world (no storage for its frame): said plainly, so the next visit's
     // sign-in is no surprise (the orchestrator, 2026-12-11).
     const visitOnly = found.forVisit === true ? "Signed in for this visit. This browser won't keep it: you'll sign in again next time." : "";
-    say([creating ? "Signed in as your new account." : "", visitOnly].filter(Boolean).join(" "));
+    const wholeLine =
+      whole?.session === "kept" || whole?.session === "here"
+        ? "BitLogin on this headset is signed in too."
+        : whole?.session === "beside"
+          ? "BitLogin on this headset keeps your account beside the one already signed in here."
+          : whole?.session === "locked"
+            ? "BitLogin on this headset is locked, so only the world was signed in."
+            : "";
+    say([creating ? "Signed in as your new account." : "", wholeLine, visitOnly].filter(Boolean).join(" "));
     showBack(told);
     return;
   }

@@ -33,7 +33,7 @@ import { isOwnBitLoginPage } from "./ownPage.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
-import { isLocalAddress, isSignInAddress } from "./embedded/permissions.js";
+import { isSignInAddress } from "./embedded/permissions.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
 const withStoresLine = (message: string): string => {
@@ -92,9 +92,6 @@ const OPTION_ICONS = {
   passkey: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5c-3 0-5.5 2.4-5.5 5.4v2.3c0 3.4-.7 5.3-1.6 6.8"/><path d="M12 7.2a2.9 2.9 0 0 0-2.9 2.9v2.1c0 2.6-.5 4.6-1.3 6.3"/><path d="M12 10.5v2.2c0 2.7-.4 4.9-1.1 6.8"/><path d="M15 9.6c.3.7.4 1.5.4 2.4 0 2.9-.3 5.3-.9 7.3"/><path d="M17.5 8.9c.6 3.4.4 7.1-.4 10.2"/></svg>`
 } as const;
 
-/** "Sign in using phone" at BitLogin's live addresses: on with the whole account's hand-off, in a change of its own. */
-const PHONE_SIGN_IN = false;
-
 const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
 
 const CHEVRON_LEFT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
@@ -135,13 +132,7 @@ export class BitLoginAuthElement extends HTMLElement {
   private get phoneHere(): boolean {
     return this.hasAttribute("phone-sign-in") && isSignInAddress(location.origin);
   }
-  /**
-   * The press itself, off at BitLogin's live addresses until the phone can hand this page the whole account (the
-   * owner's "The whole account", 2026-12-15; its own change). A local copy has it, for tests.
-   */
-  private get phoneSignInHere(): boolean {
-    return this.phoneHere && (PHONE_SIGN_IN || isLocalAddress(location.origin));
-  }
+
   /** In a headset (a headset's browser, or one that says it can run VR), the phone is the first way offered. */
   private phoneFirst = typeof navigator !== "undefined" && inHeadsetBrowser(navigator.userAgent);
   /** The code this page shows for the phone, its QR's address, and the number the phone asks, once it asks. */
@@ -369,7 +360,7 @@ export class BitLoginAuthElement extends HTMLElement {
       .then(() => this.tryRestoreSession());
 
     // A browser that can run VR is a headset's, for which way comes first: asked once, quietly (it needs no permission).
-    if (this.phoneSignInHere && !this.phoneFirst) {
+    if (this.phoneHere && !this.phoneFirst) {
       const xr = (navigator as Navigator & { xr?: { isSessionSupported?: (mode: string) => Promise<boolean> } }).xr;
       void xr?.isSessionSupported?.("immersive-vr").then(
         (vr) => {
@@ -1350,7 +1341,7 @@ export class BitLoginAuthElement extends HTMLElement {
         window.location.assign(new URL("/pair/", phoneAddress(location.origin, document.documentElement.dataset.pairAt)).href);
         return;
       case "goto-phone":
-        if (!this.phoneSignInHere) return;
+        if (!this.phoneHere) return;
         this.goto("phone");
         void this.startPhone();
         return;
@@ -1933,6 +1924,123 @@ export class BitLoginAuthElement extends HTMLElement {
     this.flashSuccess("dashboard", "Account created");
   }
 
+  /**
+   * "Sign in using phone": the same code and QR as BitLogin's /headset/ page, shown here, for the phone's /pair/ to
+   * answer. The phone seals its answer to a one-time key made in this page's own worker (handoffBegin), and only that
+   * worker can open it. The number the phone asks is shown here only.
+   */
+  private async startPhone(): Promise<void> {
+    this.stopPhone();
+    const run = ++this.phoneRun;
+    this.phoneOffer = null;
+    this.phoneSaid = "";
+    this.render();
+    try {
+      const { recipientPublicKey } = await this.worker.handoffBegin();
+      // The whole account, for this page alone (docs/phone-shows-the-code.md W2): no world's key, and this page's own
+      // worker's key as the one the account is sealed to.
+      const offer = await this.worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, recipientPublicKey);
+      if (run !== this.phoneRun || this.screen !== "phone") return void this.worker.headsetCancel().catch(() => undefined);
+      const pairAt = document.documentElement.dataset.pairAt;
+      this.phoneOffer = {
+        code: offer.code,
+        url: headsetPairUrl(location.origin, offer.code, pairAt),
+        minutes: Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60))
+      };
+      this.render();
+      this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
+    } catch {
+      if (run !== this.phoneRun) return;
+      this.phoneSaid = "That didn't work. Check this device is online, then show a new code.";
+      this.render();
+    }
+  }
+
+  private async pollPhone(run: number): Promise<void> {
+    this.phoneTimer = null;
+    if (run !== this.phoneRun || this.screen !== "phone") return;
+    let now: Awaited<ReturnType<WorkerClient["headsetPoll"]>>;
+    try {
+      now = await this.worker.headsetPoll();
+    } catch {
+      now = { status: "ended" };
+    }
+    if (run !== this.phoneRun || this.screen !== "phone") return;
+    if (now.status === "found" && now.number !== undefined && this.phoneOffer && this.phoneOffer.number !== now.number) {
+      this.phoneOffer = { ...this.phoneOffer, number: now.number };
+      this.render();
+    }
+    if (now.status === "paired" && now.account) {
+      this.phoneOffer = null;
+      this.phoneSaid = "Signing in.";
+      this.render();
+      let signedIn = false;
+      try {
+        signedIn = await this.takePhoneSignIn(now.account);
+      } finally {
+        // The phone is told how it ended, so it says "Signed in" rather than only "Sent.".
+        void this.worker.headsetTell(signedIn).catch(() => undefined);
+      }
+      if (!signedIn && run === this.phoneRun) {
+        this.phoneSaid = "This device couldn't use that sign-in, so nothing changed. Show a new code, and scan it with your phone again.";
+        this.render();
+      }
+      return;
+    }
+    if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
+      this.phoneOffer = null;
+      this.phoneSaid = now.status === "expired" ? "The code ran out. Nothing was signed in." : "The phone said no, so nothing was signed in.";
+      this.render();
+      return;
+    }
+    this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
+  }
+
+  /**
+   * The whole account from the phone (the owner, 2026-12-15: "The whole account"), opened by this page's own worker
+   * and kept as a password sign-in is (docs/phone-shows-the-code.md W5). Not counted as a fresh proof: revealing the
+   * key still asks for one here, as after any sign-in taken up rather than typed.
+   */
+  private async takePhoneSignIn(sealed: { senderPublicKey: string; payload: string }): Promise<boolean> {
+    let got: Awaited<ReturnType<WorkerClient["accountAccept"]>>;
+    try {
+      got = await this.worker.accountAccept(sealed);
+    } catch {
+      return false;
+    }
+    if (got.session === "locked") {
+      this.phoneSaid = "This device is locked. Open it with its PIN, then sign in using your phone again.";
+      this.render();
+      return false;
+    }
+    if (got.session === "beside") {
+      // Someone else is signed in here: the phone's account is kept beside them, never in their place.
+      void this.refreshAccounts();
+      this.phoneSaid = "Signed in. Your account is kept on this device beside the one already signed in: switch to it from Accounts on this device.";
+      this.render();
+      return true;
+    }
+    if (!got.everydayPublicKey) return false;
+    this.session = { publicKey: got.everydayPublicKey, npub: encodeNpub(got.everydayPublicKey), accountId: got.accountId, method: "bitlogin" };
+    this.phraseRebuildsIdentity = got.everydayKeyDerived ?? false;
+    this.noteSignerClaim(this.claimSigner());
+    void this.refreshAccounts();
+    this.takingUpKept = true;
+    this.dispatchLogin();
+    this.takingUpKept = false;
+    this.flashSuccess("dashboard", "Signed in");
+    return true;
+  }
+
+  /** The code is dropped here and in the worker: leaving the screen, a new code, or the element going. */
+  private stopPhone(): void {
+    if (this.phoneTimer !== null) clearTimeout(this.phoneTimer);
+    this.phoneTimer = null;
+    if (this.phoneOffer) void this.worker.headsetCancel().catch(() => undefined);
+    this.phoneRun++;
+    this.phoneOffer = null;
+  }
+
   private async handleLoginSubmit(): Promise<void> {
     const loginName = this.field("loginName").trim().toLowerCase();
     const password = this.field("password");
@@ -1997,93 +2105,6 @@ export class BitLoginAuthElement extends HTMLElement {
    * the secret. Runs alongside the paste form -- whichever leg completes first
    * wins, and the worker refuses a superseded listen.
    */
-  /**
-   * "Sign in using phone": the same code and QR as BitLogin's /headset/ page, shown here, for the phone's /pair/ to
-   * answer. The phone seals its answer to a one-time key made in this page's own worker (handoffBegin), and only that
-   * worker can open it. The number the phone asks is shown here only.
-   */
-  private async startPhone(): Promise<void> {
-    this.stopPhone();
-    const run = ++this.phoneRun;
-    this.phoneOffer = null;
-    this.phoneSaid = "";
-    this.render();
-    try {
-      const { recipientPublicKey } = await this.worker.handoffBegin();
-      const offer = await this.worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), recipientPublicKey);
-      if (run !== this.phoneRun || this.screen !== "phone") return void this.worker.headsetCancel().catch(() => undefined);
-      const pairAt = document.documentElement.dataset.pairAt;
-      this.phoneOffer = {
-        code: offer.code,
-        url: headsetPairUrl(location.origin, offer.code, pairAt),
-        minutes: Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60))
-      };
-      this.render();
-      this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
-    } catch {
-      if (run !== this.phoneRun) return;
-      this.phoneSaid = "That didn't work. Check this device is online, then show a new code.";
-      this.render();
-    }
-  }
-
-  private async pollPhone(run: number): Promise<void> {
-    this.phoneTimer = null;
-    if (run !== this.phoneRun || this.screen !== "phone") return;
-    let now: Awaited<ReturnType<WorkerClient["headsetPoll"]>>;
-    try {
-      now = await this.worker.headsetPoll();
-    } catch {
-      now = { status: "ended" };
-    }
-    if (run !== this.phoneRun || this.screen !== "phone") return;
-    if (now.status === "found" && now.number !== undefined && this.phoneOffer && this.phoneOffer.number !== now.number) {
-      this.phoneOffer = { ...this.phoneOffer, number: now.number };
-      this.render();
-    }
-    if (now.status === "paired" && now.sealed) {
-      this.phoneOffer = null;
-      this.phoneSaid = "Signing in.";
-      this.render();
-      let signedIn = false;
-      try {
-        signedIn = await this.takePhoneSignIn(now.sealed);
-      } finally {
-        // The phone is told how it ended, so it says "Signed in" rather than only "Sent.".
-        void this.worker.headsetTell(signedIn).catch(() => undefined);
-      }
-      if (!signedIn && run === this.phoneRun) {
-        this.phoneSaid = "This device couldn't use that sign-in, so nothing changed. Show a new code, and scan it with your phone again.";
-        this.render();
-      }
-      return;
-    }
-    if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
-      this.phoneOffer = null;
-      this.phoneSaid = now.status === "expired" ? "The code ran out. Nothing was signed in." : "The phone said no, so nothing was signed in.";
-      this.render();
-      return;
-    }
-    this.phoneTimer = setTimeout(() => void this.pollPhone(run), 700);
-  }
-
-  /**
-   * The phone's answer, taken in by this page's worker. Held until the owner says what a phone gives BitLogin's own
-   * page (the whole account, or a site's signing only): until then nothing is opened, and the phone is told so.
-   */
-  private async takePhoneSignIn(_sealed: { senderPublicKey: string; payload: string }): Promise<boolean> {
-    return false;
-  }
-
-  /** The code is dropped here and in the worker: leaving the screen, a new code, or the element going. */
-  private stopPhone(): void {
-    if (this.phoneTimer !== null) clearTimeout(this.phoneTimer);
-    this.phoneTimer = null;
-    if (this.phoneOffer) void this.worker.headsetCancel().catch(() => undefined);
-    this.phoneRun++;
-    this.phoneOffer = null;
-  }
-
   private async startNostrconnect(): Promise<void> {
     try {
       const { uri } = await this.worker.nip46NostrconnectStart({
@@ -2913,9 +2934,9 @@ export class BitLoginAuthElement extends HTMLElement {
                  <div class="divider"></div>`
               : ""
           }
-          ${this.phoneSignInHere && this.phoneFirst ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
-          <button class="${this.phoneSignInHere && this.phoneFirst ? "secondary" : "primary"}" data-action="goto-login">Sign in</button>
-          ${this.phoneSignInHere && !this.phoneFirst ? `<button class="secondary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
+          ${this.phoneHere && this.phoneFirst ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
+          <button class="${this.phoneHere && this.phoneFirst ? "secondary" : "primary"}" data-action="goto-login">Sign in</button>
+          ${this.phoneHere && !this.phoneFirst ? `<button class="secondary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
           <button class="secondary" data-action="goto-create">Create account</button>
           <button class="options-toggle ${this.moreOptionsOpen ? "open" : ""}" type="button" data-action="toggle-more" aria-expanded="${this.moreOptionsOpen}">
             More sign-in options ${CHEVRON_DOWN}
@@ -3190,7 +3211,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderScreenHead("Sign in")}
           ${this.renderError()}
           ${
-            this.phoneSignInHere && this.phoneFirst
+            this.phoneHere && this.phoneFirst
               ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>
                  <p class="small">Nothing to type here: your phone signs this headset in.</p>
                  <div class="divider"></div>`
@@ -3208,7 +3229,7 @@ export class BitLoginAuthElement extends HTMLElement {
               ${this.busy ? '<span class="spinner"></span>Signing in…' : "Sign in"}
             </button>
           </form>
-          ${this.phoneSignInHere && !this.phoneFirst ? `<button class="secondary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
+          ${this.phoneHere && !this.phoneFirst ? `<button class="secondary" type="button" data-action="goto-phone">Sign in using phone</button>` : ""}
           ${
             this.startAtSignIn
               ? `<button class="secondary" type="button" data-action="goto-passkey" data-passkey-here ${this.passkeyHere === true ? "" : "hidden"}>Use a passkey instead</button>

@@ -336,14 +336,14 @@ the password, the phrase or export, and it could not Allow other sites. The owne
 seals to this page what a password sign-in opens, under its own payload kind, with the same address check and number
 match. The phone asks "Sign this device in to your whole BitLogin account?". Its cost: a pairing someone is fooled into
 gives the whole account, not one site's grant. That is the device-flow phish that P4a's number match stands against.
-It is specified and built in a change of its own. Until it lands, the press is off at BitLogin's live addresses
-(`PHONE_SIGN_IN`), on only at a local address for tests, and an answer that arrives is not opened: the page says
-"This device couldn't use that sign-in, so nothing changed." The "Sign in another device" row is on: it serves the
-headset pages that exist today.
+Specified and built in `docs/phone-shows-the-code.md` ("Since 12-15", W1–W6). With it the press is on at BitLogin's
+live addresses, and the account opened is kept as a password sign-in is. Before it (PR 194) the press was on only at a
+local address, and nothing was opened.
 
 **Tests (stand-in relays only):** `e2e/passkey.e2e.test.ts`, "Sign in using phone on BitLogin's own account page":
 - the order of the presses on a computer and in a headset;
 - the code, the QR's address and the number;
 - a wrong number ending it on both sides, and a new code after;
-- nothing opened until the whole account's hand-off is built;
+- the page signed in as the phone's whole account, kept after a reload;
+- a code asking for the account for a page that isn't BitLogin's, refused by the phone before the number;
 - "Sign in another device" leading to /pair/.
