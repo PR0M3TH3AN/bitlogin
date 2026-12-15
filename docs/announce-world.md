@@ -1,6 +1,6 @@
 # A world announced by its maker: `announceWorld`
 
-**Date:** 2026-12-15. **Status:** proposed, design only, nothing built. Asked for by the orchestrator. Astra (the Forge)
+**Date:** 2026-12-15. **Status:** design agreed (orchestrator, 2026-12-15), nothing built. It waits on NSWP's revision tags. Asked for by the orchestrator. Astra (the Forge)
 found the gap after the owner chose per-maker keys (NSWP `docs/backlog/forge-per-maker-keys.md`: "Yes, per-maker
 keys"). A world a visitor makes in the Forge is signed by the visitor's own key, or by the guest key made for them,
 never by the Forge's.
@@ -45,7 +45,7 @@ the confirm. `audience: "adult"` makes BitLogin add `content-warning` itself, as
 `access` and co-creators (`p`) are left out of this first version. They name other keys and money, and would each need
 their own words on the confirm.
 
-**What must be fixed first (NSWP's work, with Astra):** the revision tags' names and shape, written into NSWP-01 (or
+**What must be fixed first (NSWP's work, with Astra; asked of NSWP's builder, 2026-12-15):** the revision tags' names and shape, written into NSWP-01 (or
 the Forge's own NSWP page) with vectors. BitLogin pins its builder to those vectors, as `look.ts` is pinned to
 `looks.json`. BitLogin signs no tag that exists only in one application's code.
 
@@ -88,13 +88,17 @@ So, for a guest:
    account" is offered first on the same screen. The announce button is second.
 2. **Securing keeps the same key** (G6, and Create using Phone in a headset), so a world announced as a guest is the
    secured account's world after securing. Nothing moves and nothing is announced again.
-3. **A guest kept only for this visit is refused**, `why: "guest-visit"`: Brave's default, a private window, or
-   `state().remembered === false`. Its key is gone when the browser closes, so the world would be orphaned at once.
-   The page says "Secure this account to publish".
+3. **A guest kept only for this visit is warned in its own words, not refused.** This covers Brave's default, a
+   private window, or `state().remembered === false`. The confirm says: "This window forgets your key when it
+   closes. Nobody can update this world after that." "Secure this account" is offered first, and the person may go
+   on. Someone who chose a private window may still want to publish, and function isn't narrowed without the
+   owner's word (orchestrator, 2026-12-15).
 4. **The same limits**, and the family rule as for the bag: only a family BitLogin knows.
 
-This is a change to the guest rules, and it is the owner's to confirm (privacy and trade-offs go to the owner). The
-cost of not allowing it: a guest must secure their account before their first world is public.
+**Decided (orchestrator, 2026-12-15, from the owner's own words):** guests publish. The per-maker rule (NSWP
+`forge-per-maker-keys.md`, item 1) says a visitor's world is signed by "their BitPortal identity, or the guest key".
+This is the one departure from G5/G6: a guest's world is something published that can be lost. The warnings above
+are how it is said.
 
 ## Answers to the orchestrator
 
@@ -103,8 +107,9 @@ cost of not allowing it: a guest must secure their account before their first wo
 - **The request and its confirm:** above. The site names fields, BitLogin writes the tags, the maker must be the
   signed-in key, the route must be at the asking origin, and a world at another site is never replaced. The confirm
   says new or update.
-- **A guest key needs:** the warning every time, "Secure first" offered first, the same key after securing, and a
-  refusal when the guest is kept only for this visit. The owner's yes to departing from G5 comes first.
+- **A guest key needs:** the warning every time, in words that match its case (kept in this browser, or forgotten
+  when this window closes), "Secure this account" offered first on the same screen, and the same key after securing.
+  Decided: guests publish, and nobody is refused for being a guest.
 
 ## Tests, when built (stand-in relays only)
 
@@ -112,5 +117,6 @@ cost of not allowing it: a guest must secure their account before their first wo
   hex, a tag name not NSWP's). The built event equals NSWP's vectors.
 - A maker that isn't the signed-in key: refused. A world at another site with the same `d`: refused. An update
   shows the old title.
-- A guest: the warning shown; refused when kept only for this visit; after securing, the same coordinate.
+- A guest: the warning shown, with "Secure this account" first. Kept only for this visit: the window-closes warning,
+  and it still publishes at the press. After securing: the same coordinate.
 - VR way: `confirm` with `what: "announce"`, after the press guard. No press, nothing published.
