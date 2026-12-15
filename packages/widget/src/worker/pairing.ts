@@ -93,7 +93,7 @@ export interface HeadsetPairing {
   readonly code: string;
   /** When it stops being offered, in seconds. */
   readonly expires: number;
-  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
+  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff; /** The whole account, sealed to this page's own worker's key (W1), where the offer asked for it and the phone sent it. */ account?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
   /** A note to the phone that typed the right number, and to no other: the guest's phrase, sealed to its key. */
   send(content: string): Promise<void>;
   /** Stop: the one-time key is dropped, and nothing more is heard. */
@@ -130,6 +130,11 @@ export async function startHeadsetPairing(opts: {
   create?: boolean;
   /** Way 1: what the world's application asks for, for the phone to show and allow in its one Allow. Already read. */
   wants?: AppPermissions;
+  /**
+   * The whole account (W1): this page's own worker's one-time key, and this page's address. With `to`, the phone sends
+   * both the world's grant and the account; without, the account alone (BitLogin's own account page).
+   */
+  account?: { key: string; page: string };
 }): Promise<HeadsetPairing> {
   const key = generatePrivateKey();
   const me = getPublicKeyHex(key);
@@ -144,6 +149,7 @@ export async function startHeadsetPairing(opts: {
   let number: number | undefined;
   let opened: Opened | undefined;
   let kept: SealedHandoff | undefined;
+  let keptAccount: SealedHandoff | undefined;
   /** The phone that found it first: the only one heard after. */
   let phone: string | null = null;
   let stopListening: () => void = () => {};
@@ -167,7 +173,7 @@ export async function startHeadsetPairing(opts: {
     if (ending) clearTimeout(ending);
     stopListening();
     // Paired on BitLogin's own page, with a phone to tell: the key is kept to tell it how it ended, and no longer.
-    if (to === "paired" && opts.to && phone) telling = setTimeout(drop, TELL_WITHIN_MS);
+    if (to === "paired" && (opts.to || opts.account) && phone) telling = setTimeout(drop, TELL_WITHIN_MS);
     else drop();
   };
   const offer = () => {
@@ -176,7 +182,7 @@ export async function startHeadsetPairing(opts: {
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.account && !opts.create ? { account: opts.account.key, page: opts.account.page } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };
@@ -185,18 +191,30 @@ export async function startHeadsetPairing(opts: {
     if ((status !== "waiting" && status !== "found" && status !== "picked") || expired(event)) return;
     // The answer: a sealed hand-off, as the window's Allow sends, from the phone that found this.
     let sealed: SealedHandoff | null = null;
+    let account: SealedHandoff | null = null;
     try {
-      const parsed = JSON.parse(event.content) as Partial<SealedHandoff>;
-      if (typeof parsed.senderPublicKey === "string" && typeof parsed.payload === "string") sealed = parsed as SealedHandoff;
+      const parsed = JSON.parse(event.content) as Partial<SealedHandoff> & { account?: Partial<SealedHandoff> };
+      if (typeof parsed.senderPublicKey === "string" && typeof parsed.payload === "string") sealed = { senderPublicKey: parsed.senderPublicKey, payload: parsed.payload };
+      const a = parsed.account;
+      if (opts.account && a && typeof a === "object" && typeof a.senderPublicKey === "string" && typeof a.payload === "string") account = { senderPublicKey: a.senderPublicKey, payload: a.payload };
     } catch {
       sealed = null;
+    }
+    // The whole account alone, for BitLogin's own account page: kept sealed, for this page's worker to open (W5).
+    if (!sealed && account && !opts.to) {
+      if (status !== "found" || event.pubkey !== phone) return;
+      keptAccount = account;
+      stop("paired");
+      return;
     }
     if (sealed) {
       // For a guest being secured, only after the right number was typed: a phone can't skip it.
       if (status !== (opts.create ? "picked" : "found") || event.pubkey !== phone) return;
       if (opts.to) {
-        // Not this page's to open: kept as it came, for the signer it was sealed to.
+        // Not this page's to open: kept as it came, for the signer it was sealed to. The account beside it, where the
+        // phone's account is a whole one, is this page's own (one scan does both, 2026-12-15).
         kept = sealed;
+        if (account) keptAccount = account;
         stop("paired");
         return;
       }
@@ -242,7 +260,7 @@ export async function startHeadsetPairing(opts: {
   return {
     code,
     expires,
-    state: () => ({ status, ...(number !== undefined ? { number } : {}), ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
+    state: () => ({ status, ...(number !== undefined ? { number } : {}), ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(keptAccount ? { account: keptAccount } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
     async send(content) {
       if (status !== "picked" || !phone) throw new Error("No phone typed this headset's number.");
       const event = signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", phone], ["expiration", String(now() + ANSWER_TTL_SEC)]], content });
@@ -272,8 +290,8 @@ export interface PhonePairing {
   found(offer: PairOffer): Promise<number>;
   /** A wrong tap, or "Not this one": the headset stops. */
   end(offer: PairOffer): Promise<void>;
-  /** The sealed hand-off, to the headset's one-time key. */
-  answer(offer: PairOffer, sealed: SealedHandoff): Promise<void>;
+  /** The sealed hand-off, to the headset's one-time key; and the whole account, sealed to its page's own key (W1). */
+  answer(offer: PairOffer, sealed: SealedHandoff | null, account?: SealedHandoff): Promise<void>;
   /**
    * Securing a guest: send the number the person typed, and wait for what the headset seals to this phone if it was
    * right. Null where nothing came: the number was wrong (the headset stopped), or it didn't answer.
@@ -391,9 +409,9 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
     async end(offer) {
       await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ end: true })));
     },
-    async answer(offer, sealed) {
+    async answer(offer, sealed, account) {
       await listenForOutcome(offer).catch(() => {});
-      await note(offer, JSON.stringify(sealed), ANSWER_REPEAT_MS);
+      await note(offer, JSON.stringify({ ...(sealed ?? {}), ...(account ? { account } : {}) }), ANSWER_REPEAT_MS);
     },
     async outcome(offer, { waitMs = 45_000 } = {}) {
       const entry = outcomes.get(offer.id);

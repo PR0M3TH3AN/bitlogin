@@ -13,6 +13,7 @@ import { pairTag } from "../worker/pairing.js";
 import { readPermissions } from "../embedded/permissions.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
 import { phonePairing, startHeadsetPairing } from "../worker/pairing.js";
+import { readAccount, sealAccount } from "../worker/accountHandoff.js";
 
 const SITE = "https://portal.bitblocks.network";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -60,6 +61,60 @@ describe("pairing a headset from a phone", () => {
       await phone.answer(offers[0]!, sealHandoff(generatePrivateKey(), offers[0]!.key, generatePrivateKey(), undefined, { site: SITE, remember: true }));
       await sleep(600);
       expect(getPublicKeyHex(headset.state().opened!.key)).toBe(getPublicKeyHex(everyday));
+    } finally {
+      headset.cancel();
+    }
+  }, 30_000);
+
+  it("the whole account (2026-12-15): the offer names the page's key and address; the answer carries the account beside the world's grant, or alone, kept sealed for that page", async () => {
+    const PAGE = "https://bitlogin.network";
+    const event = (id: string): NostrEvent => ({ id, pubkey: "a".repeat(64), created_at: 1, kind: 30078, tags: [], content: "", sig: "b".repeat(128) });
+    const whole = { everydayPrivateKey: generatePrivateKey(), accountId: "acct", recoveryPublicKey: "c".repeat(64), activeCredentialEvent: event("cred"), activeRecoveryEvent: event("rec") };
+    const world = generatePrivateKey();
+    const page = generatePrivateKey();
+    // Beside a world's grant: one answer, two seals, each for its own key.
+    const both = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to: getPublicKeyHex(world), account: { key: getPublicKeyHex(page), page: PAGE } });
+    // Alone, for BitLogin's own account page.
+    const alone = await startHeadsetPairing({ relayUrls: urls, site: PAGE, device: "a browser", republishMs: 300, account: { key: getPublicKeyHex(page), page: PAGE } });
+    try {
+      for (const [headset, withGrant] of [[both, true], [alone, false]] as const) {
+        const phone = phonePairing({ relayUrls: urls });
+        const offers = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+        expect(offers).toHaveLength(1);
+        expect(offers[0]).toMatchObject({ account: getPublicKeyHex(page), page: PAGE });
+        expect(!!offers[0]!.to).toBe(withGrant);
+        await phone.found(offers[0]!);
+        expect(await until(() => headset.state().status === "found")).toBe(true);
+        const grant = withGrant ? sealHandoff(whole.everydayPrivateKey, offers[0]!.to!, generatePrivateKey(), undefined, { site: SITE, remember: true }) : null;
+        await phone.answer(offers[0]!, grant, sealAccount(whole, offers[0]!.account!, offers[0]!.page!, 1));
+        expect(await until(() => headset.state().status === "paired")).toBe(true);
+        const state = headset.state();
+        expect(!!state.sealed).toBe(withGrant);
+        const got = readAccount(new NostrSigner(page.slice()).nip44Decrypt(state.account!.senderPublicKey, state.account!.payload), PAGE);
+        expect(getPublicKeyHex(got.everydayPrivateKey)).toBe(getPublicKeyHex(whole.everydayPrivateKey));
+        phone.stop();
+      }
+    } finally {
+      both.cancel();
+      alone.cancel();
+    }
+  }, 40_000);
+
+  it("the whole account: an offer that doesn't ask for it keeps no account an answer carries", async () => {
+    const world = generatePrivateKey();
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to: getPublicKeyHex(world) });
+    try {
+      const phone = phonePairing({ relayUrls: urls });
+      const offers = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+      expect(offers[0]!.account).toBeUndefined();
+      await phone.found(offers[0]!);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      const event = (id: string): NostrEvent => ({ id, pubkey: "a".repeat(64), created_at: 1, kind: 30078, tags: [], content: "", sig: "b".repeat(128) });
+      const whole = { everydayPrivateKey: generatePrivateKey(), accountId: "acct", recoveryPublicKey: "c".repeat(64), activeCredentialEvent: event("cred"), activeRecoveryEvent: event("rec") };
+      await phone.answer(offers[0]!, sealHandoff(whole.everydayPrivateKey, offers[0]!.to!, generatePrivateKey(), undefined, { site: SITE, remember: true }), sealAccount(whole, getPublicKeyHex(generatePrivateKey()), "https://bitlogin.network", 1));
+      expect(await until(() => headset.state().status === "paired")).toBe(true);
+      expect(headset.state().account).toBeUndefined();
+      phone.stop();
     } finally {
       headset.cancel();
     }

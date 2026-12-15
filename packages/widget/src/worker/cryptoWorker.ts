@@ -144,6 +144,7 @@ import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
 import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
+import { sealAccount, readAccount } from "./accountHandoff.js";
 import type {
   WorkerRequest,
   WorldSavePayload,
@@ -1986,18 +1987,30 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; account?: unknown };
       if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
       const site = grantSite(p.site);
       if (!site) throw new Error("That is not a site.");
-      if (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to)) throw new Error("That is not a signer's key.");
+      // The whole account (docs/phone-shows-the-code.md W2): asked only by BitLogin's own page, at one of its sign-in
+      // addresses, for this page's own worker's key, made here by handoffBegin. Never by a session handed over.
+      let account: { key: string; page: string } | undefined;
+      if (p.account !== undefined) {
+        if (!isSignInAddress(selfOrigin())) throw new Error("That is done at BitLogin's own address.");
+        if (session.signerOnly || session.deviceGrant) throw new Error("That is done at BitLogin's own address.");
+        if (!pendingHandoff || p.account !== getPublicKeyHex(pendingHandoff)) throw new Error("That is not this page's key.");
+        if (p.create === true) throw new Error("That isn't offered with an account made on the phone.");
+        account = { key: p.account, page: selfOrigin() };
+      }
+      // A world's signer's key (Way 1), or none where the page asks for the account alone, for its own address.
+      if (p.to === undefined && !(account && site === selfOrigin())) throw new Error("That is not a signer's key.");
+      if (p.to !== undefined && (typeof p.to !== "string" || !/^[0-9a-f]{64}$/u.test(p.to))) throw new Error("That is not a signer's key.");
       pageOffer?.cancel();
       // What the world's application asks for, read again here, and only a set this site may hold: the phone shows it
       // and allows it in its one Allow (2026-12-07).
       // A creating offer carries the set too (docs/pair-a-headset.md P1, 2026-12-11): allowed on the phone, once the account is made.
       const asked = p.wants === undefined ? null : readPermissions(p.wants);
       const wants = asked && mayHold(site, asked) ? asked : undefined;
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", to: p.to, ...(p.create === true ? { create: true } : {}), ...(wants ? { wants } : {}) });
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(account ? { account } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {
@@ -2007,7 +2020,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         pairedOffer = pageOffer;
         pageOffer = null;
       }
-      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
     }
     // Way 1, after the hand-off: whether the world took the grant, told to the phone that sent it, so the phone says
     // "Signed in on the headset" rather than "Sent." (2026-12-07). Once; the key is wiped after.
@@ -2180,7 +2193,19 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!phonePaired || !offer) throw new Error("That headset isn't being paired here.");
       // Only an offer from BitLogin's own headset page, naming the world's signer (Way 1). One drawn in a world, of the
       // paused kind, is answered by no phone: a hostile world could show the code of its own headset's pairing.
-      if (PAIRING_PAUSED && !offer.to) pairingPaused();
+      if (PAIRING_PAUSED && !offer.to && !offer.account) pairingPaused();
+      // The whole account (docs/phone-shows-the-code.md W2): sealed only to one of BitLogin's own pages, named in the
+      // offer. Any other address ends it here, before the number, and nothing is sent.
+      if (offer.account && (!offer.page || !isSignInAddress(offer.page))) {
+        const { phone } = phonePaired;
+        phonePaired = null;
+        await phone.end(offer).catch(() => {});
+        throw new Error("That isn't BitLogin's own page, so nothing was sent.");
+      }
+      // Only from a whole account here (W4): a password, passkey or phrase sign-in, never one handed over. Where the
+      // device asked for a world's sign-in as well, the world is still signed in, and the phone says the rest wasn't.
+      const whole = !session.deviceGrant && session.accountId && session.recoveryPublicKey && session.activeCredentialEvent && session.activeRecoveryEvent;
+      if (offer.account && !offer.to && !whole) throw new Error("Sign in to BitLogin on this phone with your password first.");
       // A guest's offer is answered only by the account made from that guest, after its number was typed right.
       if (offer.create && (phonePaired.picked?.offer !== offer.id || phonePaired.picked.pubkey !== session.signer?.getPublicKey())) throw new Error("That headset is waiting for the account made from its guest.");
       // Only once the person tapped the number the headset shows (docs/pair-a-headset.md P4a). Another, and it ends.
@@ -2195,6 +2220,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (p.family !== undefined && (typeof p.family !== "string" || !readFamily(p.family) || !inFamily(offer.site, p.family) || !knownFamily(p.family))) throw new Error("Not that site's family.");
       const device = bytesToHex(randomBytes(16));
       const sender = generatePrivateKey();
+      let accountSent = false;
       // Way 2: the headset gets a key of its own, D, and the account's grant for it, never the account's key. The grant
       // is for its family where the person chose that, else its site; thirty days for one BitLogin knows, seven for
       // another, and one day while the lock is on (the headset keeps it for the visit only).
@@ -2214,6 +2240,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // The application's set, where the offer carried one and the phone showed it before this Allow: the world is
         // then signed in for all it asked, with nothing more to allow in the headset. Never with a headset's own key.
         const app = offer.wants && offer.to && !own ? { site: offer.site, permissions: offer.wants } : undefined;
+        // The whole account, beside the world's grant or alone, sealed to the page's own worker's key (W1).
+        const accountSealed =
+          offer.account && offer.page && whole
+            ? sealAccount(
+                {
+                  everydayPrivateKey,
+                  accountId: session.accountId!,
+                  recoveryPublicKey: session.recoveryPublicKey!,
+                  activeCredentialEvent: session.activeCredentialEvent!,
+                  activeRecoveryEvent: session.activeRecoveryEvent!,
+                  connectionVaultRoot: session.connectionVaultRoot,
+                  ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
+                  everydayKeyDerived: session.everydayKeyDerived
+                },
+                offer.account,
+                offer.page,
+                Date.now() / 1000
+              )
+            : undefined;
+        accountSent = !!accountSealed;
+        if (!offer.to) {
+          await phonePaired.phone.answer(offer, null, accountSealed);
+        } else {
         const sealed = sealHandoff(own ?? everydayPrivateKey, offer.to ?? offer.key, sender, app, {
           site: offer.site,
           ...(session.profile ? { profile: session.profile } : {}),
@@ -2226,7 +2275,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           ...(deviceGrant ? { deviceGrant } : {}),
           ...(vr ? { vr: true } : {})
         });
-        await phonePaired.phone.answer(offer, sealed);
+        await phonePaired.phone.answer(offer, sealed, accountSealed);
+        }
       } finally {
         wipe(sender);
       }
@@ -2234,7 +2284,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       phonePaired = null;
       const deviceKey = own ? getPublicKeyHex(own) : null;
       if (own) wipe(own);
-      return { device, ...(deviceKey ? { deviceKey } : {}) };
+      return { device, ...(deviceKey ? { deviceKey } : {}), ...(offer.account ? { account: accountSent } : {}) };
     }
 
     // Way 1 on the phone, after "Sent.": what the headset said of it. true: the world took it; false: it didn't; null:
@@ -2550,6 +2600,78 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         ...(opened.family ? { family: opened.family } : {}),
         ...(opened.more.length ? { more: opened.more } : {})
       };
+    }
+
+    // The whole account, from a phone (docs/phone-shows-the-code.md W5): opened with this page's one-time key, only for
+    // this page's own address, at one of BitLogin's sign-in addresses, and kept as a password sign-in here is. Anyone
+    // already signed in here stays so: the account is kept beside them. A device whose lock is shut is not opened
+    // past: its PIN opens it first.
+    case "accountAccept": {
+      if (!isSignInAddress(selfOrigin())) throw new Error("That is done at BitLogin's own address.");
+      if (session.signerOnly || session.deviceGrant) throw new Error("That is done at BitLogin's own address.");
+      const sealed = readLifted((payload as { sealed?: unknown }).sealed);
+      if (!pendingHandoff || !sealed) throw new Error("No sign-in was begun here.");
+      const mine = pendingHandoff;
+      pendingHandoff = null;
+      let plain: string;
+      try {
+        plain = new NostrSigner(mine.slice()).nip44Decrypt(sealed.senderPublicKey, sealed.payload);
+      } catch {
+        throw new Error("That sign-in wasn't for this page.");
+      } finally {
+        wipe(mine);
+      }
+      const got = readAccount(plain, selfOrigin());
+      const pubkey = getPublicKeyHex(got.everydayPrivateKey);
+      if ((await readLock(store)) && !lockKey) {
+        wipe(got.everydayPrivateKey);
+        if (got.connectionVaultRoot) wipe(got.connectionVaultRoot);
+        return { session: "locked" };
+      }
+      if (session.signer || (await cachedSessionState(store)) !== "none") {
+        if (session.signer?.getPublicKey() === pubkey) {
+          wipe(got.everydayPrivateKey);
+          if (got.connectionVaultRoot) wipe(got.connectionVaultRoot);
+          return { session: "here", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
+        }
+        try {
+          await saveCachedSession(
+            store,
+            {
+              everydayPrivateKey: got.everydayPrivateKey,
+              accountId: got.accountId,
+              recoveryPublicKey: got.recoveryPublicKey,
+              activeCredentialEvent: got.activeCredentialEvent,
+              activeRecoveryEvent: got.activeRecoveryEvent,
+              ...(got.connectionVaultRoot ? { connectionVaultRoot: got.connectionVaultRoot } : {}),
+              ...(typeof got.vaultEnabled === "boolean" ? { vaultEnabled: got.vaultEnabled } : {}),
+              everydayKeyDerived: got.everydayKeyDerived === true
+            },
+            lockKey,
+            keptSlot(pubkey)
+          );
+          const kept = keepKept(await loadKept(store), pubkey, Date.now() / 1000);
+          for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
+          await saveKept(store, kept.list);
+        } finally {
+          wipe(got.everydayPrivateKey);
+          if (got.connectionVaultRoot) wipe(got.connectionVaultRoot);
+        }
+        return { session: "beside", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
+      }
+      clearSession();
+      session.signer = new NostrSigner(got.everydayPrivateKey.slice());
+      session.everydayPrivateKey = got.everydayPrivateKey;
+      session.accountId = got.accountId;
+      session.recoveryPublicKey = got.recoveryPublicKey;
+      session.activeCredentialEvent = got.activeCredentialEvent;
+      session.activeRecoveryEvent = got.activeRecoveryEvent;
+      session.connectionVaultRoot = got.connectionVaultRoot ?? null;
+      session.vaultKnown = typeof got.vaultEnabled === "boolean";
+      session.everydayKeyDerived = got.everydayKeyDerived === true;
+      session.signerOnly = false;
+      await persistSession();
+      return { session: "kept", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
     }
 
     // ---- Who someone is, to a world they allowed (§SW16).
@@ -4247,7 +4369,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
