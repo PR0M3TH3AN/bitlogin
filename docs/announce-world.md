@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-15. **Status:** design agreed (orchestrator, 2026-12-15), nothing built. It waits on NSWP's revision tags. Asked for by the orchestrator. Astra (the Forge)
 found the gap after the owner chose per-maker keys (NSWP `docs/backlog/forge-per-maker-keys.md`: "Yes, per-maker
-keys"). A world a visitor makes in the Forge is signed by the visitor's own key, or by the guest key made for them,
-never by the Forge's.
+keys"). A world a visitor makes in the Forge is signed by the visitor's own key,
+never by the Forge's. The owner's later word: publishing needs a login, never a guest key (below).
 
 ## The gap
 
@@ -61,8 +61,7 @@ reads the maker's current announcement at that `d` (as `lookCurrent` does):
 
 ### The confirm
 
-On BitLogin's own page, or in VR way's `confirm` (`what: "announce"`, after the press guard and within a minute, as
-`sign` and `list` are):
+On BitLogin's own page, or in a headset on the "BitLogin asks" card (below), for a logged-in account:
 
 > **Announce a world as <maker's name or short key>?**
 > <title> — at <route's origin + path>
@@ -74,31 +73,46 @@ is. What the person approves is the key, the title, the address, and that it's n
 
 **Limits:** `ASK_LIMITS`, as every ask (2 a minute, 10 an hour). Published to the maker's write relays and BitLogin's.
 
-## A guest as a maker
+## A guest as a maker: a login first
 
-The per-maker rule names "the guest key made for them automatically". That departs from G5/G6
-(docs/guest-accounts.md): today nothing is published for a guest that BitLogin would have to forget, because a guest
-that is never secured can't be got back. A world announced by a guest **is** something of value to lose: when that
-browser's data is cleared, the world can't be updated or retired by anyone. It stays announced, and stays verified
-for as long as the Forge hosts it.
+**Decided by the owner (2026-12-15, NSWP 1685):** "Yes everyone but some limits apply like for publishing the world.
+That should require a login." This replaces the earlier reading, which let a guest key publish. Publishing a world
+needs a logged-in account, never a guest key. G5/G6 (docs/guest-accounts.md) stand as written: nothing of value is
+published for a guest.
 
-So, for a guest:
-1. **The confirm says it, every time:** "This world is signed by a guest account that lives in this browser only. If
-   this site's data is cleared, nobody can update it again. Secure your account first to keep it." "Secure this
-   account" is offered first on the same screen. The announce button is second.
-2. **Securing keeps the same key** (G6, and Create using Phone in a headset), so a world announced as a guest is the
-   secured account's world after securing. Nothing moves and nothing is announced again.
-3. **A guest kept only for this visit is warned in its own words, not refused.** This covers Brave's default, a
-   private window, or `state().remembered === false`. The confirm says: "This window forgets your key when it
-   closes. Nobody can update this world after that." "Secure this account" is offered first, and the person may go
-   on. Someone who chose a private window may still want to publish, and function isn't narrowed without the
-   owner's word (orchestrator, 2026-12-15).
-4. **The same limits**, and the family rule as for the bag: only a family BitLogin knows.
+1. **Nothing is ever signed with a guest key.** A guest's Publish press opens the choice in the same
+   panel (the "BitLogin asks" card in VR, docs/vr-sign-in.md):
+   - **"Secure this account"** (G6, G6a; Create using Phone in a headset);
+   - **"Sign in"**, to an account the person already has.
 
-**Decided (orchestrator, 2026-12-15, from the owner's own words):** guests publish. The per-maker rule (NSWP
-`forge-per-maker-keys.md`, item 1) says a visitor's world is signed by "their BitPortal identity, or the guest key".
-This is the one departure from G5/G6: a guest's world is something published that can be lost. The warnings above
-are how it is said.
+   The words: "Publishing a world needs an account. Secure this one and keep everything it has, or sign in." Both
+   options get equal weight. While the person is securing or signing in, the site's ask stays `asking`. "Not now",
+   or a wait past `ASK_WAIT_MS`, answers it `refused`, `why: "login"`.
+2. **Securing keeps the same key** (G6), so the world will be the secured account's. Once securing ends, the publish
+   carries on from where it was. The signer keeps the pending `announceWorld` (its fields as checked, and its id) for
+   as long as securing takes, up to `ASK_WAIT_MS`. Then it puts the ordinary confirm to the person, now as the
+   account. The press there publishes. Nothing is published without that press, and the site gets `signed` under
+   the same id.
+3. **Signing in to another account instead:** the pending ask is checked again. `maker` named the guest's key, so it
+   now differs from the signed-in key, and the ask ends `refused`, `why: "maker"`. The Forge asks again as the new
+   account, and its project is that account's from then on. A guest's work is never published under another key
+   without the Forge's fresh ask.
+4. A guest kept only for this visit (a private window, Brave's default) gets the same choice. Securing there makes an
+   ordinary account like any other, so nothing in this version is narrowed for it.
+
+## In a headset
+
+The announce confirm is drawn in VR for everyone in a headset (the owner, through the orchestrator, 2026-12-15). It
+goes on the kit's "BitLogin asks" card (docs/vr-sign-in.md VS2), `confirm` with `what: "announce"`. No phone pairing
+and no VR way choice are needed. The same rules apply as for that card:
+- every word is BitLogin's own;
+- Announce and Not now get equal weight;
+- one card at a time;
+- a press sooner than 0.9 s after the card is refused, and the card is sent again;
+- `ASK_LIMITS`.
+
+The card carries none of VS3's secrets. A guest's "Secure this account" goes through Create using Phone, since
+nothing can be typed safely in VR.
 
 ## Answers to the orchestrator
 
@@ -107,9 +121,9 @@ are how it is said.
 - **The request and its confirm:** above. The site names fields, BitLogin writes the tags, the maker must be the
   signed-in key, the route must be at the asking origin, and a world at another site is never replaced. The confirm
   says new or update.
-- **A guest key needs:** the warning every time, in words that match its case (kept in this browser, or forgotten
-  when this window closes), "Secure this account" offered first on the same screen, and the same key after securing.
-  Decided: guests publish, and nobody is refused for being a guest.
+- **A guest key:** never publishes. Decided by the owner: publishing needs a login. A guest is refused
+  (`why: "login"`) and offered "Secure this account" or "Sign in" in the same panel and in VR. Securing keeps the same
+  key, and the publish carries on from where it was, at the account's own press.
 
 ## Tests, when built (stand-in relays only)
 
@@ -117,6 +131,8 @@ are how it is said.
   hex, a tag name not NSWP's). The built event equals NSWP's vectors.
 - A maker that isn't the signed-in key: refused. A world at another site with the same `d`: refused. An update
   shows the old title.
-- A guest: the warning shown, with "Secure this account" first. Kept only for this visit: the window-closes warning,
-  and it still publishes at the press. After securing: the same coordinate.
+- A guest: nothing signed, and the choice shown. Not now: `refused`, `why: "login"`. After securing, the pending ask is put
+  again as the account and publishes at its press, at the guest's same coordinate. After signing in to another
+  account, it is refused (`why: "maker"`). A pending ask older than `ASK_WAIT_MS` is dropped.
+- In a headset with no pairing: the "BitLogin asks" card, `what: "announce"`. A press under 0.9 s is refused.
 - VR way: `confirm` with `what: "announce"`, after the press guard. No press, nothing published.
