@@ -147,7 +147,7 @@ describe("a headset on the phone's list of sites", () => {
 describe("pairing, paused (the owner's \"Yes, pause it now\", 2026-11-25)", () => {
   it("is paused, and says so in words, with a code of its own", () => {
     expect(PAIRING_PAUSED).toBe(true);
-    expect(PAUSED_WORDS).toBe("Signing in a headset from your phone is paused while we make it safe. Sign in on the headset with the sign-in window instead.");
+    expect(PAUSED_WORDS).toBe("Signing in a device from your phone is paused while we make it safe. Sign in on the device with the sign-in window instead.");
     expect(() => pairingPaused()).toThrow(PAUSED_WORDS);
     try {
       pairingPaused();

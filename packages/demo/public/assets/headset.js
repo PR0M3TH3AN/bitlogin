@@ -107,7 +107,7 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
  */
 const BACK_AFTER_MS = 3000;
 const showBack = (told) => {
-  $("lead").textContent = "Going back into VR…";
+  $("lead").textContent = "Going back to where you were…";
   $("back").hidden = false;
   $("back-button").focus();
   let going = false;
@@ -125,9 +125,9 @@ const showBack = (told) => {
       window.close();
       // A page this browser won't close: the person closes it, and the world is behind it.
       setTimeout(() => {
-        $("lead").textContent = "Press the button to go back into VR.";
+        $("lead").textContent = "Press the button to go back.";
         going = false;
-        say("Close this page to go back into VR.");
+        say("Close this page to go back.");
       }, 500);
     });
   };
@@ -166,7 +166,7 @@ const begin = async () => {
   say("Making a code.");
   const set = await within(found.worldSet(), MAKE_CODE_MS).catch(() => null);
   if (creating) {
-    $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back into VR, signed in.";
+    $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back to where you were, signed in.";
     document.title = "BitLogin — finish on your phone";
     $("site-what").textContent = "Securing your guest account at";
     $("number-words").textContent = "Type this number on your phone:";
@@ -201,11 +201,11 @@ const begin = async () => {
     if (run !== makeRun) return;
     void worker?.headsetCancel().catch(() => undefined);
     if (err instanceof TookTooLong) {
-      say("Making a code took too long. Check this headset is online, then show a new code.");
+      say("Making a code took too long. Check this device is online, then show a new code.");
       $("again").hidden = false;
       return;
     }
-    say(creating && !vrOn ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this headset is online, then show a new code.");
+    say(creating && !vrOn ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this device is online, then show a new code.");
     $("again").hidden = creating && !vrOn;
   }
 };
@@ -402,11 +402,11 @@ const look = async () => {
     const visitOnly = found.forVisit === true ? "Signed in for this visit. This browser won't keep it: you'll sign in again next time." : "";
     const wholeLine =
       whole?.session === "kept" || whole?.session === "here"
-        ? "BitLogin on this headset is signed in too."
+        ? "BitLogin on this device is signed in too."
         : whole?.session === "beside"
-          ? "BitLogin on this headset keeps your account beside the one already signed in here."
+          ? "BitLogin on this device keeps your account beside the one already signed in here."
           : whole?.session === "locked"
-            ? "BitLogin on this headset is locked, so only the world was signed in."
+            ? "BitLogin on this device is locked, so only the world was signed in."
             : "";
     say([creating ? "Signed in as your new account." : "", wholeLine, visitOnly].filter(Boolean).join(" "));
     showBack(told);
@@ -475,7 +475,7 @@ $("scan-button").addEventListener("click", async () => {
     if (run !== makeRun) return;
     void worker?.headsetCancel().catch(() => undefined);
     $("step-scan").hidden = false;
-    say(err instanceof TookTooLong ? "Answering your phone took too long. Check this headset is online, then scan again." : "That didn't work. Check this headset is online, then scan again.");
+    say(err instanceof TookTooLong ? "Answering your phone took too long. Check this device is online, then scan again." : "That didn't work. Check this device is online, then scan again.");
   }
 });
 $("scan-typed").addEventListener("click", () => {

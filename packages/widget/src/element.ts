@@ -3330,7 +3330,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${
             this.phoneHere && this.phoneFirst
               ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>
-                 <p class="small">Nothing to type here: your phone signs this headset in.</p>
+                 <p class="small">Nothing to type here: your phone signs this device in.</p>
                  <div class="divider"></div>`
               : ""
           }
