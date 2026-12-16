@@ -39,7 +39,7 @@ describe("BitBlocks' own apps, signed in with no Allow (NA9)", () => {
       { what: "unseal", kind: "7375", created: 1 },
       { what: "unseal", kind: 7375 }
     ])
-      expect(frame(bad)?.ask, JSON.stringify(bad)).toBeUndefined();
+      expect((frame(bad) as { ask?: unknown } | null)?.ask, JSON.stringify(bad)).toBeUndefined();
     const withRecord = frame({ what: "unseal", kind: 7375, created: 1, content: "sealed" }) as { ask?: Record<string, unknown> };
     expect(withRecord.ask).toEqual({ what: "unseal", kind: 7375, created: 1 });
   });
