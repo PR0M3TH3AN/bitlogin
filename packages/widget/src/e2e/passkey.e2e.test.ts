@@ -5654,7 +5654,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await third.pair.locator("#ask-site-only").click();
         await cold.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
         expect(await cold.locator("#title").textContent()).toBe("You're signed in");
-        expect(await cold.locator("#said").textContent()).toBe("Signed in. Worlds that use BitLogin know you now: the first time in each, press Allow. Nothing to type.");
+        expect(await cold.locator("#said").textContent()).toBe("Signed in. Worlds that use BitLogin know you now. Your browser may ask you once to let BitLogin keep you signed in across them.");
         expect(await cold.locator("#back-button").textContent()).toBe("Done");
         await third.pair.locator("#said").filter({ hasText: "Signed in on that device, as your whole account." }).waitFor({ timeout: 60_000 });
         const own = await fresh.newPage();

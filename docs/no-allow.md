@@ -62,8 +62,36 @@ the old way, and "Don't ask again" choices, are kept either way.
 
 ## NA6. As built
 
-To be written with the code.
+- **The switch:** `SIGNED_IN_MEANS_SIGNED_IN` in embedded/policy.ts. The signer frame passes it to `signerRestore` as
+  `visitor`.
+- **The worker** (`signerRestore`): where no grant is kept for the site or its family, the frame runs on BitLogin's own
+  storage, and the frame's page declared no application's set, it takes up the account signed in to BitLogin itself
+  (`visitorSession`).
+  - The key comes from the cached session, opened with the lock key: the keeper's, where another world opened the
+    lock. Nothing is taken up where nobody is signed in or the lock is shut.
+  - The session holds a world's whole scope (`WORLD_MORE`: follows, messages, items) for 12 hours, then is taken up
+    afresh. Nothing is written as a grant. An account wins over a family's guest.
+- **The frame** (embedded/signer.ts): `visitor` and `noAsk`.
+  - A note (kind 1) and a follow change go to BitLogin's page as `post` and `follow` asks, unless `noAsk`.
+  - A reaction, the world's saves, messages and the bag go as for any grant.
+  - Everything that asked before still asks: profile, deletion and relay list (`propose`), files, paying, guests.
+- **BitLogin's page** (assets/connect.js, `askPostOrFollow`): the confirm screen, with "Don't ask again in this world"
+  and the 900 ms press guard.
+  - A post is signed there, exactly as shown, and checked again by the frame.
+  - A follow is done by the frame once the yes comes back, from the list the world handed over, which never leaves the
+    frame.
+- **"Don't ask again":** kept in BitLogin's own storage by the worker (worker/noAsk.ts, `noAskSet`, for the frame's own
+  site and account only). Listed on /sites/ under "Worlds that don't ask", with "Ask again".
+- **Not yet:** an application's own client still has its set approved, as before (sign-in-window.md §SW9). Profile
+  and files still ask every time, with no "Don't ask again". Both can follow if the owner wants them.
 
 ## NA7. Tests
 
-To be written with the code.
+- worker/noAsk.test.ts: kept per world and account; only an exact world; taken back.
+- embedded/careful.test.ts: only a note this frame prepared, or a change of one followed account, is asked; the yes
+  and "Don't ask again" are read, and never beside anything else; both are said in words.
+- storageAccess.e2e, run in a browser that keeps framed storage apart:
+  - Signed in means signed in: with no press, the world holds the visitor's account. A reaction goes; a note asks on
+    BitLogin's page; "Don't ask again" holds across a reload; /sites/ "Ask again" puts the question back.
+  - Where the browser blocks storage: nothing is told or done before the panel's press; after it, the same as above.
+  - The lock: while it is open, a world acts with no PIN; while it is shut, a world holds nothing.

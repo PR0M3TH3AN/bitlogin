@@ -88,6 +88,12 @@ export const ASKED_KINDS: readonly number[] = [0, 5, 10002];
 
 /** How many times a site may put something to the person: this many in a minute, and this many in an hour. */
 export const ASK_LIMITS = { burst: 2, perMs: 60_000, hourly: 10 } as const;
+/**
+ * Signed in means signed in (docs/no-allow.md, the owner 2026-12-16: "We can always add this back in later"): a world
+ * with no grant kept for it signs as the account signed in to BitLogin itself, where its frame has BitLogin's own
+ * storage. False puts the per-world Allow back in front of everything; grants and "Don't ask again" are kept.
+ */
+export const SIGNED_IN_MEANS_SIGNED_IN = true;
 /** How long a question waits for the person before it is dropped, in milliseconds. */
 export const ASK_WAIT_MS = 5 * 60_000;
 
@@ -557,7 +563,7 @@ export type HandoffMessage =
    *  what that site said it wants, if it is an application (§SW9). */
   | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
-  | { t: "answer"; nonce: string; world: string; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent }
+  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
@@ -578,6 +584,13 @@ export type LookRefusal = "guest" | "parts" | "model" | "slow";
 
 export type Asked =
   | { what: "sign"; event: UnsignedForSite }
+  /**
+   * A note a world would post as a signed-in visitor it holds no grant for (docs/no-allow.md NA2): "are you sure?",
+   * with "Don't ask again in this world". Signed by BitLogin's page exactly as shown, as `sign` is.
+   */
+  | { what: "post"; event: UnsignedForSite }
+  /** Who the visitor follows, changed by one, as above. Done by the world's signer once the person said yes. */
+  | { what: "follow"; add?: string; remove?: string }
   /** A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. */
   | { what: "look"; event: LookNote }
   | { what: "wallet" }
@@ -655,6 +668,17 @@ function readAsked(input: unknown, world: string): Asked | null {
     const event = (a as { event?: unknown }).event as LookNote | null;
     return event && typeof event === "object" && Array.isArray(event.tags) && typeof event.created_at === "number" && isLookNote(event) ? { what: "look", event } : null;
   }
+  if (a.what === "follow") {
+    const f = a as { add?: unknown; remove?: unknown };
+    const add = typeof f.add === "string" && HEX64.test(f.add) ? f.add : null;
+    const remove = typeof f.remove === "string" && HEX64.test(f.remove) ? f.remove : null;
+    return (add ? !remove && f.remove === undefined : !!remove && f.add === undefined) ? { what: "follow", ...(add ? { add } : { remove: remove! }) } : null;
+  }
+  if (a.what === "post") {
+    // Only a note, prepared as a world's note is, with the site's mark, and read back as itself.
+    const event = prepareForSite(a.event, world, (a.event as { created_at?: number } | null)?.created_at ?? 0);
+    return event && event.kind === 1 && JSON.stringify(event.tags) === JSON.stringify((a.event as { tags?: unknown }).tags) ? { what: "post", event } : null;
+  }
   if (a.what !== "sign") return null;
   const event = prepareAsked(a.event, world, (a.event as { created_at?: number } | null)?.created_at ?? 0);
   // What the signer prepared reads back as itself: the same kind, words and tags, the site's mark included.
@@ -696,8 +720,8 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     if (d.bought !== undefined && !bought) return null;
     const listed = d.listed && typeof d.listed === "object" ? (d.listed as NostrEvent) : undefined;
     if (d.listed !== undefined && !listed) return null;
-    if ([event, wallet, paid, saved, file, tipped, bought, listed].filter(Boolean).length > 1) return null;
-    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
+    if ([event, wallet, paid, saved, file, tipped, bought, listed, d.confirmed === true].filter(Boolean).length > 1) return null;
+    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
   }
   if (d.t === "held" && cleanOrigin(d.world) && Array.isArray(d.receipts) && d.receipts.length <= HELD_MOST && d.receipts.every((r) => r && typeof r === "object")) {
     return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[] };

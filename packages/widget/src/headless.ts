@@ -335,8 +335,10 @@ export interface HeadlessSigner {
     /** Make the family's guest account where nobody is signed in here and none is kept (docs/guest-accounts.md). */
     guest?: boolean,
     /** The frame's page declared an application's set: only then is an own grant that carries one taken up. */
-    asApplication?: boolean
-  ): Promise<{ pubkey: string; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+    asApplication?: boolean,
+    /** Where nothing is kept, the account signed in to BitLogin itself, on its own storage (docs/no-allow.md). */
+    visitor?: boolean
+  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
   touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
   /** Forget a site. */
@@ -345,6 +347,12 @@ export interface HeadlessSigner {
   guestStatus(family: string): Promise<string | null>;
   /** Who is signed in to BitLogin (public key and name only), where this frame runs on BitLogin's own storage. */
   knownVisitor(): Promise<{ pubkey: string; name?: string; picture?: string } | null>;
+  /** "Don't ask again in this world" (docs/no-allow.md NA2), as the account this signer holds for its world. */
+  noAskSet(): Promise<boolean>;
+  /** The worlds that don't ask, for BitLogin's own /sites/ page. */
+  noAskList(): Promise<{ site: string; pubkey: string; at: number }[]>;
+  /** A world asks again. */
+  noAskForget(site: string, pubkey?: string): Promise<void>;
   /** Whether this signer's worker runs on BitLogin's own storage, in a frame (docs/storage-access.md). */
   onOwnStorage(): Promise<boolean>;
   /** Carrying a world's own store into BitLogin's own, once (SA6): each step as the worker has it. */
@@ -766,8 +774,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async keepSignerGrant(grant) {
       return (await client.signerKeep(grant)).kept;
     },
-    async restoreSignerGrant(site, family, guest, asApplication) {
-      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}) });
+    async restoreSignerGrant(site, family, guest, asApplication, visitor) {
+      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}) });
       if (!res.restored || !res.everydayPublicKey || typeof res.until !== "number") return null;
       pubkey = res.identity ?? res.everydayPublicKey;
       return {
@@ -784,7 +792,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         ...(res.memberOf ? { memberOf: res.memberOf } : {}),
         ...(res.more?.length ? { more: res.more } : {}),
         ...(res.permissions ? { permissions: res.permissions, signedSensitive: res.signedSensitive ?? [] } : {}),
-        ...(res.guest ? { guest: true } : {})
+        ...(res.guest ? { guest: true } : {}),
+        ...(res.visitor ? { visitor: true as const } : {}),
+        ...(res.noAsk ? { noAsk: true as const } : {})
       };
     },
     async touchSignerGrant(site, signed, signedSensitive, signedPass) {
@@ -832,6 +842,15 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     moveOpen(sealed) {
       return client.moveOpen(sealed);
+    },
+    async noAskSet() {
+      return (await client.noAskSet()).kept;
+    },
+    async noAskList() {
+      return (await client.noAskList()).list;
+    },
+    async noAskForget(site, pubkey) {
+      await client.noAskForget(site, pubkey);
     },
     async knownVisitor() {
       const who = await client.knownVisitor();
