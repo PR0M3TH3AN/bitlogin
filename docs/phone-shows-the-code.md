@@ -420,3 +420,37 @@ Main is the owner's word, as always.
   - `/connect/` signs in as the whole account;
   - "Can't scan?" shows the typed code.
 
+
+## QR first (2026-12-16)
+
+The owner, word for word: "also on bitlogin. This QR login method should be the only method users see by default.
+Not the pair code. That should be hidden under other or something". And on how fast: "i dont have time for this
+development tiptowing around. Move fast and break things."
+
+This replaces Q7's "offers both" on the phone, and makes the typed code a fallback everywhere a scan works.
+
+- **The phone, `/pair/`:** signed in, the page opens on the QR at once, with no press: "Hold this code where your
+  headset can see it". The typed code ("Type the code your headset shows", "Find the headset") moves under a closed
+  "Other ways to sign in". A code that came in the address (the headset's own QR of this page) still goes straight to
+  "Is the code on … a headset you are holding?", as now: that person scanned the headset, and the code is the way.
+  - Signed out: "Sign in to BitLogin on this phone first", as now. The QR is for a signed-in phone; an account is
+    still made from a typed code, under "Other ways".
+- **The headset, `/headset/` and `/connect/`, where `window.nswp.scanCode` is given:** only "Scan your phone's code".
+  "Can't scan? Show a code to type instead" moves under the same closed "Other ways to sign in".
+- **Where nothing can scan** (no `scanCode`: Quest Browser, a desktop browser): the typed code stays the visible way,
+  as now. It's the only one that works there, so it is never hidden.
+- **The same order** behind a world's "Sign In using Phone" (it opens `/headset/`) and the account page's "Sign in
+  with your phone" (the widget's phone screen in `element.ts`).
+- **Every path ends in words** on `/pair/`: no return leaves the card blank or unchanged. A QR that no relay could be
+  reached for says so at once ("Can't reach the relays from this phone…"), not when it runs out three minutes later.
+- **A new release takes over at once:** the service worker skips waiting and claims open pages. A page told of the
+  change reloads at its next quiet moment (hidden, or before any input was typed into it), so no page runs against
+  another release's scripts. (12-16: a phone kept an old release's script under a new page, and the QR button did
+  nothing.)
+
+Tests (stand-in relays only):
+- `/pair/` signed in shows the QR and no code box; "Other ways to sign in" reveals the code box, and a typed code
+  still works.
+- `/headset/` with `scanCode` shows only the scan press; "Other ways" reveals "Show a code to type instead".
+- `/headset/` without `scanCode` shows the typed code, with no "Other ways" in front of it.
+- A QR with no relay reachable says so, at once.
