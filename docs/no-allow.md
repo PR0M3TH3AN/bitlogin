@@ -139,11 +139,12 @@ one Allow.
     frame keeps the record; the page is told only its kind and when it was made (`what: "unseal"`), and the frame opens
     it at the yes. Where the app was allowed the old way, it is opened at once, as before.
   - **A deletion** (5), signed by the page at the yes, as `propose` puts one. `propose` itself is unchanged.
-- **Older clients keep today's way** (the orchestrator, 2026-12-16: live sites must never depend on a re-vendor racing
-  a deploy). The set is held with no Allow only for a client that says, in its `want`, that it waits through "asking"
-  (`asks: true`). A client from before NA9 (79261c5's `bitlogin-client.js` and older) never says it, so it is never
-  given the set without its Allow, and is never asked a question it would take for a refusal. Once Allowed, it is
-  answered at once, wallet records and deletions included, as before NA9.
+- **Older clients** (the orchestrator for the owner, 2026-12-16: live sites must never depend on a re-vendor racing a
+  deploy, and an account must win over the family's guest). A client from before NA9 (79261c5's `bitlogin-client.js`
+  and older) takes "asking" for a refusal, and never says `asks: true` in its `want`. It gets the account with its set
+  all the same, over the family's guest. A wallet record or a deletion is refused to it at once, never asked. An
+  existing grant still comes first, so an app Allowed before keeps every answer it had. A client that says
+  `asks: true` is asked, per press.
 - **The client:** `decryptEvent(event, { show })` and `signEvent(event, { show })` wait for the person's answer on those
   two, opening BitLogin's window (or the host's panel, through `show`). Call them from a press.
 - **Taken back** as any No-Allow visitor: signing out of BitLogin signs every such app out at once (NA8).
@@ -152,5 +153,5 @@ one Allow.
   untouched. An app that wants "signed out on this site" keeps its own flag and stops acting on its own.
 - **Tested:** familyApps.test.ts (which sites; the question carries kind and time only) and storageAccess.e2e (an app
   at relay.bitblocks.network gets the account with its set and no Allow; a wallet record asks twice, opened only at each
-  yes; a deletion asks; a client with no `asks` at the same address is refused until its Allow and then answered at once,
-  a wallet record and a deletion included; the same set from an app elsewhere is refused until its Allow).
+  yes; a deletion asks; a client with no `asks` at the same address gets the account over the family's guest and signs a
+  note, with a wallet record and a deletion refused; the same set from an app elsewhere is refused until its Allow).

@@ -135,7 +135,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let app: AppPermissions | null = null;
   /** What the site has said it wants, for the window to show the next time it is opened. Approves nothing. */
   let wanted: AppPermissions | null = null;
-  /** The page's client said it waits through "asking" (NA9): only then is its set held with no Allow. */
+  /**
+   * The page's client said it waits through "asking" (NA9). A BitBlocks app holds its set with no Allow either way; a
+   * wallet record or a deletion is asked of a client that waits, and refused to one that would take the question for a
+   * refusal (the orchestrator for the owner, 2026-12-16).
+   */
   let wantedAsks = false;
   /** The site asked for a set it may not hold at this address. The window says so, so the user is not shown the
    *  plain question with no word that more was asked. */
@@ -365,7 +369,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
   const takeUp = async (makeGuest = false): Promise<void> => {
     if (!site) return;
-    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted && wantedAsks ? wanted : undefined);
+    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined);
     if (!kept) return;
     visitor = kept.visitor === true;
     noAsk = visitor && kept.noAsk === true;
@@ -783,7 +787,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // opened only once the person says yes on BitLogin's page, each time. The record stays here until then.
       const record = ask.t === "read" && typeof ask.event === "object" && ask.event ? (ask.event as { kind?: unknown; created_at?: unknown }) : null;
       if (visitor && record && typeof record.kind === "number" && MONEY_RECORD_KINDS.includes(record.kind)) {
-        if (!pubkey || !askGates.unseal.take(Date.now())) return refuse();
+        if (!wantedAsks || !pubkey || !askGates.unseal.take(Date.now())) return refuse();
         dropPending();
         const id = ask.id;
         const created = typeof record.created_at === "number" && Number.isInteger(record.created_at) && record.created_at >= 0 ? record.created_at : 0;
@@ -944,7 +948,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // person on BitLogin's page, each time, as `propose` puts one. Signed there, at the yes.
     if (visitor && app && prepared.kind === 5) {
       const asked = prepareAsked(ask.event, site, now / 1000);
-      if (!asked || !askGates.sign.take(now)) return refuse();
+      if (!wantedAsks || !asked || !askGates.sign.take(now)) return refuse();
       dropPending();
       const id = ask.id;
       pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };

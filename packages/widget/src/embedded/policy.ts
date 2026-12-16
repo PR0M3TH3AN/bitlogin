@@ -282,8 +282,9 @@ export type SignerRequest =
       id: string;
       permissions: AppPermissions;
       /**
-       * The client waits through "asking" on `read` and `sign` (docs/no-allow.md NA9). Only such a client is given its set
-       * with no Allow at a BitBlocks address: an older one would take the question for a refusal, so it keeps its Allow.
+       * The client waits through "asking" on `read` and `sign` (docs/no-allow.md NA9). At a BitBlocks address, only such a
+       * client is asked about a wallet record or a deletion; an older one, which would take the question for a refusal,
+       * is refused them.
        */
       asks?: true;
     }

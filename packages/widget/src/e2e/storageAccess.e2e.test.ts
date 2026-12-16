@@ -134,7 +134,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
    * The same switch is passed without it, read from Playwright's own launch so nothing else differs.
    */
   let partitioned: { ignoreDefaultArgs: string[]; args: string[] } | null = null;
-  const launch = async () => {
+  const launch = async (/** A public-name page framing BitLogin here: the browser's local-network check off, as the other e2e do. */ publicPage = false) => {
     if (!partitioned) {
       const probe = await playwright!.chromium.launchServer({ channel: "chromium" });
       const cmdline = readFileSync(`/proc/${probe.process().pid}/cmdline`, "utf8").split(/[\0 ]/u);
@@ -144,7 +144,9 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const kept = off.slice("--disable-features=".length).split(",").filter((f) => f !== "ThirdPartyStoragePartitioning");
       partitioned = { ignoreDefaultArgs: [off], args: [`--disable-features=${kept.join(",")}`] };
     }
-    return playwright!.chromium.launch({ channel: "chromium", ...partitioned });
+    if (!publicPage) return playwright!.chromium.launch({ channel: "chromium", ...partitioned });
+    const off = partitioned.args[0]!;
+    return playwright!.chromium.launch({ channel: "chromium", ignoreDefaultArgs: partitioned.ignoreDefaultArgs, args: [`${off}${off.endsWith("=") ? "" : ","}LocalNetworkAccessChecks`] });
   };
   /**
    * Google Chrome itself, where it is installed (2026-12-11): there, with third-party cookies allowed, BitLogin's frame
@@ -357,10 +359,10 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
-  it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; a client older than NA9 keeps its Allow and every answer at once; an app elsewhere still needs its Allow", async () => {
+  it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; a client older than NA9 gets the account too, with a wallet record and a deletion refused; an app elsewhere still needs its Allow", async () => {
     const APP = "https://relay.bitblocks.network";
     const set = { name: "A BitBlocks app", sign: [1, 5, 7375], read: [7375], appData: [], proofs: [], peers: [] };
-    const browser = await launch();
+    const browser = await launch(true);
     try {
       const context = await browser.newContext();
       // The app's page, at its own address: a public name in the family, served here. BitLogin stays at its own.
@@ -388,7 +390,10 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         expect(await win.locator("#confirm-site").innerText()).toBe(APP);
         expect(await win.locator("#confirm-no-ask-row").isVisible()).toBe(false);
         await win.waitForTimeout(1000);
+        const closed = win.waitForEvent("close", { timeout: 30_000 });
         await win.locator("#confirm-yes").click();
+        // BitLogin's page closes itself once answered: the next question opens a window of its own.
+        await closed;
       };
       // Opening it: asked each time, on BitLogin's page, and opened only at the yes.
       for (const round of [1, 2]) {
@@ -403,24 +408,17 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await sayYes("Ask relays to delete this?");
       expect(await laterReply(page, deleting.id)).toMatchObject({ t: "signed", event: { kind: 5, pubkey: me } });
       // An older client at the same address (79261c5's bitlogin-client.js declares its set with no `asks`, and takes
-      // "asking" for a refusal): today's way, untouched. Nothing with no Allow; after its Allow, every answer at once.
+      // "asking" for a refusal): the account too, over the family's guest, with no Allow; a wallet record and a deletion
+      // are refused at once, never asked.
       const older = await context.newPage();
       await older.goto(`${APP}/app.html`);
       await older.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
-      expect((await askWorld(older, { t: "want", permissions: set })).reply).toMatchObject({ taken: true, unlocked: false });
-      expect(await signRefused(older)).toBe(true);
-      const allowing = context.waitForEvent("page", { timeout: 60_000 });
-      await older.mouse.click(5, 5);
-      expect(await older.evaluate(() => (window as any).openBitLogin())).toBe(true);
-      const allowWin = await allowing;
-      await allowWin.locator("#allow").waitFor({ state: "visible", timeout: 120_000 });
-      await allowWin.waitForTimeout(1200);
-      await allowWin.locator("#allow").click();
-      await older.waitForFunction(() => (window as any).replies.some((r: { t: string; unlocked?: boolean; id?: string }) => r.t === "state" && r.unlocked === true && !r.id), undefined, { timeout: 60_000 });
-      const read = await askWorld(older, { t: "read", event: record.event });
-      expect(read.reply).toMatchObject({ t: "text", text: "the proofs" });
-      const deleted = await askWorld(older, { t: "sign", event: { kind: 5, content: "", tags: [["e", (record.event as { id: string }).id]], created_at: Math.floor(Date.now() / 1000) } });
-      expect(deleted.reply).toMatchObject({ t: "signed", event: { kind: 5, pubkey: me } });
+      await askWorld(older, { t: "want", family: "https://*.bitblocks.network", guest: true });
+      expect((await askWorld(older, { t: "want", permissions: set })).reply).toMatchObject({ taken: true });
+      await expect.poll(async () => (await askWorld(older, { t: "state" })).reply, { timeout: 60_000 }).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+      expect((await askWorld(older, note("from an older client"))).reply).toMatchObject({ t: "signed", event: { kind: 1, pubkey: me } });
+      expect((await askWorld(older, { t: "read", event: record.event })).reply.t).toBe("refused");
+      expect((await askWorld(older, { t: "sign", event: { kind: 5, content: "", tags: [["e", (record.event as { id: string }).id]], created_at: Math.floor(Date.now() / 1000) } })).reply.t).toBe("refused");
       // The same set from an app elsewhere: nothing until its Allow.
       const other = await context.newPage();
       await other.goto(`${world}/world.html`);
