@@ -260,13 +260,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     void headless.watchTakenBack(true).catch(() => {});
   };
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? startWatching() : stopWatching()));
-  const drop = (later?: number) => {
+  /** What is held for the account in hand let go, with the worker kept: its hello keys stay good. */
+  const release = () => {
     dropPending();
     stopWatching();
-    const was = headless;
-    headless = null;
-    // A key given for a hello lived in that worker: gone with it, and a fresh one given at the next hello.
-    helloKeys.forget();
     pubkey = null;
     name = null;
     profile = null;
@@ -277,6 +274,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     deviceGrant = null;
     devicePub = null;
     vr = false;
+  };
+  const drop = (later?: number) => {
+    release();
+    const was = headless;
+    headless = null;
+    // A key given for a hello lived in that worker: gone with it, and a fresh one given at the next hello.
+    helloKeys.forget();
     if (later && was) setTimeout(() => was.destroy(), later);
     else was?.destroy();
   };
@@ -430,9 +434,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * frame at this address changed what is kept (a page may hold two: an application's client and a family site's
    * signer beside it). What is in hand is let go without being forgotten.
    */
-  const again = async (): Promise<void> => {
+  const again = async (keepWorker = false): Promise<void> => {
     vrHandler.reset();
-    drop();
+    if (keepWorker) release();
+    else drop();
     guest = false;
     visitor = false;
     noAsk = false;
@@ -461,7 +466,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const news = e.data as { site?: unknown; account?: unknown } | null;
         // Who is signed in to BitLogin changed, in any world or on BitLogin's own page (docs/no-allow.md NA8): taken
         // up again, and the world told unasked. A grant kept for this site stays what it was.
-        if (news?.account === true) return void again().then(() => say(state()));
+        // In the same worker (2026-12-16): a panel or window may be mid-conversation with this frame, its Allow sealed to
+        // a hello key that lives in the worker. Let go with it, the Allow could never be opened (SW19 hung there).
+        if (news?.account === true) return void again(true).then(() => say(state()));
         if (news?.site !== site) return;
         void again().then(() => say(state()));
       };
