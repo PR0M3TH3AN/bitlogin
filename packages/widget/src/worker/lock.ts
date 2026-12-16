@@ -22,6 +22,7 @@
  * guesses a short PIN offline; a count kept in software can be put back.
  */
 import type { KeyValueStore } from "@bitlogin/core/storage";
+import { LOCK_IDLE_SEC } from "./lockKeeper.js";
 import { base64urlToBytes, bytesToBase64url, deriveArgon2id, hkdfExpand, hkdfExtract, randomBytes, utf8ToBytes } from "@bitlogin/core/crypto";
 
 const LOCK_RECORD = "bitlogin:lock:v1";
@@ -34,7 +35,7 @@ export const LOCK_LIMITS = {
   /** Wrong tries, with the PIN or the device, before the record is removed. */
   tries: 5,
   /** Unused for this long, an unlocked session locks itself. In seconds. */
-  idleSec: 15 * 60
+  idleSec: LOCK_IDLE_SEC
 } as const;
 
 interface Wrapped {

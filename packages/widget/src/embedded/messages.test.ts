@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey, getPublicKeyHex, labelSalt } from "@bitlogin/core/crypto";
 import { signNostrEvent, verifyNostrEvent, computeEventId, type NostrEvent } from "@bitlogin/core/nostr";
-import { buildMessageRelays, cleanMessage, cleanMessageRelay, MESSAGE_LIMITS, openWrap, sealMessage, SEAL_KIND, WRAP_KIND } from "./messages.js";
+import { buildMessageRelayAuth, buildMessageRelays, cleanMessage, cleanMessageRelay, MESSAGE_LIMITS, openWrap, sealMessage, SEAL_KIND, WRAP_KIND } from "./messages.js";
 import { cleanMore } from "./follows.js";
 import { prepareForSite, readSignerRequest, readHandoffMessage, HANDOFF_PROTOCOL, SIGNER_PROTOCOL } from "./policy.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
@@ -141,3 +141,29 @@ describe("private messages from inside a world (NSWP-14)", () => {
     for (const kind of [13, 14, 1059, 10050]) expect(prepareForSite({ kind, content: "", tags: [] }, "https://arcade.example", 1), String(kind)).toBeNull();
   });
 });
+
+describe("a world's Messages signing in to a relay that asked (docs/message-relay-sign-in.md)", () => {
+  it("is built whole: kind 22242, exactly the relay and its challenge, no words, no mark of the world", () => {
+    expect(buildMessageRelayAuth({ relay: "wss://inbox.example", challenge: "abc-123" }, 1_800_000_000.7)).toEqual({ kind: 22242, created_at: 1_800_000_000, tags: [["relay", "wss://inbox.example"], ["challenge", "abc-123"]], content: "" });
+    expect(buildMessageRelayAuth({ relay: "wss://inbox.example/v1", challenge: "x" }, 0)?.tags[0]).toEqual(["relay", "wss://inbox.example/v1"]);
+  });
+
+  it("refuses a relay that isn't clean or isn't as asked, never rewriting it, and a challenge that isn't one", () => {
+    for (const relay of ["wss://inbox.example/", `${"ws"}://inbox.example`, "wss://localhost", "wss://127.0.0.1", "wss://me@inbox.example", "https://inbox.example", "wss://inbox.local", `wss://${"a".repeat(200)}.example`, 42, null]) {
+      expect(buildMessageRelayAuth({ relay, challenge: "abc" }, 0), String(relay)).toBeNull();
+    }
+    for (const challenge of ["", "has space", "line\nbreak", "x".repeat(257), 42, null]) {
+      expect(buildMessageRelayAuth({ relay: "wss://inbox.example", challenge }, 0), String(challenge)).toBeNull();
+    }
+  });
+
+  it("is asked through its own hand, read with its fields and refused without them", () => {
+    const say = (more: Record<string, unknown>) => readSignerRequest({ nswp: SIGNER_PROTOCOL, v: 1, id: "a1", ...more });
+    expect(say({ t: "messagesAuth", relay: "wss://inbox.example", challenge: "abc" })).toEqual({ t: "messagesAuth", id: "a1", relay: "wss://inbox.example", challenge: "abc" });
+    expect(say({ t: "messagesAuth", relay: "wss://inbox.example" })).toBeNull();
+    expect(say({ t: "messagesAuth", challenge: "abc" })).toBeNull();
+    // And `sign` still never prepares a 22242 for a world.
+    expect(prepareForSite({ kind: 22242, content: "", tags: [["relay", "wss://inbox.example"], ["challenge", "abc"]] }, "https://world.example", 0)).toBeNull();
+  });
+});
+

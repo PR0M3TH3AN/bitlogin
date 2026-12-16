@@ -22,7 +22,7 @@
     }
   },
   "scripts": {
-    "build": "vite build && npm run build:types",
+    "build": "vite build && vite build -c vite.keeper.config.ts && npm run build:types",
     "build:types": "tsc -p tsconfig.types.json",
     "dev": "vite build --watch",
     "typecheck": "tsc --noEmit"
