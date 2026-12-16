@@ -86,6 +86,19 @@ try {
  */
 /** A selling service a test is tried against, as `localService` reads it. Named on BitLogin's own pages only. */
 let unlockNamed = "";
+/**
+ * The phone's /pair/ opens on the QR when signed in (QR first, 2026-12-16): the typed code is under "Other ways to sign
+ * in", one press, then "Type the code your headset shows". Signed out, the code box is already in front.
+ */
+async function typedCodeBox(pair: import("playwright").Page): Promise<void> {
+  await pair.locator("#step-code:visible, #other-ways summary:visible").first().waitFor({ timeout: 60_000 });
+  if (!(await pair.locator("#step-code").isVisible())) {
+    await pair.locator("#other-ways summary").click();
+    await pair.locator("#qr-type").click();
+  }
+  await pair.locator("#step-code").waitFor({ state: "visible", timeout: 30_000 });
+}
+
 /** Way 2's switch, for one test: told to the phone's /pair/ page, whose worker takes it only at a local address. */
 let deviceKeysOn = false;
 /** VR way's switch, for one test: told to /pair/ and /headset/, whose workers take it only at a local address. */
@@ -5083,7 +5096,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await waitSaid(h2, "p2", "pairing");
         const second = (await said(h2, "p2")).find((d) => d.t === "pairing")!;
         await pair.goto(`${origin}/pair/`);
-        await pair.locator("#step-code").waitFor({ state: "visible", timeout: 30_000 });
+        await typedCodeBox(pair);
         await pair.locator("#code").fill(second.code.toLowerCase().replace("-", " "));
         await pair.locator("#find").click();
         await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
@@ -5099,6 +5112,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
         // A code no headset shows: said plainly.
         await pair.goto(`${origin}/pair/`);
+        await typedCodeBox(pair);
         await pair.locator("#code").fill("ZZZZ-ZZZZ");
         await pair.locator("#find").click();
         await pair.locator("#said").filter({ hasText: "No headset is showing that code." }).waitFor({ timeout: 30_000 });
@@ -5300,6 +5314,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
         // A typed code is asked about too.
         await pair.goto(`${origin}/pair/`);
+        await typedCodeBox(pair);
         await pair.locator("#code").fill("ZZZZ-ZZZZ");
         await pair.locator("#find").click();
         await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
@@ -5485,9 +5500,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const showQr = async () => {
           const pair = await phone.newPage();
           await pair.goto(`${origin}/pair/`);
-          await pair.locator("#show-qr").waitFor({ state: "visible", timeout: 30_000 });
-          await pair.locator("#show-qr").click();
+          // QR first (2026-12-16): signed in, the page opens on the QR with no press, and no code box in front.
           await pair.locator("#step-qr").waitFor({ state: "visible", timeout: 60_000 });
+          expect(await pair.locator("#code").isVisible()).toBe(false);
+          expect(await pair.locator("#qr-type").isVisible()).toBe(false);
           expect(await pair.locator("#qr-box svg").count()).toBe(1);
           const text = (await pair.locator("#qr-box").getAttribute("data-qr")) ?? "";
           expect(text.startsWith(`${origin}/headset/#q1.`)).toBe(true);
@@ -5506,6 +5522,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The page leads with the scan, and shows no code to type until asked (Q7).
         await page.locator("#step-scan").waitFor({ state: "visible", timeout: 60_000 });
         expect(await page.locator("#step-code").isVisible()).toBe(false);
+        // Only the scan in front (QR first): the typed code is under "Other ways to sign in", closed.
+        expect(await page.locator("#scan-typed").isVisible()).toBe(false);
+        expect(await page.locator("#scan-other-ways summary").isVisible()).toBe(true);
         expect(await page.locator("#site").textContent()).toBe("https://w1.bitblocks.network");
         // No code read: the press is back, said plainly. Text that isn't a BitLogin code: not acted on.
         await page.locator("#scan-button").click();
@@ -5564,6 +5583,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await typedPage.goto(`${origin}/connect/`);
         const typedWidget = typedPage.locator("#account-slot bitlogin-auth");
         await typedWidget.locator('[data-action="goto-phone"]').click();
+        // The scan in front; typing a code under "Other ways to sign in" (QR first).
+        await typedWidget.locator('[data-action="phone-scan"]').waitFor({ timeout: 30_000 });
+        expect(await typedWidget.locator('[data-action="phone-typed"]').isVisible()).toBe(false);
+        await typedWidget.locator("[data-other-ways] summary").click();
         await typedWidget.locator('[data-action="phone-typed"]').click();
         await typedWidget.locator("[data-phone-code]").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
         await typed.close();
@@ -5708,6 +5731,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
         // A typed code, at bitlogin.network: both of BitLogin's headset pages are named.
         await pair.goto(`${OLD_AT}/pair/`);
+        await typedCodeBox(pair);
         await pair.locator("#code").fill("ZZZZ-ZZZZ");
         await pair.locator("#find").click();
         await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });

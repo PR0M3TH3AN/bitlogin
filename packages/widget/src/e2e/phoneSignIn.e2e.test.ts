@@ -395,6 +395,12 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       pair = await phoneHere.newPage();
       if (o.typed) {
         await pair.goto(`${origin}/pair/`);
+        // Signed in, /pair/ opens on the QR (QR first): the typed code is under "Other ways to sign in".
+        await pair.locator("#step-code:visible, #other-ways summary:visible").first().waitFor({ timeout: 60_000 });
+        if (!(await pair.locator("#step-code").isVisible())) {
+          await pair.locator("#other-ways summary").click();
+          await pair.locator("#qr-type").click();
+        }
         await pair.locator("#code").fill(code.toLowerCase().replace("-", " "));
         await pair.locator("#find").click();
       } else await pair.goto(`${origin}/pair/#${code}`);

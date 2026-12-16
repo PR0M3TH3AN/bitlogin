@@ -93,10 +93,57 @@ describe.skipIf(!playwright)("a page opened while a release's service worker is 
           controlled: !!navigator.serviceWorker.controller,
           at: location.pathname
         }));
+        // One release, whole: the first's (its worker still in charge) or the second's (taken over at once, 12-16).
         expect(seen.controlled, address).toBe(true);
-        expect(seen, address).toEqual({ page: "first", script: "first", controlled: true, at: "/pair/" });
+        expect(seen.page, address).toBe(seen.script);
+        expect(seen.at, address).toBe("/pair/");
         await page.close();
       }
+
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
+  it("is taken over by a new release at once; a page open all along is loaded again when hidden, and is then the new release's, whole", async () => {
+    serving = first;
+    const browser = await playwright!.chromium.launch();
+    try {
+      const context = await browser.newContext();
+      const home = await context.newPage();
+      await home.goto(`${origin}/`);
+      await home.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+      });
+      await home.reload();
+      const kept = await context.newPage();
+      await kept.goto(`${origin}/pair/`);
+      await kept.waitForFunction(() => !!document.documentElement.dataset.testScript, null, { timeout: 30_000 });
+      expect(await kept.evaluate(() => document.documentElement.dataset.testScript)).toBe("first");
+      serving = second;
+      await kept.evaluate(async () => {
+        const registration = await navigator.serviceWorker.getRegistration();
+        await registration?.update();
+      });
+      // No tab closed, and the second's worker is in charge.
+      await kept.waitForFunction(() => navigator.serviceWorker.controller !== null && caches.keys().then((keys) => keys.some((k) => k.endsWith("-second") ) && !keys.some((k) => k.endsWith("-first"))), null, { timeout: 60_000 });
+      // In front, the page is left as it is: nothing the person is doing is thrown away.
+      await kept.waitForTimeout(1000);
+      expect(await kept.evaluate(() => document.documentElement.dataset.testScript)).toBe("first");
+      await Promise.all([
+        kept.waitForEvent("load", { timeout: 30_000 }),
+        kept.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        })
+      ]);
+      await kept.waitForFunction(() => !!document.documentElement.dataset.testScript, null, { timeout: 30_000 });
+      expect(
+        await kept.evaluate(() => ({
+          page: document.querySelector('meta[name="test-release"]')?.getAttribute("content"),
+          script: document.documentElement.dataset.testScript
+        }))
+      ).toEqual({ page: "second", script: "second" });
     } finally {
       await browser.close();
     }

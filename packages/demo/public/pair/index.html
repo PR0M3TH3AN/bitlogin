@@ -9,6 +9,7 @@
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="../assets/site.css" />
 <link rel="stylesheet" href="../assets/connect.css" />
+  <script type="module" src="../assets/release.js"></script>
 </head>
 <body class="connect">
 
@@ -51,7 +52,10 @@
       <p class="connect-small">On the headset, press Scan your phone's code on BitLogin's own page. Then it shows a number.</p>
       <div id="qr-box" class="qr-wrap"></div>
       <p id="qr-left" class="connect-small" aria-live="polite"></p>
-      <div class="cta-row"><button id="qr-type" class="btn secondary" type="button">Type the headset's code instead</button></div>
+      <details id="other-ways" class="connect-small">
+        <summary>Other ways to sign in</summary>
+        <div class="cta-row"><button id="qr-type" class="btn secondary" type="button">Type the code your headset shows</button></div>
+      </details>
     </div>
 
     <div id="step-number" hidden>

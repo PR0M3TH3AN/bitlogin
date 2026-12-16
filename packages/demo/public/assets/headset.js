@@ -298,7 +298,7 @@ $("scan-button").addEventListener("click", async () => {
   }
   $("scan-button").disabled = false;
   if (typeof text !== "string") return say("No code was read. Hold your phone's code in view, and press again.");
-  if (!readQrText(text)) return say("That isn't a BitLogin code. On your phone, open bitlogin.network/pair and press Show a code for the headset to scan.");
+  if (!readQrText(text)) return say("That isn't a BitLogin code. On your phone, open bitlogin.network/pair: it shows the code to scan.");
   $("step-scan").hidden = true;
   say("Answering your phone.");
   try {

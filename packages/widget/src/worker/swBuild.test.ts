@@ -29,16 +29,36 @@ describe("demo service-worker generation", () => {
     );
   });
 
-  it("keeps active clients on one release until the complete successor can activate", () => {
+  it("takes over only once its whole release is cached, and every top-level page is loaded again when hidden (2026-12-16)", () => {
+    // Until 12-16 a release waited for every tab to close, and a phone kept an old one for days. Now it takes over at
+    // once, but only after its complete cache is in (skipWaiting chained after cache.addAll), and a page of the
+    // release before is reloaded when hidden (assets/release.js). swRelease.e2e runs it in a browser.
     const serviceWorker = readFileSync(
       new URL("../../../demo/public/sw.js", import.meta.url),
       "utf8",
     );
-    expect(serviceWorker).not.toContain("self.skipWaiting(");
-    expect(serviceWorker).not.toContain("self.clients.claim(");
+    expect(serviceWorker).toMatch(/cache\.addAll\([\s\S]*?\)\s*,?\s*\)\s*\.then\(\(\) => self\.skipWaiting\(\)\)/u);
+    expect(serviceWorker).toContain(".then(() => self.clients.claim())");
     expect(serviceWorker).toContain("navigationForThisRelease");
     expect(serviceWorker).toContain(
       "event.respondWith(cacheFirst(event.request))",
     );
+    const release = readFileSync(new URL("../../../demo/public/assets/release.js", import.meta.url), "utf8");
+    expect(release).toContain("window.top === window");
+    expect(release).toContain("controllerchange");
+    for (const [page, src] of [
+      ["index.html", "assets/release.js"],
+      ["demo.html", "assets/release.js"],
+      ["docs.html", "assets/release.js"],
+      ["connect/index.html", "../assets/release.js"],
+      ["pair/index.html", "../assets/release.js"],
+      ["headset/index.html", "../assets/release.js"],
+      ["sites/index.html", "../assets/release.js"],
+      ["speed/index.html", "../assets/release.js"],
+    ]) {
+      expect(readFileSync(new URL(`../../../demo/public/${page}`, import.meta.url), "utf8"), page).toContain(`<script type="module" src="${src}"></script>`);
+    }
+    // A world's signer frame is never reloaded by a release: the world would lose it.
+    expect(readFileSync(new URL("../../../demo/public/signer/index.html", import.meta.url), "utf8")).not.toContain("release.js");
   });
 });

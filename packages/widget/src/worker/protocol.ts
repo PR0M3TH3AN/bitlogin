@@ -710,7 +710,7 @@ export type WorkerActionMap = {
   /** And the phone's, at BitLogin's own /pair. */
   pairFind: [{ code: string }, { offers: PairOffer[] }];
   /** The phone shows the code (docs/phone-shows-the-code.md Q1), and what answered it (Q3). */
-  pairQrShow: [Record<string, never>, { text: string; expires: number }];
+  pairQrShow: [Record<string, never>, { text: string; expires: number } | { unreachable: true }];
   pairQrPoll: [Record<string, never>, { status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] }];
   pairFound: [{ offer: string }, { number: number }];
   pairEnd: [{ offer: string }, Record<string, never>];

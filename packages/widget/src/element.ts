@@ -1969,7 +1969,7 @@ export class BitLoginAuthElement extends HTMLElement {
     if (this.screen !== "phone") return;
     if (typeof text !== "string" || !readQrText(text)) {
       this.phoneScanReady = true;
-      this.phoneSaid = typeof text !== "string" ? "No code was read. Hold your phone's code in view, and press again." : "That isn't a BitLogin code. On your phone, open bitlogin.network/pair and press Show a code for the headset to scan.";
+      this.phoneSaid = typeof text !== "string" ? "No code was read. Hold your phone's code in view, and press again." : "That isn't a BitLogin code. On your phone, open bitlogin.network/pair: it shows the code to scan.";
       this.render();
       return;
     }
@@ -3034,9 +3034,12 @@ export class BitLoginAuthElement extends HTMLElement {
                <p class="small">Then your phone asks whether to sign this device in. Nothing is typed here.</p>`
             : `<p class="sub"><span class="spinner"></span>Your phone shows a number in a moment.</p>`
           : this.phoneScanReady
-            ? `<p class="sub">Show this device the code on your phone. On your phone, open <strong>${escapeHtml(new URL(phoneAddress(location.origin, document.documentElement.dataset.pairAt)).host)}/pair</strong> and press Show a code for the headset to scan.</p>
+            ? `<p class="sub">Show this device the code on your phone. On your phone, open <strong>${escapeHtml(new URL(phoneAddress(location.origin, document.documentElement.dataset.pairAt)).host)}/pair</strong> : it shows a code.</p>
                <button class="primary" type="button" data-action="phone-scan">Scan your phone's code</button>
-               <button class="secondary" type="button" data-action="phone-typed">Can't scan? Show a code to type instead</button>`
+               <details class="small other-ways" data-other-ways>
+                 <summary>Other ways to sign in</summary>
+                 <button class="secondary" type="button" data-action="phone-typed">Show a code to type on your phone instead</button>
+               </details>`
           : offer
           ? `<p class="sub">On your phone, scan this, or open <strong>${escapeHtml(new URL(offer.url).host)}/pair</strong> and type the code.</p>
              <div class="qr-wrap" aria-hidden="true" data-phone-url="${escapeHtml(offer.url)}">${qrSvgIfReady(offer.url, "A QR code for your phone", () => this.render()) ?? '<span class="spinner"></span>'}</div>
