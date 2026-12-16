@@ -26,11 +26,12 @@ Decided by the orchestrator, 2026-12-16 ("my call for the owner"):
 | Reactions | No |
 | The world's own saves for the person | No |
 | Chat and messages in a room the person joined; DMs the person writes in the world | No: pressing Send in the world is the intent |
-| Posting, profile, follows, files | Yes, per action, with "Don't ask again in this world" |
+| Posting, follows | The first time in a world; that yes stands for both there (NA10) |
+| Profile, files | Yes, per action |
 | Paying | Always, naming what, how much, to whom and the world; never "Don't ask again" |
 
-- "Don't ask again in this world" moves that world to no-ask for posting, profile, follows and files. The account page
-  undoes it, world by world.
+- The first yes to a post or a follow in a world moves that world to no-ask for posting and follows (NA10; it was a
+  "Don't ask again in this world" box until 2026-12-16). The sites list undoes it, world by world.
 - An app the person already approved to sign in the background (sign-in-window.md §SW9) keeps that.
 - A daily cap, where one is set, still holds.
 
@@ -49,8 +50,8 @@ Only BitLogin: never the world's own page, since a world that draws its own conf
   BitBrowser, which gives the frame its storage in every world, that is every site. It can react, keep its own saves
   for them, and send chat, room and DM lines as them. It learns who they are (as already, SA8).
 - **The rest needs the person's press on BitLogin's own confirm.** A hostile world can put that confirm in front of
-  them, again and again; it can't press it. A world given "Don't ask again" can post, follow, change the profile and
-  write files as them until the person takes it back.
+  them, again and again; it can't press it. A world given one yes to a post or a follow can post and follow as them
+  from then, with no further question, until the person takes it back (NA10).
 - **Money never moves without the person's press,** on a confirm that names the amount and who gets it.
 - **The visitor's other worlds stay private:** what other sites were allowed, what is kept for another site, other
   accounts, and whether the lock is set are still never told.
@@ -75,15 +76,15 @@ the old way, and "Don't ask again" choices, are kept either way.
   - A note (kind 1) and a follow change go to BitLogin's page as `post` and `follow` asks, unless `noAsk`.
   - A reaction, the world's saves, messages and the bag go as for any grant.
   - Everything that asked before still asks: profile, deletion and relay list (`propose`), files, paying, guests.
-- **BitLogin's page** (assets/connect.js, `askPostOrFollow`): the confirm screen, with "Don't ask again in this world"
-  and the 900 ms press guard.
+- **BitLogin's page** (assets/connect.js, `askPostOrFollow`): the confirm screen, with the 900 ms press guard, and
+  under its buttons what a yes means (NA10).
   - A post is signed there, exactly as shown, and checked again by the frame.
   - A follow is done by the frame once the yes comes back, from the list the world handed over, which never leaves the
     frame.
-- **"Don't ask again":** kept in BitLogin's own storage by the worker (worker/noAsk.ts, `noAskSet`, for the frame's own
+- **The standing yes** (NA10; the "Don't ask again" record): kept in BitLogin's own storage by the worker (worker/noAsk.ts, `noAskSet`, for the frame's own
   site and account only). Listed on /sites/ under "Worlds that don't ask", with "Ask again".
 - **Not yet:** an application's own client still has its set approved, as before (sign-in-window.md §SW9). Profile
-  and files still ask every time, with no "Don't ask again". Both can follow if the owner wants them.
+  and files still ask every time. Both can follow if the owner wants them.
 
 ## NA7. Tests
 
@@ -92,7 +93,8 @@ the old way, and "Don't ask again" choices, are kept either way.
   and "Don't ask again" are read, and never beside anything else; both are said in words.
 - storageAccess.e2e, run in a browser that keeps framed storage apart:
   - Signed in means signed in: with no press, the world holds the visitor's account. A reaction goes; a note asks on
-    BitLogin's page; "Don't ask again" holds across a reload; /sites/ "Ask again" puts the question back.
+    BitLogin's page; a no is for that ask only; the first yes holds, across a reload; /sites/ "Ask again" puts the
+    question back (NA10).
   - Where the browser blocks storage: nothing is told or done before the panel's press; after it, the same as above.
   - The lock: while it is open, a world acts with no PIN; while it is shut, a world holds nothing.
 
@@ -155,3 +157,23 @@ one Allow.
   at relay.bitblocks.network gets the account with its set and no Allow; a wallet record asks twice, opened only at each
   yes; a deletion asks; a client with no `asks` at the same address gets the account over the family's guest and signs a
   note, with a wallet record and a deletion refused; the same set from an app elsewhere is refused until its Allow).
+
+## NA10. The first yes stands (2026-12-16)
+
+The owner's rule, relayed by the orchestrator: sensitive permissions are asked once, on first use, per world, never on
+every post. So the first yes to a post or a follow in a world is that world's standing yes for posting and following
+there. There is no checkbox.
+- **What the page says,** under the buttons on that first ask: "This world can then post and follow as you without
+  asking again. You can take it back in your sites list." The buttons stay "Post it" or "Follow" ("Stop following"),
+  and "No".
+- **A no is for that ask only,** never kept as a block: the world's next post or follow asks again.
+- **Kept by the world's frame,** not on the page's word: the frame (embedded/signer.ts) keeps the standing yes when a
+  yes comes back for a post or follow it put to the person, the same record "Don't ask again" used (worker/noAsk.ts),
+  for that world's site and account only. A world's own page can't say yes for the person.
+- **Unchanged:** the rate limit on asks (`askGates`), /sites/ "Ask again", reactions never asking, paying always asking,
+  and a BitBlocks app's wallet records and deletions asked each time (NA9). The reply a world's page gets is the same:
+  `asking`, then `signed` or a refusal.
+- **The cost:** after that one yes, a world (or anyone who controls its page) can post notes and change follows as the
+  person with no further question, until they take it back on /sites/.
+- **Tests:** storageAccess.e2e "signed in means signed in": a no, then the next note asks again; the yes, with the line
+  under the buttons and no checkbox; then notes go with no question, across a reload; /sites/ puts the question back.

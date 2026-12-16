@@ -277,7 +277,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
   };
   const note = (content: string) => ({ t: "sign", event: { kind: 1, content, tags: [], created_at: Math.floor(Date.now() / 1000) } });
 
-  it("signed in means signed in (docs/no-allow.md): with no press where the browser allows it, a world acts as the visitor; a note asks on BitLogin's page, with \"Don't ask again in this world\", and /sites/ takes that back", async () => {
+  it("signed in means signed in (docs/no-allow.md): with no press where the browser allows it, a world acts as the visitor; a note asks on BitLogin's page the first time; a no is for that ask only, and the first yes stands for the world (the owner, 2026-12-16); /sites/ takes that back", async () => {
     const browser = await launch();
     try {
       const context = await browser.newContext();
@@ -291,21 +291,35 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const reaction = await askWorld(page, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } });
       expect(reaction.reply).toMatchObject({ t: "signed", event: { kind: 7, pubkey: me } });
       // A note: "are you sure?" on BitLogin's own page, never the world's. Nothing is signed until the press.
+      const confirmPage = async () => {
+        const popup = context.waitForEvent("page");
+        await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
+        const win = await popup;
+        await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
+        return win;
+      };
+      // No: for that ask only. The next note asks again.
+      const refused = await askWorld(page, note("zero"));
+      expect(refused.reply.t).toBe("asking");
+      const noWin = await confirmPage();
+      await noWin.waitForTimeout(1000);
+      await noWin.locator("#confirm-no").click();
+      expect((await laterReply(page, refused.id)).t).not.toBe("signed");
+      await noWin.close().catch(() => undefined);
       const first = await askWorld(page, note("one"));
       expect(first.reply.t).toBe("asking");
-      const popup = context.waitForEvent("page");
-      await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
-      const win = await popup;
-      await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
+      const win = await confirmPage();
       expect(await win.locator("#confirm-title").innerText()).toBe("Post this note?");
       expect(await win.locator("#confirm-site").innerText()).toBe(world);
       expect(await win.locator("#confirm-lines").innerText()).toContain('"one"');
-      expect(await win.locator("#confirm-no-ask-row").isVisible()).toBe(true);
-      await win.locator("#confirm-no-ask").check();
+      expect(await win.locator("#confirm-yes").innerText()).toBe("Post it");
+      // No checkbox: what the yes means is said plainly under the buttons.
+      expect(await win.locator('#confirm input[type="checkbox"]').count()).toBe(0);
+      expect(await win.locator("#confirm-standing").innerText()).toBe("This world can then post and follow as you without asking again. You can take it back in your sites list.");
       await win.waitForTimeout(1000);
       await win.locator("#confirm-yes").click();
       expect(await laterReply(page, first.id)).toMatchObject({ t: "signed", event: { kind: 1, content: "one", pubkey: me } });
-      // Said once: the next note in this world goes with no question, and after a reload too.
+      // The first yes stands: the next note in this world goes with no question, and after a reload too.
       expect((await askWorld(page, note("two"))).reply).toMatchObject({ t: "signed", event: { kind: 1, content: "two" } });
       await worldState(page);
       expect((await askWorld(page, note("three"))).reply).toMatchObject({ t: "signed", event: { kind: 1, content: "three" } });
@@ -424,7 +438,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
         expect(await win.locator("#confirm-title").innerText()).toBe(title);
         expect(await win.locator("#confirm-site").innerText()).toBe(APP);
-        expect(await win.locator("#confirm-no-ask-row").isVisible()).toBe(false);
+        expect(await win.locator("#confirm-standing").isVisible()).toBe(false);
         await win.waitForTimeout(1000);
         const closed = win.waitForEvent("close", { timeout: 30_000 });
         await win.locator("#confirm-yes").click();

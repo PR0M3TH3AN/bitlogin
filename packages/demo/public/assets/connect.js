@@ -511,7 +511,8 @@ const askLook = async () => {
 };
 /**
  * Signed in means signed in (docs/no-allow.md, 2026-12-16): a world posting a note, or changing who the person follows,
- * with no grant kept for it. "Are you sure?", with "Don't ask again in this world", which the world's signer keeps.
+ * with no grant kept for it. "Are you sure?", once: a yes stands for posting and following in that world from then,
+ * kept by the world's signer, and said here under the buttons (the owner, 2026-12-16). A no is for this ask only.
  */
 const askPostOrFollow = () => {
   if (!sameAccount()) return;
@@ -524,8 +525,7 @@ const askPostOrFollow = () => {
   $("confirm-who-key").textContent = who.npub;
   $("confirm-warning").textContent = words.warning;
   fill("confirm-lines", words.lines);
-  $("confirm-no-ask").checked = false;
-  $("confirm-no-ask-row").hidden = false;
+  $("confirm-standing").hidden = false;
   $("confirm-yes").textContent = asked.what === "post" ? "Post it" : asked.add ? "Follow" : "Stop following";
   $("confirm-no").textContent = "No";
   status(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
@@ -536,14 +536,13 @@ const askPostOrFollow = () => {
   $("confirm-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
     $("confirm-yes").disabled = true;
-    const noAsk = $("confirm-no-ask").checked ? { noAsk: true } : {};
-    if (asked.what === "follow") return void answered({ confirmed: true, ...noAsk }, asked.add ? "Done. You follow them now." : "Done. You don't follow them now.");
+    if (asked.what === "follow") return void answered({ confirmed: true }, asked.add ? "Done. You follow them now." : "Done. You don't follow them now.");
     let session = null;
     try {
       session = await prepare();
       // Signed here, by BitLogin's own session, exactly as it was shown. The world's signer checks it is.
       const signed = await session.signEvent({ kind: asked.event.kind, content: asked.event.content, tags: asked.event.tags, created_at: Math.floor(Date.now() / 1000) });
-      await answered({ event: signed, ...noAsk }, "Done. It was posted.");
+      await answered({ event: signed }, "Done. It was posted.");
     } catch {
       await answered(null);
     } finally {
@@ -572,7 +571,7 @@ const askUnseal = () => {
   $("confirm-who-key").textContent = who.npub;
   $("confirm-warning").textContent = warning;
   fill("confirm-lines", [asked.created ? `Saved ${new Date(asked.created * 1000).toLocaleString()}` : "When it was saved isn't known."]);
-  $("confirm-no-ask-row").hidden = true;
+  $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Open it";
   $("confirm-no").textContent = "Don't open";
   status("A site wants to open a record of your money.");
@@ -600,7 +599,7 @@ const askSign = async () => {
   }
   const words = describeAsked(event, current);
   $("confirm-each").textContent = "This site is asking. It can't do this without you: you are asked each time.";
-  $("confirm-no-ask-row").hidden = true;
+  $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Sign it";
   $("confirm-no").textContent = "Don't sign";
   $("confirm-title").textContent = words.title;

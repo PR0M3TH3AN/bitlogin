@@ -121,8 +121,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let remembered = false;
   /**
    * Signed in means signed in (docs/no-allow.md, the owner 2026-12-16): this frame holds the account signed in to
-   * BitLogin itself, with nothing kept for this site. Posting and follows ask "are you sure?" on BitLogin's page,
-   * unless the person said "Don't ask again in this world" (`noAsk`).
+   * BitLogin itself, with nothing kept for this site. Posting and follows ask "are you sure?" on BitLogin's page the
+   * first time in a world; that yes stands for both from then (`noAsk`, the owner 2026-12-16), until /sites/ takes it
+   * back. A no is for that one ask only.
    */
   let visitor = false;
   let noAsk = false;
@@ -487,7 +488,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * application's set. The worker holds the same line again where the grant is written.
    */
   const allowInVrHere = (): boolean => !!pubkey && !deviceGrant && !app && !!site && allowsInVr(familyOf(site)) && (guest || (vr && grantFamily === familyOf(site)));
-  /** "Don't ask again in this world", said on BitLogin's page: from now, and kept for the next visit. */
+  /** A yes to a post or follow on BitLogin's page: from now no more asks for either in this world, kept for the next visit. */
   const keepNoAsk = async (): Promise<void> => {
     if (!visitor) return;
     noAsk = true;
@@ -1085,7 +1086,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === asked.content && JSON.stringify(signed.tags) === JSON.stringify(asked.tags) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
         if (sameAsAsked) {
           reply = { t: "signed", id: was.id, event: signed };
-          if (msg.noAsk) await keepNoAsk();
+          // The first yes in a world is its standing yes for posting and following there (the owner, 2026-12-16).
+          await keepNoAsk();
         }
       }
       if (was.ask.what === "unseal" && msg.confirmed && headless) {
@@ -1101,7 +1103,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           const list = await headless.worldFollow(was.list, was.ask.add ? { add: was.ask.add } : { remove: was.ask.remove! });
           if (list.pubkey === pubkey) {
             reply = { t: "signed", id: was.id, event: list };
-            if (msg.noAsk) await keepNoAsk();
+            // The first yes in a world is its standing yes for posting and following there (the owner, 2026-12-16).
+            await keepNoAsk();
           }
         } catch {
           /* refused, below */

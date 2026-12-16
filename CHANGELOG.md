@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-16
+
+- **A world's first post or follow asks once** (docs/no-allow.md NA10, the owner's rule): the first yes on BitLogin's
+  page is that world's standing yes for posting and following there, said under the buttons. The "Don't ask again in
+  this world" box is gone. A no is for that ask only. BitLogin's sites list takes a world's yes back. A world's page
+  sees the same replies as before (`asking`, then `signed` or a refusal).
+- **BitBrowser:** a scan left for the typed code closes the browser's camera (`nswp.cancelScan`, where offered); after
+  a phone sign-in on /headset/, the browser's Settings line gets the account's name and picture.
+
 ## 2026-12-11
 
 - **BitLogin's sign-in window works as a panel in a headset's browser** (docs/sign-in-window.md SW21): larger type and
