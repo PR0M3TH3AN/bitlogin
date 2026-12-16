@@ -25,7 +25,7 @@
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
-import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
+import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, MONEY_RECORD_KINDS, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
 import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
@@ -173,11 +173,20 @@ export interface BitLoginClient {
    */
   createFromPhone(): { opened: boolean; done: Promise<boolean> };
   getPublicKey(): Promise<string>;
-  signEvent(event: UnsignedEvent): Promise<NostrEvent>;
+  /**
+   * Sign an event of a kind the application may have signed. A deletion (5) by a BitBlocks app signed in with no Allow
+   * (docs/no-allow.md NA9) is put to the person on BitLogin's page first, as `propose` is: call it from a press, or pass
+   * `show` where the host shows BitLogin's panel itself.
+   */
+  signEvent(event: UnsignedEvent, options?: AskOptions): Promise<NostrEvent>;
   nip44: { encrypt(peer: string, plaintext: string): Promise<string>; decrypt(peer: string, ciphertext: string): Promise<string> };
   nip04: { encrypt(peer: string, plaintext: string): Promise<string>; decrypt(peer: string, ciphertext: string): Promise<string> };
-  /** The content of a whole signed event of a kind the application may read. */
-  decryptEvent(event: NostrEvent): Promise<string>;
+  /**
+   * The content of a whole signed event of a kind the application may read. A NIP-60 wallet record (7375, 7376, 17375)
+   * opened by a BitBlocks app signed in with no Allow (docs/no-allow.md NA9) is asked on BitLogin's page each time:
+   * call it from a press, or pass `show` where the host shows BitLogin's panel itself.
+   */
+  decryptEvent(event: NostrEvent, options?: AskOptions): Promise<string>;
   /**
    * Put a careful kind to the user: a profile (0), a deletion (5) or a relay
    * list (10002) (§SW20). The application can't have these signed on its own
@@ -628,8 +637,9 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       if (!current.signedIn || !current.pubkey) throw new BitLoginRefused("say who is signed in");
       return current.pubkey;
     },
-    async signEvent(event) {
-      const reply = await request({ t: "sign", event });
+    async signEvent(event, options) {
+      // A deletion may be put to the person first (NA9); an application allowed the old way is answered at once.
+      const reply = event.kind === 5 ? ((await askThePerson({ t: "sign", event }, options, true)) ?? {}) : await request({ t: "sign", event });
       const signed = reply.event;
       // A signer is believed only as far as its signature goes.
       if (reply.t !== "signed" || !verifyNostrEvent(signed)) throw new BitLoginRefused("sign that");
@@ -638,7 +648,13 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     },
     nip44: crypt("nip44"),
     nip04: crypt("nip04"),
-    decryptEvent: (event) => text({ t: "read", event }, "read that"),
+    async decryptEvent(event, options) {
+      if (!MONEY_RECORD_KINDS.includes(event?.kind)) return text({ t: "read", event }, "read that");
+      // A wallet record may be put to the person first (NA9); an application allowed the old way is answered at once.
+      const reply = await askThePerson({ t: "read", event }, options, true);
+      if (reply?.t !== "text" || typeof reply.text !== "string") throw new BitLoginRefused("read that");
+      return reply.text;
+    },
     destroy() {
       stopped = true;
       window.removeEventListener("message", onMessage);
@@ -657,7 +673,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
    * "asking", have BitLogin's page shown and wait for the answer under the
    * same id. Null for every way it can end without one.
    */
-  async function askThePerson(message: Record<string, unknown>, options?: AskOptions): Promise<Record<string, unknown> | null> {
+  async function askThePerson(message: Record<string, unknown>, options?: AskOptions, /** An answer at once, with no question, is the answer. */ direct = false): Promise<Record<string, unknown> | null> {
     if (!raw.unlocked) return null;
     await introduce();
     const id = newId();
@@ -671,7 +687,9 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       });
     const first = answer(8000);
     post({ ...message, id });
-    if ((await first)?.t !== "asking") return null;
+    const got = await first;
+    if (direct && got && got.t !== "asking") return got;
+    if (got?.t !== "asking") return null;
     // The answer comes later, under the same id, once they have answered on BitLogin's page.
     const second = answer(ASK_WAIT_MS + 10_000);
     let shown = false;

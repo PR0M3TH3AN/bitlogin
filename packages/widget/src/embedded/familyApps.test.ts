@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { getPublicKeyHex, generatePrivateKey } from "@bitlogin/core/crypto";
+import { noAllowApp, NO_ALLOW_APP_FAMILIES } from "./family.js";
+import { handoffMessage, MONEY_RECORD_KINDS, readHandoffMessage } from "./policy.js";
+
+/** BitBlocks' own apps with no Allow (docs/no-allow.md NA9): which sites, and the one new question. */
+describe("BitBlocks' own apps, signed in with no Allow (NA9)", () => {
+  it("is BitBlocks' family only, at https and a public name in it", () => {
+    expect(NO_ALLOW_APP_FAMILIES).toEqual(["bitblocks.network"]);
+    for (const yes of ["https://relay.bitblocks.network", "https://w1.bitblocks.network", "https://a.b.bitblocks.network"]) expect(noAllowApp(yes), yes).toBe(true);
+    for (const no of [
+      "https://bitblocks.network.evil.example",
+      "http://relay.bitblocks.network",
+      "https://relay.bitportal.network",
+      "https://login.bitportal.network",
+      "https://relay.bitblocks.network.",
+      "https://evilbitblocks.network",
+      "https://127.0.0.1",
+      "http://localhost:5173",
+      "",
+      null,
+      42
+    ])
+      expect(noAllowApp(no), String(no)).toBe(false);
+  });
+
+  it("asks to open a NIP-60 wallet record by kind and time only, and nothing else", () => {
+    const key = getPublicKeyHex(generatePrivateKey());
+    const SITE = "https://relay.bitblocks.network";
+    const frame = (ask: unknown) => readHandoffMessage({ ...handoffMessage({ t: "frame", nonce: "n1", world: SITE, recipient: key }), ask, pubkey: key });
+    expect(MONEY_RECORD_KINDS).toEqual([7375, 7376, 17375]);
+    for (const kind of MONEY_RECORD_KINDS) expect(frame({ what: "unseal", kind, created: 1_800_000_000 })).toMatchObject({ ask: { what: "unseal", kind, created: 1_800_000_000 } });
+    // Any other kind, a time that is not one, or the record itself: no question at all.
+    for (const bad of [
+      { what: "unseal", kind: 4, created: 1 },
+      { what: "unseal", kind: 1059, created: 1 },
+      { what: "unseal", kind: 7375, created: -1 },
+      { what: "unseal", kind: 7375, created: 1.5 },
+      { what: "unseal", kind: "7375", created: 1 },
+      { what: "unseal", kind: 7375 }
+    ])
+      expect(frame(bad)?.ask, JSON.stringify(bad)).toBeUndefined();
+    const withRecord = frame({ what: "unseal", kind: 7375, created: 1, content: "sealed" }) as { ask?: Record<string, unknown> };
+    expect(withRecord.ask).toEqual({ what: "unseal", kind: 7375, created: 1 });
+  });
+});

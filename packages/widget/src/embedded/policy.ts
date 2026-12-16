@@ -599,7 +599,16 @@ export type Asked =
   | { what: "buy"; listing: string }
   | { what: "guests"; world: string; list: NostrEvent | null; change: GuestChange; key: string; none: boolean }
   | ({ what: "save"; private: boolean } & OfferedFile)
-  | { what: "pick" };
+  | { what: "pick" }
+  /**
+   * One of the person's NIP-60 wallet records, opened for a BitBlocks app that holds them with no Allow (docs/no-allow.md
+   * NA9): asked at each opening, since what is inside is money. The record stays with the frame; the page sees only
+   * which kind it is and when it was made, and answers yes or no. The frame opens it on the yes.
+   */
+  | { what: "unseal"; kind: number; created: number };
+
+/** The NIP-60 records whose opening asks each time, for a BitBlocks app (NA9): ecash proofs, their history, the wallet. */
+export const MONEY_RECORD_KINDS: readonly number[] = [7375, 7376, 17375];
 
 /** The longest text a purchase may deliver to a site (a key for a sealed world, say). */
 export const DELIVERY_MOST = 20_000;
@@ -673,6 +682,10 @@ function readAsked(input: unknown, world: string): Asked | null {
     const add = typeof f.add === "string" && HEX64.test(f.add) ? f.add : null;
     const remove = typeof f.remove === "string" && HEX64.test(f.remove) ? f.remove : null;
     return (add ? !remove && f.remove === undefined : !!remove && f.add === undefined) ? { what: "follow", ...(add ? { add } : { remove: remove! }) } : null;
+  }
+  if (a.what === "unseal") {
+    const u = a as { kind?: unknown; created?: unknown };
+    return typeof u.kind === "number" && MONEY_RECORD_KINDS.includes(u.kind) && typeof u.created === "number" && Number.isInteger(u.created) && u.created >= 0 ? { what: "unseal", kind: u.kind, created: u.created } : null;
   }
   if (a.what === "post") {
     // Only a note, prepared as a world's note is, with the site's mark, and read back as itself.

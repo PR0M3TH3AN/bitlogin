@@ -357,6 +357,62 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
+  it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; an app elsewhere still needs its Allow", async () => {
+    const APP = "https://relay.bitblocks.network";
+    const set = { name: "A BitBlocks app", sign: [1, 5, 7375], read: [7375], appData: [], proofs: [], peers: [] };
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      // The app's page, at its own address: a public name in the family, served here. BitLogin stays at its own.
+      await context.route(`${APP}/**`, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(signIn) }));
+      const me = await makeAccount(context);
+      const page = await context.newPage();
+      await page.goto(`${APP}/app.html`);
+      await page.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
+      expect((await askWorld(page, { t: "want", permissions: set })).reply).toMatchObject({ taken: true });
+      // No Allow: the account signed in to BitLogin, holding the app's set, and nothing kept for it.
+      await expect.poll(async () => (await askWorld(page, { t: "state" })).reply, { timeout: 60_000 }).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+      // In its set, with no question: a note, and a wallet record sealed to the account.
+      expect((await askWorld(page, note("from the app"))).reply).toMatchObject({ t: "signed", event: { kind: 1, pubkey: me } });
+      const sealed = (await askWorld(page, { t: "encrypt", peer: me, text: "the proofs", scheme: "nip44" })).reply;
+      expect(sealed.t).toBe("text");
+      const record = (await askWorld(page, { t: "sign", event: { kind: 7375, content: sealed.text, tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply;
+      expect(record).toMatchObject({ t: "signed", event: { kind: 7375, pubkey: me } });
+      /** The question on BitLogin's page, answered yes. */
+      const sayYes = async (title: string) => {
+        const popup = context.waitForEvent("page");
+        await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
+        const win = await popup;
+        await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await win.locator("#confirm-title").innerText()).toBe(title);
+        expect(await win.locator("#confirm-site").innerText()).toBe(APP);
+        expect(await win.locator("#confirm-no-ask-row").isVisible()).toBe(false);
+        await win.waitForTimeout(1000);
+        await win.locator("#confirm-yes").click();
+      };
+      // Opening it: asked each time, on BitLogin's page, and opened only at the yes.
+      for (const round of [1, 2]) {
+        const opening = await askWorld(page, { t: "read", event: record.event });
+        expect(opening.reply.t, `opening ${round}`).toBe("asking");
+        await sayYes("Open your ecash tokens?");
+        expect(await laterReply(page, opening.id)).toMatchObject({ t: "text", text: "the proofs" });
+      }
+      // A deletion in its set: asked too, and signed at the yes.
+      const deleting = await askWorld(page, { t: "sign", event: { kind: 5, content: "", tags: [["e", (record.event as { id: string }).id]], created_at: Math.floor(Date.now() / 1000) } });
+      expect(deleting.reply.t).toBe("asking");
+      await sayYes("Ask relays to delete this?");
+      expect(await laterReply(page, deleting.id)).toMatchObject({ t: "signed", event: { kind: 5, pubkey: me } });
+      // The same set from an app elsewhere: nothing until its Allow.
+      const other = await context.newPage();
+      await other.goto(`${world}/world.html`);
+      await other.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
+      expect((await askWorld(other, { t: "want", permissions: set })).reply).toMatchObject({ taken: true, unlocked: false });
+      expect(await signRefused(other)).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
   it("granted with no press, but its worker never starts there: answers the world all the same, on a worker of its own", async () => {
     // 2026-12-11: in Chrome with third-party cookies allowed, the NSWP builder's routed trial gave the frame a handle
     // whose SharedWorker never loaded. The frame kept the dead worker, never answered, and BitLogin's window said "No
