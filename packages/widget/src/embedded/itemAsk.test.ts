@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeItem, fillStandins, readItemAsk, readLookBytes, savedFiles, savedUrlFor, standinsFilled, UPLOAD_STANDIN } from "./itemAsk.js";
+import { describeItem, fillStandins, SCRIPT_MOST, readItemAsk, readLookBytes, savedFiles, savedUrlFor, standinsFilled, UPLOAD_STANDIN } from "./itemAsk.js";
 import { readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 import vectors from "./item.vectors.json";
 
@@ -41,6 +41,15 @@ describe("the item ask (the Forge)", () => {
     expect(read.files.find((f) => f.slot === "script")).toMatchObject({ type: "text/javascript", sha256: sha });
     const words = describeItem(read.event.tags, read.files);
     expect(words.lines.find((l) => l.startsWith("It has its own script (1 KB). It runs only for whoever carries it, shut away"))).toBeTruthy();
+  });
+  it("refuses a script longer than a world's box runs (NSWP SCRIPT_LIMITS.bytes, 64 000), measured as the box does", async () => {
+    expect(SCRIPT_MOST).toBe(64_000);
+    const at = new TextEncoder().encode("x".repeat(SCRIPT_MOST));
+    const over = new TextEncoder().encode("x".repeat(SCRIPT_MOST + 1));
+    expect("why" in (await readItemAsk({ ...mug, script: { bytes: at } }, { bytes: glb() }, undefined, NOW))).toBe(false);
+    expect(await readItemAsk({ ...mug, script: { bytes: over } }, { bytes: glb() }, undefined, NOW)).toEqual({ why: "files" });
+    // Its text length, not its bytes: 40 000 two-byte letters are 80 000 bytes and still run.
+    expect("why" in (await readItemAsk({ ...mug, script: { bytes: new TextEncoder().encode("é".repeat(40_000)) } }, { bytes: glb() }, undefined, NOW))).toBe(false);
   });
   it("refuses a script that isn't text", async () => {
     expect(await readItemAsk({ ...mug, script: { bytes: new Uint8Array([0x66, 0, 0x6f]) } }, { bytes: glb() }, undefined, NOW)).toEqual({ why: "files" });

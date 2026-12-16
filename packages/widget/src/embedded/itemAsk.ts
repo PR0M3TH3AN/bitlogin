@@ -54,12 +54,19 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 
 type Slot = { kind: "glb" | "picture" | "sound" | "script"; slot: string; name: string };
 
-/** A script as NSWP-17 runs it: JavaScript, so text, whole UTF-8, with no NUL in it. */
+/**
+ * The longest script a world's box will run: NSWP core's `SCRIPT_LIMITS.bytes` (packages/core/src/play.ts, the same at
+ * 65320b4 and at main 4dad8ee), measured as the box measures it, by the script's text length. A copy, since BitLogin
+ * doesn't depend on NSWP's core: `itemAsk.test.ts` pins it. A longer script is refused, so no page signs one that no
+ * world will run.
+ */
+export const SCRIPT_MOST = 64_000;
+
+/** A script as NSWP-17 runs it: JavaScript, so text, whole UTF-8, with no NUL in it, and no longer than a box runs. */
 const isScript = (b: Uint8Array): boolean => {
   if (b.includes(0)) return false;
   try {
-    new TextDecoder("utf-8", { fatal: true }).decode(b);
-    return true;
+    return new TextDecoder("utf-8", { fatal: true }).decode(b).length <= SCRIPT_MOST;
   } catch {
     return false;
   }
