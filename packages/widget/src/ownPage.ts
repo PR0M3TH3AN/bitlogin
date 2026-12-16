@@ -8,7 +8,7 @@ import { isLocalAddress } from "./embedded/permissions.js";
  * of every site" pressed on /sites/ signed BitLogin itself out under it (2026-12-09, one run in five of a test that
  * turns the lock on next).
  */
-const OWN_PAGES = ["/connect/", "/sites/", "/pair/", "/signer/", "/headset/", "/speed/", "/demo.html"];
+const OWN_PAGES = ["/connect/", "/sites/", "/pair/", "/signer/", "/headset/", "/device/", "/speed/", "/demo.html"];
 export function isOwnBitLoginPage(): boolean {
   try {
     return isLocalAddress(location.origin) && OWN_PAGES.some((path) => location.pathname.startsWith(path));

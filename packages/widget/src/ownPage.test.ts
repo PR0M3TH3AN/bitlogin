@@ -17,6 +17,11 @@ describe("BitLogin's own pages at a local address", () => {
   it("counts BitLogin's own pages, and not an application's page at a local address", () => {
     at("http://127.0.0.1:4000/sites/");
     expect(isOwnBitLoginPage()).toBe(true);
+    // The headset page at its second address (2026-12-16), as at its first.
+    at("http://127.0.0.1:4000/headset/");
+    expect(isOwnBitLoginPage()).toBe(true);
+    at("http://127.0.0.1:4000/device/");
+    expect(isOwnBitLoginPage()).toBe(true);
     at("http://127.0.0.1:4000/app.html");
     expect(isOwnBitLoginPage()).toBe(false);
   });

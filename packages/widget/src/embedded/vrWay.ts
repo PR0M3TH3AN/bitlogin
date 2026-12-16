@@ -64,7 +64,7 @@ export const VR_WITH_SET = {
     `You chose BitLogin inside VR for these worlds. If you allow this, ${app} has both at once: everything listed here, done without asking you, and your wallet, your files and the rest of BitLogin inside VR, at its own press.`,
   /** On the phone, choosing BitLogin inside VR for a family that has applications BitLogin knows. */
   pairing: (apps: readonly string[]): string =>
-    `${apps.join(" and ")} ${apps.length === 1 ? "is an application" : "are applications"} in these worlds. Where you have allowed ${apps.length === 1 ? "it its" : "one its"} own permissions on this headset, or allow them later, ${apps.length === 1 ? "it has" : "it then has"} both at once: those, done without asking you, and BitLogin inside VR, at its own press.`
+    `${apps.join(" and ")} ${apps.length === 1 ? "is an application" : "are applications"} in these worlds. Where you have allowed ${apps.length === 1 ? "it its" : "one its"} own permissions on this device, or allow them later, ${apps.length === 1 ? "it has" : "it then has"} both at once: those, done without asking you, and BitLogin inside VR, at its own press.`
 } as const;
 /** The applications BitLogin knows at addresses of a family, by name. */
 export function knownAppsIn(family: string | undefined): string[] {

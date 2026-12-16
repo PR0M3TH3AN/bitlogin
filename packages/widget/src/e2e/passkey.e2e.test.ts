@@ -5051,7 +5051,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 }).catch((err) => {
           throw new Error(`no question on /pair: ${pageErrors.join(" | ").slice(0, 600)} | ${(err as Error).message.slice(0, 60)}`);
         });
-        expect(await pair.locator("#step-holding").textContent()).toContain("Did you just press Sign in on a headset you are holding?");
+        expect(await pair.locator("#step-holding").textContent()).toContain("on a device you are holding?");
         expect(new URL(pair.url()).hash).toBe("");
         await pair.waitForTimeout(1000);
         await pair.locator("#holding-yes").click();
@@ -5065,11 +5065,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.waitForTimeout(1000);
         await pair.locator("#numbers button", { hasText: String(number) }).click();
         await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await pair.locator("#ask-device").textContent()).toBe("A headset (Meta Quest Browser)");
+        expect(await pair.locator("#ask-device").textContent()).toBe("A device (Meta Quest Browser)");
         expect(await pair.locator("#ask-site").textContent()).toBe("at https://h1.bitblocks.network");
         expect(await pair.locator("#ask-code").textContent()).toBe(`Code ${shown.code}`);
         expect(await pair.locator("#ask-family").textContent()).toBe("Stay signed in at every bitblocks.network site");
-        expect(await pair.locator("#step-ask").textContent()).toContain("Only sign in a headset you are holding.");
+        expect(await pair.locator("#step-ask").textContent()).toContain("Only sign in a device you are holding.");
         await pair.waitForTimeout(1000);
         await pair.locator("#ask-site-only").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
@@ -5090,10 +5090,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // On the phone's list: that headset, signed out on its own.
         const sites = await phone.newPage();
         await sites.goto(`${origin}/sites/`);
-        const row = sites.locator("#sites li", { hasText: "A headset (Meta Quest Browser)" });
+        const row = sites.locator("#sites li", { hasText: "A device (Meta Quest Browser)" });
         await row.waitFor({ timeout: 30_000 });
         expect(await row.textContent()).toContain("BitLogin can't change an account's key yet.");
-        expect(await row.locator("button").textContent()).toBe("Sign out this headset");
+        expect(await row.locator("button").textContent()).toBe("Sign out this device");
 
         // Another headset world, its code typed in by hand (no question first), and the wrong number tapped.
         const h2 = await world("h2.bitblocks.network");
@@ -5110,7 +5110,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const wrong = (await pair.locator("#numbers button").allTextContents()).map(Number).find((n) => n !== right)!;
         await pair.waitForTimeout(1000);
         await pair.locator("#numbers button", { hasText: String(wrong) }).click();
-        await pair.locator("#said").filter({ hasText: "isn't the number the headset shows" }).waitFor({ timeout: 30_000 });
+        await pair.locator("#said").filter({ hasText: "isn't the number the device shows" }).waitFor({ timeout: 30_000 });
         await waitSaid(h2, "p2", "pairing-expired");
         expect((await said(h2, "p2")).find((d) => d.t === "pairing-expired")).toMatchObject({ why: "refused" });
         expect(await h2.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: false });
@@ -5120,12 +5120,12 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await typedCodeBox(pair);
         await pair.locator("#code").fill("ZZZZ-ZZZZ");
         await pair.locator("#find").click();
-        await pair.locator("#said").filter({ hasText: "No headset is showing that code." }).waitFor({ timeout: 30_000 });
+        await pair.locator("#said").filter({ hasText: "No device is showing that code." }).waitFor({ timeout: 30_000 });
 
-        // "Sign out this headset": published, for that device alone.
+        // "Sign out this device": published, for that device alone.
         await sites.reload();
-        await sites.locator("#sites li", { hasText: "A headset (Meta Quest Browser)" }).locator("button").click();
-        await sites.locator("#said").filter({ hasText: "Signed out: that headset, and no other device." }).waitFor({ timeout: 60_000 });
+        await sites.locator("#sites li", { hasText: "A device (Meta Quest Browser)" }).locator("button").click();
+        await sites.locator("#said").filter({ hasText: "Signed out: that device, and no other." }).waitFor({ timeout: 60_000 });
       } finally {
         for (const relay of relays) relay.keepsEphemeral = true;
         await browser.close();
@@ -5266,7 +5266,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const pair = await phone.newPage();
         await pair.goto(`${origin}/pair/#${code}`);
         await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await pair.locator("#step-holding").textContent()).toContain("Is the code on a page whose address bar says bitlogin.network, on a headset you are holding?");
+        expect(await pair.locator("#step-holding").textContent()).toContain("Is the code on a page whose address bar says bitlogin.network, on a device you are holding?");
         // No default: two buttons of the same weight, and neither has the focus.
         expect(await pair.locator("#holding-yes").getAttribute("class")).toBe(await pair.locator("#holding-no").getAttribute("class"));
         expect(await pair.evaluate(() => document.activeElement?.id ?? "")).not.toMatch(/^holding-/u);
@@ -5279,9 +5279,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#numbers button", { hasText: number }).click();
         await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
         expect(await pair.locator("#ask-site").textContent()).toBe("at https://w1.bitblocks.network");
-        expect(await pair.locator("#ask-device").textContent()).toBe("A headset (Meta Quest Browser)");
+        expect(await pair.locator("#ask-device").textContent()).toBe("A device (Meta Quest Browser)");
         // One scan does both (2026-12-15): the world, and BitLogin on the headset as the whole account, said before the press.
-        expect(await pair.locator("#ask-title").textContent()).toBe("Sign in this headset?");
+        expect(await pair.locator("#ask-title").textContent()).toBe("Sign in this device?");
         expect(await pair.locator("#ask-account").isVisible()).toBe(true);
         expect(await pair.locator("#ask-account-what").textContent()).toContain("is signed in to your whole account too");
         // How the headset uses BitLogin is asked at every pairing now (2026-11-30): no sign-in until one is pressed.
@@ -5297,9 +5297,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // No VR way, no device key.
         await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
         expect(await page.locator("#title").textContent()).toBe("You're signed in");
-        expect(await page.locator("#said").textContent()).toContain("BitLogin on this headset is signed in too.");
+        expect(await page.locator("#said").textContent()).toContain("BitLogin on this device is signed in too.");
         // Back into VR with no press (2026-12-16): the page says where it is going, then closes itself.
-        expect(await page.locator("#lead").textContent()).toBe("Going back into VR…");
+        expect(await page.locator("#lead").textContent()).toBe("Going back to where you were…");
         await page.waitForEvent("close", { timeout: 30_000 }).catch((error: unknown) => {
           if (!page.isClosed()) throw error;
         });
@@ -5566,7 +5566,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await first.pair.waitForTimeout(1000);
         await first.pair.locator("#numbers button", { hasText: number }).click();
         await first.pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await first.pair.locator("#ask-title").textContent()).toBe("Sign in this headset?");
+        expect(await first.pair.locator("#ask-title").textContent()).toBe("Sign in this device?");
         expect(await first.pair.locator("#ask-site").textContent()).toBe("at https://w1.bitblocks.network");
         expect(await first.pair.locator("#ask-account").isVisible()).toBe(true);
         expect(await first.pair.locator("#ask-code").textContent()).toBe("");
@@ -5574,8 +5574,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await first.pair.locator("#vr-out").click();
         await first.pair.locator("#ask-site-only").click();
         await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
-        expect(await page.locator("#said").textContent()).toContain("BitLogin on this headset is signed in too.");
-        await first.pair.locator("#said").filter({ hasText: "Signed in on the headset at https://w1.bitblocks.network." }).waitFor({ timeout: 60_000 });
+        expect(await page.locator("#said").textContent()).toContain("BitLogin on this device is signed in too.");
+        await first.pair.locator("#said").filter({ hasText: "Signed in on the device at https://w1.bitblocks.network." }).waitFor({ timeout: 60_000 });
         await pressBackIntoVr(page, 30_000);
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         const state = await world.evaluate(() => (window as any).ask({ t: "state" }));
@@ -5767,7 +5767,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const pair = await phone.newPage();
         await pair.goto(url);
         await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await pair.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says login.bitportal.network, on a headset you are holding?");
+        expect(await pair.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says login.bitportal.network, on a device you are holding?");
         expect(new URL(pair.url()).hash).toBe("");
         await pair.waitForTimeout(1000);
         await pair.locator("#holding-yes").click();
@@ -5797,13 +5797,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#code").fill("ZZZZ-ZZZZ");
         await pair.locator("#find").click();
         await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await pair.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says bitlogin.network or login.bitportal.network, on a headset you are holding?");
+        expect(await pair.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says bitlogin.network or login.bitportal.network, on a device you are holding?");
         // A link naming an address that isn't BitLogin's is not believed: the phone names its own. (A page of its own:
         // the same page with only another fragment isn't loaded again.)
         const pairOdd = await phone.newPage();
         await pairOdd.goto(`${OLD_AT}/pair/#${code}@https://login.bitportal.network.evil.example`);
         await pairOdd.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await pairOdd.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says bitlogin.network, on a headset you are holding?");
+        expect(await pairOdd.locator("#holding-ask").textContent()).toBe("Is the code on a page whose address bar says bitlogin.network, on a device you are holding?");
 
         // (d) For BitBrowser: the sign-in window at login.bitportal.network, with nobody signed in there, offers to bring
         // the account from bitlogin.network, as the panel does. Brought, it asks the site's question as that account.
@@ -5924,11 +5924,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
         expect(await world.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, device: true, pubkey: state.pubkey });
 
-        // "Sign out this headset", on the phone: the account's list of devices signed out names the headset's key.
+        // "Sign out this device", on the phone: the account's list of devices signed out names the headset's key.
         const sites = await phone.newPage();
         await sites.goto(`${origin}/sites/`);
-        await sites.locator("#sites li", { hasText: "A headset (Meta Quest Browser)" }).locator("button").click();
-        await sites.locator("#said").filter({ hasText: "Signed out: that headset" }).waitFor({ timeout: 60_000 });
+        await sites.locator("#sites li", { hasText: "A device (Meta Quest Browser)" }).locator("button").click();
+        await sites.locator("#said").filter({ hasText: "Signed out: that device" }).waitFor({ timeout: 60_000 });
         const lists = relays.flatMap((r) => [...((r as any).events as Map<string, NostrEvent>).values()]).filter((e) => e.kind === DEVICES_OUT_KIND && e.pubkey === state.pubkey);
         expect(lists.length).toBeGreaterThan(0);
         expect(readDevicesOut(lists[0], state.pubkey).map((d) => d.device)).toContain(passed.event.pubkey);
@@ -6324,7 +6324,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const [page] = await Promise.all([headset.waitForEvent("page"), world.locator("#create").click()]);
         await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 }).catch(async () => { throw new Error(`no code: ${await page.locator("#said").textContent()}`); });
         expect(await page.locator("#title").textContent()).toBe("Finish on your phone");
-        expect(await page.locator("#lead").textContent()).toContain("back into VR");
+        expect(await page.locator("#lead").textContent()).toContain("back to where you were");
         const code = ((await page.locator("#code").textContent()) ?? "").trim();
 
         // The phone: nobody signed in. The address-bar question, then the number, which only the headset's page shows.
@@ -6344,7 +6344,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#typed").fill(number);
         await pair.locator('#step-type button[type="submit"]').click();
         await pair.locator("#step-create").waitFor({ state: "visible", timeout: 40_000 }).catch(async () => { throw new Error(`no create step: phone "${await pair.locator("#said").textContent()}" headset "${await page.locator("#said").textContent()}"`); });
-        expect(await pair.locator("#step-create").textContent()).toContain("It keeps the headset's guest account: the same key, and everything it has.");
+        expect(await pair.locator("#step-create").textContent()).toContain("It keeps the device's guest account: the same key, and everything it has.");
         await page.locator("#said").filter({ hasText: "Finish on your phone" }).waitFor({ timeout: 30_000 });
         await pair.waitForTimeout(1000);
         await pair.locator("#create-yes").click();
@@ -6453,7 +6453,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await world.evaluate(() => (window as any).setAsked)).toMatchObject({ taken: true });
         await page.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 }).catch(async () => { throw new Error(`no code: ${await page.locator("#said").textContent()}`); });
         expect(await page.locator("#title").textContent()).toBe("Finish on your phone");
-        expect(await page.locator("#lead").textContent()).toContain("back into VR");
+        expect(await page.locator("#lead").textContent()).toContain("back to where you were");
         const code = ((await page.locator("#code").textContent()) ?? "").trim();
 
         // The phone: nobody signed in. The address-bar question, then the number, which only the headset's page shows.
@@ -6473,7 +6473,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#typed").fill(number);
         await pair.locator('#step-type button[type="submit"]').click();
         await pair.locator("#step-create").waitFor({ state: "visible", timeout: 40_000 }).catch(async () => { throw new Error(`no create step: phone "${await pair.locator("#said").textContent()}" headset "${await page.locator("#said").textContent()}"`); });
-        expect(await pair.locator("#step-create").textContent()).toContain("It keeps the headset's guest account: the same key, and everything it has.");
+        expect(await pair.locator("#step-create").textContent()).toContain("It keeps the device's guest account: the same key, and everything it has.");
         await page.locator("#said").filter({ hasText: "Finish on your phone" }).waitFor({ timeout: 30_000 });
         await pair.waitForTimeout(1000);
         await pair.locator("#create-yes").click();
