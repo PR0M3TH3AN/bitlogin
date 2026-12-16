@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
+import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, tellBrowser, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -303,6 +303,8 @@ const finishAlone = async (account) => {
     );
   }
   $("title").textContent = "You're signed in";
+  // BitBrowser's Settings line, before the page can close: who is signed in here now. Beside another, that one still is.
+  if (whole.session !== "beside" && whole.everydayPublicKey) tellBrowser(whole.everydayPublicKey);
   say(
     whole.session === "beside"
       ? "Signed in. Your account is kept in this browser beside the one already signed in: switch to it from Accounts at bitlogin.network."
@@ -393,6 +395,7 @@ const look = async () => {
     // BitLogin's window later, with nothing typed. Where it didn't (the phone's account was one handed to it), the
     // world is signed in all the same.
     const whole = now.account ? await worker.acceptAccount(now.account).catch(() => null) : null;
+    if ((whole?.session === "kept" || whole?.session === "here") && whole.everydayPublicKey) tellBrowser(whole.everydayPublicKey);
     $("title").textContent = "You're signed in";
     // A grant this browser won't keep for the world (no storage for its frame): said plainly, so the next visit's
     // sign-in is no surprise (the orchestrator, 2026-12-11).

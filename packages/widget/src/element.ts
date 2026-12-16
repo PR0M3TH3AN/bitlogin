@@ -8,6 +8,7 @@ import {
   type ReplicaHealthResult
 } from "@bitlogin/core/account/light";
 import { encodeNpub } from "@bitlogin/core/nostr";
+import { tellBrowser } from "./browserTold.js";
 import { randomUniformInt } from "@bitlogin/core/crypto/random";
 import { WorkerClient } from "./worker/workerClient.js";
 import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
@@ -521,6 +522,7 @@ export class BitLoginAuthElement extends HTMLElement {
       this.phraseRebuildsIdentity = false;
       clearActiveSession(this);
       this.releaseSigner();
+      tellBrowser(null);
       this.dispatchEvent(new CustomEvent("bitlogin-logout"));
       this.goto("welcome");
       return;
@@ -543,6 +545,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.phraseRebuildsIdentity = false;
     clearActiveSession(this);
     this.releaseSigner();
+    tellBrowser(null);
     this.dispatchEvent(new CustomEvent("bitlogin-logout"));
     this.goto("welcome");
     void this.refreshAccounts();
@@ -575,6 +578,7 @@ export class BitLoginAuthElement extends HTMLElement {
     clearActiveSession(this);
     this.releaseSigner();
     // Signed out by clearing: the host is told so, as `cleared`, since sats in hand may still be kept for a moment.
+    if (had) tellBrowser(null);
     if (had) this.dispatchEvent(new CustomEvent("bitlogin-logout", how ? { detail: how } : undefined));
   }
 
@@ -953,6 +957,8 @@ export class BitLoginAuthElement extends HTMLElement {
    * pre-existing `publicKey` field is unchanged for hosts written before `method`. */
   private dispatchLogin(): void {
     if (!this.takingUpKept) this.provedAt = Date.now();
+    // The browser's Settings line (browserTold.ts): who is signed in, with the name known so far.
+    if (this.session) tellBrowser(this.session.publicKey, { name: this.shownName(this.session.publicKey), picture: this.profile?.pubkey === this.session.publicKey ? this.profile.found?.picture : undefined });
     this.startTakeBackChecks();
     void this.refreshAccounts();
     const capabilities: SignerCapabilities = this.altSigner?.capabilities ?? {
@@ -2428,7 +2434,11 @@ export class BitLoginAuthElement extends HTMLElement {
       // recovery phrase, shown once and kept nowhere, would never be seen.
       if (this.session) return;
       if (result.locked) return this.goto("unlock");
-      if (!result.restored || !result.everydayPublicKey) return void this.openAtSignIn();
+      if (!result.restored || !result.everydayPublicKey) {
+        // Nobody signed in here: a browser that still shows someone is put right.
+        tellBrowser(null);
+        return void this.openAtSignIn();
+      }
       this.session = {
         publicKey: result.everydayPublicKey,
         npub: encodeNpub(result.everydayPublicKey),
@@ -2836,12 +2846,19 @@ export class BitLoginAuthElement extends HTMLElement {
       </div>`;
   }
 
+  /** The name shown for this account: its profile's, or the login name it was signed in with. */
+  private shownName(pubkey: string): string {
+    const found = this.profile?.pubkey === pubkey ? this.profile.found : null;
+    return found?.name || (this.session?.method === "bitlogin" ? this.loginName : "") || "";
+  }
+
   private async fetchProfile(pubkey: string): Promise<void> {
     try {
       const found = (await this.worker.loadProfile({})).profile ?? null;
       // Signed out, or signed in as someone else, while relays were answering: it is not theirs to show.
       if (this.session?.publicKey !== pubkey) return;
       this.profile = { pubkey, found };
+      if (found?.name || found?.picture) tellBrowser(pubkey, { name: found.name || this.shownName(pubkey), picture: found.picture });
       if (found && this.screen === "dashboard") this.render();
     } catch {
       // No relay answered, or the worker is locked: the key is shown without a name, and it is asked again
