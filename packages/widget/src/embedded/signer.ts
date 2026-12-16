@@ -43,6 +43,7 @@ import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownApp
 import type { Profile } from "./profile.js";
 import {
   ASK_LIMITS,
+  SIGNED_IN_MEANS_SIGNED_IN,
   ASK_WAIT_MS,
   cleanOrigin,
   cleanWalletUri,
@@ -67,6 +68,7 @@ import {
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
 import { grantedStorageHandle } from "../storageAccess.js";
+import { SIGNER_CHANNEL } from "../publicSession.js";
 import { createHelloKeys } from "./helloKey.js";
 
 
@@ -116,6 +118,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let until = 0;
   /** Whether this site is kept across page loads, or allowed for this visit only (§SW11). */
   let remembered = false;
+  /**
+   * Signed in means signed in (docs/no-allow.md, the owner 2026-12-16): this frame holds the account signed in to
+   * BitLogin itself, with nothing kept for this site. Posting and follows ask "are you sure?" on BitLogin's page,
+   * unless the person said "Don't ask again in this world" (`noAsk`).
+   */
+  let visitor = false;
+  let noAsk = false;
   let gate: SignGate = createSignGate();
   /** Room passes, counted apart from notes (§SW16). */
   const passLimits = { burst: SIGN_LIMITS.passBurst, perMs: SIGN_LIMITS.perMs, hourly: SIGN_LIMITS.passHourly };
@@ -153,9 +162,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * What the site has put to the person, and is waiting on (§SW20): one thing at a time. This page signs none of
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
-  let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
+  let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -348,8 +358,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
   const takeUp = async (makeGuest = false): Promise<void> => {
     if (!site) return;
-    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares);
+    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN);
     if (!kept) return;
+    visitor = kept.visitor === true;
+    noAsk = visitor && kept.noAsk === true;
     guest = kept.guest === true;
     deviceGrant = kept.deviceGrant ?? null;
     vr = kept.vr === true;
@@ -359,8 +371,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     name = kept.name ?? null;
     profile = kept.profile ?? null;
     until = kept.until;
-    // A guest isn't a grant kept for the site: nothing was allowed, so nothing is "remembered".
-    remembered = !guest;
+    // A guest isn't a grant kept for the site, nor is a visitor: nothing was allowed, so nothing is "remembered".
+    remembered = !guest && !visitor;
     app = kept.permissions ?? null;
     more = app ? [] : (kept.more ?? []);
     if (app) gates = appGates(kept.signed, kept.signedSensitive);
@@ -422,6 +434,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     vrHandler.reset();
     drop();
     guest = false;
+    visitor = false;
+    noAsk = false;
     more = [];
     remembering = null;
     await remember();
@@ -438,12 +452,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     .catch(() => null)
     .then((handle) => {
       // The handle's channel is a method of it, called on it; this page's own a constructor.
-      const made = handle?.BroadcastChannel ? handle.BroadcastChannel("bitlogin-signer:v1") : typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("bitlogin-signer:v1");
+      const made = handle?.BroadcastChannel ? handle.BroadcastChannel(SIGNER_CHANNEL) : typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SIGNER_CHANNEL);
       if (!made) return;
       beside = made;
       beside.onmessage = (e: MessageEvent) => {
         // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
-        if (!site || (e.data as { site?: unknown } | null)?.site !== site || !remembering) return;
+        if (!site || !remembering) return;
+        const news = e.data as { site?: unknown; account?: unknown } | null;
+        // Who is signed in to BitLogin changed, in any world or on BitLogin's own page (docs/no-allow.md NA8): taken
+        // up again, and the world told unasked. A grant kept for this site stays what it was.
+        if (news?.account === true) return void again().then(() => say(state()));
+        if (news?.site !== site) return;
         void again().then(() => say(state()));
       };
     });
@@ -454,6 +473,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * application's set. The worker holds the same line again where the grant is written.
    */
   const allowInVrHere = (): boolean => !!pubkey && !deviceGrant && !app && !!site && allowsInVr(familyOf(site)) && (guest || (vr && grantFamily === familyOf(site)));
+  /** "Don't ask again in this world", said on BitLogin's page: from now, and kept for the next visit. */
+  const keepNoAsk = async (): Promise<void> => {
+    if (!visitor) return;
+    noAsk = true;
+    await headless?.noAskSet().catch(() => false);
+  };
   const state = (id?: string): SignerReply => {
     if (pubkey && Date.now() / 1000 >= until) void lock();
     return {
@@ -775,6 +800,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Only a world the user let change who they follow, by name, in the window. The worker checks the list is
       // theirs, looks at their relays itself, makes the one change and counts it.
       if (app || !more.includes("follows")) return refuse();
+      // A visitor with no grant here: "are you sure?" on BitLogin's page first (docs/no-allow.md NA2).
+      if (visitor && !noAsk) {
+        if (!askGates.follow.take(Date.now())) return refuse();
+        dropPending();
+        const id = ask.id;
+        pending = { id, ask: { what: "follow", ...(ask.add ? { add: ask.add } : { remove: ask.remove! }) }, list: ask.list, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+        return say({ t: "asking", id });
+      }
       try {
         const list = await headless.worldFollow(ask.list, ask.add ? { add: ask.add } : { remove: ask.remove! });
         if (list.pubkey !== pubkey) return refuse();
@@ -883,6 +916,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     const now = Date.now();
     const prepared = app ? prepareForApp(app, ask.event, site, now / 1000) : guest ? prepareForGuest(ask.event, site, now / 1000) : prepareForSite(ask.event, site, now / 1000);
     if (!prepared) return refuse();
+    // A visitor with no grant here: a note asks "are you sure?" on BitLogin's page first; a reaction doesn't
+    // (docs/no-allow.md NA2).
+    if (visitor && !noAsk && !app && !guest && prepared.kind === 1) {
+      if (!askGates.post.take(now)) return refuse();
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "post", event: prepared }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
     const counted = app ? limitClass(prepared.kind) : null;
     if (!(counted ? gates[counted] : gate).take(now)) return refuse();
     try {
@@ -1000,6 +1042,27 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === "" && JSON.stringify(signed.tags) === JSON.stringify(asked.tags) && isLookNote(signed) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
         if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
       }
+      if (was.ask.what === "post" && msg.event) {
+        // As `sign`, below: passed on only if it is exactly the note that was put to them, by this account, and now.
+        const signed = msg.event;
+        const asked = was.ask.event;
+        const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === asked.content && JSON.stringify(signed.tags) === JSON.stringify(asked.tags) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
+        if (sameAsAsked) {
+          reply = { t: "signed", id: was.id, event: signed };
+          if (msg.noAsk) await keepNoAsk();
+        }
+      }
+      if (was.ask.what === "follow" && msg.confirmed && headless) {
+        try {
+          const list = await headless.worldFollow(was.list, was.ask.add ? { add: was.ask.add } : { remove: was.ask.remove! });
+          if (list.pubkey === pubkey) {
+            reply = { t: "signed", id: was.id, event: list };
+            if (msg.noAsk) await keepNoAsk();
+          }
+        } catch {
+          /* refused, below */
+        }
+      }
       if (was.ask.what === "sign" && msg.event) {
         // BitLogin's own page signed it, with the person's say. It is passed on only if it is exactly what was
         // put to them: signed by the account this site is signed in as, the same kind, words and tags, and now.
@@ -1009,7 +1072,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
       }
       say(reply);
-      return back({ t: "done", nonce: msg.nonce, ok: reply.t !== "refused" || (!msg.event && !msg.wallet && !msg.paid && !msg.saved && !msg.file && !msg.tipped && !msg.bought && !msg.listed) });
+      return back({ t: "done", nonce: msg.nonce, ok: reply.t !== "refused" || (!msg.event && !msg.wallet && !msg.paid && !msg.saved && !msg.file && !msg.tipped && !msg.bought && !msg.listed && !msg.confirmed) });
     }
     if (msg.t === "held") {
       // From the window or panel that last said hello, for the site this is really in, and only once signed in.

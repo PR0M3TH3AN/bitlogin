@@ -155,7 +155,9 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "vrAllowMore",
   "vrAllowApp",
   "signerTouch",
-  "signerForget"
+  "signerForget",
+  // "Don't ask again in this world" (docs/no-allow.md NA2), for the world's own site and account only.
+  "noAskSet"
 ]);
 
 export interface SealedHandoff {

@@ -1,0 +1,118 @@
+# Signed in means signed in: no per-world Allow (2026-12-16)
+
+## NA1. The decision
+
+The owner, 2026-12-16, word for word: "if logged in it should do what you asked without any login prompt. It can
+still ask, "are you sure?" but if the user is logged in with bitbrowser and its clear that they are acting as
+themselved in the world then no extra login should be needed. We can always add this back in later if we need to".
+
+The orchestrator's reading, on his behalf, the same day:
+- A signed-in visitor gets no per-world Allow, sign-in or connect step before a world acts as them.
+- Where the action itself matters, BitLogin may ask one clear "are you sure?" naming the action and the world. For
+  money it always does: what, how much, to whom.
+- Stated for BitBrowser, applied wherever the visitor is signed in and BitLogin's frame has its storage. In other
+  browsers the browser's own storage prompt stays only where the browser requires it.
+
+**It can be added back later.** Nothing here removes the grant machinery: a world allowed the old way stays allowed,
+and the per-world Allow can be put back in front by one switch (NA5).
+
+## NA2. What asks, and what doesn't
+
+Decided by the orchestrator, 2026-12-16 ("my call for the owner"):
+
+| What the world asks for | Asks? |
+| --- | --- |
+| Being known: key, name, picture | No (already so, storage-access.md SA8) |
+| Reactions | No |
+| The world's own saves for the person | No |
+| Chat and messages in a room the person joined; DMs the person writes in the world | No: pressing Send in the world is the intent |
+| Posting, profile, follows, files | Yes, per action, with "Don't ask again in this world" |
+| Paying | Always, naming what, how much, to whom and the world; never "Don't ask again" |
+
+- "Don't ask again in this world" moves that world to no-ask for posting, profile, follows and files. The account page
+  undoes it, world by world.
+- An app the person already approved to sign in the background (sign-in-window.md §SW9) keeps that.
+- A daily cap, where one is set, still holds.
+
+## NA3. Who draws "are you sure?"
+
+Only BitLogin: never the world's own page, since a world that draws its own confirm can answer it with no one there.
+- The panel, over the world, where a listed client frames it (sign-in-window.md §SW19), with its guards: a press in
+  the first 900 ms is ignored, and the panel must be in view.
+- BitLogin's window, where there is no panel.
+- In VR, for the owner's own families only (bitblocks.network and bitportal.network), the world's VS2 card, as today
+  (vr-way.md, "Allow in VR"): their code is ours.
+
+## NA4. What it costs (the threat model)
+
+- **Any site with BitLogin's frame can act as a signed-in visitor, within NA2's no-ask list, with no press.** In
+  BitBrowser, which gives the frame its storage in every world, that is every site. It can react, keep its own saves
+  for them, and send chat, room and DM lines as them. It learns who they are (as already, SA8).
+- **The rest needs the person's press on BitLogin's own confirm.** A hostile world can put that confirm in front of
+  them, again and again; it can't press it. A world given "Don't ask again" can post, follow, change the profile and
+  write files as them until the person takes it back.
+- **Money never moves without the person's press,** on a confirm that names the amount and who gets it.
+- **The visitor's other worlds stay private:** what other sites were allowed, what is kept for another site, other
+  accounts, and whether the lock is set are still never told.
+
+## NA5. Putting it back
+
+One switch in the embedded signer's policy (NA6) puts the per-world Allow back in front of every action. Grants made
+the old way, and "Don't ask again" choices, are kept either way.
+
+## NA6. As built
+
+- **The switch:** `SIGNED_IN_MEANS_SIGNED_IN` in embedded/policy.ts. The signer frame passes it to `signerRestore` as
+  `visitor`.
+- **The worker** (`signerRestore`): where no grant is kept for the site or its family, the frame runs on BitLogin's own
+  storage, and the frame's page declared no application's set, it takes up the account signed in to BitLogin itself
+  (`visitorSession`).
+  - The key comes from the cached session, opened with the lock key: the keeper's, where another world opened the
+    lock. Nothing is taken up where nobody is signed in or the lock is shut.
+  - The session holds a world's whole scope (`WORLD_MORE`: follows, messages, items) for 12 hours, then is taken up
+    afresh. Nothing is written as a grant. An account wins over a family's guest.
+- **The frame** (embedded/signer.ts): `visitor` and `noAsk`.
+  - A note (kind 1) and a follow change go to BitLogin's page as `post` and `follow` asks, unless `noAsk`.
+  - A reaction, the world's saves, messages and the bag go as for any grant.
+  - Everything that asked before still asks: profile, deletion and relay list (`propose`), files, paying, guests.
+- **BitLogin's page** (assets/connect.js, `askPostOrFollow`): the confirm screen, with "Don't ask again in this world"
+  and the 900 ms press guard.
+  - A post is signed there, exactly as shown, and checked again by the frame.
+  - A follow is done by the frame once the yes comes back, from the list the world handed over, which never leaves the
+    frame.
+- **"Don't ask again":** kept in BitLogin's own storage by the worker (worker/noAsk.ts, `noAskSet`, for the frame's own
+  site and account only). Listed on /sites/ under "Worlds that don't ask", with "Ask again".
+- **Not yet:** an application's own client still has its set approved, as before (sign-in-window.md §SW9). Profile
+  and files still ask every time, with no "Don't ask again". Both can follow if the owner wants them.
+
+## NA7. Tests
+
+- worker/noAsk.test.ts: kept per world and account; only an exact world; taken back.
+- embedded/careful.test.ts: only a note this frame prepared, or a change of one followed account, is asked; the yes
+  and "Don't ask again" are read, and never beside anything else; both are said in words.
+- storageAccess.e2e, run in a browser that keeps framed storage apart:
+  - Signed in means signed in: with no press, the world holds the visitor's account. A reaction goes; a note asks on
+    BitLogin's page; "Don't ask again" holds across a reload; /sites/ "Ask again" puts the question back.
+  - Where the browser blocks storage: nothing is told or done before the panel's press; after it, the same as above.
+  - The lock: while it is open, a world acts with no PIN; while it is shut, a world holds nothing.
+
+## NA8. Signed in anywhere, signed in everywhere (2026-12-16)
+
+The owner, the same day (NSWP backlog #1769): "and once logged in, any site that is open, refreshed or whatever shuld
+be logged in now".
+
+- **A reload, or a site opened afterwards,** starts signed in already: its frame takes up the account signed in to
+  BitLogin (NA6).
+- **A world already open** is told at once. Whenever who is signed in to BitLogin changes, the crypto worker says
+  `{ account: true }` on the signer frames' channel (`SIGNER_CHANNEL`, publicSession.ts). A change is a new account in
+  the public record, or the record cleared: log out, a switch that failed, room made for another account, a removal
+  for wrong tries.
+  - On BitLogin's own storage the channel is BitLogin's own: BitLogin's page's worker, and a frame's worker started
+    from its storage handle, share it, so every world's frame hears it. On a world's own store, only that world's
+    frames hear it, and they share the store.
+  - Only the word goes: no key, no name.
+- **Each signer frame** that has taken something up takes it up again, and tells its world `state` with no question
+  asked: `unlocked` with the account, or not. A grant kept for the site stays what it was.
+- **Tested** (storageAccess.e2e): one world open with nobody signed in; a sign-in through a second world's panel, on
+  another site, flips the first with no reload, and it signs a reaction as them; a sign-out in the panel flips it
+  back. Without the worker's word and the frame's answer, the first world is never told (run 2026-12-16).

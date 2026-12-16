@@ -610,6 +610,15 @@ export class WorkerClient {
   knownVisitor() {
     return this.call("knownVisitor", {});
   }
+  noAskSet() {
+    return this.call("noAskSet", {});
+  }
+  noAskList() {
+    return this.call("noAskList", {});
+  }
+  noAskForget(site: string, pubkey?: string) {
+    return this.call("noAskForget", { site, ...(pubkey ? { pubkey } : {}) });
+  }
   guestStatus(family: string) {
     return this.call("guestStatus", { family });
   }

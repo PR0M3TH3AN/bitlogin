@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeAsked } from "./careful.js";
+import { describeAsked, describeFollow } from "./careful.js";
 import { ASKED_KINDS, cleanWalletUri, handoffMessage, prepareAsked, prepareForSite, readHandoffMessage, readSignerRequest } from "./policy.js";
 import { isSignInAddress } from "./permissions.js";
 
@@ -108,5 +108,41 @@ describe("what a site may put to the person (sign-in-window.md §SW20)", () => {
   it("lets only BitLogin's own addresses, and local copies, name the site a wallet is for", () => {
     for (const origin of ["https://bitlogin.network", "https://bitlogin-beta.vercel.app", "http://localhost:4173", "https://192.168.68.84:4311"]) expect(isSignInAddress(origin), origin).toBe(true);
     for (const origin of ["https://bitvid.network", "https://portal.bitblocks.network", "https://bitlogin.network.evil.example", "https://evil.vercel.app", "", null]) expect(isSignInAddress(origin), String(origin)).toBe(false);
+  });
+});
+
+describe("a post or a follow put to a signed-in visitor (docs/no-allow.md NA2)", () => {
+  const shape = { nswp: "nswp-handoff", v: 1, nonce: NONCE };
+  const frame = (m: Record<string, unknown>) => readHandoffMessage({ ...shape, t: "frame", world: SITE, recipient: HEX, ...m });
+  const answer = (m: Record<string, unknown>) => readHandoffMessage({ ...shape, t: "answer", world: SITE, ...m });
+
+  it("asks only a note this signer prepared, with the world's mark, or a change of one followed account", () => {
+    const note = prepareForSite({ kind: 1, content: "hello", tags: [] }, SITE, 1000)!;
+    expect(frame({ ask: { what: "post", event: note }, pubkey: HEX })).toMatchObject({ ask: { what: "post", event: note } });
+    // Not a reaction (that never asks), not a note marked for another world, not a careful kind.
+    const reaction = prepareForSite({ kind: 7, content: "+", tags: [] }, SITE, 1000)!;
+    expect(frame({ ask: { what: "post", event: reaction }, pubkey: HEX })).not.toHaveProperty("ask");
+    expect(frame({ ask: { what: "post", event: { ...note, tags: [["nswp:world", "https://other.example"]] } }, pubkey: HEX })).not.toHaveProperty("ask");
+    expect(frame({ ask: { what: "post", event: { ...note, kind: 0 } }, pubkey: HEX })).not.toHaveProperty("ask");
+    expect(frame({ ask: { what: "follow", add: HEX }, pubkey: HEX })).toMatchObject({ ask: { what: "follow", add: HEX } });
+    expect(frame({ ask: { what: "follow", remove: HEX }, pubkey: HEX })).toMatchObject({ ask: { what: "follow", remove: HEX } });
+    expect(frame({ ask: { what: "follow", add: HEX, remove: HEX }, pubkey: HEX })).not.toHaveProperty("ask");
+    expect(frame({ ask: { what: "follow", add: "npub1nope" }, pubkey: HEX })).not.toHaveProperty("ask");
+    expect(frame({ ask: { what: "follow" }, pubkey: HEX })).not.toHaveProperty("ask");
+  });
+
+  it("reads the yes, with or without \"Don't ask again\", and never a yes beside something else", () => {
+    expect(answer({ confirmed: true })).toEqual({ t: "answer", nonce: NONCE, world: SITE, confirmed: true });
+    expect(answer({ confirmed: true, noAsk: true })).toEqual({ t: "answer", nonce: NONCE, world: SITE, confirmed: true, noAsk: true });
+    expect(answer({ confirmed: true, wallet: `nostr+walletconnect://${HEX}?relay=wss%3A%2F%2Fr.example&secret=${HEX}` })).toBeNull();
+    // Anything but exactly true is no yes.
+    expect(answer({ confirmed: "yes", noAsk: 1 })).toEqual({ t: "answer", nonce: NONCE, world: SITE });
+  });
+
+  it("says a note and a follow in words", () => {
+    expect(describeAsked({ kind: 1, content: "hello\n  world", tags: [] })).toMatchObject({ title: "Post this note?", lines: ['"hello world"'] });
+    expect(describeAsked({ kind: 1, content: "x".repeat(400), tags: [] }).lines[0]!.length).toBeLessThan(290);
+    expect(describeFollow({ add: HEX }, (hex) => `npub-of-${hex.slice(0, 4)}`)).toMatchObject({ title: "Follow this account?", lines: ["npub-of-abab"] });
+    expect(describeFollow({ remove: HEX }, (hex) => `npub-of-${hex.slice(0, 4)}`).title).toBe("Stop following this account?");
   });
 });

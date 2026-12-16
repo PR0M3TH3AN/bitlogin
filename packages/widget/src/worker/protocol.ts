@@ -401,6 +401,11 @@ export interface SignerSitePayload {
    * For signerForget: nothing.
    */
   asApplication?: boolean;
+  /**
+   * For signerRestore: where nothing is kept for the site or its family, take up the account signed in to BitLogin
+   * itself, on BitLogin's own storage (docs/no-allow.md, the owner 2026-12-16: signed in means signed in).
+   */
+  visitor?: boolean;
 }
 
 export interface SignerTouchPayload {
@@ -438,6 +443,10 @@ export interface SignerRestoreResult {
   more?: WorldMore[];
   /** A guest account (docs/guest-accounts.md), not yet secured. */
   guest?: boolean;
+  /** The account signed in to BitLogin itself, with nothing kept for this site (docs/no-allow.md). */
+  visitor?: true;
+  /** The person said "Don't ask again in this world", as this account (docs/no-allow.md NA2). */
+  noAsk?: true;
 }
 
 // ---- The optional lock (docs/sign-in-window.md §SW12) ----
@@ -720,6 +729,12 @@ export type WorkerActionMap = {
   guestStatus: [{ family: string }, { pubkey?: string }];
   /** Who is signed in to BitLogin, by public key and name, for a frame on BitLogin's own storage only (docs/storage-access.md SA8). */
   knownVisitor: [Record<string, never>, { pubkey?: string; name?: string; picture?: string }];
+  /** "Don't ask again in this world" (docs/no-allow.md NA2): said by the person on BitLogin's page, kept by the world's signer. */
+  noAskSet: [Record<string, never>, { kept: boolean }];
+  /** The worlds that don't ask, for BitLogin's own /sites/ page. */
+  noAskList: [Record<string, never>, { list: { site: string; pubkey: string; at: number }[] }];
+  /** A world asks again. */
+  noAskForget: [{ site: string; pubkey?: string }, Record<string, never>];
   /** Carrying a world's own store into BitLogin's own, once (docs/storage-access.md SA6). */
   liftReady: [{ site: string; family?: string }, LiftWants & { to: string | null }];
   liftSeal: [{ site: string; family?: string; to: string } & LiftWants, { sealed: { senderPublicKey: string; payload: string } | null }];
