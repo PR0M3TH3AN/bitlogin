@@ -50,7 +50,10 @@ const FOUND_REPEAT_MS = 90_000;
 const ANSWER_REPEAT_MS = 30_000;
 
 /** Listen live on every relay that will connect: each event once. Closed by what it returns. */
-export async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS): Promise<() => void> {
+/** Closes what `listen` opened; `reached` is how many relays it was listening on when it returned. */
+export type Listening = (() => void) & { reached: number };
+
+export async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS): Promise<Listening> {
   const seen = new Set<string>();
   const connections: RelayConnection[] = [];
   const subs: { close(): void }[] = [];
@@ -76,11 +79,12 @@ export async function listen(urls: readonly string[], filter: NostrFilter, onEve
       }
     })
   );
-  return () => {
+  const close = () => {
     clearInterval(watch);
     for (const sub of subs) sub.close();
     for (const connection of connections) connection.close();
   };
+  return Object.assign(close, { reached: subs.length });
 }
 
 export const expired = (event: NostrEvent): boolean => {
@@ -340,7 +344,8 @@ export interface PhonePairing {
    * The phone shows the code (docs/phone-shows-the-code.md Q1): a new secret, the QR's text for this phone's address,
    * and listening for answers to it, for three minutes. A QR shown before is no longer answered.
    */
-  qrShow(phoneAt: string): Promise<{ text: string; expires: number }>;
+  /** The QR's text and when it ends; or, where no relay could be reached to hear its answer, `unreachable` (12-16). */
+  qrShow(phoneAt: string): Promise<{ text: string; expires: number } | { unreachable: true }>;
   /**
    * What answered the QR shown (Q3): nothing yet, one device, two or more (all refused), or nothing in time. Once one
    * or more answered and 2 s passed, listening stops.
@@ -516,6 +521,14 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       });
       if (shown !== mine) close();
       else mine.close = close;
+      // No relay to hear its answer: said at once, not when the code runs out three minutes later.
+      if (close.reached === 0) {
+        if (shown === mine) {
+          unshow();
+          shown = null;
+        }
+        return { unreachable: true };
+      }
       return { text: qrText(phoneAt, signer.getPublicKey(), secret), expires };
     },
     qrPoll() {

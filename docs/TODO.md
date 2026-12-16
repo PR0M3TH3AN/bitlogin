@@ -1,12 +1,25 @@
 # BitLogin — open items
 
-Updated: 2026-12-09
+Updated: 2026-12-16
 
 **Read this first (2026-12-08).** Much of what this file says is "on `beta`" reached `main` in #36 to #64, and is
 live. A remembered site's "thirty days" (and "seven for any other") became no end until it is taken back, in #88. A
 take-back is checked on every load (#85) and an open page hears it within seconds (#103). The item-by-item check of
 2026-12-08 ticked what is done; the sections at the end gather what was only in session notes, branches and the
 design docs' own "later" paragraphs, so that nothing lives anywhere else.
+
+## QR first, and pages that are one release (2026-12-16)
+
+The owner: "This QR login method should be the only method users see by default. Not the pair code. That should be
+hidden under other or something." Spec: `docs/phone-shows-the-code.md`, "QR first (2026-12-16)". Releases now go as
+soon as their gate is green (the owner: "Move fast and break things").
+
+- [ ] A page folder served by the service worker from its own release, whole (branch `fix/pair-show-qr`).
+- [ ] `/pair/` opens on the QR; the typed code under "Other ways to sign in".
+- [ ] `/headset/` and `/connect/` with a scan: only the scan press; typing under "Other ways". Without a scan: the
+      typed code, as now.
+- [ ] Every return on `/pair/` ends in words; no relay reached says so at once.
+- [ ] A new release's worker takes over at once, and open pages reload at a quiet moment.
 
 ## Sign-in window: what shipped, and what is next (2026-11-19)
 

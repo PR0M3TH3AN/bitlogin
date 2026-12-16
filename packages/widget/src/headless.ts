@@ -389,7 +389,7 @@ export interface HeadlessSigner {
   headsetCancel(): Promise<void>;
   pairFind(code: string): Promise<PairOffer[]>;
   /** On the phone: show a QR for devices to scan (docs/phone-shows-the-code.md Q1). */
-  pairQrShow(): Promise<{ text: string; expires: number }>;
+  pairQrShow(): Promise<{ text: string; expires: number } | { unreachable: true }>;
   /** What answered it: one device (its offer), two or more (all refused), or nothing yet, or in time. */
   pairQrPoll(): Promise<{ status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] }>;
   pairFound(offer: string): Promise<number>;

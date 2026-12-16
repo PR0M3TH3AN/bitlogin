@@ -18,6 +18,7 @@
   .headset-hero h1.headset-head { font-size: clamp(2.4rem, 6vw, 3.6rem); line-height: 1.05; letter-spacing: -.01em; margin: 0 0 .7rem; }
   .headset-hero .headset-lead { font-size: clamp(1.25rem, 2.6vw, 1.6rem); line-height: 1.4; margin: 0; }
 </style>
+  <script type="module" src="../assets/release.js"></script>
 </head>
 <body class="connect">
 
@@ -34,10 +35,15 @@
     <p id="site-line" hidden><span id="site-what">Signing in</span> <span id="site" class="connect-site"></span></p>
 
     <div id="step-scan" hidden>
-      <p><strong>Show this headset the code on your phone.</strong></p>
-      <p class="connect-small">On your phone, open <strong id="scan-phone-at">bitlogin.network/pair</strong> and press Show a code for the headset to scan. Then press the button here, and hold the phone in view.</p>
+      <div id="scan-lines">
+        <p><strong>Show this headset the code on your phone.</strong></p>
+        <p class="connect-small">On your phone, open <strong id="scan-phone-at">bitlogin.network/pair</strong>: it shows a code. Then press the button here, and hold the phone in view.</p>
+      </div>
       <div class="cta-row"><button id="scan-button" class="btn primary" type="button">Scan your phone's code</button></div>
-      <p class="connect-small"><button id="scan-typed" class="btn secondary" type="button">Can't scan? Show a code to type instead</button></p>
+      <details id="scan-other-ways" class="connect-small">
+        <summary>Other ways to sign in</summary>
+        <p><button id="scan-typed" class="btn secondary" type="button">Show a code to type on your phone instead</button></p>
+      </details>
     </div>
     <p id="scan-number-line" class="headset-number" hidden>Tap <strong id="scan-number"></strong> on your phone.</p>
 
