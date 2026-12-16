@@ -1079,6 +1079,96 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await browser.close();
     }
   }, 900_000);
+  it("the BitLogin allowance claimed from BitRelay's own page (docs/bitrelay-enroll.md): taken only from https://relay.bitblocks.network; BitRelay's disclosure on BitLogin's page as it is, the claim at a press there with BitLogin's own proofs, and BitRelay's page told only how it went", async () => {
+    const RELAY = "https://relay.bitblocks.network";
+    const browser = await launch(true);
+    try {
+      const context = await browser.newContext();
+      await context.addInitScript(() => void ((window as any).bitloginBitrelayStandIn = true));
+      const calls: Array<{ path: string; origin: string | undefined; proof: any }> = [];
+      let enrolled = false;
+      const cors = (origin: string | undefined) => ({ "access-control-allow-origin": origin ?? "", "access-control-allow-headers": "Authorization, Content-Type", "access-control-allow-methods": "GET, POST", vary: "Origin" });
+      const plan = { id: "bitlogin", label: "BitLogin allowance", liveBytes: 10_000_000, dailyEvents: 100 };
+      // BitRelay's account page, and its API, both at its one address: a stand-in for each.
+      await context.route(`${RELAY}/**`, async (route) => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (path === "/account") return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(signIn) });
+        // BitLogin's client, as BitRelay vendors it: served from its own address, with what it imports.
+        if (path.startsWith("/vendor/bitlogin/")) return route.fulfill({ response: await route.fetch({ url: `${signIn}${path}` }) });
+        const origin = (await request.allHeaders()).origin;
+        if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors(origin) });
+        const auth = (await request.allHeaders()).authorization ?? "";
+        calls.push({ path, origin, proof: auth.startsWith("Nostr ") ? JSON.parse(Buffer.from(auth.slice(6), "base64").toString("utf8")) : null });
+        const json = (status: number, value: unknown) => route.fulfill({ status, contentType: "application/json", headers: cors(origin), body: JSON.stringify(value) });
+        if (path === "/v1/enrollment/challenge") return enrolled ? json(200, { alreadyEnrolled: true }) : json(201, { challenge: "ch-1", expiresAt: 0, policyVersion: "2026-12", disclosure: "BitRelay keeps your public key, the time and how the key came.\nNothing else.", plan });
+        if (path === "/v1/enrollment/claim") {
+          enrolled = true;
+          return json(201, { alreadyEnrolled: false, account: { enrolled: true, setup: "new", plan } });
+        }
+        return json(404, { error: { code: "not-found" } });
+      });
+      const me = await makeAccount(context);
+      // Anywhere but BitRelay's page, the ask is refused with no reason, and nothing is asked of BitRelay.
+      const elsewhere = await context.newPage();
+      await worldState(elsewhere);
+      expect((await askWorld(elsewhere, { t: "bitrelay" })).reply).toEqual(expect.objectContaining({ t: "refused" }));
+      expect((await askWorld(elsewhere, { t: "bitrelay" })).reply.why).toBeUndefined();
+      await elsewhere.close();
+      // BitRelay's page, signed in as the account with no Allow: the ask is put to the person on BitLogin's page.
+      const page = await context.newPage();
+      await page.goto(`${RELAY}/account`);
+      await page.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
+      await expect.poll(async () => (await askWorld(page, { t: "state" })).reply, { timeout: 60_000 }).toMatchObject({ unlocked: true, pubkey: me });
+      const asked = await askWorld(page, { t: "bitrelay" });
+      expect(asked.reply.t).toBe("asking");
+      // Nothing claimed before the press. (BitLogin's own account page may have asked BitRelay's usage on its own.)
+      const claims = () => calls.filter((c) => c.path.startsWith("/v1/enrollment/"));
+      expect(claims().length).toBe(0);
+      const popup = context.waitForEvent("page");
+      await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
+      const win = await popup;
+      await win.locator("#relayclaim-yes:not([disabled])").waitFor({ timeout: 60_000 });
+      expect(await win.locator("#relayclaim-site").innerText()).toBe("Asked by relay.bitblocks.network.");
+      expect(await win.locator("#relayclaim-disclosure").innerText()).toBe("BitRelay keeps your public key, the time and how the key came.\nNothing else.");
+      expect(await win.locator("#relayclaim-plan").innerText()).toBe("10 MB of saved records and 100 new records a day, instead of 2 MB and 20.");
+      // A new account's key is rebuilt from its phrase: no private-key question.
+      expect(await win.locator("#relayclaim-key").isVisible()).toBe(false);
+      expect(enrolled).toBe(false);
+      await win.waitForTimeout(1000);
+      await win.locator("#relayclaim-yes").click();
+      expect(await laterReply(page, asked.id)).toEqual({ nswp: "nswp-signer", v: 1, t: "bitrelay", id: asked.id, result: "claimed", plan: { label: "BitLogin allowance", liveBytes: 10_000_000, dailyEvents: 100 } });
+      expect(enrolled).toBe(true);
+      // Made by BitLogin's own page, with proofs the account signed for exactly those calls; none reached BitRelay's page.
+      expect(claims().map((c) => c.path)).toEqual(["/v1/enrollment/challenge", "/v1/enrollment/claim"]);
+      for (const c of calls) {
+        expect(c.origin).toBe(signIn);
+        expect(c.proof).toMatchObject({ kind: 27235, pubkey: me });
+        expect(verifyNostrEvent(c.proof)).toBe(true);
+      }
+      const heard = JSON.stringify(await page.evaluate(() => (window as any).replies));
+      expect(heard).not.toContain("27235");
+      expect(heard).not.toContain("ch-1");
+      expect(heard).not.toContain("Nothing else.");
+      // Asked again once claimed, through BitLogin's client as BitRelay's page calls it: held already, with no second
+      // press, and the client says so in its own shape.
+      const popup2 = context.waitForEvent("page", { timeout: 60_000 });
+      // As a string, so that the test's own bundler leaves the page's import alone.
+      const claimed = page.evaluate(`(async () => {
+        const { createBitLoginClient } = await import("/vendor/bitlogin/bitlogin-client.js");
+        const client = createBitLoginClient({ at: ${JSON.stringify(signIn)}, permissions: { name: "BitRelay", sign: [27235], read: [], appData: [], proofs: [], peers: [] } });
+        await client.ready();
+        for (let i = 0; i < 100 && !client.state().signedIn; i++) await new Promise((r) => setTimeout(r, 300));
+        const state = client.state();
+        return { state: { signedIn: state.signedIn, pubkey: state.pubkey }, claim: await client.claimBitRelay() };
+      })()`) as Promise<{ state: unknown; claim: unknown }>;
+      // The window opens for the ask; an answer before it says why not, in the failure.
+      expect(await Promise.race([popup2.then(() => "window"), claimed])).toBe("window");
+      expect(await claimed).toEqual({ state: { signedIn: true, pubkey: me }, claim: { result: "enrolled" } });
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
   it("the BitLogin allowance on BitRelay (docs/bitrelay-enroll.md), against a stand-in: offered once on the account page, BitRelay's disclosure shown as it is, a 'try later' kept and claimed on a later visit, and nothing asked once enrolled; every call carries a fresh proof for exactly it", async () => {
     const browser = await launch();
     try {

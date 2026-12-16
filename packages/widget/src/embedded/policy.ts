@@ -242,6 +242,12 @@ export type SignerRequest =
   | { t: "carryOpen"; id: string; sealed: { senderPublicKey: string; payload: string } }
   /** A look, by parts only (docs/look-signed-once.md): BitLogin builds every tag, and the person presses on its page. */
   | { t: "look"; id: string; look: unknown; model?: unknown }
+  /**
+   * The BitLogin allowance on BitRelay, claimed from BitRelay's own account page (docs/bitrelay-enroll.md, "From
+   * BitRelay's page"): taken only from https://relay.bitblocks.network. BitLogin's page shows BitRelay's disclosure and
+   * takes the press; BitLogin's worker makes the calls, with its own proofs. The page hears only how it went.
+   */
+  | { t: "bitrelay"; id: string }
   /** An item the person makes (the Forge, 2026-12-16): its description, and its files as bytes or addresses (itemAsk.ts). */
   | { t: "item"; id: string; item: unknown; model: unknown; thumb?: unknown }
   /** A wallet connection for this world to use. */
@@ -397,6 +403,7 @@ export type SignerReply =
       /** This signer is a guest account: made by BitLogin for a visitor who arrived signed out, not yet secured. */
       guest?: true;
     }
+  | ({ t: "bitrelay"; id: string } & BitrelayResult)
   | { t: "signed"; id: string; event: NostrEvent; /** An item or look whose files were saved at the press: where each is, by what it is in the note ("model", "thumb", "sound boom"). */ files?: Record<string, { url: string; sha256: string }>; /** Way 2: a pass signed by the headset's own key, with the account's grant for it (kind 27305). */ device?: NostrEvent }
   /** A pairing under way: the code and address to show, until when, and, once a phone found it, its number. */
   | { t: "pairing"; id: string; code: string; url: string; expires: number; number?: number }
@@ -439,7 +446,7 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | BitrelayRefusal | ItemRefusal | CarryRefusal | "not-sessions" }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -521,6 +528,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
     return size <= 65_536 ? { t: "item", id: d.id, item: d.item, model: d.model, ...(d.thumb !== undefined ? { thumb: d.thumb } : {}) } : null;
   }
   if (d.t === "wallet") return { t: "wallet", id: d.id };
+  if (d.t === "bitrelay") return { t: "bitrelay", id: d.id };
   if (d.t === "pay" && cleanInvoice(d.invoice)) return { t: "pay", id: d.id, invoice: cleanInvoice(d.invoice) };
   if (d.t === "tip" && cleanSats(d.sats) && (d.to === undefined || (typeof d.to === "string" && HEX64.test(d.to)))) return { t: "tip", id: d.id, sats: cleanSats(d.sats), ...(typeof d.to === "string" ? { to: d.to } : {}) };
   if (d.t === "guests" && typeof d.world === "string" && d.world.startsWith("37300:") && isListSubject(d.world) && GUEST_CHANGES.includes(d.change as GuestChange) && typeof d.key === "string" && HEX64.test(d.key) && (d.list === null || (!!d.list && typeof d.list === "object"))) {
@@ -587,7 +595,7 @@ export type HandoffMessage =
    *  what that site said it wants, if it is an application (§SW9). */
   | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
-  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
+  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. A claim on BitRelay didn't happen: it didn't answer, or this device's clock is wrong. */ failed?: "host" | "unavailable" | "clock"; /** A claim on BitRelay, from its own page: how it went. */ claimed?: BitrelayResult }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
@@ -604,6 +612,12 @@ export type HandoffMessage =
 
 /** What a site put to the person: a careful kind to sign, exactly as it would be signed, or the use of a wallet. */
 /** Why a `look` is refused, where a world can say something true (docs/look-signed-once.md). */
+/** Why a claim on BitRelay from its own page didn't happen: a guest, the person's no, too many asks, BitRelay didn't
+ *  answer (or the page isn't BitRelay's), or this device's clock is wrong. */
+export type BitrelayRefusal = "guest" | "no" | "slow" | "unavailable" | "clock";
+/** How a claim on BitRelay from its own page went. */
+export type BitrelayResult = { result: "claimed" | "enrolled"; plan?: { label: string; liveBytes: number; dailyEvents: number } } | { result: "later"; retryAfter: number };
+
 export type LookRefusal = "guest" | "parts" | "model" | "slow" | "files" | "host";
 
 export type Asked =
@@ -629,6 +643,8 @@ export type Asked =
   | { what: "guests"; world: string; list: NostrEvent | null; change: GuestChange; key: string; none: boolean }
   | ({ what: "save"; private: boolean } & OfferedFile)
   | { what: "pick" }
+  /** The BitLogin allowance on BitRelay, asked from BitRelay's own page: claimed on BitLogin's page, at a press. */
+  | { what: "bitrelay" }
   /**
    * One of the person's NIP-60 wallet records, opened for a BitBlocks app that holds them with no Allow (docs/no-allow.md
    * NA9): asked at each opening, since what is inside is money. The record stays with the frame; the page sees only
@@ -710,6 +726,7 @@ function readAsked(input: unknown, world: string): Asked | null {
   const a = input as { what?: unknown; event?: unknown };
   if (a.what === "wallet") return { what: "wallet" };
   if (a.what === "pick") return { what: "pick" };
+  if (a.what === "bitrelay") return { what: "bitrelay" };
   if (a.what === "save") {
     const offered = readOfferedFile(a);
     return offered ? { what: "save", ...offered, private: (a as { private?: unknown }).private !== false } : null;
@@ -764,6 +781,18 @@ function readAsked(input: unknown, world: string): Asked | null {
   return event && JSON.stringify(event.tags) === JSON.stringify((a.event as { tags?: unknown }).tags) ? { what: "sign", event } : null;
 }
 
+/** How a claim on BitRelay went, as it passes between BitLogin's pages and to BitRelay's: read back as itself. */
+export function readBitrelayResult(input: unknown): BitrelayResult | null {
+  if (!input || typeof input !== "object") return null;
+  const r = input as { result?: unknown; plan?: unknown; retryAfter?: unknown };
+  if (r.result === "later") return typeof r.retryAfter === "number" && Number.isFinite(r.retryAfter) && r.retryAfter >= 0 ? { result: "later", retryAfter: Math.min(Math.round(r.retryAfter), 86_400) } : null;
+  if (r.result !== "claimed" && r.result !== "enrolled") return null;
+  const p = r.plan as { label?: unknown; liveBytes?: unknown; dailyEvents?: unknown } | undefined;
+  const plan = p && typeof p.label === "string" && Number.isFinite(p.liveBytes) && Number.isFinite(p.dailyEvents) && (p.liveBytes as number) > 0 && (p.dailyEvents as number) > 0 ? { label: p.label.slice(0, 80), liveBytes: p.liveBytes as number, dailyEvents: p.dailyEvents as number } : null;
+  if (r.plan !== undefined && !plan) return null;
+  return { result: r.result, ...(plan ? { plan } : {}) };
+}
+
 export const handoffMessage = (message: HandoffMessage): Record<string, unknown> => ({ nswp: HANDOFF_PROTOCOL, v: PROTOCOL_VERSION, ...message });
 
 export function readHandoffMessage(data: unknown): HandoffMessage | null {
@@ -799,9 +828,12 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     if (d.bought !== undefined && !bought) return null;
     const listed = d.listed && typeof d.listed === "object" ? (d.listed as NostrEvent) : undefined;
     if (d.listed !== undefined && !listed) return null;
-    if (d.failed !== undefined && d.failed !== "host") return null;
-    if ([event, wallet, paid, saved, file, tipped, bought, listed, d.confirmed === true, d.failed === "host"].filter(Boolean).length > 1) return null;
-    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(d.failed === "host" ? { failed: "host" as const } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
+    const failed = d.failed === "host" || d.failed === "unavailable" || d.failed === "clock" ? d.failed : null;
+    if (d.failed !== undefined && !failed) return null;
+    const claimed = d.claimed === undefined ? null : readBitrelayResult(d.claimed);
+    if (d.claimed !== undefined && !claimed) return null;
+    if ([event, wallet, paid, saved, file, tipped, bought, listed, d.confirmed === true, failed, claimed].filter(Boolean).length > 1) return null;
+    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(failed ? { failed } : {}), ...(claimed ? { claimed } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
   }
   if (d.t === "held" && cleanOrigin(d.world) && Array.isArray(d.receipts) && d.receipts.length <= HELD_MOST && d.receipts.every((r) => r && typeof r === "object")) {
     return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[] };

@@ -38,6 +38,7 @@ import { allowsInVr, knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
+import { BITRELAY } from "../bitrelayEnroll.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, type AppPermissions } from "./permissions.js";
@@ -53,6 +54,7 @@ import {
   prepareAsked,
   type Asked,
   type LookRefusal,
+  type BitrelayRefusal,
   type ItemNote,
   createSignGate,
   handoffMessage,
@@ -175,7 +177,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
   let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS), bitrelay: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -741,6 +743,20 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
     }
 
+    if (ask.t === "bitrelay") {
+      // The BitLogin allowance on BitRelay, from BitRelay's own account page (docs/bitrelay-enroll.md): taken only
+      // where the browser says that page is BitRelay's pinned address. BitLogin's page shows BitRelay's disclosure and
+      // takes the press; BitLogin's worker makes the calls with its own proofs. Never for a guest, never in VR way.
+      const no = (why?: BitrelayRefusal) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}) });
+      if (site !== BITRELAY || !pubkey || (vr && !app)) return no();
+      if (guest) return no("guest");
+      if (!askGates.bitrelay.take(Date.now())) return no("slow");
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "bitrelay" }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
+
     if (ask.t === "look") {
       // A look signed once, known in every world (docs/look-signed-once.md). Parts only: BitLogin builds every tag,
       // and the person presses on BitLogin's own page. Never without that press, and never for a guest, whose look
@@ -1071,7 +1087,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!was || !pubkey) return back({ t: "done", nonce: msg.nonce, ok: false });
       clearTimeout(was.timer);
       pending = null;
-      let reply: SignerReply = { t: "refused", id: was.id };
+      let reply: SignerReply = { t: "refused", id: was.id, ...(was.ask.what === "bitrelay" ? { why: "no" as const } : {}) };
+      // A claim on BitRelay, from its own page: how it went, as BitLogin's page read BitRelay's answer.
+      if (was.ask.what === "bitrelay" && msg.claimed) reply = { t: "bitrelay", id: was.id, ...msg.claimed };
+      if (was.ask.what === "bitrelay" && (msg.failed === "unavailable" || msg.failed === "clock")) reply = { t: "refused", id: was.id, why: msg.failed };
       if (was.ask.what === "wallet" && cleanWalletUri(msg.wallet)) reply = { t: "wallet", id: was.id, uri: cleanWalletUri(msg.wallet) };
       // Paid: only where it is the invoice this site asked to have paid. The site learns that, and nothing of the wallet.
       if (was.ask.what === "pay" && msg.paid?.invoice === was.ask.invoice) reply = { t: "paid", id: was.id, ...(msg.paid.preimage ? { preimage: msg.paid.preimage } : {}) };

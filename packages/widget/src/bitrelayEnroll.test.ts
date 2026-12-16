@@ -103,7 +103,7 @@ describe("the claim on the account page", () => {
     await enroll.claim(false);
     expect(relay.sent.map((s) => s.path)).not.toContain(BITRELAY_PATHS.claim);
     await enroll.claim(true);
-    expect(enroll.view).toEqual({ t: "done", words: "10 MB of saved records and 100 new records a day on BitRelay" });
+    expect(enroll.view).toEqual({ t: "done", words: "10 MB of saved records and 100 new records a day on BitRelay", plan: { label: PLAN.label, liveBytes: PLAN.liveBytes, dailyEvents: PLAN.dailyEvents } });
     expect(relay.sent.at(-1)).toMatchObject({ path: BITRELAY_PATHS.claim, body: JSON.stringify({ challenge: "c1", setup: "imported" }) });
     expect(relay.kept()).toEqual({ enrolled: true });
     expect(new Set(relay.sent.map((s) => s.proof)).size).toBe(relay.sent.length);
@@ -129,7 +129,7 @@ describe("the claim on the account page", () => {
     await enroll.check();
     await enroll.begin();
     await enroll.claim(true);
-    expect(enroll.view).toEqual({ t: "later" });
+    expect(enroll.view).toEqual({ t: "later", retryAfter: 600 });
     // Too soon: the row, and the yes still kept.
     const soon = new BitrelayEnroll("me", relay.deps);
     await soon.check();

@@ -12,7 +12,7 @@
  */
 import type { HeadlessSigner } from "../headless.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
-import { handoffMessage, readHandoffMessage, type Asked } from "./policy.js";
+import { handoffMessage, readHandoffMessage, type Asked, type BitrelayResult } from "./policy.js";
 import { describePermissions, heldAsLocal, knownAppName, mayHold, RESERVED_KINDS, type AppPermissions, type PermissionWords } from "./permissions.js";
 import { familyDomain, inFamily, knownFamily } from "./family.js";
 import { familyOf } from "./publicSuffix.js";
@@ -25,6 +25,8 @@ export { declineFamily, describeAllowed, familyDeclined, familyOffer, loadAllowe
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
 export { SIGN_LIMITS, type Asked } from "./policy.js";
+export { BitrelayEnroll } from "../bitrelayEnroll.js";
+export { SIGN_IN_ADDRESSES } from "./permissions.js";
 export { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 export { inHeadsetBrowser } from "./headset.js";
 export { accountPageOk, deviceLabel, headsetPagesFor, headsetPairUrl, normalizeCode, numberChoices, pairUrl, PAIRING_PAUSED, PAUSED_WORDS, phoneAddress, readPairLink, type PairOffer } from "./pair.js";
@@ -95,7 +97,7 @@ export interface FoundSigner {
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
-  answer(result: { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  answer(result: { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" | "unavailable" | "clock" } | { claimed: BitrelayResult } | null): Promise<boolean>;
   /**
    * Hand the site's signer the person's receipts for that site's own listings (docs/paying.md), so it can answer
    * `have` with no question. Only once it is signed in. They replace what it held.

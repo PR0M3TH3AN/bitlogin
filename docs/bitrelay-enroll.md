@@ -16,6 +16,33 @@ already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.
   - Any other account claims as `setup: "imported"`: an imported key, or one from before phrase-derived keys. It is
     asked, in the claim itself, to confirm that its private key is saved somewhere separate.
 
+## From BitRelay's page (the owner, 2026-12-16)
+
+The same claim, pressed from BitRelay's own account page: "Its kinda confusing to only have it in bitlogin". Agreed with
+BitRelay's session on 2026-12-16.
+
+- **The ask:** BitRelay's page, signed in through BitLogin, calls `client.claimBitRelay()` from a press. On the wire
+  it is `{ t: "bitrelay", id }`, and nothing else is read from it.
+- **Only from BitRelay's address:** BitLogin's frame takes it only where the browser says the page embedding it is
+  exactly `https://relay.bitblocks.network` (`BITRELAY`). Anywhere else it is refused, with no reason. A guest is
+  refused (`guest`); two asks a minute and ten an hour at most (`slow`); never in VR way.
+- **The press is on BitLogin's page:** its window, or BitPortal's panel, as for any ask. It shows who is signed in,
+  BitRelay's disclosure exactly as `POST /v1/enrollment/challenge` gives it, the allowance in words, and for an
+  imported key the "private key saved somewhere separate" box. Then "Claim it" and "Not now". The challenge and the
+  claim are made there by BitLogin's worker, with its own proofs, exactly as on the account page (below), and the
+  device's memory of the claim is the same.
+- **BitRelay's page hears only how it went:**
+  - `{ result: "claimed" | "enrolled", plan? }`;
+  - `{ result: "later", retryAfter }`: the yes is kept, as below;
+  - `{ refused: "guest" | "no" | "slow" | "unavailable" | "clock" }`.
+
+  It never receives a proof, the challenge or the disclosure.
+- **Nothing new in BitLogin's content rules:** the frame and the page call nothing new, and the worker reaches BitRelay
+  already.
+- **Kept apart:** BitRelay's page may itself have a kind 27235 signed through `sign`, for its own origin only
+  (`allowedWebProof`), to open its own session. That proof names BitRelay's own address, so it can't be used elsewhere.
+  The claim doesn't go that way, so that the disclosure, the confirmation, and new versus imported stay with BitLogin.
+
 ## What happens
 
 1. **The account page is shown.** BitLogin asks `GET /v1/me/usage`, which creates nothing.
