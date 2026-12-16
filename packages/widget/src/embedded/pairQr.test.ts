@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { makeQrSecret, qrNumber, qrNumberChoices, qrTag, qrText, readQrText, showQrNumber } from "./pairQr.js";
+import { describe, expect, it, vi } from "vitest";
+import { MAKE_CODE_MS, makeQrSecret, qrNumber, qrNumberChoices, qrTag, qrText, readQrText, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./pairQr.js";
 import { readQrAnswer, PAIR_KIND } from "./pair.js";
 
 const P = "a".repeat(64);
@@ -92,5 +92,34 @@ describe("a device's answer to the QR (Q3)", () => {
     expect(readQrAnswer(event(), plain({ to: R, site: "https://world.example/path" }), s, NOW)).toBeNull();
     expect(readQrAnswer(event(), "not json", s, NOW)).toBeNull();
     expect(readQrAnswer({ ...event(), kind: 1 }, plain({ to: R }), s, NOW)).toBeNull();
+  });
+});
+
+describe("every wait on the way to a code ends (2026-12-16: \"It just says \"generating code\" and never actualy does it\")", () => {
+  it("a wait that never answers ends with TookTooLong, at its time", async () => {
+    vi.useFakeTimers();
+    try {
+      const never = within(new Promise<string>(() => {}), MAKE_CODE_MS);
+      const caught = never.catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(MAKE_CODE_MS - 1);
+      let settled = false;
+      void caught.then(() => (settled = true));
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await caught).toBeInstanceOf(TookTooLong);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("an answer, or an error, in time is passed on as it is", async () => {
+    expect(await within(Promise.resolve("code"), 1000)).toBe("code");
+    const boom = new Error("relays");
+    await expect(within(Promise.reject(boom), 1000)).rejects.toBe(boom);
+  });
+  it("a scan is given longer than making a code, and both are bounded", () => {
+    expect(SCAN_WAIT_MS).toBeGreaterThan(MAKE_CODE_MS);
+    expect(MAKE_CODE_MS).toBeLessThanOrEqual(30_000);
+    expect(SCAN_WAIT_MS).toBeLessThanOrEqual(120_000);
   });
 });
