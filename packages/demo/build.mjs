@@ -35,6 +35,16 @@ cpSync(widgetDist, join(outDir, "vendor", "bitlogin"), { recursive: true });
   writeFileSync(join(outDir, "connect", "panel", "index.html"), panelPage);
 }
 
+// Signing in another device from a phone (2026-12-16, the owner: "Headset" to "Device", so the same way serves a
+// website, a laptop or a TV): /device/ is the headset page, byte for byte, at a second address. /headset/ stays, as
+// BitBrowser and BitPortal link to it. Both folders sit one level deep, so the page's own paths need no change, and
+// vercel.json gives the two the same headers.
+{
+  const devicePage = readFileSync(join(outDir, "headset", "index.html"), "utf8");
+  mkdirSync(join(outDir, "device"), { recursive: true });
+  writeFileSync(join(outDir, "device", "index.html"), devicePage);
+}
+
 function filesBelow(directory, prefix = "") {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const relative = join(prefix, entry.name);

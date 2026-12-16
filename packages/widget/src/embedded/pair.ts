@@ -15,7 +15,7 @@ import { MOVE_FROM, MOVE_TO } from "../worker/move.js";
  * that is closed, no phone answers a pairing and no headset offers one. The code stays, for when it is.
  */
 export const PAIRING_PAUSED = true;
-export const PAUSED_WORDS = "Signing in a headset from your phone is paused while we make it safe. Sign in on the headset with the sign-in window instead.";
+export const PAUSED_WORDS = "Signing in a device from your phone is paused while we make it safe. Sign in on the device with the sign-in window instead.";
 export function pairingPaused(): never {
   throw Object.assign(new Error(PAUSED_WORDS), { code: "paused" });
 }
