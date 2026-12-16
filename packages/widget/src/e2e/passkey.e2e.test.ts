@@ -5663,8 +5663,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await cold.locator("#title").textContent()).toBe("You're signed in");
         expect(await cold.locator("#said").textContent()).toBe("Signed in. Worlds that use BitLogin know you now. Your browser may ask you once to let BitLogin keep you signed in across them.");
         expect(await cold.locator("#back-button").textContent()).toBe("Done");
-        // Told before the page can close: the npub, and nothing else of the account.
-        expect(await cold.evaluate(() => (window as any).__told)).toEqual([{ npub }]);
+        // Told before the page can close: the npub, and nothing else of the account. Then, once relays answer, its
+        // public name (and picture, where it has one) for the same npub, once (BitBrowser, 2026-12-16): never a key.
+        expect((await cold.evaluate(() => (window as any).__told))[0]).toEqual({ npub });
+        await cold.waitForFunction(() => (window as any).__told.length >= 2, null, { timeout: 30_000 });
+        const named = (await cold.evaluate(() => (window as any).__told)) as Record<string, unknown>[];
+        expect(named).toHaveLength(2);
+        // The npub and name, and a picture only where the profile has one (an https address): nothing else.
+        for (const key of Object.keys(named[1]!)) expect(["npub", "name", "picture"]).toContain(key);
+        expect(named[1]).toMatchObject({ npub, name: expect.stringMatching(/^qr-/u) });
+        if ("picture" in named[1]!) expect(named[1]!.picture).toMatch(/^https:\/\//u);
         await third.pair.locator("#said").filter({ hasText: "Signed in on that device, as your whole account." }).waitFor({ timeout: 60_000 });
         const own = await fresh.newPage();
         await own.goto(`${origin}/connect/`);
