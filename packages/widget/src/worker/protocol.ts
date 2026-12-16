@@ -787,6 +787,8 @@ export type WorkerActionMap = {
   worldUnwrap: [WorldUnwrapPayload, { message: ReadMessage }];
   worldReach: [WorldReachPayload, NostrEvent];
   sessionsAuth: [SessionsAuthPayload, NostrEvent];
+  /** Messages signing in to a relay that asked (docs/message-relay-sign-in.md). */
+  messagesAuth: [SessionsAuthPayload, NostrEvent];
   sessionsSeal: [SessionsSealPayload, { message: SessionsMessage; seals: [NostrEvent, NostrEvent] }];
   sessionsOpen: [SessionsOpenPayload, { message: SessionsMessage } | { refused: OpenRefusal }];
   /** BitLogin's own account page only: the sessions relay set, or none. */

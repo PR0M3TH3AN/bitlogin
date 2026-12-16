@@ -75,7 +75,7 @@ import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
 import { buildRelayAuth, KnownSessions, loadSessionsRelay, openFromSession, saveSessionsRelay, sealToSession, SESSIONS_AUTH_LIMITS, SESSIONS_OPEN_LIMITS, SESSIONS_SEND_LIMITS, sessionsRelaySite, type SessionsRelaySetting } from "./sessionsRelay.js";
-import { buildMessageRelays, cleanMessageRelay, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
+import { buildMessageRelayAuth, buildMessageRelays, cleanMessageRelay, MESSAGE_AUTH_WORLD_LIMITS, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, type WorldMore } from "../embedded/follows.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
@@ -3226,6 +3226,16 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return signer.signEvent(list);
     }
 
+    // A relay that asked Messages to sign in (docs/message-relay-sign-in.md MR1): for a world given Messages, never a
+    // guest, built whole here, the relay exactly as asked, and counted.
+    case "messagesAuth": {
+      const { signer, site } = requireWorld();
+      if (!session.more.includes("messages") || session.guest) throw new Error("refused");
+      const auth = buildMessageRelayAuth(payload as { relay?: unknown; challenge?: unknown } as { relay: unknown; challenge: unknown }, Date.now() / 1000);
+      if (!auth || !(await takeWorldCount("messages-auth", site, MESSAGE_AUTH_WORLD_LIMITS))) throw new Error("refused");
+      return signer.signEvent(auth);
+    }
+
     // ---- Your sessions relay (docs/sessions-relay.md). For a world served from the relay's own address only: the
     // setting is the account's, read from the vault relays (again before each sign-in), and an application's set is
     // refused, as requireWorld refuses it.
@@ -4403,7 +4413,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

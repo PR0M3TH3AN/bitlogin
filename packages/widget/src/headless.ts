@@ -289,6 +289,8 @@ export interface HeadlessSigner {
    * whole; a message to a session heard, sealed twice; a wrap opened where it is of the threads.
    */
   sessionsAuth(relay: string, challenge: string): Promise<NostrEvent>;
+  /** A world's Messages signing in to a relay that asked (docs/message-relay-sign-in.md). */
+  messagesAuth(relay: string, challenge: string): Promise<NostrEvent>;
   sessionsSeal(to: string, text: string, replyTo?: string): Promise<{ message: SessionsMessage; seals: [NostrEvent, NostrEvent] }>;
   sessionsOpen(event: unknown): Promise<{ message: SessionsMessage } | { refused: OpenRefusal }>;
   /** BitLogin's own account page: the sessions relay set, and setting or turning it off. */
@@ -716,6 +718,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async worldReach(relays) {
       return client.worldReach({ relays });
+    },
+    async messagesAuth(relay, challenge) {
+      return client.messagesAuth({ relay, challenge });
     },
     async sessionsAuth(relay, challenge) {
       return client.sessionsAuth({ relay, challenge });

@@ -3104,6 +3104,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(verifyNostrEvent(reach.event)).toBe(true);
         expect(reach.event).toMatchObject({ kind: 10050, pubkey: me, tags: [["relay", "wss://inbox.example"]], content: "" });
         expect((await arcade.ask({ t: "reach", relays: [`${"ws"}://plain.example`] })).t).toBe("refused");
+        // A relay that asked Messages to sign in (docs/message-relay-sign-in.md): built whole, exactly that relay and its
+        // challenge, no words and no mark of the world. A relay that isn't clean, or isn't as asked, is refused, never
+        // rewritten; and `sign` still never signs a 22242.
+        const relayAuth = await arcade.ask({ t: "messagesAuth", relay: "wss://inbox.example", challenge: "c-123" });
+        expect(relayAuth.t).toBe("signed");
+        expect(verifyNostrEvent(relayAuth.event)).toBe(true);
+        expect(relayAuth.event).toMatchObject({ kind: 22242, pubkey: me, tags: [["relay", "wss://inbox.example"], ["challenge", "c-123"]], content: "" });
+        for (const relay of ["wss://inbox.example/", `${"ws"}://plain.example`, "wss://localhost", "wss://me@inbox.example"]) expect((await arcade.ask({ t: "messagesAuth", relay, challenge: "c-123" })).t, relay).toBe("refused");
+        expect((await arcade.ask({ t: "messagesAuth", relay: "wss://inbox.example", challenge: "has space" })).t).toBe("refused");
+        expect((await arcade.ask({ t: "sign", event: { kind: 22242, content: "", tags: [["relay", "wss://inbox.example"], ["challenge", "c-123"]] } })).t).toBe("refused");
         // `sign` still refuses every kind a message is made of, and writing to oneself is nothing.
         for (const kind of [13, 14, 1059, 10050]) expect((await arcade.ask({ t: "sign", event: { kind, content: "", tags: [] } })).t, String(kind)).toBe("refused");
         expect((await arcade.ask({ t: "seal", to: me, text: "to myself" })).t).toBe("refused");
@@ -3111,6 +3121,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect((await other.ask({ t: "seal", to: friend, text: "hello" })).t).toBe("refused");
         expect((await other.ask({ t: "unwrap", event: wrapFor(sealed.seals[1], me) })).t).toBe("refused");
         expect((await other.ask({ t: "reach", relays: ["wss://inbox.example"] })).t).toBe("refused");
+        expect((await other.ask({ t: "messagesAuth", relay: "wss://inbox.example", challenge: "c-123" })).t).toBe("refused");
         // Ten sealed a minute for one world.
         for (let i = 0; i < 9; i++) expect((await arcade.ask({ t: "seal", to: friend, text: `again ${i}` })).t, `seal ${i + 2}`).toBe("sealed");
         expect((await arcade.ask({ t: "seal", to: friend, text: "one too many" })).t).toBe("refused");
