@@ -208,10 +208,12 @@ export function refuseOtherWays(target: Record<string, unknown> & { navigator?: 
 }
 
 /**
- * The worker's own fetch: it reaches BitLogin's own address, and over https nothing else (its headers say
- * `connect-src 'self' wss:` already; this says it again in its code). Relays are WebSockets, as before.
+ * The worker's own fetch: it reaches BitLogin's own address, and over https nothing else but the exact origins it is
+ * given (its headers say `connect-src 'self' wss:` and those, already; this says it again in its code). The worker
+ * gives BitRelay's one origin, for the BitLogin allowance's claim (the owner, 2026-12-16: "yes A"). Relays are
+ * WebSockets, as before.
  */
-export function guardWorkerFetch(inner: typeof fetch, selfOrigin: string): typeof fetch {
+export function guardWorkerFetch(inner: typeof fetch, selfOrigin: string, alsoAllowed: readonly string[] = []): typeof fetch {
   return ((input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
     let u: URL | null = null;
@@ -220,7 +222,7 @@ export function guardWorkerFetch(inner: typeof fetch, selfOrigin: string): typeo
     } catch {
       u = null;
     }
-    if (!u || (u.protocol === "https:" && u.origin !== selfOrigin)) return Promise.reject(new TypeError("BitLogin's worker reaches no other address over https."));
+    if (!u || (u.protocol === "https:" && u.origin !== selfOrigin && !alsoAllowed.includes(u.origin))) return Promise.reject(new TypeError("BitLogin's worker reaches no other address over https."));
     return inner(input, init);
   }) as typeof fetch;
 }

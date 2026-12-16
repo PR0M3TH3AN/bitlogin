@@ -22,7 +22,9 @@ Your words: "if logged in it should do what you asked without any login prompt. 
 if the user is logged in with bitbrowser and its clear that they are acting as themselved in the world then no extra
 login should be needed. We can always add this back in later if we need to".
 - Built as docs/no-allow.md says: no Allow; chat, DMs, reactions and a world's saves don't ask; posting, profile,
-  follows and files ask, with "Don't ask again in this world"; paying always asks.
+  follows and files ask, with "Don't ask again in this world"; paying always asks. Changed 2026-12-16 (the owner's
+  rule, sensitive permissions asked once, on first use, per world): the first yes to a post or follow in a world
+  stands for both there, with no box (docs/no-allow.md NA10).
 - What it costs: any site with BitLogin's frame can send chat and DM lines and reactions as a signed-in visitor.
 - It can be put back by one switch.
 
