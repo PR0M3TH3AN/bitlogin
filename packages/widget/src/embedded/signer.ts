@@ -814,10 +814,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
     }
 
-    if (ask.t === "seal" || ask.t === "unwrap" || ask.t === "reach") {
+    if (ask.t === "seal" || ask.t === "unwrap" || ask.t === "reach" || ask.t === "messagesAuth") {
       // Only a world the user let send and read their private messages, by name, in the window.
       if (app || !more.includes("messages")) return refuse();
       try {
+        // A relay that asked Messages to sign in (docs/message-relay-sign-in.md): built whole in the worker.
+        if (ask.t === "messagesAuth") {
+          if (guest) return refuse();
+          const auth = await headless.messagesAuth(ask.relay, ask.challenge);
+          if (auth.pubkey !== pubkey || auth.kind !== 22242) return refuse();
+          return say({ t: "signed", id: ask.id, event: auth });
+        }
         if (ask.t === "unwrap") return say({ t: "message", id: ask.id, message: await headless.worldUnwrap(ask.event) });
         if (ask.t === "reach") {
           const list = await headless.worldReach(ask.relays);

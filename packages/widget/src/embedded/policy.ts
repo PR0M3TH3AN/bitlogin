@@ -323,6 +323,8 @@ export type SignerRequest =
    * (the signer builds the 22242 from these two), a message to a session that announced itself, and a wrap opened.
    */
   | { t: "sessionsAuth"; id: string; relay: string; challenge: string }
+  /** Messages signing in to a relay that asked (docs/message-relay-sign-in.md): the signer builds the 22242. */
+  | { t: "messagesAuth"; id: string; relay: string; challenge: string }
   | { t: "sessionsSeal"; id: string; to: string; text: string; replyTo?: string }
   | { t: "sessionsOpen"; id: string; event: unknown }
   /** Sign the list of where their messages reach them, naming these relays. */
@@ -526,6 +528,8 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   }
   if (d.t === "seal" && typeof d.to === "string" && HEX64.test(d.to) && cleanMessage(d.text)) return { t: "seal", id: d.id, to: d.to, text: cleanMessage(d.text) };
   if (d.t === "unwrap" && d.event && typeof d.event === "object") return { t: "unwrap", id: d.id, event: d.event };
+  if (d.t === "messagesAuth" && typeof d.relay === "string" && d.relay.length <= 200 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
+    return { t: "messagesAuth", id: d.id, relay: d.relay, challenge: d.challenge };
   if (d.t === "sessionsAuth" && typeof d.relay === "string" && d.relay.length <= 300 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
     return { t: "sessionsAuth", id: d.id, relay: d.relay, challenge: d.challenge };
   if (d.t === "sessionsSeal" && typeof d.to === "string" && HEX64.test(d.to) && typeof d.text === "string" && d.text.trim() !== "" && d.text.length <= 64_000 && (d.replyTo === undefined || (typeof d.replyTo === "string" && HEX64.test(d.replyTo))))

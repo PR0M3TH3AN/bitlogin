@@ -131,6 +131,8 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "worldSeal",
   "worldUnwrap",
   "worldReach",
+  // A relay that asked Messages to sign in (docs/message-relay-sign-in.md): built whole, for a world let do messages.
+  "messagesAuth",
   // Your sessions relay (docs/sessions-relay.md): only for a world at the relay's own address, which the worker checks
   // against the setting kept with the account; a message only to a session heard, and only those opened.
   "sessionsAuth",

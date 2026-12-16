@@ -190,6 +190,23 @@ export function cleanMessageRelay(url: unknown): string {
   }
 }
 
+/** A relay sign-in's kind (NIP-42). Signed for a world only through Messages' own hand (docs/message-relay-sign-in.md). */
+export const MESSAGE_RELAY_AUTH_KIND = 22242;
+/** Relay sign-ins for one world's Messages: a relay asks once a connection (MR1.7). */
+export const MESSAGE_AUTH_WORLD_LIMITS = { burst: 10, perMs: 60_000, hourly: 60 } as const;
+
+/**
+ * A world's Messages signing in to a relay that asked (docs/message-relay-sign-in.md MR1), built whole: kind 22242, now,
+ * no words, and exactly the relay and its challenge, with no mark of the site. The relay exactly as asked and only if
+ * it is a clean message relay, never rewritten: the kit checks the tag letter for letter. Null otherwise.
+ */
+export function buildMessageRelayAuth(ask: { relay: unknown; challenge: unknown }, nowSeconds: number): { kind: number; created_at: number; tags: string[][]; content: string } | null {
+  if (typeof ask.relay !== "string" || cleanMessageRelay(ask.relay) !== ask.relay) return null;
+  const challenge = ask.challenge;
+  if (typeof challenge !== "string" || challenge.length < 1 || challenge.length > 256 || !/^[\x21-\x7e]+$/u.test(challenge)) return null;
+  return { kind: MESSAGE_RELAY_AUTH_KIND, created_at: Math.floor(nowSeconds), tags: [["relay", ask.relay], ["challenge", challenge]], content: "" };
+}
+
 /** A list of where someone's private messages reach them, ready to be signed by them. Null with no usable relay. */
 export function buildMessageRelays(relays: unknown, nowSeconds: number): { kind: number; created_at: number; tags: string[][]; content: string } | null {
   if (!Array.isArray(relays) || relays.length > 8) return null;

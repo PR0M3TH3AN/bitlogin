@@ -539,6 +539,9 @@ export class WorkerClient {
   worldUnwrap(payload: WorldUnwrapPayload) {
     return this.call("worldUnwrap", payload);
   }
+  messagesAuth(payload: SessionsAuthPayload) {
+    return this.call("messagesAuth", payload);
+  }
   sessionsAuth(payload: SessionsAuthPayload) {
     return this.call("sessionsAuth", payload);
   }
