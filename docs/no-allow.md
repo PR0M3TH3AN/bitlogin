@@ -95,3 +95,24 @@ the old way, and "Don't ask again" choices, are kept either way.
     BitLogin's page; "Don't ask again" holds across a reload; /sites/ "Ask again" puts the question back.
   - Where the browser blocks storage: nothing is told or done before the panel's press; after it, the same as above.
   - The lock: while it is open, a world acts with no PIN; while it is shut, a world holds nothing.
+
+## NA8. Signed in anywhere, signed in everywhere (2026-12-16)
+
+The owner, the same day (NSWP backlog #1769): "and once logged in, any site that is open, refreshed or whatever shuld
+be logged in now".
+
+- **A reload, or a site opened afterwards,** starts signed in already: its frame takes up the account signed in to
+  BitLogin (NA6).
+- **A world already open** is told at once. Whenever who is signed in to BitLogin changes, the crypto worker says
+  `{ account: true }` on the signer frames' channel (`SIGNER_CHANNEL`, publicSession.ts). A change is a new account in
+  the public record, or the record cleared: log out, a switch that failed, room made for another account, a removal
+  for wrong tries.
+  - On BitLogin's own storage the channel is BitLogin's own: BitLogin's page's worker, and a frame's worker started
+    from its storage handle, share it, so every world's frame hears it. On a world's own store, only that world's
+    frames hear it, and they share the store.
+  - Only the word goes: no key, no name.
+- **Each signer frame** that has taken something up takes it up again, and tells its world `state` with no question
+  asked: `unlocked` with the account, or not. A grant kept for the site stays what it was.
+- **Tested** (storageAccess.e2e): one world open with nobody signed in; a sign-in through a second world's panel, on
+  another site, flips the first with no reload, and it signs a reaction as them; a sign-out in the panel flips it
+  back. Without the worker's word and the frame's answer, the first world is never told (run 2026-12-16).
