@@ -107,7 +107,7 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
  */
 const BACK_AFTER_MS = 3000;
 const showBack = (told) => {
-  $("lead").textContent = "Going back into VR…";
+  $("lead").textContent = "Going back to where you were…";
   $("back").hidden = false;
   $("back-button").focus();
   let going = false;
@@ -125,9 +125,9 @@ const showBack = (told) => {
       window.close();
       // A page this browser won't close: the person closes it, and the world is behind it.
       setTimeout(() => {
-        $("lead").textContent = "Press the button to go back into VR.";
+        $("lead").textContent = "Press the button to go back.";
         going = false;
-        say("Close this page to go back into VR.");
+        say("Close this page to go back.");
       }, 500);
     });
   };
@@ -166,7 +166,7 @@ const begin = async () => {
   say("Making a code.");
   const set = await within(found.worldSet(), MAKE_CODE_MS).catch(() => null);
   if (creating) {
-    $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back into VR, signed in.";
+    $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back to where you were, signed in.";
     document.title = "BitLogin — finish on your phone";
     $("site-what").textContent = "Securing your guest account at";
     $("number-words").textContent = "Type this number on your phone:";
@@ -201,11 +201,11 @@ const begin = async () => {
     if (run !== makeRun) return;
     void worker?.headsetCancel().catch(() => undefined);
     if (err instanceof TookTooLong) {
-      say("Making a code took too long. Check this headset is online, then show a new code.");
+      say("Making a code took too long. Check this device is online, then show a new code.");
       $("again").hidden = false;
       return;
     }
-    say(creating && !vrOn ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this headset is online, then show a new code.");
+    say(creating && !vrOn ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this device is online, then show a new code.");
     $("again").hidden = creating && !vrOn;
   }
 };
@@ -304,7 +304,7 @@ const finishAlone = async (account) => {
   }
   $("title").textContent = "You're signed in";
   // BitBrowser's Settings line, before the page can close: who is signed in here now. Beside another, that one still is.
-  if (whole.session !== "beside" && whole.everydayPublicKey) tellBrowser(whole.everydayPublicKey);
+  if (whole.session !== "beside" && whole.everydayPublicKey) tellWho(whole.everydayPublicKey);
   say(
     whole.session === "beside"
       ? "Signed in. Your account is kept in this browser beside the one already signed in: switch to it from Accounts at bitlogin.network."
@@ -395,18 +395,18 @@ const look = async () => {
     // BitLogin's window later, with nothing typed. Where it didn't (the phone's account was one handed to it), the
     // world is signed in all the same.
     const whole = now.account ? await worker.acceptAccount(now.account).catch(() => null) : null;
-    if ((whole?.session === "kept" || whole?.session === "here") && whole.everydayPublicKey) tellBrowser(whole.everydayPublicKey);
+    if ((whole?.session === "kept" || whole?.session === "here") && whole.everydayPublicKey) tellWho(whole.everydayPublicKey);
     $("title").textContent = "You're signed in";
     // A grant this browser won't keep for the world (no storage for its frame): said plainly, so the next visit's
     // sign-in is no surprise (the orchestrator, 2026-12-11).
     const visitOnly = found.forVisit === true ? "Signed in for this visit. This browser won't keep it: you'll sign in again next time." : "";
     const wholeLine =
       whole?.session === "kept" || whole?.session === "here"
-        ? "BitLogin on this headset is signed in too."
+        ? "BitLogin on this device is signed in too."
         : whole?.session === "beside"
-          ? "BitLogin on this headset keeps your account beside the one already signed in here."
+          ? "BitLogin on this device keeps your account beside the one already signed in here."
           : whole?.session === "locked"
-            ? "BitLogin on this headset is locked, so only the world was signed in."
+            ? "BitLogin on this device is locked, so only the world was signed in."
             : "";
     say([creating ? "Signed in as your new account." : "", wholeLine, visitOnly].filter(Boolean).join(" "));
     showBack(told);
@@ -420,6 +420,21 @@ const look = async () => {
     return;
   }
   polling = setTimeout(look, 700);
+};
+
+/**
+ * BitBrowser's Settings line after a phone sign-in (browserTold.ts): the key at once, then its public name and picture
+ * once relays answer, as the account page says them (BitBrowser, 2026-12-16), for the account just signed in. A page
+ * closed first leaves the key alone, and the account page says the rest on its next visit.
+ */
+const tellWho = (publicKey) => {
+  tellBrowser(publicKey);
+  void (async () => {
+    // Asked at once, while this page's worker is signed in as that account (the accept just made it so).
+    const profile = await worker?.loadProfile().catch(() => null);
+    if (!profile || !(profile.name || profile.picture)) return;
+    tellBrowser(publicKey, { name: profile.name, picture: profile.picture });
+  })();
 };
 
 $("scan-button").addEventListener("click", async () => {
@@ -475,11 +490,19 @@ $("scan-button").addEventListener("click", async () => {
     if (run !== makeRun) return;
     void worker?.headsetCancel().catch(() => undefined);
     $("step-scan").hidden = false;
-    say(err instanceof TookTooLong ? "Answering your phone took too long. Check this headset is online, then scan again." : "That didn't work. Check this headset is online, then scan again.");
+    say(err instanceof TookTooLong ? "Answering your phone took too long. Check this device is online, then scan again." : "That didn't work. Check this device is online, then scan again.");
   }
 });
 $("scan-typed").addEventListener("click", () => {
-  // A scan still open is let go: what it reads later, or its nudge, is not shown.
+  // A scan still open is let go: what it reads later, or its nudge, is not shown. Where the browser offers it
+  // (BitBrowser 19l), its camera is closed too.
+  if ($("scan-button").disabled && typeof window.nswp?.cancelScan === "function") {
+    try {
+      window.nswp.cancelScan();
+    } catch {
+      // The scan's own answer, or its timeout, still ends it.
+    }
+  }
   makeRun++;
   $("scan-button").disabled = false;
   typedInstead = true;

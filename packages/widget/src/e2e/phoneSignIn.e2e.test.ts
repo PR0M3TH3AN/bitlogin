@@ -459,17 +459,17 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
       await pair.locator("#ask-site-only").click();
       // "Sent.", or already past it: on a loaded machine the headset can answer, and the phone say so, before this
-      // looks (2026-12-09: the phone said "Signed in on the headset" and this waited 40 s for a "Sent." long gone).
+      // looks (2026-12-09: the phone said "Signed in on the device" and this waited 40 s for a "Sent." long gone).
       // What follows still holds the world, the window and the phone's last word to their own checks.
       // "Sent." may be gone already: a world that turns the grant down answers within a second, and the phone then says
       // so in its place (the desktop, 2026-12-11: 1 run in 3). Any of the phone's words after its press counts.
-      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the headset|didn't take it/u }).waitFor({ timeout: 40_000 })))) {
+      if (!(await step("phoneSent", pair.locator("#said").filter({ hasText: /Sent\.|Signed in on the device|didn't take it/u }).waitFor({ timeout: 40_000 })))) {
         await said(pair, "phone");
         throw 0;
       }
       // What the phone ends by saying, once the headset tells it, or once it stops waiting (fix 4, 2026-12-07).
       const phoneEnds = () =>
-        pair.waitForFunction(() => { const t = document.querySelector("#said")?.textContent ?? ""; return t !== "" && !t.includes("Waiting for the headset"); }, null, { timeout: 60_000 })
+        pair.waitForFunction(() => { const t = document.querySelector("#said")?.textContent ?? ""; return t !== "" && !t.includes("Waiting for the device"); }, null, { timeout: 60_000 })
           .then(async () => notes.push(`phone ends: ${((await pair.locator("#said").textContent()) ?? "").trim()}`), () => notes.push("phone still waiting after 60 s"));
       if (o.closeBeforeYes) {
         await phoneEnds();
@@ -502,7 +502,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           notes.push(`world: ${JSON.stringify(await page.evaluate(() => (window as any).marks).catch(() => null))}`);
           throw 0;
         }
-        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
+        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the device" }).waitFor({ timeout: 20_000 }));
         throw DONE;
       }
       if (o.unkept) {
@@ -517,7 +517,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           notes.push(`client state: ${JSON.stringify(await page.evaluate(() => (window as any).client.state()).catch(() => null))}`);
           throw 0;
         }
-        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
+        await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the device" }).waitFor({ timeout: 20_000 }));
         throw DONE;
       }
       // The world's signer holds the grant: signed in, or signed in as a site where the world asks for more.
@@ -545,7 +545,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       const m = await page.evaluate(() => (window as any).marks);
       if (m.done) t.done = m.done;
       world = `${m.how}; done said ${m.ok}`;
-      await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the headset" }).waitFor({ timeout: 20_000 }));
+      await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the device" }).waitFor({ timeout: 20_000 }));
     } catch (e) {
       if (e !== DONE) {
         if (e !== 0) notes.push(`error: ${String(e).slice(0, 200)}`);

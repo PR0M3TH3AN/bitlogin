@@ -99,6 +99,18 @@ const CHEVRON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 
 const CHEVRON_LEFT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
 
+
+/** Closes the browser's own scan, where it offers that (`window.nswp.cancelScan`, BitBrowser 19l); else nothing. */
+function cancelBrowserScan(): void {
+  const nswp = (window as { nswp?: { cancelScan?: unknown } }).nswp;
+  if (typeof nswp?.cancelScan !== "function") return;
+  try {
+    (nswp.cancelScan as () => unknown).call(nswp);
+  } catch {
+    // The scan's own answer (null) or its timeout still ends the run here.
+  }
+}
+
 export class BitLoginAuthElement extends HTMLElement {
   private root: ShadowRoot;
   private worker: WorkerClient;
@@ -2163,6 +2175,9 @@ export class BitLoginAuthElement extends HTMLElement {
     if (this.phoneOffer) void this.worker.headsetCancel().catch(() => undefined);
     this.phoneRun++;
     this.phoneOffer = null;
+    // A scan still open is closed in the browser too (its camera off), where it can (BitBrowser 19l): the typed code
+    // instead, or leaving this screen. Its pending scanCode() then answers null, after this run is let go.
+    if (this.phoneScanning) cancelBrowserScan();
     this.phoneScanning = false;
     this.phoneScanSlow = false;
     if (this.phoneSlowTimer !== null) clearTimeout(this.phoneSlowTimer);
@@ -3403,7 +3418,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${
             this.phoneHere && this.phoneFirst
               ? `<button class="primary" type="button" data-action="goto-phone">Sign in using phone</button>
-                 <p class="small">Nothing to type here: your phone signs this headset in.</p>
+                 <p class="small">Nothing to type here: your phone signs this device in.</p>
                  <div class="divider"></div>`
               : ""
           }

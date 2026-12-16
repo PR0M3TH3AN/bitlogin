@@ -73,7 +73,7 @@ const publish = async (what, pubkey) => {
     if (result.ok && what.deviceKey) {
       const listed = await session.signOutDevice(what.deviceKey);
       if (!listed.ok) {
-        say(`Only ${listed.accepted} of ${listed.of} relays took the list of headsets signed out. Try again, or sign out in the world itself.`);
+        say(`Only ${listed.accepted} of ${listed.of} relays took the list of devices signed out. Try again, or sign out in the world itself.`);
         return false;
       }
     }
@@ -110,7 +110,7 @@ const draw = () => {
       }
       if (entry.device) {
         // A headset signed in from this phone (docs/pair-a-headset.md): its own grant, signed out on its own.
-        item.append(el("p", `A headset${entry.deviceLabel ? ` (${entry.deviceLabel})` : ""}, signed in from this phone on ${new Date(entry.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`));
+        item.append(el("p", `A device${entry.deviceLabel ? ` (${entry.deviceLabel})` : ""}, signed in from this phone on ${new Date(entry.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`));
       }
       item.append(el("p", `As ${me && me.pubkey === entry.pubkey ? me.name || "the account signed in here" : `another account (${shortKey(entry.pubkey)})`}.`));
       if (entry.refused) {
@@ -137,14 +137,14 @@ const draw = () => {
             off.disabled = false;
             return;
           }
-          say("Turned off: BitLogin isn't drawn inside VR there any more. The headset stops at its next check, usually the next time it opens there, or at once if you turn it off in the world.");
+          say("Turned off: BitLogin isn't drawn inside VR there any more. The device stops at its next check, usually the next time it opens there, or at once if you turn it off in the world.");
           saveAllowed(loadAllowed(Date.now() / 1000).map((other) => (other === entry || (other.site === entry.site && other.device === entry.device) ? (({ vr: _vr, ...rest }) => rest)(other) : other)));
           draw();
         });
         row.append(off);
       }
       if (entry.device && !words.ended) {
-        item.append(el("p", "If you think someone has read this headset's storage, sign it out, then make a new account: BitLogin can't change an account's key yet.", "connect-small"));
+        item.append(el("p", "If you think someone has read this device's storage, sign it out, then make a new account: BitLogin can't change an account's key yet.", "connect-small"));
       }
       if (!words.ended && !words.family && !entry.device) {
         const open = el("a", "Open it to sign out", "btn secondary");
@@ -154,19 +154,19 @@ const draw = () => {
         open.rel = "noopener noreferrer";
         row.append(open);
       }
-      const remove = el("button", words.ended ? "Remove from this list" : entry.device ? "Sign out this headset" : "Take it back", "btn secondary");
+      const remove = el("button", words.ended ? "Remove from this list" : entry.device ? "Sign out this device" : "Take it back", "btn secondary");
       remove.type = "button";
       remove.addEventListener("click", async () => {
         if (!words.ended) {
           remove.disabled = true;
-          say(entry.device ? "Signing the headset out." : "Taking it back.");
+          say(entry.device ? "Signing the device out." : "Taking it back.");
           if (!(await publish(entry.device ? { device: entry.device, ...(entry.deviceKey ? { deviceKey: entry.deviceKey } : {}) } : { site: entry.site }, entry.pubkey))) {
             remove.disabled = false;
             return;
           }
           say(
             entry.device
-              ? "Signed out: that headset, and no other device. It stops when its signer next checks, usually the next time it opens a world, and at once if it is signed out in the world itself."
+              ? "Signed out: that device, and no other. It stops when its signer next checks, usually the next time it opens a world, and at once if it is signed out in the world itself."
               : words.family
               ? `Taken back: every site at ${words.family}. Each stops when its signer next checks: the next time it loads, or within the hour if it is open now. To stop one this minute, open it and sign out there.`
               : `Taken back: ${entry.site}. It stops when its signer next checks: the next time it loads, or within the hour if it is open now. To stop it this minute, open it and sign out there.`

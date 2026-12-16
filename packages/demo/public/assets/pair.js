@@ -55,8 +55,8 @@ if (location.hash) history.replaceState(null, "", location.pathname + location.s
 const pageNames = (fromLink ? [link.page] : headsetPagesFor(location.origin)).map((page) => new URL(page).host);
 if (pageNames.join() !== location.host) {
   const names = pageNames.join(" or ");
-  $("holding-ask").textContent = `Is the code on a page whose address bar says ${names}, on a headset you are holding?`;
-  $("type-where").textContent = `It is on the ${names} page on your headset, beside the code. You get one try.`;
+  $("holding-ask").textContent = `Is the code on a page whose address bar says ${names}, on a device you are holding?`;
+  $("type-where").textContent = `It is on the ${names} page on your other device, beside the code. You get one try.`;
 }
 
 let worker = null;
@@ -123,13 +123,13 @@ const ready = async () => {
 
 const find = async (code) => {
   show(null);
-  say("Looking for the headset.");
+  say("Looking for the device.");
   try {
     shownCode = code;
     if (!(await ready())) return wordsLeft();
     const offers = await worker.pairFind(code);
-    if (offers.length === 0) return end("No headset is showing that code. Check it, or ask for a new one.");
-    if (offers.length > 1) return end("Two devices are showing that code. Start again on the headset.");
+    if (offers.length === 0) return end("No device is showing that code. Check it, or ask for a new one.");
+    if (offers.length > 1) return end("Two devices are showing that code. Start again on the other device.");
     offer = offers[0];
     // Only a code from BitLogin's own headset page, which names the world's signer: one a world drew is never answered.
     if (!offer.to && !offer.account) return end("That code wasn't made by BitLogin's own page, so it can't be used. In the world, press Sign In using Phone, and use the code on the bitlogin.network page it opens.");
@@ -141,10 +141,10 @@ const find = async (code) => {
     }
     if (offer.create) {
       // An account is never written over or joined to another: with one signed in here, this isn't done here.
-      if (me) return end("This phone is signed in to BitLogin. Making the headset's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. If the account signed in here is the one you want on the headset, press Sign In using Phone on the headset instead. Nothing was changed.");
+      if (me) return end("This phone is signed in to BitLogin. Making the device's account here would sign this phone in to that new account, so it isn't done while you are signed in. Sign out on this phone first, or use a private window. If the account signed in here is the one you want on the device, press Sign In using Phone on the device instead. Nothing was changed.");
       number = await worker.pairFound(offer.id);
       say("");
-      $("title").textContent = "Create an account for a headset";
+      $("title").textContent = "Create an account for a device";
       show("step-type");
       $("typed").focus();
       return;
@@ -154,7 +154,7 @@ const find = async (code) => {
     if (!me) return signInHere();
     await showNumbers();
   } catch {
-    end("That didn't work, and nothing was signed in. Start again on the headset.");
+    end("That didn't work, and nothing was signed in. Start again on the other device.");
   }
 };
 
@@ -168,15 +168,15 @@ const signInHere = async () => {
     me = await readCachedSession().catch(() => null);
     const restored = await worker.restore().catch(() => null);
     widget.remove();
-    if (!me || !restored || restored.pubkey !== me.pubkey) return end("You are signed in, but this page couldn't take it up. Start again on the headset.");
+    if (!me || !restored || restored.pubkey !== me.pubkey) return end("You are signed in, but this page couldn't take it up. Start again on the other device.");
     try {
       await showNumbers();
     } catch {
-      end("That didn't work, and nothing was signed in. Start again on the headset.");
+      end("That didn't work, and nothing was signed in. Start again on the other device.");
     }
   });
   $("widget-slot").replaceChildren(widget);
-  say("Sign in to BitLogin on this phone. The headset waits, with the same code.");
+  say("Sign in to BitLogin on this phone. The other device waits, with the same code.");
   show("step-secure");
 };
 
@@ -210,9 +210,9 @@ const showQr = async () => {
     );
     if (run !== qrRun) return;
     if (!shown) return wordsLeft();
-    if (shown.unreachable) return end("This phone can't reach the relays the headset listens on, so it couldn't hear the code. Check the phone's connection, then start again.");
+    if (shown.unreachable) return end("This phone can't reach the relays the other device listens on, so it couldn't hear the code. Check the phone's connection, then start again.");
     const { text, expires } = shown;
-    const svg = new DOMParser().parseFromString(renderQrSvg(text, "A code for your headset to scan"), "image/svg+xml").documentElement;
+    const svg = new DOMParser().parseFromString(renderQrSvg(text, "A code for your other device to scan"), "image/svg+xml").documentElement;
     $("qr-box").replaceChildren(document.importNode(svg, true));
     $("qr-box").dataset.qr = text;
     $("qr-box").hidden = document.hidden;
@@ -251,7 +251,7 @@ const showNumbers = async () => {
   number = await worker.pairFound(offer.id);
   say("");
   // From a QR, four digits (Q4), on the page that scanned it; from a typed code, two, beside the code.
-  $("number-where").textContent = offer.qr ? `On BitLogin's page on the ${offer.account && !offer.to ? "device" : "headset"} (${offer.device}).` : "It shows it beside the code.";
+  $("number-where").textContent = offer.qr ? `On BitLogin's page on the device (${offer.device}).` : "It shows it beside the code.";
   $("numbers").replaceChildren(
     ...(offer.qr ? qrNumberChoices(number) : numberChoices(number)).map((n) => {
       const button = document.createElement("button");
@@ -272,7 +272,7 @@ const tapped = async (n) => {
     // A wrong tap ends it on both sides: the headset drops its one-time key and says so.
     show(null);
     await worker.pairEnd(offer.id).catch(() => {});
-    return end("That isn't the number the headset shows, so nothing was signed in. If you are holding the headset, start again there.");
+    return end("That isn't the number the device shows, so nothing was signed in. If you are holding the device, start again there.");
   }
   ask();
 };
@@ -285,14 +285,14 @@ $("step-type").addEventListener("submit", async (e) => {
   const typed = Number($("typed").value.trim());
   if (!Number.isSafeInteger(typed) || typed < 10 || typed > 99) return say("The number is two digits, like 47.");
   show(null);
-  say("Checking with the headset.");
+  say("Checking with the device.");
   try {
     await worker.pairPick(offer.id, typed);
   } catch {
-    return end("That isn't the number the headset shows, or the headset didn't answer, so nothing was sent. If you are holding the headset, start again there.");
+    return end("That isn't the number the device shows, or the device didn't answer, so nothing was sent. If you are holding the device, start again there.");
   }
   say("");
-  $("create-device").textContent = offer.device === "a device" ? "A headset" : `A headset (${offer.device})`;
+  $("create-device").textContent = offer.device === "a device" ? "A device" : `A device (${offer.device})`;
   $("create-site").textContent = `at ${offer.site}`;
   show("step-create");
 });
@@ -300,7 +300,7 @@ $("create-no").addEventListener("click", async () => {
   if (!shownLongEnough()) return;
   show(null);
   await worker.pairEnd(offer.id).catch(() => {});
-  end("Nothing was made, and the headset was told. Its guest account is as it was.");
+  end("Nothing was made, and the device was told. Its guest account is as it was.");
 });
 $("create-yes").addEventListener("click", async () => {
   if (!shownLongEnough()) return;
@@ -314,9 +314,9 @@ $("create-yes").addEventListener("click", async () => {
     me = await readCachedSession().catch(() => null);
     const restored = await worker.restore().catch(() => null);
     widget.remove();
-    if (!me || !restored || restored.pubkey !== me.pubkey) return end("The account was made, but this page couldn't take it up. On the headset, press Sign In using Phone, and use this phone.");
+    if (!me || !restored || restored.pubkey !== me.pubkey) return end("The account was made, but this page couldn't take it up. On the device, press Sign In using Phone, and use this phone.");
     // Then the headset is signed in as it, as any headset is: the site or its family, and how it uses BitLogin in VR.
-    $("title").textContent = "Sign in the headset";
+    $("title").textContent = "Sign in the device";
     ask();
   });
   $("widget-slot").replaceChildren(widget);
@@ -334,14 +334,14 @@ const ask = () => {
   // does both, 2026-12-15): said before the press, with what it can do and how long it lasts (W3).
   const wholeOnly = !!offer.account && !offer.to;
   const what = offer.device === "a device" || offer.device === "a browser" ? "" : ` (${offer.device})`;
-  $("ask-title").textContent = wholeOnly ? "Sign this device in to your whole BitLogin account?" : "Sign in this headset?";
-  $("ask-device").textContent = wholeOnly ? `A device${what}` : offer.device === "a device" ? "A headset" : `A headset (${offer.device})`;
+  $("ask-title").textContent = wholeOnly ? "Sign this device in to your whole BitLogin account?" : "Sign in this device?";
+  $("ask-device").textContent = wholeOnly ? `A device${what}` : offer.device === "a device" ? "A device" : `A device (${offer.device})`;
   $("ask-site").textContent = wholeOnly ? `at ${new URL(offer.page).host}` : `at ${offer.site}`;
   $("ask-account").hidden = !offer.account;
   $("ask-account-what").textContent = wholeOnly
     ? "It can do everything you can do here: your wallet, files, and signing in to sites."
-    : `BitLogin on this headset (${new URL(offer.page ?? location.origin).host}) is signed in to your whole account too: your wallet, files, and signing in to sites.`;
-  $("ask-only").textContent = wholeOnly ? "Only sign in a device you are holding." : "Only sign in a headset you are holding.";
+    : `BitLogin on this device (${new URL(offer.page ?? location.origin).host}) is signed in to your whole account too: your wallet, files, and signing in to sites.`;
+  $("ask-only").textContent = "Only sign in a device you are holding.";
   $("ask-code").textContent = shownCode ? `Code ${shownCode}` : "";
   const known = knownAppName(offer.site);
   $("ask-lasts").textContent = [known ? `BitLogin knows this address: it is ${known}.` : "", lockOn ? "Your lock is on, so it stays signed in for this visit only." : ""].filter(Boolean).join(" ");
@@ -381,7 +381,7 @@ const ask = () => {
 const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
   show(null);
-  say("Signing the headset in.");
+  say("Signing the device in.");
   try {
     const inVr = vrChoice === "inside";
     const { device, deviceKey, account } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
@@ -400,7 +400,7 @@ const answer = async (asFamily) => {
     }
     // Beside a world's sign-in: where this phone's account isn't a whole one (one handed over to it), the world is
     // signed in and the headset's own BitLogin is not, said plainly below.
-    const notWhole = offer.account && account === false ? " BitLogin on the headset itself wasn't signed in: sign in to BitLogin on this phone with your password, then do this again for that." : "";
+    const notWhole = offer.account && account === false ? " BitLogin on the device itself wasn't signed in: sign in to BitLogin on this phone with your password, then do this again for that." : "";
     const at = Math.floor(Date.now() / 1000);
     const remembered = !lockOn;
     // A headset signed in with the account's key stays, as any remembered site (2026-12-04); one with its own key
@@ -409,21 +409,21 @@ const answer = async (asFamily) => {
     const until = !remembered ? at + SIGN_LIMITS.visitSec : deviceKey ? at + (known ? SIGN_LIMITS.grantSec : SIGN_LIMITS.unknownGrantSec) : SIGN_LIMITS.openUntil;
     recordAllowed({ site: asFamily ? family : offer.site, ...(asFamily ? { members: [offer.site] } : {}), pubkey: me.pubkey, at, until, remembered, device, ...(deviceKey ? { deviceKey } : {}), ...(inVr ? { vr: true } : {}), ...(offer.device !== "a device" ? { deviceLabel: offer.device } : {}), ...(offer.wants && !deviceKey ? { wants: offer.wants } : {}) });
     if (!offer.to) {
-      end(`Sent. The headset signs in at ${offer.site} in a moment. You can sign it out from Sites you allowed.`);
+      end(`Sent. The device signs in at ${offer.site} in a moment. You can sign it out from Sites you allowed.`);
       return;
     }
     // Way 1: the headset says whether the world took it (2026-12-07). "Sent." alone meant published, not received.
-    say("Sent. Waiting for the headset to say it's signed in.");
+    say("Sent. Waiting for the device to say it's signed in.");
     const signedIn = await worker.pairOutcome().catch(() => null);
     end(
       signedIn === true
-        ? `Signed in on the headset at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
+        ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
         : signedIn === false
-          ? `The headset got it, but the world there didn't take it. Press Show a new code on the headset, and scan the new one.`
-          : `Sent, but the headset hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
+          ? `The device got it, but the world there didn't take it. Press Show a new code on the device, and scan the new one.`
+          : `Sent, but the device hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
     );
   } catch {
-    end("That didn't work, and nothing was signed in. Start again on the headset.");
+    end("That didn't work, and nothing was signed in. Start again on the other device.");
   }
 };
 $("ask-family").addEventListener("click", () => void answer(true));
@@ -432,7 +432,7 @@ $("ask-no").addEventListener("click", async () => {
   if (!shownLongEnough()) return;
   show(null);
   await worker.pairEnd(offer.id).catch(() => {});
-  end("Nothing was signed in, and the headset was told.");
+  end("Nothing was signed in, and the device was told.");
 });
 
 // VR way's two presses: either is a choice, and either can be pressed again before signing in.

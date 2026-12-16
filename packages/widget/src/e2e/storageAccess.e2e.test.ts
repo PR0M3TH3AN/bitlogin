@@ -361,6 +361,42 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
+  it("an account switched in another tab (BitBrowser, 2026-12-16): a world open in its own tab is told each change in place, with no reload: the account added, the one switched back to, and signed out", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const first = await makeAccount(context);
+      // The world, open in its own tab, holds the account signed in now.
+      const other = await context.newPage();
+      expect(await worldState(other)).toMatchObject({ unlocked: true, pubkey: first });
+      /** What the world was told unasked (no id), the last of it. */
+      const told = () => other.evaluate(() => (window as any).replies.filter((r: { t: string; id?: string }) => r.t === "state" && !r.id).at(-1) ?? null);
+      // BitLogin's own page, in another tab: a second account added, which is then the one signed in.
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/widget-test.html`);
+      const w = own.locator("bitlogin-auth");
+      await w.locator(".pubkey").waitFor({ timeout: 30_000 });
+      await w.locator('[data-action="goto-accounts"]').click();
+      await w.locator('[data-action="account-add"]').click();
+      await create(w);
+      const second = await own.evaluate(() => (window as any).bitlogin.activeSession().publicKey as string);
+      expect(second).not.toBe(first);
+      await expect.poll(async () => (await told())?.pubkey, { timeout: 60_000 }).toBe(second);
+      expect((await askWorld(other, { t: "state" })).reply).toMatchObject({ unlocked: true, pubkey: second });
+      // Switched back from Accounts: the world holds the first again.
+      await w.locator('[data-action="goto-accounts"]').click();
+      await w.locator(`[data-action="account-switch"][data-pubkey="${first}"]`).click({ timeout: 30_000 });
+      await expect.poll(async () => (await told())?.pubkey, { timeout: 60_000 }).toBe(first);
+      expect((await askWorld(other, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply).toMatchObject({ t: "signed", event: { kind: 7, pubkey: first } });
+      // Signed out there: the world is told nobody is, and signs nothing as anyone.
+      await w.locator('[data-action="logout"]').first().click();
+      await expect.poll(async () => (await told())?.unlocked, { timeout: 60_000 }).toBe(false);
+      expect((await askWorld(other, { t: "state" })).reply).toMatchObject({ unlocked: false });
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
   it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; a client older than NA9 gets the account too, with a wallet record and a deletion refused; an app elsewhere still needs its Allow", async () => {
     const APP = "https://relay.bitblocks.network";
     const set = { name: "A BitBlocks app", sign: [1, 5, 7375], read: [7375], appData: [], proofs: [], peers: [] };
