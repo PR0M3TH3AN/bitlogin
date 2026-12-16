@@ -5,7 +5,8 @@
  * from world to world").
  *
  * Each frame's own crypto worker stays its own, with its own session (step 1): nothing but the lock's key crosses.
- * The keeper is `cryptoWorker.js` itself, started under a fixed name (workerPort.ts); its port is handed from the frame
+ * The keeper is its own classic script, `bitlogin-lock-keeper.js` (keeperWorker.ts; until 12-16 it was `cryptoWorker.js`
+ * itself, which BitBrowser never loaded as a SharedWorker), started under a fixed name; its port is handed from the frame
  * page to the frame's crypto worker at once, and only the workers speak to it.
  *
  * - It wipes the key: at "Lock now", a removal for wrong tries, or the lock turned off, in any frame (every frame's
@@ -18,8 +19,19 @@
  * worker), so the keeper adds timing only: a script that would get in at the next unlock gets in sooner.
  */
 
-/** The keeper's fixed name: the same on every call, with the same options, or Chromium refuses the connection. */
-export const LOCK_KEEPER_NAME = "bitlogin-lock-keeper";
+/**
+ * The keeper's fixed name: the same on every call, with the same options, or Chromium refuses the connection. "-2"
+ * since it became its own classic script (K1.2), so a page from before and a page after never meet under one name.
+ */
+export const LOCK_KEEPER_NAME = "bitlogin-lock-keeper-2";
+/** The name the keeper had as `cryptoWorker.js` itself (until 12-16): a page from before may still start it so. */
+export const LEGACY_KEEPER_NAME = "bitlogin-lock-keeper";
+/** The keeper's own file, beside `cryptoWorker.js`; its name built at run time, as the worker's is (workerClient.ts). */
+export const KEEPER_FILE = ["bitlogin-lock-keeper", ".js"].join("");
+/** The frame page's word to its crypto worker that the keeper didn't load: no keeper, and nothing more sent to it. */
+export const KEEPER_GONE = "bitlogin:lock-keeper-gone";
+/** The lock's idle time, in seconds (lock.ts LOCK_LIMITS.idleSec): here, so the keeper's script needs nothing else. */
+export const LOCK_IDLE_SEC = 15 * 60;
 /** The frame page's word to its crypto worker, carrying the keeper's port. */
 export const KEEPER_PORT = "bitlogin:lock-keeper-port";
 /** Kept this long after the last frame stops answering. */

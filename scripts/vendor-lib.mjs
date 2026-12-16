@@ -10,11 +10,13 @@ import { createHash } from "node:crypto";
  * The worker is named here and not found by following imports: the widget
  * builds its file name at run time (`["cryptoWorker", ".js"].join("")`, in
  * worker/workerClient.ts) so that an app's own bundler leaves it alone, and so
- * no scan of the built files can see it. Left out, sign-in breaks.
+ * no scan of the built files can see it. Left out, sign-in breaks. The lock-keeper's
+ * own script (bitlogin-lock-keeper.js) is named the same way, beside the worker:
+ * left out, the lock's PIN is asked in each world.
  */
 export const ENTRIES = {
   all: null,
-  widget: ["bitlogin.js", "bitlogin-headless.js", "bitlogin-session.js", "cryptoWorker.js"]
+  widget: ["bitlogin.js", "bitlogin-headless.js", "bitlogin-session.js", "cryptoWorker.js", "bitlogin-lock-keeper.js"]
 };
 
 /** A file this script owns in an app's folder: anything it may delete there. Nothing else is ever touched. */

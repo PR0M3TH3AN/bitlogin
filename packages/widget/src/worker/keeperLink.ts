@@ -9,6 +9,7 @@ let port: MessagePort | null = null;
 let offered: Uint8Array | null = null;
 let onCleared: ((why: ClearedWhy) => void) | null = null;
 let usedSent = 0;
+let pinging: ReturnType<typeof setInterval> | null = null;
 
 const say = (message: ToKeeper) => port?.postMessage(message);
 const wipe = () => {
@@ -33,8 +34,20 @@ export function takeKeeperPort(given: MessagePort): void {
   });
   port.start();
   say({ t: "ping" });
-  setInterval(() => say({ t: "ping" }), PING_MS);
+  pinging = setInterval(() => say({ t: "ping" }), PING_MS);
 }
+
+/** The keeper never loaded (its page heard its error): no keeper, no pings, and this frame keeps its own lock. */
+export function dropKeeper(): void {
+  if (pinging !== null) clearInterval(pinging);
+  pinging = null;
+  port?.close();
+  port = null;
+  wipe();
+}
+
+/** Whether this worker has a keeper to speak to. */
+export const hasKeeper = (): boolean => port !== null;
 
 /** A copy of the key the keeper holds, or null. */
 export const keeperOffers = (): Uint8Array | null => (offered ? offered.slice() : null);

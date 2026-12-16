@@ -7,8 +7,8 @@
  * one frame's session can never answer another's.
  */
 
-import { KEEPER_PORT, LOCK_KEEPER_NAME, runKeeper } from "./lockKeeper.js";
-import { takeKeeperPort } from "./keeperLink.js";
+import { KEEPER_GONE, KEEPER_PORT, LEGACY_KEEPER_NAME, runKeeper } from "./lockKeeper.js";
+import { dropKeeper, takeKeeperPort } from "./keeperLink.js";
 import { LOCK_LIMITS } from "./lock.js";
 
 /** The frame a frame's client sends to let the session go and close (workerClient.ts CLOSE_WORKER). */
@@ -24,13 +24,22 @@ interface SharedScope {
 /** Whether this worker is a SharedWorker: it runs on BitLogin's own storage, started from a frame's handle. */
 export const shared = typeof (globalThis as { SharedWorkerGlobalScope?: unknown }).SharedWorkerGlobalScope === "function" && self instanceof (globalThis as unknown as { SharedWorkerGlobalScope: new () => object }).SharedWorkerGlobalScope;
 
-/** Started under the keeper's fixed name: this SharedWorker is the lock-keeper (lockKeeper.ts), and nothing else. */
-export const keeper = shared && (self as unknown as { name?: string }).name === LOCK_KEEPER_NAME;
+/**
+ * Started under the keeper's name from before it was its own script (lockKeeper.ts LEGACY_KEEPER_NAME): a page from
+ * before is still served, and this SharedWorker is the lock-keeper, and nothing else. Today's pages start
+ * `bitlogin-lock-keeper.js` instead (keeperWorker.ts).
+ */
+export const keeper = shared && (self as unknown as { name?: string }).name === LEGACY_KEEPER_NAME;
 
 /** The frame page handing over the keeper's port: taken, and not passed on as a request. */
 const keeperPortIn = (event: MessageEvent): boolean => {
   const data = event.data as { t?: unknown } | null;
-  if (!data || typeof data !== "object" || data.t !== KEEPER_PORT) return false;
+  if (!data || typeof data !== "object") return false;
+  if (data.t === KEEPER_GONE) {
+    dropKeeper();
+    return true;
+  }
+  if (data.t !== KEEPER_PORT) return false;
   const given = event.ports[0];
   if (given) takeKeeperPort(given);
   return true;

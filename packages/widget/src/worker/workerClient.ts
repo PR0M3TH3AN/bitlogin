@@ -96,7 +96,7 @@ export interface Channel {
 /** The frame that asks a worker on BitLogin's own storage to let its session go and close (cryptoWorker.ts). */
 export { CLOSE_WORKER } from "./workerPort.js";
 import { CLOSE_WORKER } from "./workerPort.js";
-import { KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
+import { KEEPER_FILE, KEEPER_GONE, KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
 import { isSignInAddress } from "../embedded/permissions.js";
 
 /**
@@ -105,9 +105,14 @@ import { isSignInAddress } from "../embedded/permissions.js";
  * keeper of its own, for the lock kept there. Its port goes straight to this page's crypto worker; the page keeps
  * nothing of it.
  */
-function keeperPort(start: (url: URL, options: WorkerOptions) => SharedWorker, url: URL): MessagePort | null {
+function keeperPort(start: (url: URL, options: WorkerOptions) => SharedWorker, workerUrl: URL, gone: () => void): MessagePort | null {
   try {
-    return start(url, { type: "module", name: LOCK_KEEPER_NAME, extendedLifetime: true } as WorkerOptions).port;
+    // Its own classic script beside the crypto worker (keeperWorker.ts, K1.2): no module, no imports to fetch.
+    const keeper = start(new URL(KEEPER_FILE, workerUrl), { name: LOCK_KEEPER_NAME, extendedLifetime: true } as WorkerOptions);
+    // Never loaded (BitBrowser, until K1.2; a file left out of a vendored set): dropped, and the worker told, so
+    // nothing more is sent to it. The browser's own console line about it is the browser's; no page can quiet it.
+    keeper.addEventListener("error", gone, { once: true });
+    return keeper.port;
   } catch {
     return null;
   }
@@ -116,7 +121,7 @@ const ownPage = (): boolean => typeof SharedWorker === "function" && typeof loca
 
 function dedicated(url: URL): Channel {
   const worker = new Worker(url, { type: "module" });
-  const keeper = ownPage() ? keeperPort((u, o) => new SharedWorker(u, o), url) : null;
+  const keeper = ownPage() ? keeperPort((u, o) => new SharedWorker(u, o), url, () => worker.postMessage({ t: KEEPER_GONE })) : null;
   if (keeper) worker.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => worker.postMessage(message),
@@ -133,7 +138,7 @@ function onHandle(handle: StorageHandle, url: URL): Channel {
   const name = `bitlogin-frame-${crypto.randomUUID()}`;
   const shared = handle.SharedWorker(url, { type: "module", name });
   const port = shared.port;
-  const keeper = keeperPort((u, o) => handle.SharedWorker(u, o), url);
+  const keeper = keeperPort((u, o) => handle.SharedWorker(u, o), url, () => port.postMessage({ t: KEEPER_GONE }));
   if (keeper) port.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
     post: (message) => port.postMessage(message),
