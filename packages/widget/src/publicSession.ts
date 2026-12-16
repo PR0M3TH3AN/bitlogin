@@ -50,6 +50,12 @@ export function parsePublicSession(raw: string | null | undefined): PublicSessio
 
 /** Best-effort write, mirroring `saveCachedSession`: a full disk or a browser
  *  blocking IndexedDB must never break the login/rotate call that triggered it. */
+/**
+ * The channel BitLogin's signer frames share (embedded/signer.ts): `{ site }` when what is kept for a site changed,
+ * `{ account: true }` when who is signed in to BitLogin changed (the crypto worker, docs/no-allow.md NA6).
+ */
+export const SIGNER_CHANNEL = "bitlogin-signer:v1";
+
 export async function savePublicSession(store: KeyValueStore, info: PublicSessionInfo): Promise<void> {
   try {
     const record: PublicSessionInfo = {

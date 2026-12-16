@@ -141,7 +141,7 @@ import {
   type SignedInAt,
   type TakenBack
 } from "../embedded/takeBack.js";
-import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSION_KEY } from "../publicSession.js";
+import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSION_KEY, SIGNER_CHANNEL } from "../publicSession.js";
 import { LaneQueue } from "./serialQueue.js";
 import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
@@ -807,7 +807,38 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
 async function persistPublicSession(): Promise<void> {
   if (!session.signer || closedPending || leaving()) return;
   const pubkey = session.signer.getPublicKey();
+  const was = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey ?? "";
   await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey) });
+  if (was !== pubkey) tellAccountChanged();
+}
+
+/**
+ * Nobody is signed in to BitLogin here now (log out, a switch that failed, a removal for wrong tries, room made for
+ * another account): the record goes, and every frame on this storage is told, where someone was.
+ */
+async function signedOutHere(): Promise<void> {
+  const was = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined));
+  await clearPublicSession(store);
+  if (was) tellAccountChanged();
+}
+
+/**
+ * Who is signed in to BitLogin changed on this storage (docs/no-allow.md NA6, the owner 2026-12-16: "once logged in,
+ * any site that is open, refreshed or whatever shuld be logged in now"). Said on the signer frames' channel, where
+ * every BitLogin frame on this same storage hears it, in every world: on BitLogin's own storage, this worker's
+ * channel is BitLogin's own (a frame's worker is started from its storage handle); on a world's own store, only that
+ * world's frames, which share the store. Each takes up again what it has and tells its world. Nothing but the word
+ * goes: no key, no name.
+ */
+function tellAccountChanged(): void {
+  try {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(SIGNER_CHANNEL);
+    channel.postMessage({ account: true });
+    channel.close();
+  } catch {
+    /* no channel here: frames take it up at their next load */
+  }
 }
 
 /**
@@ -1352,7 +1383,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         keeperClear("locked");
         await forgetEveryKeptAccount();
         await clearCachedSession(store);
-        await clearPublicSession(store);
+        await signedOutHere();
       }
       return { ok: false, left: result.left, removed: result.removed, restored: false };
     }
@@ -3856,14 +3887,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await saveKept(store, others);
         clearSession();
         await clearSessionSlot(store);
-        await clearPublicSession(store);
+        await signedOutHere();
         return {};
       }
       lockNow();
       await removeLock(store);
       await forgetEveryKeptAccount();
       await clearCachedSession(store);
-      await clearPublicSession(store);
+      await signedOutHere();
       return {};
     }
 
@@ -3890,7 +3921,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         await clearSessionSlot(store, keptSlot(pubkey));
         await saveKept(store, forgetKept(list, pubkey));
         await clearSessionSlot(store);
-        await clearPublicSession(store);
+        await signedOutHere();
         return { restored: false };
       }
       await persistSession();
@@ -3902,7 +3933,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (session.signerOnly) throw new Error("A signer-only session cannot add accounts.");
       clearSession();
       await clearSessionSlot(store);
-      await clearPublicSession(store);
+      await signedOutHere();
       return {};
     }
 

@@ -325,6 +325,36 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
+  it("signed in anywhere, signed in everywhere (docs/no-allow.md NA6): a sign-in through one world's panel flips another world, open, with no reload; signing out flips it back", async () => {
+    // The owner (2026-12-16): "once logged in, any site that is open, refreshed or whatever shuld be logged in now".
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      // A world open first, with nobody signed in: its frame says so.
+      const other = await context.newPage();
+      expect(await worldState(other)).toMatchObject({ unlocked: false });
+      /** What the world was told unasked (no id), the last of it. */
+      const told = () => other.evaluate(() => (window as any).replies.filter((r: { t: string; id?: string }) => r.t === "state" && !r.id).at(-1) ?? null);
+      // A second world, on another site: signed in through its panel.
+      const page = await context.newPage();
+      const panel = await showPanel(page, "account");
+      const me = await create(panel.locator("#account-slot bitlogin-auth"));
+      // The first world is told, with no question asked and no reload: its frame holds the account now.
+      await expect.poll(told, { timeout: 60_000 }).toMatchObject({ unlocked: true, remembered: false });
+      const pubkey = (await told()).pubkey as string;
+      expect(me).toMatch(/^npub1/u);
+      expect(pubkey).toMatch(/^[0-9a-f]{64}$/u);
+      // And it acts as them at once: a reaction goes with no press.
+      expect((await askWorld(other, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply).toMatchObject({ t: "signed", event: { kind: 7, pubkey } });
+      // Signed out in the panel: the first world is told nobody is, again unasked.
+      await panel.locator('#account-slot bitlogin-auth [data-action="logout"]').first().click();
+      await expect.poll(told, { timeout: 60_000 }).toMatchObject({ unlocked: false });
+      expect((await askWorld(other, { t: "state" })).reply).toMatchObject({ unlocked: false });
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
   it("granted with no press, but its worker never starts there: answers the world all the same, on a worker of its own", async () => {
     // 2026-12-11: in Chrome with third-party cookies allowed, the NSWP builder's routed trial gave the frame a handle
     // whose SharedWorker never loaded. The frame kept the dead worker, never answered, and BitLogin's window said "No

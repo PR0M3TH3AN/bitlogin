@@ -68,6 +68,7 @@ import {
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
 import { grantedStorageHandle } from "../storageAccess.js";
+import { SIGNER_CHANNEL } from "../publicSession.js";
 import { createHelloKeys } from "./helloKey.js";
 
 
@@ -451,12 +452,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     .catch(() => null)
     .then((handle) => {
       // The handle's channel is a method of it, called on it; this page's own a constructor.
-      const made = handle?.BroadcastChannel ? handle.BroadcastChannel("bitlogin-signer:v1") : typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("bitlogin-signer:v1");
+      const made = handle?.BroadcastChannel ? handle.BroadcastChannel(SIGNER_CHANNEL) : typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SIGNER_CHANNEL);
       if (!made) return;
       beside = made;
       beside.onmessage = (e: MessageEvent) => {
         // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
-        if (!site || (e.data as { site?: unknown } | null)?.site !== site || !remembering) return;
+        if (!site || !remembering) return;
+        const news = e.data as { site?: unknown; account?: unknown } | null;
+        // Who is signed in to BitLogin changed, in any world or on BitLogin's own page (docs/no-allow.md NA6): taken
+        // up again, and the world told unasked. A grant kept for this site stays what it was.
+        if (news?.account === true) return void again().then(() => say(state()));
+        if (news?.site !== site) return;
         void again().then(() => say(state()));
       };
     });
