@@ -142,6 +142,9 @@ one Allow.
 - **The client:** `decryptEvent(event, { show })` and `signEvent(event, { show })` wait for the person's answer on those
   two, opening BitLogin's window (or the host's panel, through `show`). Call them from a press.
 - **Taken back** as any No-Allow visitor: signing out of BitLogin signs every such app out at once (NA8).
+- **The app's own sign-out** (`client.signOut()`, the frame's `lock`) is not a sign-out here: no grant was kept, so
+  the frame only lets go, and the next load or retake takes the visitor up again. BitLogin and every other site are
+  untouched. An app that wants "signed out on this site" keeps its own flag and stops acting on its own.
 - **Tested:** familyApps.test.ts (which sites; the question carries kind and time only) and storageAccess.e2e (an app
   at relay.bitblocks.network gets the account with its set and no Allow; a wallet record asks twice, opened only at each
   yes; a deletion asks; the same set from an app elsewhere is refused until its Allow).
