@@ -28,3 +28,17 @@ export function underSource(source, path) {
   if (except.some((name) => !/^[a-z0-9-]+\/$/u.test(name))) odd(source);
   return !except.some((name) => path.slice(prefix.length).startsWith(name));
 }
+
+// Sent on every response, by file type, whatever vercel.json says: a rule names it only to set it for one path
+// (/.well-known/webauthn, which has no extension). Where a rule names it, it is still compared; elsewhere it is not
+// counted as sent against vercel.json. (12-16: once the webauthn rule named Content-Type, every other path was counted.)
+export const ALWAYS_SENT = new Set(["content-type"]);
+
+/**
+ * The headers the site sends for a path that vercel.json names for other paths but not this one: Cross-Origin-Opener-
+ * Policy on a page exempted from it. `wanted` is this path's headers from vercel.json, `got` the live response's.
+ */
+export function sentUnnamed(rules, wanted, got) {
+  const named = new Set(rules.flatMap((rule) => rule.headers.map((h) => h.key.toLowerCase())));
+  return [...named].filter((key) => !ALWAYS_SENT.has(key) && !wanted.has(key) && got?.has(key));
+}
