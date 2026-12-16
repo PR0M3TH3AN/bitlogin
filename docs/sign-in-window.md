@@ -1316,6 +1316,12 @@ button.
 - **The client learns only that the panel closed, and whether the world was
   allowed.** It hears nothing a world couldn't learn from its own signer.
 
+- **Signed in means signed in (the owner, 2026-12-16; docs/no-allow.md).** A signed-in visitor whose frame has
+  BitLogin's storage gets no per-world Allow. Any site with BitLogin's frame can then react, keep its own saves, and
+  send chat, room and DM lines as them with no press; posting, profile, follows and files ask on BitLogin's own confirm
+  (with "Don't ask again in this world"), and paying always asks. The owner: "We can always add this back in later if
+  we need to". See no-allow.md NA4 for the whole cost.
+
 ## SW19.6 Not built yet, and not yet tried
 
 - **Tried:** Chromium, Firefox and WebKit as Playwright ships them, with a

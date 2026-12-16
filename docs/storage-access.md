@@ -141,7 +141,7 @@ The person or the browser can revoke it (site settings, clearing data, BitBrowse
   word is "one account and known as the same user across all worlds", with no per-world identity prompts. So with
   storage access, a signed-in visitor (or their family guest) is known in every world by their public key, name and
   picture, with no Allow: `state` says `unlocked: false` for acting, with `known: { pubkey, name?, picture? }` (the name and
-  picture as the device's list of accounts last read them from the person's own profile). Allow is for acting at first use: signing, paying, follows, messages, and VS2 asks for it in VR.
+  picture as the device's list of accounts last read them from the person's own profile). Allow is for acting at first use: signing, paying, follows, messages, and VS2 asks for it in VR. (Changed 2026-12-16, the owner: no per-world Allow for a signed-in visitor; see no-allow.md.)
   - What it costs, said plainly: any page that embeds BitLogin's frame, in a browser holding the storage grant, learns
     the visitor's key and name, so pages can tell the same visitor apart across sites. In BitBrowser, which carries
     the grant to every world, that is every site with BitLogin's frame, not only BitPortal's worlds.

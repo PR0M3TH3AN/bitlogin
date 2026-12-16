@@ -16,6 +16,16 @@ So each of the eighteen below is decided as its **Recommend** line says. Three o
 
 Anything that would change main still waits on your word for that release. The npub at the end is still asked.
 
+## Decided 2026-12-16: no per-world Allow for a signed-in visitor
+
+Your words: "if logged in it should do what you asked without any login prompt. It can still ask, "are you sure?" but
+if the user is logged in with bitbrowser and its clear that they are acting as themselved in the world then no extra
+login should be needed. We can always add this back in later if we need to".
+- Built as docs/no-allow.md says: no Allow; chat, DMs, reactions and a world's saves don't ask; posting, profile,
+  follows and files ask, with "Don't ask again in this world"; paying always asks.
+- What it costs: any site with BitLogin's frame can send chat and DM lines and reactions as a signed-in visitor.
+- It can be put back by one switch.
+
 ## Money and the wallet
 
 1. **The wallet's quicker opening.**
