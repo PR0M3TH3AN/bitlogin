@@ -31,6 +31,7 @@ import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/no
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
 import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
+import { readItemAsk, readLookBytes, savedFiles, standinsFilled, type ItemRefusal } from "./itemAsk.js";
 import { bestReceipt, localService, readReceipt, receiptGood, UNLOCK_SERVICES, type Receipt, type UnlockService } from "../pay/listing.js";
 import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { allowsInVr, knownFamily } from "./family.js";
@@ -52,6 +53,7 @@ import {
   prepareAsked,
   type Asked,
   type LookRefusal,
+  type ItemNote,
   createSignGate,
   handoffMessage,
   MONEY_RECORD_KINDS,
@@ -173,7 +175,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
   let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -747,12 +749,32 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!pubkey) return no();
       if (guest) return no("guest");
       if (vr && !app) return no(undefined, LOOK_WORDS.inVr);
-      const read = readLookAsk(ask.look, ask.model);
+      // The model's bytes, given by the world (the Forge): saved to the person's own servers at the same press.
+      const withBytes = !!ask.model && typeof ask.model === "object" && (ask.model as { bytes?: unknown }).bytes !== undefined;
+      const read = withBytes ? await readLookBytes(ask.look, ask.model, Date.now() / 1000) : readLookAsk(ask.look, ask.model);
       if ("why" in read) return no(read.why);
       if (!askGates.look.take(Date.now())) return no("slow");
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "look", event: buildLookNote(read.parts, read.model, Date.now() / 1000) }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      const asked: Asked = "event" in read ? { what: "look", event: read.event, ...(read.files.length ? { files: read.files } : {}) } : { what: "look", event: buildLookNote(read.parts, read.model, Date.now() / 1000) };
+      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
+
+    if (ask.t === "item") {
+      // An item the person makes (the Forge, 2026-12-16): its description, built here in NSWP's tags, and its files,
+      // saved and signed on BitLogin's own page at one press. Asked each time: never via propose, so a world can't
+      // replace one of their own items unseen. Never a script, never a sale (itemAsk.ts). Never for a guest.
+      const no = (why?: ItemRefusal) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}) });
+      if (!pubkey) return no();
+      if (guest) return no("guest");
+      if (vr && !app) return no();
+      const read = await readItemAsk(ask.item, ask.model, ask.thumb, Date.now() / 1000);
+      if ("why" in read) return no(read.why);
+      if (!askGates.item.take(Date.now())) return no("slow");
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "item", event: read.event as ItemNote, files: read.files }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -1076,9 +1098,19 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         // than their newest look, so it is checked to be near now, not equal).
         const signed = msg.event;
         const asked = was.ask.event;
-        const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === "" && JSON.stringify(signed.tags) === JSON.stringify(asked.tags) && isLookNote(signed) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
-        if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
+        // Its files saved at the press: each stand-in now an address that names the same hash, and nothing else changed.
+        const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === asked.kind && signed.content === "" && (was.ask.files ? standinsFilled(asked.tags, signed.tags) : JSON.stringify(signed.tags) === JSON.stringify(asked.tags)) && isLookNote(signed) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
+        if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed, ...(was.ask.files ? { files: savedFiles(was.ask.files, asked.tags, signed.tags) } : {}) };
       }
+      if (was.ask.what === "item" && msg.event) {
+        // Signed and published by BitLogin's own page: exactly the item built here, its files where they were saved.
+        const signed = msg.event;
+        const asked = was.ask.event;
+        const sameAsAsked = verifyNostrEvent(signed) && signed.pubkey === pubkey && signed.kind === 37303 && signed.content === "" && standinsFilled(asked.tags, signed.tags) && Math.abs(signed.created_at - Date.now() / 1000) < 600;
+        if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed, files: savedFiles(was.ask.files, asked.tags, signed.tags) };
+      }
+      // Nothing took the files: said, so the world can say why.
+      if ((was.ask.what === "item" || was.ask.what === "look") && msg.failed === "host") reply = { t: "refused", id: was.id, why: "host" };
       if (was.ask.what === "post" && msg.event) {
         // As `sign`, below: passed on only if it is exactly the note that was put to them, by this account, and now.
         const signed = msg.event;

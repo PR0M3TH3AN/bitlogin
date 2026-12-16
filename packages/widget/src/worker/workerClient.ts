@@ -799,6 +799,12 @@ export class WorkerClient {
   lookCurrent() {
     return this.call("lookCurrent", {});
   }
+  itemCurrent(d: string) {
+    return this.call("itemCurrent", { d });
+  }
+  itemSave(event: { kind: number; tags: string[][]; content: string; created_at: number }) {
+    return this.call("itemSave", { event });
+  }
   lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }) {
     return this.call("lookSave", { event });
   }

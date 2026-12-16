@@ -1702,6 +1702,64 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const heardFiles = JSON.stringify(await worldFrame.evaluate(() => (window as any).heard.filter((m: any) => String(m.data?.id).startsWith("f")).map((m: any) => ({ ...m.data, bytes: undefined }))));
           expect(heardFiles).not.toContain(blossom.url);
           expect(heardFiles).not.toMatch(/sha256|"key"|servers/u);
+
+          // An item (the Forge, 2026-12-16): the world hands over its description and its model's bytes. Nothing is
+          // saved or signed until the person's one press on BitLogin's page; then the model is saved in public to their
+          // own server, and the item, as BitLogin built it, names it there. Its script is one more file (the owner,
+          // 2026-12-16), said on the page; a sale is not taken yet.
+          const proposeItem = (item: Record<string, unknown>, id: string) =>
+            worldFrame.evaluate(
+              ({ it, i, to }) => {
+                const model = new Uint8Array(64);
+                model.set([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]);
+                const script = new TextEncoder().encode("item.on('use', () => item.play('Swing'));");
+                (document.getElementById("signer") as HTMLIFrameElement).contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: i, t: "item", item: { ...it, script: { bytes: script } }, model: { bytes: model } }, to);
+              },
+              { it: item, i: id, to: origin }
+            );
+          const blade = { d: "tin-blade", title: "Tin blade", summary: "A blunt practice blade", size: [0.1, 0.9, 0.05], behaviors: ["holdable"], fits: ["hand-right"] };
+          expect(await ask({ t: "item", item: { ...blade, sale: { price: 100 } }, model: { url: `https://x.example/${"b".repeat(64)}.glb`, sha256: "b".repeat(64) } })).toMatchObject({ t: "refused", why: "item" });
+          const blobsBefore = blossom.blobs.size;
+          await proposeItem(blade, "i1");
+          await asking("i1");
+          await page.waitForTimeout(1500);
+          expect(blossom.blobs.size).toBe(blobsBefore);
+          expect(relays.every((relay) => !relay.storedEventKinds().includes(37303))).toBe(true);
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+          await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+          await panel.locator("#item").waitFor({ state: "visible", timeout: 30_000 });
+          expect(await panel.locator("#item-name").textContent()).toBe("Tin blade");
+          const itemShown = await panel.locator("#item-lines li").allTextContents();
+          expect(itemShown).toContain('"A blunt practice blade"');
+          expect(itemShown).toContain("It can be: holdable.");
+          expect(itemShown).toContain("It goes: in the right hand.");
+          expect(itemShown.find((l) => l.startsWith("It has its own script (1 KB). It runs only for whoever carries it, shut away"))).toBeTruthy();
+          expect(itemShown.find((l) => l.startsWith("Saved to your file servers, in public: model") && l.includes("script"))).toBeTruthy();
+          expect(await panel.locator("#item-replaces").isVisible()).toBe(false);
+          await page.waitForTimeout(1000);
+          await panel.locator("#item-yes").click();
+          const signedItem = await waitFor("i1");
+          expect(signedItem.t).toBe("signed");
+          expect(verifyNostrEvent(signedItem.event)).toBe(true);
+          expect(signedItem.event).toMatchObject({ kind: 37303, content: "", pubkey: state.pubkey });
+          const modelTag = (signedItem.event.tags as string[][]).find((t) => t[0] === "model")!;
+          expect(modelTag[1]!.startsWith(`${blossom.url}/`)).toBe(true);
+          expect(modelTag[1]!.endsWith(modelTag[3]!)).toBe(true);
+          expect(blossom.blobs.has(modelTag[3]!)).toBe(true);
+          const scriptTag = (signedItem.event.tags as string[][]).find((t) => t[0] === "script")!;
+          expect(scriptTag[1]!.startsWith(`${blossom.url}/`)).toBe(true);
+          expect(blossom.blobs.has(scriptTag[2]!)).toBe(true);
+          expect(signedItem.files).toEqual({ model: { url: modelTag[1], sha256: modelTag[3] }, script: { url: scriptTag[1], sha256: scriptTag[2] } });
+          await expect.poll(() => relays.some((relay) => relay.storedEventKinds().includes(37303)), { timeout: 15_000 }).toBe(true);
+          // Asked again by the same name: the page says what it replaces. A no signs nothing.
+          await proposeItem({ ...blade, title: "Tin blade, sharper" }, "i2");
+          await asking("i2");
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+          await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+          await panel.locator("#item-replaces").waitFor({ state: "visible", timeout: 30_000 });
+          expect(await panel.locator("#item-replaces").textContent()).toBe('This replaces your item "Tin blade".');
+          await panel.locator("#item-no").click();
+          expect((await waitFor("i2")).t).toBe("refused");
         } finally {
           await blossom.close();
         }
