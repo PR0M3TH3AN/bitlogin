@@ -3,7 +3,7 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { accountPageOk, renderQrSvg, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -203,9 +203,13 @@ const showQr = async () => {
   show(null);
   say("Making a code.");
   try {
-    if (!(await ready())) return wordsLeft();
-    const shown = await worker.pairQrShow();
+    // Start to finish within MAKE_CODE_MS, else said, with Start again (2026-12-16).
+    const shown = await within(
+      (async () => ((await ready()) ? worker.pairQrShow() : null))(),
+      MAKE_CODE_MS
+    );
     if (run !== qrRun) return;
+    if (!shown) return wordsLeft();
     if (shown.unreachable) return end("This phone can't reach the relays the headset listens on, so it couldn't hear the code. Check the phone's connection, then start again.");
     const { text, expires } = shown;
     const svg = new DOMParser().parseFromString(renderQrSvg(text, "A code for your headset to scan"), "image/svg+xml").documentElement;
@@ -233,8 +237,12 @@ const showQr = async () => {
       }
       await new Promise((done) => setTimeout(done, 700));
     }
-  } catch {
-    if (run === qrRun) end("That didn't work, and nothing was signed in. Start again.");
+  } catch (err) {
+    if (run !== qrRun) return;
+    if (err instanceof TookTooLong) {
+      return end("Making the code took too long, and nothing was signed in. Check the phone's connection, then start again.");
+    }
+    end("That didn't work, and nothing was signed in. Start again.");
   }
 };
 
