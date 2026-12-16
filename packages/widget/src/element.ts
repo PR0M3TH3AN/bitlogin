@@ -958,7 +958,7 @@ export class BitLoginAuthElement extends HTMLElement {
   private dispatchLogin(): void {
     if (!this.takingUpKept) this.provedAt = Date.now();
     // The browser's Settings line (browserTold.ts): who is signed in, with the name known so far.
-    if (this.session) tellBrowser(this.session.publicKey, this.shownName(this.session.publicKey));
+    if (this.session) tellBrowser(this.session.publicKey, { name: this.shownName(this.session.publicKey), picture: this.profile?.pubkey === this.session.publicKey ? this.profile.found?.picture : undefined });
     this.startTakeBackChecks();
     void this.refreshAccounts();
     const capabilities: SignerCapabilities = this.altSigner?.capabilities ?? {
@@ -2858,7 +2858,7 @@ export class BitLoginAuthElement extends HTMLElement {
       // Signed out, or signed in as someone else, while relays were answering: it is not theirs to show.
       if (this.session?.publicKey !== pubkey) return;
       this.profile = { pubkey, found };
-      if (found?.name) tellBrowser(pubkey, found.name);
+      if (found?.name || found?.picture) tellBrowser(pubkey, { name: found.name || this.shownName(pubkey), picture: found.picture });
       if (found && this.screen === "dashboard") this.render();
     } catch {
       // No relay answered, or the worker is locked: the key is shown without a name, and it is asked again

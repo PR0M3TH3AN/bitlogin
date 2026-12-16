@@ -21,9 +21,19 @@ describe("BitBrowser told who is signed in (nswp.signedIn, chromium 0034)", () =
   it("is told the npub, and a name trimmed to the browser's 64 characters", () => {
     const heard: unknown[] = [];
     page("https://bitlogin.network", async (who) => void heard.push(who));
-    tellBrowser(KEY, `  ${"n".repeat(80)}  `);
+    tellBrowser(KEY, { name: `  ${"n".repeat(80)}  ` });
     tellBrowser(KEY);
     expect(heard).toEqual([{ npub: encodeNpub(KEY), name: "n".repeat(64) }, { npub: encodeNpub(KEY) }]);
+  });
+
+  it("is told the profile's picture, only as an https address with no credentials in it", () => {
+    const heard: unknown[] = [];
+    page("https://bitlogin.network", async (who) => void heard.push(who));
+    tellBrowser(KEY, { name: "Ada", picture: "https://pics.example/ada.png" });
+    tellBrowser(KEY, { picture: "http://pics.example/ada.png" });
+    tellBrowser(KEY, { picture: "https://me:secret@pics.example/ada.png" });
+    tellBrowser(KEY, { picture: "javascript:alert(1)" });
+    expect(heard).toEqual([{ npub: encodeNpub(KEY), name: "Ada", picture: "https://pics.example/ada.png" }, { npub: encodeNpub(KEY) }, { npub: encodeNpub(KEY) }, { npub: encodeNpub(KEY) }]);
   });
 
   it("is told no one, as null", () => {
