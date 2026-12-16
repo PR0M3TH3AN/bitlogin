@@ -75,3 +75,37 @@ export function makeQrSecret(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return btoa(String.fromCharCode(...bytes)).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
 }
+
+/**
+ * How long a page waits before it says so and offers the step again (2026-12-16, the owner, in the headset: "It just
+ * says "generating code" and never actualy does it"). Every wait on the way to a code ends in words.
+ * - SCAN_WAIT_MS: the browser's scan (`nswp.scanCode`), long enough to hold a phone up to the camera.
+ * - MAKE_CODE_MS: making a code, or answering a scanned one, start to finish (the worker, Argon2id, the relays).
+ */
+export const SCAN_WAIT_MS = 120_000;
+export const MAKE_CODE_MS = 30_000;
+
+/** Thrown by `within` when the time is up. */
+export class TookTooLong extends Error {
+  constructor() {
+    super("That took too long.");
+    this.name = "TookTooLong";
+  }
+}
+
+/** The work's own answer, or TookTooLong after `ms`. What the work does later is let go. */
+export function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TookTooLong()), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}

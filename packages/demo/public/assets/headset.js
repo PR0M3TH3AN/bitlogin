@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, phoneAddress, readQrText, renderQrSvg, showQrNumber, VR_CHOICES, VR_WAY } from "../vendor/bitlogin/bitlogin-window.js";
+import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_WAIT_MS, showQrNumber, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -66,7 +66,10 @@ let scanned = false;
 let worker = null;
 let found = null;
 let polling = null;
+/** The code being made, or the scan open: a newer one, or a stop, lets an older answer go unshown. */
+let makeRun = 0;
 const stop = () => {
+  makeRun++;
   if (polling) clearTimeout(polling);
   polling = null;
   void worker?.headsetCancel().catch(() => {});
@@ -147,7 +150,9 @@ const begin = async () => {
   $("site-line").hidden = false;
   // Asked once more just before the offer (2026-12-11/14): the world's signer, its key now, and the application's set
   // said by any of the world's signers. A frame just made is waited for, a moment; a world with no set, not at all.
-  const set = await found.worldSet();
+  // A world that never answers is asked no longer than making the code itself may take (2026-12-16).
+  say("Making a code.");
+  const set = await within(found.worldSet(), MAKE_CODE_MS).catch(() => null);
   if (creating) {
     $("lead").textContent = "Your phone makes your account from this world's guest. Then you go back into VR, signed in.";
     document.title = "BitLogin — finish on your phone";
@@ -164,26 +169,13 @@ const begin = async () => {
     say("");
     return;
   }
+  say("Making a code.");
+  const run = ++makeRun;
   try {
-    worker ??= await createHeadlessSigner(relays);
-    // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
-    // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
-    // The set is the application's, said by any of this world's signers (worldSet, above): the one a headset takes may
-    // be the world signer beside it, with none of its own (2026-12-11).
-    // One scan does both (the orchestrator, on the owner's word, 2026-12-15): the world's sign-in, and BitLogin on this
-    // headset signed in to the whole account, sealed to this page's own worker's key (docs/phone-shows-the-code.md).
-    // Never with Create: that secures a guest, and the account is made on the phone.
-    const accountKey = creating ? undefined : await worker.beginHandoff();
-    const offer = await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined, accountKey);
-    const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
-    const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
-    $("qr").replaceChildren(document.importNode(svg, true));
-    // What the QR says, kept beside it (it is the code, already shown here, and the phone's address).
-    $("qr").dataset.url = url;
-    $("code").textContent = offer.code;
-    $("number-line").hidden = true;
-    const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));
-    $("lasts").textContent = `The code lasts ${minutes} minutes and works once.`;
+    // Start to finish within MAKE_CODE_MS, else said, with Show a new code (2026-12-16).
+    const offer = await within(makeOffer(set), MAKE_CODE_MS);
+    if (run !== makeRun) return;
+    showOffer(offer);
     // VR way: the same two lines the phone asks about, read here while the code is up.
     if (vrOn && !creating) {
       $("vr-inside-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line}`;
@@ -193,10 +185,44 @@ const begin = async () => {
     $("step-code").hidden = false;
     say("");
     look();
-  } catch {
+  } catch (err) {
+    if (run !== makeRun) return;
+    void worker?.headsetCancel().catch(() => undefined);
+    if (err instanceof TookTooLong) {
+      say("Making a code took too long. Check this headset is online, then show a new code.");
+      $("again").hidden = false;
+      return;
+    }
     say(creating && !vrOn ? "Creating an account from your phone isn't offered yet. Nothing was changed." : "That didn't work. Check this headset is online, then show a new code.");
     $("again").hidden = creating && !vrOn;
   }
+};
+
+/** The world's offer: this page's worker, and the code the phone types or scans. */
+const makeOffer = async (set) => {
+    worker ??= await createHeadlessSigner(relays);
+    // What the world's application asks for, as its signer said (2026-12-07): carried in the offer, shown on the phone
+    // and allowed there, so nothing is left to allow in the headset. Read again by the worker and by the phone.
+    // The set is the application's, said by any of this world's signers (worldSet, above): the one a headset takes may
+    // be the world signer beside it, with none of its own (2026-12-11).
+    // One scan does both (the orchestrator, on the owner's word, 2026-12-15): the world's sign-in, and BitLogin on this
+    // headset signed in to the whole account, sealed to this page's own worker's key (docs/phone-shows-the-code.md).
+    // Never with Create: that secures a guest, and the account is made on the phone.
+    const accountKey = creating ? undefined : await worker.beginHandoff();
+    return worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined, accountKey);
+};
+
+/** The code and its QR, on the page. */
+const showOffer = (offer) => {
+  const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
+  const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
+  $("qr").replaceChildren(document.importNode(svg, true));
+  // What the QR says, kept beside it (it is the code, already shown here, and the phone's address).
+  $("qr").dataset.url = url;
+  $("code").textContent = offer.code;
+  $("number-line").hidden = true;
+  const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));
+  $("lasts").textContent = `The code lasts ${minutes} minutes and works once.`;
 };
 
 /** BitLogin on this browser, signed in from the phone, with no world: one short line, then the scan (or the code). */
@@ -216,23 +242,26 @@ const beginAlone = async () => {
     say("");
     return;
   }
+  say("Making a code.");
+  const run = ++makeRun;
   try {
-    worker ??= await createHeadlessSigner(relays);
-    const accountKey = await worker.beginHandoff();
-    const offer = await worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, accountKey);
-    const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
-    const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
-    $("qr").replaceChildren(document.importNode(svg, true));
-    $("qr").dataset.url = url;
-    $("code").textContent = offer.code;
-    $("number-line").hidden = true;
-    const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));
-    $("lasts").textContent = `The code lasts ${minutes} minutes and works once.`;
+    const offer = await within(
+      (async () => {
+        worker ??= await createHeadlessSigner(relays);
+        const accountKey = await worker.beginHandoff();
+        return worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, accountKey);
+      })(),
+      MAKE_CODE_MS
+    );
+    if (run !== makeRun) return;
+    showOffer(offer);
     $("step-code").hidden = false;
     say("");
     look();
-  } catch {
-    say("That didn't work. Check this device is online, then show a new code.");
+  } catch (err) {
+    if (run !== makeRun) return;
+    void worker?.headsetCancel().catch(() => undefined);
+    say(err instanceof TookTooLong ? "Making a code took too long. Check this device is online, then show a new code." : "That didn't work. Check this device is online, then show a new code.");
     $("again").hidden = false;
   }
 };
@@ -381,33 +410,47 @@ const look = async () => {
 $("scan-button").addEventListener("click", async () => {
   if ((!found && !alone) || !scanHere()) return;
   $("scan-button").disabled = true;
+  const run = ++makeRun;
+  say("Scanning. Hold your phone's code in view.");
   let text = null;
+  let late = false;
   try {
-    text = await window.nswp.scanCode();
-  } catch {
+    // A scan the browser never answers ends here, in words, with the press back (2026-12-16).
+    text = await within(window.nswp.scanCode(), SCAN_WAIT_MS);
+  } catch (err) {
     text = null;
+    late = err instanceof TookTooLong;
   }
+  if (run !== makeRun) return;
   $("scan-button").disabled = false;
+  if (late) return say("The scan didn't answer. Press Scan your phone's code again, or show a code to type on your phone instead.");
   if (typeof text !== "string") return say("No code was read. Hold your phone's code in view, and press again.");
   if (!readQrText(text)) return say("That isn't a BitLogin code. On your phone, open bitlogin.network/pair: it shows the code to scan.");
   $("step-scan").hidden = true;
   say("Answering your phone.");
   try {
-    worker ??= await createHeadlessSigner(relays);
-    const accountKey = await worker.beginHandoff();
-    if (alone) await worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, accountKey, text);
-    else {
-      // Settled just before the answer (184, 186): the world's signer's key now, and its application's set.
-      const set = await found.worldSet();
-      // One scan does both: the world's grant, and BitLogin on this headset as the whole account (W1).
-      await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text);
-    }
+    // Answered within MAKE_CODE_MS, else said, with the scan back.
+    await within(
+      (async () => {
+        worker ??= await createHeadlessSigner(relays);
+        const accountKey = await worker.beginHandoff();
+        if (alone) return worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, accountKey, text);
+        // Settled just before the answer (184, 186): the world's signer's key now, and its application's set.
+        const set = await within(found.worldSet(), MAKE_CODE_MS).catch(() => null);
+        // One scan does both: the world's grant, and BitLogin on this headset as the whole account (W1).
+        return worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text);
+      })(),
+      MAKE_CODE_MS
+    );
+    if (run !== makeRun) return;
     scanned = true;
     say("Your phone shows a number in a moment.");
     look();
-  } catch {
+  } catch (err) {
+    if (run !== makeRun) return;
+    void worker?.headsetCancel().catch(() => undefined);
     $("step-scan").hidden = false;
-    say("That didn't work. Check this headset is online, then scan again.");
+    say(err instanceof TookTooLong ? "Answering your phone took too long. Check this headset is online, then scan again." : "That didn't work. Check this headset is online, then scan again.");
   }
 });
 $("scan-typed").addEventListener("click", () => {
