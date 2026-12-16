@@ -71,8 +71,16 @@ let me = await readCachedSession().catch(() => null);
 // Asked for every code, typed or scanned (Way 1): the danger is the world in front of them, so typing is no check.
 // Signed out, a code may still be a headset's guest asking for an account ("Create an account using Phone"), where
 // that is offered: what the code is for is known only once its headset is found.
+let startOnQr = false;
+// Signed out, a person new to BitLogin (BitBrowser's first page sends them here, 2026-12-16) is told where to start.
+$("code-out").hidden = !!me;
+// QR first (2026-12-16, the owner: "This QR login method should be the only method users see by default. Not the pair
+// code."): signed in, the page opens on the QR, and the typed code is under "Other ways to sign in". A code that came
+// in the address goes straight to its question. Signed out, the typed code stays in front: an account is made from it,
+// and it is the only way that works there.
 if (!me && !vrOn) show("step-out");
 else if (fromLink) show("step-holding");
+else if (me) startOnQr = true;
 else {
   show("step-code");
   $("code").focus();
@@ -95,6 +103,11 @@ $("step-code").addEventListener("submit", (e) => {
   show("step-holding");
 });
 
+/** Every path ends in words (2026-12-16): one that ended with none says so, rather than leave the card as it was. */
+const wordsLeft = () => {
+  if (!$("said").textContent) end("That didn't work, and nothing was signed in. Start again.");
+};
+
 /** The worker, the lock, and this phone's account taken up: false where it couldn't be, and it has ended. */
 const ready = async () => {
   worker ??= await createHeadlessSigner(relays);
@@ -113,7 +126,7 @@ const find = async (code) => {
   say("Looking for the headset.");
   try {
     shownCode = code;
-    if (!(await ready())) return;
+    if (!(await ready())) return wordsLeft();
     const offers = await worker.pairFind(code);
     if (offers.length === 0) return end("No headset is showing that code. Check it, or ask for a new one.");
     if (offers.length > 1) return end("Two devices are showing that code. Start again on the headset.");
@@ -190,9 +203,11 @@ const showQr = async () => {
   show(null);
   say("Making a code.");
   try {
-    if (!(await ready())) return;
-    const { text, expires } = await worker.pairQrShow();
+    if (!(await ready())) return wordsLeft();
+    const shown = await worker.pairQrShow();
     if (run !== qrRun) return;
+    if (shown.unreachable) return end("This phone can't reach the relays the headset listens on, so it couldn't hear the code. Check the phone's connection, then start again.");
+    const { text, expires } = shown;
     const svg = new DOMParser().parseFromString(renderQrSvg(text, "A code for your headset to scan"), "image/svg+xml").documentElement;
     $("qr-box").replaceChildren(document.importNode(svg, true));
     $("qr-box").dataset.qr = text;
@@ -429,3 +444,6 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     $("ask-site-only").disabled = choice === "inside" && knownAppName(offer.site) === null;
   });
 }
+
+// Signed in, with no code in the address: the QR, at once (started here, once everything above is defined).
+if (startOnQr) void showQr();

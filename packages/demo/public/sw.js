@@ -6,9 +6,11 @@ const PRECACHE_URLS = new Set(
 );
 
 self.addEventListener("install", (event) => {
-  // Do not skipWaiting: an older page may still need lazy chunks and the
-  // matching crypto worker from its own release. The new worker activates
-  // only after those clients close, with its complete cache already present.
+  // A new release takes over at once (2026-12-16): skipWaiting here, and
+  // clients.claim on activate. Waiting for every tab to close left a phone on
+  // an old release for days, and a page could meet another release's scripts.
+  // A page from the release before is loaded again at its next quiet moment
+  // (assets/release.js); until then it keeps what it already loaded.
   //
   // cache: "reload" bypasses the HTTP cache for every precache fetch. Without
   // it, an asset whose bytes didn't change between deploys revalidates to a
@@ -23,7 +25,8 @@ self.addEventListener("install", (event) => {
         cache.addAll(
           [...PRECACHE_URLS].map((url) => new Request(url, { cache: "reload" })),
         ),
-      ),
+      )
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -39,7 +42,8 @@ self.addEventListener("activate", (event) => {
             )
             .map((key) => caches.delete(key)),
         ),
-      ),
+      )
+      .then(() => self.clients.claim()),
   );
 });
 
