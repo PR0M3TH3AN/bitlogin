@@ -116,3 +116,42 @@ be logged in now".
 - **Tested** (storageAccess.e2e): one world open with nobody signed in; a sign-in through a second world's panel, on
   another site, flips the first with no reload, and it signs a reaction as them; a sign-out in the panel flips it
   back. Without the worker's word and the frame's answer, the first world is never told (run 2026-12-16).
+
+## NA9. BitBlocks' own apps, with their set (2026-12-16)
+
+The orchestrator, for the owner ("go with my recommendations"): extend No-Allow to an application's set when the page
+is BitBlocks' own, BitRelay first. Sensitive acts confirm once, on the press itself. A third-party application keeps its
+one Allow.
+
+- **Which apps:** a page at https and a public name under `*.bitblocks.network` (`NO_ALLOW_APP_FAMILIES`,
+  embedded/family.ts `noAllowApp`). Not bitportal.network, not a local address, not any other family. The list changes
+  only by a reviewed release.
+- **What it holds:** once the page declares its set (`want`), the frame asks the worker to take up the account
+  signed in to BitLogin, on BitLogin's own storage, with that set (`signerRestore` with `asApplication` and
+  `permissions`). The worker gives it only where nothing is kept for the site, the frame is on BitLogin's own storage,
+  the set reads as one, and the site may hold it (`mayHold`). Nothing is written: no grant, nothing "remembered", and
+  no world scope beside the set.
+- **No question** for what the set holds: notes, its app data, its NIP-98 proofs for its own site, its relay sign-in,
+  sealing to the account, and reading what the set names, direct messages and other sealed messages included. The
+  application's own limits (`appGates`) count as for any application.
+- **Asked each time, on BitLogin's page,** with no "Don't ask again":
+  - **Opening a NIP-60 wallet record** (7375 tokens, 7376 history, 17375 the wallet; `MONEY_RECORD_KINDS`). The
+    frame keeps the record; the page is told only its kind and when it was made (`what: "unseal"`), and the frame opens
+    it at the yes. Where the app was allowed the old way, it is opened at once, as before.
+  - **A deletion** (5), signed by the page at the yes, as `propose` puts one. `propose` itself is unchanged.
+- **Older clients** (the orchestrator for the owner, 2026-12-16: live sites must never depend on a re-vendor racing a
+  deploy, and an account must win over the family's guest). A client from before NA9 (79261c5's `bitlogin-client.js`
+  and older) takes "asking" for a refusal, and never says `asks: true` in its `want`. It gets the account with its set
+  all the same, over the family's guest. A wallet record or a deletion is refused to it at once, never asked. An
+  existing grant still comes first, so an app Allowed before keeps every answer it had. A client that says
+  `asks: true` is asked, per press.
+- **The client:** `decryptEvent(event, { show })` and `signEvent(event, { show })` wait for the person's answer on those
+  two, opening BitLogin's window (or the host's panel, through `show`). Call them from a press.
+- **Taken back** as any No-Allow visitor: signing out of BitLogin signs every such app out at once (NA8).
+- **The app's own sign-out** (`client.signOut()`, the frame's `lock`) is not a sign-out here: no grant was kept, so
+  the frame only lets go, and the next load or retake takes the visitor up again. BitLogin and every other site are
+  untouched. An app that wants "signed out on this site" keeps its own flag and stops acting on its own.
+- **Tested:** familyApps.test.ts (which sites; the question carries kind and time only) and storageAccess.e2e (an app
+  at relay.bitblocks.network gets the account with its set and no Allow; a wallet record asks twice, opened only at each
+  yes; a deletion asks; a client with no `asks` at the same address gets the account over the family's guest and signs a
+  note, with a wallet record and a deletion refused; the same set from an app elsewhere is refused until its Allow).

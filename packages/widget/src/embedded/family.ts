@@ -62,4 +62,14 @@ export const knownFamily = (family: string): boolean => KNOWN_FAMILIES.includes(
  * one Allow is not by that a family whose page may answer the Allow. Every other site's Allow goes to the window.
  */
 export const ALLOW_IN_VR_FAMILIES: readonly string[] = ["bitblocks.network", "bitportal.network"];
+
+/**
+ * The families whose own applications get "signed in means signed in" with their set (docs/no-allow.md NA9; the
+ * orchestrator for the owner, 2026-12-16): BitBlocks' own apps, BitRelay first. A signed-in visitor holds such an app's
+ * declared set with no Allow; only NIP-60 money records ask, each time they are opened, and deletions ask as `propose`
+ * always does. Every other application keeps its one Allow. Changed only by a reviewed release.
+ */
+export const NO_ALLOW_APP_FAMILIES: readonly string[] = ["bitblocks.network"];
+/** Whether a site (an exact origin) is one of those families' own: https, a public name in the family. */
+export const noAllowApp = (site: unknown): boolean => NO_ALLOW_APP_FAMILIES.some((domain) => inFamily(site, `${FAMILY_PREFIX}${domain}`));
 export const allowsInVr = (family: unknown): boolean => typeof family === "string" && ALLOW_IN_VR_FAMILIES.includes(familyDomain(family));

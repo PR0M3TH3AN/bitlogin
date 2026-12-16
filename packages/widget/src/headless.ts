@@ -337,7 +337,9 @@ export interface HeadlessSigner {
     /** The frame's page declared an application's set: only then is an own grant that carries one taken up. */
     asApplication?: boolean,
     /** Where nothing is kept, the account signed in to BitLogin itself, on its own storage (docs/no-allow.md). */
-    visitor?: boolean
+    visitor?: boolean,
+    /** With `asApplication`: the set the page declared, held with no Allow by BitBlocks' own apps only (NA9). */
+    permissions?: AppPermissions
   ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
   touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
@@ -774,8 +776,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async keepSignerGrant(grant) {
       return (await client.signerKeep(grant)).kept;
     },
-    async restoreSignerGrant(site, family, guest, asApplication, visitor) {
-      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}) });
+    async restoreSignerGrant(site, family, guest, asApplication, visitor, permissions) {
+      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}), ...(asApplication && permissions ? { permissions } : {}) });
       if (!res.restored || !res.everydayPublicKey || typeof res.until !== "number") return null;
       pubkey = res.identity ?? res.everydayPublicKey;
       return {
