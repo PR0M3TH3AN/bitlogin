@@ -26,6 +26,32 @@ everywhere", in the browser the owner plays in. Without the lock, nothing is los
 - a keeper that fails later leaves a dead port, which the crypto worker never waits on;
 - the failure isn't listened for, so the page never knows.
 
+### K1.0 What's known (12-15, from code and the live build)
+
+**BitBrowser's side.** BitBrowser read its Chromium 150, code only:
+- SharedWorker and SharedWorkerExtendedLifetime are on, and nothing disables them.
+- "Failed to fetch a worker script." comes only from the renderer, after the worker was admitted and started. So the
+  script, or one of its static imports, failed to load in the shared worker.
+
+**BitLogin's side:**
+- **Not only the Storage Access handle.**
+  - On a top-level page (`/headset/`, `/connect/`) there is no handle (`storageAccessOffered()` is false when not
+    framed). The keeper there is a plain `new SharedWorker(cryptoWorker.js, { type: "module", name, extendedLifetime })`,
+    and it fails too: one error a load in the owner's logs.
+  - In a frame with a handle, the frame's own worker is a SharedWorker too (`onHandle`), and `orElse` falls back to a
+    dedicated worker. Signing goes on either way.
+  - So falling back from the handle's SharedWorker to `new SharedWorker` wouldn't help.
+- **The script and its imports load as a dedicated worker.**
+  - `cryptoWorker.js` has 10 static imports of `bitlogin-shared-*.js` chunks. On live, all 12 chunks it reaches are
+    200, `application/javascript`, `nosniff`, `cross-origin-resource-policy: same-origin`, from the same origin.
+  - The same URL started as a dedicated module worker loads and signs.
+  - So it's the shared worker's load that fails in BitBrowser, not the files.
+  - The suspects left are on BitBrowser's side: how its embedding loads a shared worker's script and its imports
+    (a module with static imports especially), or `extendedLifetime`.
+  - K1.1's rows answer it. A module with a static import is BitBrowser's added row.
+- **What K1.2 does for this.** The classic IIFE keeper has no imports at all, which removes the import suspect along
+  with the module one.
+
 ### K1.1 Find what fails (BitBrowser tests, on the runner's build)
 
 A test page at a BitLogin address starts each of these, top-level and in a frame under another site, and says which
