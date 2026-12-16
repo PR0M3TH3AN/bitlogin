@@ -56,12 +56,32 @@ async function navigationForThisRelease(request) {
   const relativePath = url.pathname.slice(
     new URL("./", self.location.href).pathname.length,
   );
+  const inRelease = (path) =>
+    caches.match(new URL(path, self.location.href), {
+      cacheName: CACHE_NAME,
+      ignoreSearch: true,
+    });
+  // A page is this release's page, whole: its scripts come from this cache, so
+  // the page must too (2026-12-16). A page folder ("pair/") is cached as its
+  // index.html; asked for by the folder, it once missed, and the next release's
+  // page came from the network over this release's scripts: a new button, and
+  // an old script with nothing listening to it. Named without its slash
+  // ("pair"), it is sent to the slashed address first, so the page and what it
+  // loads resolve as the release has them.
+  const last = relativePath.split("/").pop();
+  if (relativePath && !relativePath.endsWith("/") && !last.includes(".")) {
+    if (await inRelease(`./${relativePath}/index.html`)) {
+      return Response.redirect(
+        new URL(`./${relativePath}/${url.search}`, self.location.href).href,
+        302,
+      );
+    }
+  }
   const releasePath =
-    relativePath === "" ? "./index.html" : `./${relativePath}`;
-  const cached = await caches.match(new URL(releasePath, self.location.href), {
-    cacheName: CACHE_NAME,
-    ignoreSearch: true,
-  });
+    relativePath === "" || relativePath.endsWith("/")
+      ? `./${relativePath}index.html`
+      : `./${relativePath}`;
+  const cached = await inRelease(releasePath);
   return cached ?? fetch(request);
 }
 
