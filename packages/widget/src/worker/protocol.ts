@@ -402,6 +402,11 @@ export interface SignerSitePayload {
    */
   asApplication?: boolean;
   /**
+   * For signerRestore with `asApplication`: the set the page declared. Taken up with the visitor's account, with no
+   * Allow, only for BitBlocks' own apps (embedded/family.ts `noAllowApp`, docs/no-allow.md NA9); ignored anywhere else.
+   */
+  permissions?: unknown;
+  /**
    * For signerRestore: where nothing is kept for the site or its family, take up the account signed in to BitLogin
    * itself, on BitLogin's own storage (docs/no-allow.md, the owner 2026-12-16: signed in means signed in).
    */

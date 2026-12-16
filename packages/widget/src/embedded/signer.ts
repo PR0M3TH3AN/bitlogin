@@ -54,6 +54,7 @@ import {
   type LookRefusal,
   createSignGate,
   handoffMessage,
+  MONEY_RECORD_KINDS,
   passAllowed,
   prepareForGuest,
   prepareForSite,
@@ -134,6 +135,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let app: AppPermissions | null = null;
   /** What the site has said it wants, for the window to show the next time it is opened. Approves nothing. */
   let wanted: AppPermissions | null = null;
+  /**
+   * The page's client said it waits through "asking" (NA9). A BitBlocks app holds its set with no Allow either way; a
+   * wallet record or a deletion is asked of a client that waits, and refused to one that would take the question for a
+   * refusal (the orchestrator for the owner, 2026-12-16).
+   */
+  let wantedAsks = false;
   /** The site asked for a set it may not hold at this address. The window says so, so the user is not shown the
    *  plain question with no word that more was asked. */
   let turnedDown = false;
@@ -163,9 +170,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -362,7 +369,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
   const takeUp = async (makeGuest = false): Promise<void> => {
     if (!site) return;
-    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN);
+    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined);
     if (!kept) return;
     visitor = kept.visitor === true;
     noAsk = visitor && kept.noAsk === true;
@@ -569,6 +576,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // may not hold at all (a kind reserved to another address) is not remembered, so the window never shows it.
       const taken = mayHold(site, ask.permissions);
       wanted = taken ? ask.permissions : null;
+      wantedAsks = ask.asks === true;
       turnedDown = !taken;
       // The page is an application's own client: from here this frame may take up the address's own set, where one
       // was allowed. Until it said so, it was a site of the family, as any frame here that declares nothing stays.
@@ -775,6 +783,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "encrypt" || ask.t === "decrypt" || ask.t === "read") {
       // Only an application the user approved may ask, and BitLogin's worker holds it to what they approved.
       if (!app || (ask.t !== "encrypt" && !gates.read.take(Date.now()))) return refuse();
+      // A BitBlocks app holding its set with no Allow (docs/no-allow.md NA9): a NIP-60 wallet record is money, so it is
+      // opened only once the person says yes on BitLogin's page, each time. The record stays here until then.
+      const record = ask.t === "read" && typeof ask.event === "object" && ask.event ? (ask.event as { kind?: unknown; created_at?: unknown }) : null;
+      if (visitor && record && typeof record.kind === "number" && MONEY_RECORD_KINDS.includes(record.kind)) {
+        if (!wantedAsks || !pubkey || !askGates.unseal.take(Date.now())) return refuse();
+        dropPending();
+        const id = ask.id;
+        const created = typeof record.created_at === "number" && Number.isInteger(record.created_at) && record.created_at >= 0 ? record.created_at : 0;
+        pending = { id, ask: { what: "unseal", kind: record.kind, created }, sealed: record, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+        return say({ t: "asking", id });
+      }
       try {
         const text =
           ask.t === "read"
@@ -925,6 +944,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (!prepared) return refuse();
     // A visitor with no grant here: a note asks "are you sure?" on BitLogin's page first; a reaction doesn't
     // (docs/no-allow.md NA2).
+    // A BitBlocks app holding its set with no Allow (docs/no-allow.md NA9): a deletion in its set is still put to the
+    // person on BitLogin's page, each time, as `propose` puts one. Signed there, at the yes.
+    if (visitor && app && prepared.kind === 5) {
+      const asked = prepareAsked(ask.event, site, now / 1000);
+      if (!wantedAsks || !asked || !askGates.sign.take(now)) return refuse();
+      dropPending();
+      const id = ask.id;
+      pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
     if (visitor && !noAsk && !app && !guest && prepared.kind === 1) {
       if (!askGates.post.take(now)) return refuse();
       dropPending();
@@ -1057,6 +1086,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         if (sameAsAsked) {
           reply = { t: "signed", id: was.id, event: signed };
           if (msg.noAsk) await keepNoAsk();
+        }
+      }
+      if (was.ask.what === "unseal" && msg.confirmed && headless) {
+        // Opened here, at the person's yes, by the worker that holds the app to its set: the page never saw it.
+        try {
+          reply = { t: "text", id: was.id, text: await headless.appDecryptEvent(was.sealed) };
+        } catch {
+          /* refused, below */
         }
       }
       if (was.ask.what === "follow" && msg.confirmed && headless) {

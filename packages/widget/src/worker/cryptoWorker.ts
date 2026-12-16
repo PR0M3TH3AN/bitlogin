@@ -69,8 +69,8 @@ import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
 import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_OWN_PAGE } from "../embedded/vrPost.js";
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
-import { allowsInVr, inFamily, knownFamily, readFamily } from "../embedded/family.js";
-import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney } from "../embedded/permissions.js";
+import { allowsInVr, inFamily, knownFamily, noAllowApp, readFamily } from "../embedded/family.js";
+import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney, type AppPermissions } from "../embedded/permissions.js";
 import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
@@ -737,7 +737,7 @@ async function resealKeptAccounts(oldKey: Uint8Array | null, newKey: Uint8Array 
  * from the cached session, opened with the lock key where the lock is on (the keeper's, when another world opened
  * it). Null where nobody is signed in, or the lock is shut: then the world is told only who it is, as before.
  */
-async function visitorSession(site: string): Promise<SignerRestoreResult | null> {
+async function visitorSession(site: string, app: AppPermissions | null = null): Promise<SignerRestoreResult | null> {
   const who = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined));
   if (!who) return null;
   const cached = await loadCachedSession(store, lockKey).catch(() => null);
@@ -746,13 +746,14 @@ async function visitorSession(site: string): Promise<SignerRestoreResult | null>
   session.signer = new NostrSigner(cached.everydayPrivateKey);
   session.everydayPrivateKey = cached.everydayPrivateKey;
   session.signerOnly = true;
-  session.app = null;
+  // A BitBlocks app's own set (docs/no-allow.md NA9), as the page declared it: no Allow, and nothing written.
+  session.app = app ? { site, permissions: app } : null;
   session.site = site;
   await markSignerHere();
   session.remember = false;
   session.profile = null;
   session.relays = [];
-  session.more = [...WORLD_MORE];
+  session.more = app ? [] : [...WORLD_MORE];
   const listed = (await loadKept(store).catch(() => [])).find((entry) => entry.pubkey === who.pubkey);
   const name = listed?.name || who.name;
   const noAsk = noAskFor(await loadNoAsk(store), site, who.pubkey);
@@ -763,9 +764,9 @@ async function visitorSession(site: string): Promise<SignerRestoreResult | null>
     ...(name ? { name } : {}),
     ...(listed?.picture ? { profile: { picture: listed.picture } } : {}),
     signed: [],
-    more: [...WORLD_MORE],
+    ...(app ? { permissions: app, signedSensitive: [] } : { more: [...WORLD_MORE] }),
     visitor: true,
-    ...(noAsk ? { noAsk: true } : {})
+    ...(noAsk && !app ? { noAsk: true } : {})
   };
 }
 
@@ -1906,8 +1907,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // and the frame runs on BitLogin's own storage, where someone is signed in to BitLogin itself. That account,
       // for this site, with a world's whole scope, and nothing written: the per-world Allow is gone, not made for
       // them. An account wins over a guest. Never for an application's own frame: its set is still approved.
-      if (!grant && p.visitor === true && p.asApplication !== true && onOwnStorage) {
-        const visiting = await visitorSession(p.site);
+      // BitBlocks' own apps (docs/no-allow.md NA9): the same, with the set the page declared, where it may hold it.
+      const familyApp = p.asApplication === true && noAllowApp(p.site) ? readPermissions(p.permissions) : null;
+      if (!grant && p.visitor === true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
+        const visiting = await visitorSession(p.site, familyApp);
         if (visiting) return visiting;
       }
       // Nobody signed in here for the site or its family: its guest account, for a family BitLogin knows
