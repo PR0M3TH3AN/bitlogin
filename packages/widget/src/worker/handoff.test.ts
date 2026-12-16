@@ -157,7 +157,7 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
     // "signerCheck" likewise (docs/take-back.md): it asks the user's relays whether the site was taken back.
@@ -175,8 +175,11 @@ describe("a session that arrived by a hand-off", () => {
     // "pairBegin", "pairPoll" and "pairCancel" likewise (2026-11-25, docs/pair-a-headset.md): a headset's signer offers
     // a code and takes up what a phone sealed to it, as it takes up an Allow. Answering one is the phone's own page's,
     // never a signer's: "pairFind", "pairFound", "pairEnd" and "pairAnswer" are not here.
+    // "noAskSet" (2026-12-16, docs/no-allow.md NA2): "Don't ask again in this world", said on BitLogin's page and kept
+    // by the world's signer for its own site and account only. "noAskList" and "noAskForget" are BitLogin's /sites/
+    // page's, never a signer's.
     // Never: exporting the key, raw decrypting, the vault, the account, asking relays anything, or handing the key on again.
-    for (const never of ["exportIdentity", "nip44Decrypt", "nip04Decrypt", "nip44Encrypt", "handoffExport", "vaultRevealNwc", "changePassword", "buildRecoveryExport", "loadProfile", "takeBack", "pairFind", "pairFound", "pairEnd", "pairAnswer", "lookCurrent", "lookSave"]) {
+    for (const never of ["exportIdentity", "nip44Decrypt", "nip04Decrypt", "nip44Encrypt", "handoffExport", "vaultRevealNwc", "changePassword", "buildRecoveryExport", "loadProfile", "takeBack", "pairFind", "pairFound", "pairEnd", "pairAnswer", "lookCurrent", "lookSave", "noAskList", "noAskForget"]) {
       expect(SIGNER_ONLY_ACTIONS.has(never), never).toBe(false);
     }
   });

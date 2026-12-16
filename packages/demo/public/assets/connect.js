@@ -22,6 +22,8 @@ import {
   passkeyStoresLine,
   declineFamily,
   describeAsked,
+  describeFollow,
+  encodeNpub,
   VR_WITH_SET,
   describePermissions,
   familyDeclined,
@@ -507,6 +509,48 @@ const askLook = async () => {
     }
   };
 };
+/**
+ * Signed in means signed in (docs/no-allow.md, 2026-12-16): a world posting a note, or changing who the person follows,
+ * with no grant kept for it. "Are you sure?", with "Don't ask again in this world", which the world's signer keeps.
+ */
+const askPostOrFollow = () => {
+  if (!sameAccount()) return;
+  const asked = found.ask;
+  const words = asked.what === "post" ? describeAsked(asked.event) : describeFollow(asked, (hex) => encodeNpub(hex));
+  $("confirm-title").textContent = words.title;
+  $("confirm-site").textContent = found.site;
+  $("confirm-each").textContent = "This world is asking. Nothing is done until you say yes.";
+  $("confirm-who").textContent = who.name || "An account with no name";
+  $("confirm-who-key").textContent = who.npub;
+  $("confirm-warning").textContent = words.warning;
+  fill("confirm-lines", words.lines);
+  $("confirm-no-ask").checked = false;
+  $("confirm-no-ask-row").hidden = false;
+  $("confirm-yes").textContent = asked.what === "post" ? "Post it" : asked.add ? "Follow" : "Stop following";
+  $("confirm-no").textContent = "No";
+  status(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
+  toClient({ t: "size", size: "menu" });
+  $("confirm").hidden = false;
+  askedAt = performance.now();
+  $("confirm-no").onclick = () => void answered(null);
+  $("confirm-yes").onclick = async () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    $("confirm-yes").disabled = true;
+    const noAsk = $("confirm-no-ask").checked ? { noAsk: true } : {};
+    if (asked.what === "follow") return void answered({ confirmed: true, ...noAsk }, asked.add ? "Done. You follow them now." : "Done. You don't follow them now.");
+    let session = null;
+    try {
+      session = await prepare();
+      // Signed here, by BitLogin's own session, exactly as it was shown. The world's signer checks it is.
+      const signed = await session.signEvent({ kind: asked.event.kind, content: asked.event.content, tags: asked.event.tags, created_at: Math.floor(Date.now() / 1000) });
+      await answered({ event: signed, ...noAsk }, "Done. It was posted.");
+    } catch {
+      await answered(null);
+    } finally {
+      session?.destroy();
+    }
+  };
+};
 const askSign = async () => {
   if (!sameAccount()) return;
   const event = found.ask.event;
@@ -520,6 +564,10 @@ const askSign = async () => {
     if (finished) return;
   }
   const words = describeAsked(event, current);
+  $("confirm-each").textContent = "This site is asking. It can't do this without you: you are asked each time.";
+  $("confirm-no-ask-row").hidden = true;
+  $("confirm-yes").textContent = "Sign it";
+  $("confirm-no").textContent = "Don't sign";
   $("confirm-title").textContent = words.title;
   $("confirm-site").textContent = found.site;
   $("confirm-who").textContent = who.name || "An account with no name";
@@ -755,7 +803,7 @@ const ask = () => {
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

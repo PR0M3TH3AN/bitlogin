@@ -58,6 +58,7 @@ import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
 import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
+import type { SignerRestoreResult } from "./protocol.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, readKept, saveKept, type KeptAccount } from "./keptAccounts.js";
 import { keepCarriedLock, LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
@@ -76,7 +77,8 @@ import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
 import { buildRelayAuth, KnownSessions, loadSessionsRelay, openFromSession, saveSessionsRelay, sealToSession, SESSIONS_AUTH_LIMITS, SESSIONS_OPEN_LIMITS, SESSIONS_SEND_LIMITS, sessionsRelaySite, type SessionsRelaySetting } from "./sessionsRelay.js";
 import { buildMessageRelayAuth, buildMessageRelays, cleanMessageRelay, MESSAGE_AUTH_WORLD_LIMITS, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
-import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, type WorldMore } from "../embedded/follows.js";
+import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, WORLD_MORE, type WorldMore } from "../embedded/follows.js";
+import { addNoAsk, loadNoAsk, noAskFor, removeNoAsk } from "./noAsk.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
@@ -99,6 +101,8 @@ import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.
 
 /** How long a guest's signer stays unlocked in one page before it takes the guest up again: a day. */
 const GUEST_SESSION_SEC = 24 * 3600;
+/** A visitor's session in a world (docs/no-allow.md): taken up again from BitLogin's own each time it runs out. */
+const VISITOR_SESSION_SEC = 12 * 3600;
 import {
   checkDue,
   checkLearned,
@@ -725,6 +729,43 @@ async function resealKeptAccounts(oldKey: Uint8Array | null, newKey: Uint8Array 
     }
   }
   await saveKept(store, list);
+}
+
+/**
+ * The account signed in to BitLogin itself, as a world's signer-only session (docs/no-allow.md): its everyday key
+ * from the cached session, opened with the lock key where the lock is on (the keeper's, when another world opened
+ * it). Null where nobody is signed in, or the lock is shut: then the world is told only who it is, as before.
+ */
+async function visitorSession(site: string): Promise<SignerRestoreResult | null> {
+  const who = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined));
+  if (!who) return null;
+  const cached = await loadCachedSession(store, lockKey).catch(() => null);
+  if (!cached || getPublicKeyHex(cached.everydayPrivateKey) !== who.pubkey) return null;
+  clearSession();
+  session.signer = new NostrSigner(cached.everydayPrivateKey);
+  session.everydayPrivateKey = cached.everydayPrivateKey;
+  session.signerOnly = true;
+  session.app = null;
+  session.site = site;
+  await markSignerHere();
+  session.remember = false;
+  session.profile = null;
+  session.relays = [];
+  session.more = [...WORLD_MORE];
+  const listed = (await loadKept(store).catch(() => [])).find((entry) => entry.pubkey === who.pubkey);
+  const name = listed?.name || who.name;
+  const noAsk = noAskFor(await loadNoAsk(store), site, who.pubkey);
+  return {
+    restored: true,
+    everydayPublicKey: who.pubkey,
+    until: Math.floor(Date.now() / 1000) + VISITOR_SESSION_SEC,
+    ...(name ? { name } : {}),
+    ...(listed?.picture ? { profile: { picture: listed.picture } } : {}),
+    signed: [],
+    more: [...WORLD_MORE],
+    visitor: true,
+    ...(noAsk ? { noAsk: true } : {})
+  };
 }
 
 /** Take up the cached session, with the lock key where the lock is on: the active one, or a kept account's. */
@@ -1424,6 +1465,25 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return guest ? { pubkey: getPublicKeyHex(guest.key) } : {};
     }
 
+    // "Don't ask again in this world" (docs/no-allow.md NA2): only a world's own signer, for the account it holds
+    // there, and only that world. Said by the person on BitLogin's page; the frame passes it on.
+    case "noAskSet": {
+      if (!session.signerOnly || !session.signer || !session.site || session.app) throw new Error("refused");
+      return { kept: await addNoAsk(store, session.site, session.signer.getPublicKey(), Date.now() / 1000) };
+    }
+    // For BitLogin's own /sites/ page: never a world's signer.
+    case "noAskList": {
+      if (session.signerOnly) throw new Error("refused");
+      return { list: await loadNoAsk(store) };
+    }
+    case "noAskForget": {
+      if (session.signerOnly) throw new Error("refused");
+      const p = payload as { site?: unknown; pubkey?: unknown };
+      if (typeof p.site !== "string") throw new Error("No world named.");
+      await removeNoAsk(store, p.site, typeof p.pubkey === "string" ? p.pubkey : undefined);
+      return {};
+    }
+
     // Who is signed in to BitLogin, for a world's frame on BitLogin's own storage (docs/storage-access.md SA8, decided
     // 2026-12-09: being known needs no ask, acting does). Only the public key, name and picture.
     // A frame on its own store (a world's partition) is told nothing, as before.
@@ -1810,6 +1870,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const ownGrant = ownGrantFor(await loadSignerGrant(store, p.site, Date.now() / 1000), p.asApplication === true);
       const family = !ownGrant && p.family !== undefined && readFamily(p.family) && inFamily(p.site, p.family) ? p.family : null;
       const grant = ownGrant ?? (family ? await loadSignerGrant(store, family, Date.now() / 1000) : null);
+      // Signed in means signed in (docs/no-allow.md, the owner 2026-12-16): nothing kept for the site or its family,
+      // and the frame runs on BitLogin's own storage, where someone is signed in to BitLogin itself. That account,
+      // for this site, with a world's whole scope, and nothing written: the per-world Allow is gone, not made for
+      // them. An account wins over a guest. Never for an application's own frame: its set is still approved.
+      if (!grant && p.visitor === true && p.asApplication !== true && onOwnStorage) {
+        const visiting = await visitorSession(p.site);
+        if (visiting) return visiting;
+      }
       // Nobody signed in here for the site or its family: its guest account, for a family BitLogin knows
       // (docs/guest-accounts.md). Taken up where one is kept; made only where the site asked for one. An account wins.
       if (!grant || (family && grant.site !== family)) {
@@ -4414,7 +4482,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
-  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
+  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",

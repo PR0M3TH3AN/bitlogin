@@ -262,18 +262,61 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 120_000);
 
-  it("with no press where the browser allows it, tells a world who the visitor is, and lets it do nothing as them", async () => {
+  /** One request from the world, and the frame's answer to it. */
+  const askWorld = async (page: Page, message: Record<string, unknown>) => {
+    const id = await page.evaluate((m) => (window as any).ask(m) as string, message);
+    await page.waitForFunction((i) => (window as any).replies.some((r: { id?: string }) => r.id === i), id, { timeout: 60_000 });
+    return { id, reply: (await page.evaluate((i) => (window as any).replies.find((r: { id?: string }) => r.id === i), id)) as Record<string, unknown> };
+  };
+  /** The answer to a request the frame put to the person, once BitLogin's page has been answered. */
+  const laterReply = async (page: Page, id: string) => {
+    await page.waitForFunction((i) => (window as any).replies.some((r: { id?: string; t?: string }) => r.id === i && r.t !== "asking"), id, { timeout: 60_000 });
+    return (await page.evaluate((i) => (window as any).replies.filter((r: { id?: string; t?: string }) => r.id === i && r.t !== "asking").at(-1), id)) as Record<string, unknown>;
+  };
+  const note = (content: string) => ({ t: "sign", event: { kind: 1, content, tags: [], created_at: Math.floor(Date.now() / 1000) } });
+
+  it("signed in means signed in (docs/no-allow.md): with no press where the browser allows it, a world acts as the visitor; a note asks on BitLogin's page, with \"Don't ask again in this world\", and /sites/ takes that back", async () => {
     const browser = await launch();
     try {
       const context = await browser.newContext();
       const me = await makeAccount(context);
       const page = await context.newPage();
+      // No Allow: the world holds the account signed in to BitLogin itself, and nothing was kept for it.
       const state = await worldState(page);
-      expect(state.unlocked).toBe(false);
-      expect(state.pubkey).toBeUndefined();
-      expect((state.known as { pubkey: string }).pubkey).toBe(me);
-      expect(await signRefused(page)).toBe(true);
-      // Nothing to press: the panel is on BitLogin's own storage already, signed in, and offers no button.
+      expect(state).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+      expect(state.known).toBeUndefined();
+      // A reaction: no question.
+      const reaction = await askWorld(page, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } });
+      expect(reaction.reply).toMatchObject({ t: "signed", event: { kind: 7, pubkey: me } });
+      // A note: "are you sure?" on BitLogin's own page, never the world's. Nothing is signed until the press.
+      const first = await askWorld(page, note("one"));
+      expect(first.reply.t).toBe("asking");
+      const popup = context.waitForEvent("page");
+      await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
+      const win = await popup;
+      await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
+      expect(await win.locator("#confirm-title").innerText()).toBe("Post this note?");
+      expect(await win.locator("#confirm-site").innerText()).toBe(world);
+      expect(await win.locator("#confirm-lines").innerText()).toContain('"one"');
+      expect(await win.locator("#confirm-no-ask-row").isVisible()).toBe(true);
+      await win.locator("#confirm-no-ask").check();
+      await win.waitForTimeout(1000);
+      await win.locator("#confirm-yes").click();
+      expect(await laterReply(page, first.id)).toMatchObject({ t: "signed", event: { kind: 1, content: "one", pubkey: me } });
+      // Said once: the next note in this world goes with no question, and after a reload too.
+      expect((await askWorld(page, note("two"))).reply).toMatchObject({ t: "signed", event: { kind: 1, content: "two" } });
+      await worldState(page);
+      expect((await askWorld(page, note("three"))).reply).toMatchObject({ t: "signed", event: { kind: 1, content: "three" } });
+      // BitLogin's /sites/ lists the world, and Ask again puts the question back.
+      const sites = await context.newPage();
+      await sites.goto(`${signIn}/sites/`);
+      const row = sites.locator(`#no-ask-list li[data-site="${world}"]`);
+      await row.waitFor({ timeout: 60_000 });
+      await row.locator("button", { hasText: "Ask again" }).click();
+      await sites.locator("#said").filter({ hasText: "asks again" }).waitFor({ timeout: 30_000 });
+      await worldState(page);
+      expect((await askWorld(page, note("four"))).reply.t).toBe("asking");
+      // Nothing to press for the storage either: the panel is on BitLogin's own storage already, and offers no button.
       const panel = await showPanel(page, "account");
       await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
       expect(await panel.locator("#across").isVisible()).toBe(false);
@@ -337,9 +380,9 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         const frame = page.frames().find((f) => f.url().startsWith(`${signIn}/signer/`))!;
         const access = await frame.evaluate(() => document.hasStorageAccess());
         if (cookies === "allowed") {
-          // The handle's own path: on BitLogin's own storage, the visitor is known.
+          // The handle's own path: on BitLogin's own storage, signed in means signed in (docs/no-allow.md).
           expect(access).toBe(true);
-          expect((state.known as { pubkey: string }).pubkey).toBe(me);
+          expect(state).toMatchObject({ unlocked: true, pubkey: me });
         } else {
           expect(access).toBe(false);
           expect(state.known).toBeUndefined();
@@ -351,7 +394,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }, 600_000);
   }
 
-  it("where the browser blocks it, the panel's button is the one press, and nothing is told before it", async () => {
+  it("where the browser blocks it, the panel's button is the one press, and nothing is told or done before it", async () => {
     const browser = await launch();
     try {
       const context = await browser.newContext();
@@ -371,12 +414,13 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
       await expect.poll(() => panel.locator("#across").isVisible(), { timeout: 10_000 }).toBe(false);
 
-      // Granted for the world's site too (as BitBrowser carries it through a door): the world is told who it is.
+      // Granted for the world's site too (as BitBrowser carries it through a door): signed in means signed in
+      // (docs/no-allow.md). The world holds the visitor's account; a reaction goes, and a note asks first.
       grant(world);
       const after = await worldState(page);
-      expect((after.known as { pubkey: string }).pubkey).toBe(me);
-      expect(after.unlocked).toBe(false);
-      expect(await signRefused(page)).toBe(true);
+      expect(after).toMatchObject({ unlocked: true, pubkey: me });
+      expect((await askWorld(page, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply).toMatchObject({ t: "signed", event: { pubkey: me } });
+      expect((await askWorld(page, note("hello"))).reply.t).toBe("asking");
     } finally {
       await browser.close();
     }
@@ -586,11 +630,11 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       expect((await acctB.locator(".pubkey").innerText()).trim()).toBe(shown);
       expect(await acctB.locator('form[data-form="lock-open"]').isVisible()).toBe(false);
 
-      // A world's frame is told who the visitor is, and still may sign nothing: the open lock is no grant.
+      // A world's frame, with the lock open: signed in means signed in (docs/no-allow.md). It holds the account, with no PIN.
       grant(world);
       const w = await context.newPage();
-      expect(await worldState(w)).toMatchObject({ unlocked: false });
-      expect(await signRefused(w)).toBe(true);
+      expect(await worldState(w)).toMatchObject({ unlocked: true });
+      expect((await askWorld(w, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply.t).toBe("signed");
       await w.close();
 
       // Lock now in B: A is locked too, at once.
@@ -599,6 +643,11 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await acctB.locator('[data-action="lock-now"]').click({ timeout: 30_000 });
       await acctB.locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
       await acctA.locator('form[data-form="lock-open"]').waitFor({ timeout: 30_000 });
+      // Locked, a world opened now holds nothing: the lock shut is no account to act as.
+      const shut = await context.newPage();
+      expect(await worldState(shut)).toMatchObject({ unlocked: false });
+      expect(await signRefused(shut)).toBe(true);
+      await shut.close();
 
       // Wrong tries are one count: one in A, one in B, and B says three are left.
       await sleep(1200);

@@ -189,6 +189,54 @@ const draw = () => {
 };
 draw();
 
+/**
+ * Worlds told "Don't ask again in this world" (docs/no-allow.md NA2): kept in BitLogin's own storage, read through its
+ * worker. "Ask again" takes a world off, for that account; it asks before the next post or follow.
+ */
+const drawNoAsk = async () => {
+  let session = null;
+  try {
+    session = await createHeadlessSigner({});
+    const list = await session.noAskList();
+    $("no-ask").hidden = list.length === 0;
+    $("no-ask-list").replaceChildren(
+      ...list.map((entry) => {
+        const item = el("li");
+        item.dataset.site = entry.site;
+        item.append(el("p", entry.site, "connect-site"));
+        item.append(el("p", `As ${me && me.pubkey === entry.pubkey ? me.name || "the account signed in here" : `another account (${shortKey(entry.pubkey)})`}, since ${day(entry.at)}.`, "connect-small"));
+        const again = el("button", "Ask again", "btn secondary");
+        again.type = "button";
+        again.addEventListener("click", async () => {
+          again.disabled = true;
+          let forget = null;
+          try {
+            forget = await createHeadlessSigner({});
+            await forget.noAskForget(entry.site, entry.pubkey);
+            say(`${entry.site} asks again before it posts or changes who you follow.`);
+          } catch {
+            again.disabled = false;
+            say("That didn't work. Try again.");
+            return;
+          } finally {
+            forget?.destroy();
+          }
+          void drawNoAsk();
+        });
+        const row = el("div", "", "cta-row");
+        row.append(again);
+        item.append(row);
+        return item;
+      })
+    );
+  } catch {
+    $("no-ask").hidden = true;
+  } finally {
+    session?.destroy();
+  }
+};
+void drawNoAsk();
+
 // From a notice on the phone (…/sites/#vr-off): brought to the presses that turn VR way off, and nothing is pressed.
 // A link alone never acts here, so someone who sends it gets nothing.
 if (location.hash === "#vr-off") {

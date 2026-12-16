@@ -124,5 +124,20 @@ export function describeAsked(event: { kind: number; content: string; tags: stri
       lines
     };
   }
+  if (event.kind === 1) {
+    const text = event.content.replace(/\s+/gu, " ").trim();
+    return {
+      title: "Post this note?",
+      warning: "It's posted as you, in public: anyone who follows you can see it, wherever they read your notes.",
+      lines: [text ? `"${text.length > 280 ? `${text.slice(0, 280)}…` : text}"` : "An empty note."]
+    };
+  }
   return { title: "Sign this?", warning: "BitLogin can't say what this does.", lines: [`Kind ${event.kind}`] };
+}
+
+/** A world changing who the visitor follows, by one (docs/no-allow.md NA2): the account named by its npub. */
+export function describeFollow(change: { add?: string; remove?: string }, npubOf: (hex: string) => string): AskedWords {
+  return change.add
+    ? { title: "Follow this account?", warning: "Your follow list is public, and every app you use reads it.", lines: [npubOf(change.add)] }
+    : { title: "Stop following this account?", warning: "Your follow list is public, and every app you use reads it.", lines: [npubOf(change.remove ?? "")] };
 }

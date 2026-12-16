@@ -281,8 +281,8 @@ const beginAlone = async () => {
 /**
  * Whether this browser gives BitLogin's frame its storage in every world, with no prompt (BitBrowser 19f, 2026-12-16).
  * Said by the browser itself: a top-level page can't read it from the standard storage-access checks, which answer
- * only for the page that asks. A world is then known with no press; acting as the person still asks (storage-access.md
- * SA8).
+ * only for the page that asks. A world then signs as the person with no press (docs/no-allow.md); elsewhere the browser
+ * may first ask, once, through BitLogin's panel.
  */
 const carriedToWorlds = () => window.nswp?.storageAccess === "granted-for-bitlogin";
 
@@ -307,8 +307,8 @@ const finishAlone = async (account) => {
     whole.session === "beside"
       ? "Signed in. Your account is kept in this browser beside the one already signed in: switch to it from Accounts at bitlogin.network."
       : carriedToWorlds()
-        ? "Signed in. Worlds that use BitLogin know you now. Before one does anything as you, it asks once: press Allow. Nothing to type."
-        : "Signed in. Worlds that use BitLogin know you now: the first time in each, press Allow. Nothing to type."
+        ? "Signed in. Worlds that use BitLogin know you now."
+        : "Signed in. Worlds that use BitLogin know you now. Your browser may ask you once to let BitLogin keep you signed in across them."
   );
   $("lead").textContent = "Press Done to go back.";
   $("back-button").textContent = "Done";

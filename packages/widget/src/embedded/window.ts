@@ -32,7 +32,8 @@ export { renderQrSvg } from "../qr.js";
 export { MAKE_CODE_MS, qrNumberChoices, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./pairQr.js";
 export { isSignInAddress } from "./permissions.js";
 export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
-export { describeAsked, type AskedWords } from "./careful.js";
+export { describeAsked, describeFollow, type AskedWords } from "./careful.js";
+export { encodeNpub } from "@bitlogin/core/nostr";
 export { readTypedAddress } from "./takeBack.js";
 export { LOOK_PARTS, LOOK_WORDS, lookLines, readLookNote, type LookModel, type LookParts } from "./look.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";
@@ -92,7 +93,7 @@ export interface FoundSigner {
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
-  answer(result: { event: NostrEvent } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | null): Promise<boolean>;
+  answer(result: { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | null): Promise<boolean>;
   /**
    * Hand the site's signer the person's receipts for that site's own listings (docs/paying.md), so it can answer
    * `have` with no question. Only once it is signed in. They replace what it held.

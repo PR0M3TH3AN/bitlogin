@@ -176,13 +176,14 @@
   <section id="confirm" class="connect-card" hidden>
     <h1 id="confirm-title">Sign this?</h1>
     <p id="confirm-site" class="connect-site"></p>
-    <p class="connect-small">This site is asking. It can't do this without you: you are asked each time.</p>
+    <p id="confirm-each" class="connect-small">This site is asking. It can't do this without you: you are asked each time.</p>
     <div class="connect-account">
       <p class="connect-small">Signing as</p>
       <p class="connect-who"><strong id="confirm-who"></strong></p>
       <p id="confirm-who-key" class="connect-key"></p>
     </div>
     <p id="confirm-warning" class="connect-warning"></p>
+    <p id="confirm-no-ask-row" class="connect-small" hidden><label><input id="confirm-no-ask" type="checkbox" /> Don't ask again in this world</label></p>
     <div class="cta-row">
       <button id="confirm-yes" class="btn primary" type="button">Sign it</button>
       <button id="confirm-no" class="btn secondary" type="button">Don't sign</button>
@@ -548,7 +549,7 @@
     <!-- BitLogin's own storage in every world (docs/storage-access.md, SA4 and SA8): asked only here, from a press. -->
     <div id="across" class="connect-known" data-panel-only hidden>
       <p>Stay signed in across worlds</p>
-      <p class="connect-small">You'll be signed in as you in every world. Worlds still ask before doing anything as you.</p>
+      <p class="connect-small">You'll be signed in as you in every world. A world asks before it posts or follows as you, and always before it pays.</p>
       <button id="across-go" class="btn primary" type="button">Stay signed in across worlds</button>
       <p id="across-no" class="connect-small" hidden>Your browser didn't allow it. Nothing changed.</p>
     </div>
