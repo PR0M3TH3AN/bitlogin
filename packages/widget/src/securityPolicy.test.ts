@@ -1,3 +1,4 @@
+import { BITRELAY } from "./bitrelayEnroll.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PANEL_CLIENTS } from "./embedded/panel.js";
@@ -328,12 +329,24 @@ describe("widget security policy", () => {
     expect(framable.map((entry) => entry.source)).toEqual(["/signer/(.*)", "/connect/panel/(.*)"]);
   });
 
-  it("serves the workers, the signer frame's too, under the general rule: no https from a worker", () => {
+  it("serves the workers, the signer frame's too, under the general rule: no https from a worker but BitRelay's one origin", () => {
     // A dedicated worker takes the policy of its own script's response: /vendor/ is under the general rule, so the
     // signer frame's widening to https (VR way) reaches its page and never its worker.
     const general = ruleFor("/((?!signer/|connect/|headset/|device/).*)");
     expect(new RegExp(vercel.headers.find((entry) => entry.source === "/((?!signer/|connect/|headset/|device/).*)")!.source.replace(/^\//u, "^/")).test("/vendor/bitlogin/cryptoWorker.js")).toBe(true);
-    expect(general.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss:(;|$)/u);
+    expect(general.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss: https:\/\/relay\.bitblocks\.network(;|$)/u);
+  });
+
+  it("names BitRelay's one origin in the general rule, for the BitLogin allowance's claim (the owner, 2026-12-16: \"yes A\")", () => {
+    // The account page's worker calls BitRelay (bitrelayEnroll.ts) and takes the general rule's policy. Exactly that
+    // origin: no wildcard, no other host, no path, and nowhere else. The pages that had `wss:` alone still do.
+    const sources = (rule: string) => (ruleFor(rule).get("Content-Security-Policy") ?? "").split("; ").find((d) => d.startsWith("connect-src "))!.split(" ").slice(1);
+    expect(sources("/((?!signer/|connect/|headset/|device/).*)")).toEqual(["'self'", "wss:", BITRELAY]);
+    expect(BITRELAY).toBe("https://relay.bitblocks.network");
+    expect(new URL(BITRELAY).origin).toBe(BITRELAY);
+    expect(sources("/headset/(.*)")).toEqual(["'self'", "wss:"]);
+    expect(sources("/device/(.*)")).toEqual(["'self'", "wss:"]);
+    expect(JSON.stringify(vercel).split("relay.bitblocks.network").length - 1).toBe(1);
   });
 
   it("lets the sign-in window keep its link to the page that opened it, and nothing else", () => {
@@ -343,13 +356,14 @@ describe("widget security policy", () => {
     expect(connect.has("Cross-Origin-Opener-Policy")).toBe(false);
     // It may also reach a mint, over TLS (docs/ecash.md): the ecash wallet lives on this page and the panel, and
     // a mint is an https address the person chooses. The embedded signer may too, behind its guard, for VR way
-    // (above). No other page may: the account page and every worker keep `connect-src 'self' wss:`.
+    // (above). No other page may: the account page and every worker keep `connect-src 'self' wss:`, with BitRelay's one
+    // origin for the allowance's claim (above).
     expect(connect.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss: https:(;|$)/u);
-    expect(everything.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss:(;|$)/u);
+    expect(everything.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss: https:\/\/relay\.bitblocks\.network(;|$)/u);
     // In every other respect it is a page like any other: it is never framed, and has the same policy.
     const rest = new Map(everything);
     rest.delete("Cross-Origin-Opener-Policy");
-    rest.set("Content-Security-Policy", (rest.get("Content-Security-Policy") ?? "").replace("connect-src 'self' wss:;", "connect-src 'self' wss: https:;"));
+    rest.set("Content-Security-Policy", (rest.get("Content-Security-Policy") ?? "").replace("connect-src 'self' wss: https://relay.bitblocks.network;", "connect-src 'self' wss: https:;"));
     expect([...connect]).toEqual([...rest]);
     expect(connect.get("X-Frame-Options")).toBe("DENY");
     expect(connect.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
@@ -389,6 +403,8 @@ describe("widget security policy", () => {
     expect(headset.has("Cross-Origin-Opener-Policy")).toBe(false);
     const rest = new Map(everything);
     rest.delete("Cross-Origin-Opener-Policy");
+    // BitRelay's one origin is the general rule's alone (the BitLogin allowance's claim, below): not the headset page's.
+    rest.set("Content-Security-Policy", (rest.get("Content-Security-Policy") ?? "").replace("connect-src 'self' wss: https://relay.bitblocks.network;", "connect-src 'self' wss:;"));
     expect([...headset]).toEqual([...rest]);
     expect(headset.get("X-Frame-Options")).toBe("DENY");
     // /device/ is the same page at a second address (2026-12-16): the very same headers, rule for rule.

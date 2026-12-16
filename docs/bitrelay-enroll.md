@@ -53,3 +53,16 @@ its staging address is in no build.
 
 BitRelay is the record across devices: another device learns from `/v1/me/usage`. Nothing is written to the
 account's capsule.
+
+## The security policy (the owner, 2026-12-16: "yes A")
+
+The worker that makes the calls is served under vercel.json's general rule, as every worker is, and takes that rule's
+policy. So the general rule's `connect-src` names BitRelay's one origin, `https://relay.bitblocks.network`, and nothing
+else: no wildcard, no other host, and no `wss:` beyond what it had (the claim's calls are https only).
+securityPolicy.test.ts holds it to exactly that origin, the same as `BITRELAY` in bitrelayEnroll.ts, and keeps
+/headset/ and /device/ at `'self' wss:`.
+
+The worker says the same in its code: its `fetch` guard (embedded/vrWay.ts `guardWorkerFetch`) reaches BitLogin's own
+address and, over https, only the origins the worker names, which is `BITRELAY` alone. The claim's fetch refuses
+redirects. vrWay.test.ts checks the guard lets BitRelay's exact origin through and refuses lookalikes (another port,
+a subdomain, a longer host).

@@ -268,7 +268,7 @@ interface SessionState {
 }
 
 // The worker's own fetch reaches BitLogin's own address, and over https nothing else, whatever any page's policy says.
-if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin());
+if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin(), [BITRELAY]);
 
 const session: SessionState = {
   signer: null,
@@ -3999,6 +3999,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         credentials: "omit",
         cache: "no-store",
         referrerPolicy: "no-referrer",
+        // BitRelay's own answer only: a redirect anywhere is an error, never followed.
+        redirect: "error",
         signal: AbortSignal.timeout(20_000)
       });
       const text = (await response.text().catch(() => "")).slice(0, 16_384);
