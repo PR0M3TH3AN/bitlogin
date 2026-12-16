@@ -19,7 +19,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { underSource } from "./header-rules.mjs";
+import { sentUnnamed, underSource } from "./header-rules.mjs";
 
 // The checkout to compare: this one, or BITLOGIN_ROOT (to check bitlogin-main's build from another worktree).
 const root = process.env.BITLOGIN_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,9 +58,7 @@ const headersDiffer = (path) => {
   const lines = [];
   for (const [key, value] of wanted) if (got?.get(key) !== value) lines.push(`${path || "/"}: ${key} is ${JSON.stringify(got?.get(key) ?? null)} live, ${JSON.stringify(value)} in vercel.json`);
   // A header the site sends and vercel.json doesn't name, where another rule names it: Cross-Origin-Opener-Policy on a page exempted from it.
-  for (const key of new Set(rules.flatMap((rule) => rule.headers.map((h) => h.key.toLowerCase())))) {
-    if (!wanted.has(key) && got?.has(key)) lines.push(`${path || "/"}: ${key} is sent live, and vercel.json gives this path none`);
-  }
+  for (const key of sentUnnamed(rules, wanted, got)) lines.push(`${path || "/"}: ${key} is sent live, and vercel.json gives this path none`);
   return lines;
 };
 
