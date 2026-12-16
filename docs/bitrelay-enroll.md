@@ -8,9 +8,9 @@ already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.
 
 - **On BitLogin's own account page only:** top-level, at one of BitLogin's addresses (`SIGN_IN_ADDRESSES`), for a
   BitLogin account. Never in a frame, a world, a site's copy of the widget, a signer-only session, or an extension
-  or remote-signer sign-in. The worker's `bitrelayProof` refuses anything else, whatever the page asks.
+  or remote-signer sign-in. The worker's `bitrelayCall` and `bitrelayMemory` refuse anything else, whatever the page asks.
 - **A local copy** (development, the e2e) never asks the real BitRelay. It asks only where a test has put a
-  stand-in for it, with `localStorage["bitlogin:bitrelay-stand-in"] = "1"`.
+  stand-in for it, with `window.bitloginBitrelayStandIn = true`.
 - **Who:**
   - A new account, whose key the phrase rebuilds, claims as `setup: "new"`.
   - Any other account claims as `setup: "imported"`: an imported key, or one from before phrase-derived keys. It is
@@ -34,18 +34,19 @@ already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.
    - **A stale challenge:** a new one is asked for.
    - **A wrong device clock:** it says so.
 
-Every call carries a NIP-98 proof (kind 27235), signed by the everyday key in the worker. The proof gives:
+Every call is made by the worker, to BitRelay's pinned address only, never by the page. Each carries a NIP-98 proof
+(kind 27235), signed by the everyday key. The proof gives:
 - `u`: exactly `https://relay.bitblocks.network` plus the path;
 - `method`;
 - `payload`: the hex SHA-256 of the exact body, on a POST;
 - `nonce`: a fresh value.
 
-The worker signs a proof for those three calls only, with only the bodies above. BitRelay's address is pinned, and
+The worker signs a proof, and makes a call, for those three calls only, with only the bodies above. BitRelay's address is pinned, and
 its staging address is in no build.
 
 ## What this device keeps
 
-`bitlogin:bitrelay-enroll:<pubkey>` in `localStorage` records three things:
+`bitrelay-enroll:<pubkey>` in the worker's store, beside its session, records three things:
 - that the account is enrolled;
 - that the one-time offer was shown;
 - a kept yes, with its policy and the time after which it is claimed.

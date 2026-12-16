@@ -105,25 +105,18 @@ export interface EnrollMemory {
   /** They said yes and BitRelay said "try later": claimed again on a later visit, under this policy's disclosure. */
   pending?: { policyVersion: string; after: number };
 }
-const KEY = (pubkey: string) => `bitlogin:bitrelay-enroll:${pubkey}`;
-export function readMemory(storage: Pick<Storage, "getItem"> | null, pubkey: string): EnrollMemory {
+/** The memory as kept (the worker's store), read back safely: anything that doesn't read as one is none. */
+export function parseMemory(raw: string | undefined): EnrollMemory {
   try {
-    const m = JSON.parse(storage?.getItem(KEY(pubkey)) ?? "{}") as EnrollMemory;
+    const m = JSON.parse(raw ?? "{}") as EnrollMemory;
     if (m.enrolled === true) return { enrolled: true };
-    const pending = m.pending && typeof m.pending.policyVersion === "string" && Number.isFinite(m.pending.after) ? { pending: { policyVersion: m.pending.policyVersion, after: m.pending.after } } : {};
+    const pending = m.pending && typeof m.pending.policyVersion === "string" && Number.isFinite(m.pending.after) ? { pending: { policyVersion: m.pending.policyVersion.slice(0, 100), after: m.pending.after } } : {};
     return { ...(m.offered === true ? { offered: true as const } : {}), ...pending };
   } catch {
     return {};
   }
 }
-export function writeMemory(storage: Pick<Storage, "setItem" | "removeItem"> | null, pubkey: string, memory: EnrollMemory): void {
-  try {
-    if (!memory.enrolled && !memory.offered && !memory.pending) storage?.removeItem(KEY(pubkey));
-    else storage?.setItem(KEY(pubkey), JSON.stringify(memory.enrolled ? { enrolled: true } : memory));
-  } catch {
-    /* nothing kept: offered again, which is harmless */
-  }
-}
+export const memoryKey = (pubkey: string): string => `bitrelay-enroll:${pubkey}`;
 
 /** What the account page shows. */
 export type EnrollView =
@@ -136,11 +129,18 @@ export type EnrollView =
   | { t: "clock" }
   | { t: "unavailable" };
 
+/** What the worker's `bitrelayCall` gives back: BitRelay's answer as it came, and how this account's key came. */
+export interface BitrelayReply {
+  status: number;
+  body: unknown;
+  retryAfter: string | null;
+  setup: "new" | "imported";
+}
 export interface EnrollDeps {
-  /** The worker's `bitrelayProof`: a signed proof for this call, and how this account's key came. */
-  proof(p: { path: BitrelayPath; method: "GET" | "POST"; body?: string }): Promise<{ authorization: string; setup: "new" | "imported" }>;
-  fetch: typeof fetch;
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** The worker's `bitrelayCall`: the call made, with its proof, to the pinned address. Throws where it couldn't be. */
+  call(p: { path: BitrelayPath; body?: string }): Promise<BitrelayReply>;
+  /** The worker's `bitrelayMemory`: this account's memory on this device, read, or written and read back. */
+  memory(set?: EnrollMemory): Promise<EnrollMemory>;
   now(): number;
   /** Called whenever the view changes. */
   changed(): void;
@@ -162,30 +162,20 @@ export class BitrelayEnroll {
     this.view = view;
     this.deps.changed();
   }
-  private get memory(): EnrollMemory {
-    return readMemory(this.deps.storage, this.pubkey);
+  private async memory(): Promise<EnrollMemory> {
+    return this.deps.memory().catch(() => ({}));
   }
-  private remember(memory: EnrollMemory): void {
-    writeMemory(this.deps.storage, this.pubkey, memory);
+  private async remember(memory: EnrollMemory): Promise<void> {
+    await this.deps.memory(memory).catch(() => undefined);
   }
 
   /** One call, with a fresh proof; a replayed proof is signed again once. Anything that isn't an answer is "unavailable". */
   private async call(path: BitrelayPath, body?: string, again = true): Promise<BitrelayAnswer> {
-    const method = path === BITRELAY_PATHS.usage ? "GET" : "POST";
     let answer: BitrelayAnswer;
     try {
-      const { authorization, setup } = await this.deps.proof({ path, method, ...(body !== undefined ? { body } : {}) });
-      this.setup = setup;
-      const response = await this.deps.fetch(`${BITRELAY}${path}`, {
-        method,
-        headers: { Authorization: authorization, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-        ...(body !== undefined ? { body } : {}),
-        credentials: "omit",
-        cache: "no-store",
-        referrerPolicy: "no-referrer"
-      });
-      const parsed = await response.json().catch(() => null);
-      answer = readAnswer(path, response.status, parsed, response.headers.get("Retry-After"), this.deps.now());
+      const reply = await this.deps.call({ path, ...(body !== undefined ? { body } : {}) });
+      this.setup = reply.setup;
+      answer = readAnswer(path, reply.status, reply.body, reply.retryAfter, this.deps.now());
     } catch {
       answer = { t: "unavailable" };
     }
@@ -194,12 +184,13 @@ export class BitrelayEnroll {
 
   /** The account page was shown: is there anything to offer? */
   async check(): Promise<void> {
-    const memory = this.memory;
-    if (memory.enrolled || this.busy || this.view.t !== "hidden") return;
+    if (this.busy || this.view.t !== "hidden") return;
     this.busy = true;
     try {
+      const memory = await this.memory();
+      if (memory.enrolled) return;
       const answer = await this.call(BITRELAY_PATHS.usage);
-      if (answer.t === "enrolled") return this.remember({ enrolled: true });
+      if (answer.t === "enrolled") return await this.remember({ enrolled: true });
       if (answer.t !== "not-enrolled") return; // quietly: the account is unaffected, and asked again on a later visit
       if (memory.pending && this.deps.now() >= memory.pending.after) return await this.resume(memory.pending.policyVersion);
       this.show({ t: "offer", once: !memory.offered });
@@ -209,17 +200,17 @@ export class BitrelayEnroll {
   }
 
   /** "Not now" on the one-time offer: the lasting row stays. */
-  notNow(): void {
-    this.remember({ ...this.memory, offered: true });
+  async notNow(): Promise<void> {
     this.show({ t: "offer", once: false });
+    await this.remember({ ...(await this.memory()), offered: true });
   }
 
   /** Pressed: what the claim means, in BitRelay's own words. */
   async begin(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
-    this.remember({ ...this.memory, offered: true });
     this.show({ t: "working" });
+    await this.remember({ ...(await this.memory()), offered: true });
     try {
       await this.ask();
     } finally {
@@ -257,7 +248,7 @@ export class BitrelayEnroll {
     if (answer.t === "claimed") return this.finish(answer.plan ?? challenge.plan);
     if (answer.t === "busy") {
       // Their yes is kept, and claimed on a visit after BitRelay's day turns. Nothing is lost.
-      this.remember({ ...this.memory, offered: true, pending: { policyVersion, after: this.deps.now() + answer.retryAfter * 1000 } });
+      await this.remember({ ...(await this.memory()), offered: true, pending: { policyVersion, after: this.deps.now() + answer.retryAfter * 1000 } });
       return this.show({ t: "later" });
     }
     if (answer.t === "challenge-invalid" && retry) return this.resume(policyVersion);
@@ -278,8 +269,8 @@ export class BitrelayEnroll {
     this.fallBack(answer);
   }
 
-  private finish(plan: BitrelayPlan | null): void {
-    this.remember({ enrolled: true });
+  private async finish(plan: BitrelayPlan | null): Promise<void> {
+    await this.remember({ enrolled: true });
     this.challenge = null;
     this.show({ t: "done", words: plan ? planWords(plan) : "the BitLogin allowance on BitRelay" });
   }
@@ -293,6 +284,6 @@ export class BitrelayEnroll {
   /** Closed: the row, as before. */
   close(): void {
     this.challenge = null;
-    this.show(this.memory.enrolled ? { t: "hidden" } : { t: "offer", once: false });
+    this.show(this.view.t === "done" ? { t: "hidden" } : { t: "offer", once: false });
   }
 }

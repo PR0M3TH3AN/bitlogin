@@ -268,22 +268,15 @@ export class BitLoginAuthElement extends HTMLElement {
     try {
       // A local copy (development, the e2e) never asks the real BitRelay: only where a test has put a stand-in for it.
       const local = !SIGN_IN_ADDRESSES.includes(location.origin);
-      topLevel = window.top === window && isSignInAddress(location.origin) && (!local || window.localStorage.getItem("bitlogin:bitrelay-stand-in") === "1");
+      topLevel = window.top === window && isSignInAddress(location.origin) && (!local || (window as { bitloginBitrelayStandIn?: unknown }).bitloginBitrelayStandIn === true);
     } catch {
       topLevel = false;
     }
     if (!session || session.method !== "bitlogin" || !session.accountId || !topLevel) return (this.bitrelay = null);
     if (this.bitrelay?.pubkey !== session.publicKey) {
-      let storage: Storage | null = null;
-      try {
-        storage = window.localStorage;
-      } catch {
-        storage = null;
-      }
       this.bitrelay = new BitrelayEnroll(session.publicKey, {
-        proof: (p) => this.worker.bitrelayProof(p),
-        fetch: (input, init) => fetch(input, init),
-        storage,
+        call: (p) => this.worker.bitrelayCall(p),
+        memory: (set) => this.worker.bitrelayMemory(set ? { memory: set } : {}),
         now: () => Date.now(),
         changed: () => {
           if (this.screen === "dashboard") this.render();
@@ -1504,7 +1497,7 @@ export class BitLoginAuthElement extends HTMLElement {
       case "bitrelay-begin":
         return void this.bitrelay?.begin();
       case "bitrelay-not-now":
-        return this.bitrelay?.notNow();
+        return void this.bitrelay?.notNow();
       case "bitrelay-claim":
         return void this.bitrelay?.claim((this.root.querySelector("#bitrelay-key-saved") as HTMLInputElement | null)?.checked ?? false);
       case "bitrelay-close":

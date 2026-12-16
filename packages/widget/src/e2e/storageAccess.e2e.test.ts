@@ -1034,7 +1034,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     try {
       const context = await browser.newContext();
       // Only where a test puts a stand-in does a local copy ask "BitRelay" at all: the real one is never reached from here.
-      await context.addInitScript(() => window.localStorage.setItem("bitlogin:bitrelay-stand-in", "1"));
+      await context.addInitScript(() => void ((window as any).bitloginBitrelayStandIn = true));
       const calls: Array<{ path: string; method: string; body: string; proof: any; origin: string | undefined }> = [];
       let enrolled = false;
       let claims = 0;

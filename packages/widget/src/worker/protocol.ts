@@ -817,7 +817,8 @@ export type WorkerActionMap = {
   driveLoad: [Record<string, never>, DriveState];
   driveSave: [DriveSave, DriveState];
   /** A permission note for one file at one Blossom server (BUD-11), as the `Authorization` header carries it. */
-  bitrelayProof: [{ path: string; method: "GET" | "POST"; body?: string }, { authorization: string; setup: "new" | "imported" }];
+  bitrelayCall: [{ path: string; body?: string }, { status: number; body: unknown; retryAfter: string | null; setup: "new" | "imported" }];
+  bitrelayMemory: [{ memory?: { enrolled?: true; offered?: true; pending?: { policyVersion: string; after: number } } }, { enrolled?: true; offered?: true; pending?: { policyVersion: string; after: number } }];
   blossomAuth: [{ verb: "upload" | "delete" | "get"; server: string; sha256: string }, { token: string }];
   /** The account's own server list (BUD-03), and the servers people use, the user's follows first. */
   /** `ranked`: also the servers people use, for the screen where one is chosen. Without it, the account's own list alone. */

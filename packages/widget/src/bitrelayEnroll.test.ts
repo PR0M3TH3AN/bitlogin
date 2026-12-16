@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BITRELAY, BITRELAY_PATHS, BitrelayEnroll, claimBodyOk, readAnswer, readMemory, relayProofTemplate, type BitrelayPath } from "./bitrelayEnroll.js";
+import { BITRELAY, BITRELAY_PATHS, BitrelayEnroll, claimBodyOk, parseMemory, readAnswer, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "./bitrelayEnroll.js";
 
 const HASH = "a".repeat(64);
 const NONCE = "b".repeat(32);
@@ -44,27 +44,27 @@ describe("the proofs BitLogin signs for BitRelay (docs/bitrelay-enroll.md)", () 
   });
 });
 
-/** A stand-in BitRelay: answers by path, and records what it was sent. */
-function standIn(answers: Partial<Record<BitrelayPath, Array<[number, unknown, string?]>>>) {
-  const sent: Array<{ path: string; body?: string; authorization: string }> = [];
-  const store = new Map<string, string>();
+/** A stand-in for the worker's two operations and BitRelay behind them: answers by path, and records what it was sent. */
+function standIn(answers: Partial<Record<BitrelayPath, Array<[number, unknown] | [number, unknown, string]>>>) {
+  const sent: Array<{ path: string; body?: string; proof: number }> = [];
+  let kept: string | undefined;
   let clock = 1_000_000;
   let proofs = 0;
-  let changes = 0;
   const deps = {
-    proof: async (p: { path: BitrelayPath; method: string; body?: string }) => ({ authorization: `Nostr proof-${++proofs}-${p.path}`, setup: "imported" as const }),
-    fetch: (async (url: string, init: RequestInit) => {
-      const path = url.slice(BITRELAY.length) as BitrelayPath;
-      sent.push({ path, ...(init.body !== undefined ? { body: String(init.body) } : {}), authorization: (init.headers as Record<string, string>).Authorization ?? "" });
-      const next = answers[path]?.shift();
+    call: async (p: { path: BitrelayPath; body?: string }) => {
+      sent.push({ path: p.path, ...(p.body !== undefined ? { body: p.body } : {}), proof: ++proofs });
+      const next = answers[p.path]?.shift();
       if (!next) throw new TypeError("network");
-      return new Response(JSON.stringify(next[1]), { status: next[0], headers: next[2] ? { "Retry-After": next[2] } : {} });
-    }) as typeof fetch,
-    storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) },
+      return { status: next[0], body: next[1], retryAfter: next[2] ?? null, setup: "imported" as const };
+    },
+    memory: async (set?: EnrollMemory) => {
+      if (set !== undefined) kept = JSON.stringify(set);
+      return parseMemory(kept);
+    },
     now: () => clock,
-    changed: () => void changes++
+    changed: () => undefined
   };
-  return { deps, sent, store, tick: (ms: number) => (clock += ms), changes: () => changes };
+  return { deps, sent, kept: () => parseMemory(kept), tick: (ms: number) => (clock += ms) };
 }
 const CHALLENGE = (id = "c1", policyVersion = "p1") => [201, { pubkey: "me", challenge: id, expiresAt: 0, policyVersion, disclosure: "BitRelay keeps your public key and the time.", plan: PLAN }] as [number, unknown];
 const CLAIMED = [201, { pubkey: "me", alreadyEnrolled: false, account: { enrolled: true, setup: "imported", plan: PLAN } }] as [number, unknown];
@@ -76,7 +76,7 @@ describe("the claim on the account page", () => {
     const enroll = new BitrelayEnroll("me", relay.deps);
     await enroll.check();
     expect(enroll.view).toEqual({ t: "hidden" });
-    expect(readMemory(relay.deps.storage, "me")).toEqual({ enrolled: true });
+    expect(relay.kept()).toEqual({ enrolled: true });
     await new BitrelayEnroll("me", relay.deps).check();
     expect(relay.sent.map((s) => s.path)).toEqual([BITRELAY_PATHS.usage]);
   });
@@ -86,7 +86,7 @@ describe("the claim on the account page", () => {
     const enroll = new BitrelayEnroll("me", relay.deps);
     await enroll.check();
     expect(enroll.view).toEqual({ t: "offer", once: true });
-    enroll.notNow();
+    await enroll.notNow();
     expect(enroll.view).toEqual({ t: "offer", once: false });
     const again = new BitrelayEnroll("me", relay.deps);
     await again.check();
@@ -105,8 +105,8 @@ describe("the claim on the account page", () => {
     await enroll.claim(true);
     expect(enroll.view).toEqual({ t: "done", words: "10 MB of saved records and 100 new records a day on BitRelay" });
     expect(relay.sent.at(-1)).toMatchObject({ path: BITRELAY_PATHS.claim, body: JSON.stringify({ challenge: "c1", setup: "imported" }) });
-    expect(readMemory(relay.deps.storage, "me")).toEqual({ enrolled: true });
-    expect(new Set(relay.sent.map((s) => s.authorization)).size).toBe(relay.sent.length);
+    expect(relay.kept()).toEqual({ enrolled: true });
+    expect(new Set(relay.sent.map((s) => s.proof)).size).toBe(relay.sent.length);
   });
 
   it("closing the disclosure registers nothing", async () => {
@@ -155,7 +155,7 @@ describe("the claim on the account page", () => {
     const claims = relay.sent.filter((s) => s.path === BITRELAY_PATHS.claim);
     expect(claims).toHaveLength(2);
     expect(claims[0]!.body).toBe(claims[1]!.body);
-    expect(claims[0]!.authorization).not.toBe(claims[1]!.authorization);
+    expect(claims[0]!.proof).not.toBe(claims[1]!.proof);
   });
 
   it("a challenge gone stale is asked again; a changed policy shows its disclosure again", async () => {
