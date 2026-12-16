@@ -372,7 +372,7 @@ export interface HeadlessSigner {
    * Way 1, on BitLogin's own /headset/ page: offer a code for the world's signer (`to`, its one-time hand-off key, from
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
-  headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string): Promise<{ code: string; expires: number }>;
+  headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string, /** The phone's QR, as the browser's scan read it: answered instead of a code offered (Q2, Q3). */ scanned?: string): Promise<{ code: string; expires: number }>;
   headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }>;
   /** The whole account from a phone, opened by this page's own worker and kept as a password sign-in is (W5). */
   acceptAccount(sealed: { senderPublicKey: string; payload: string }): Promise<{ session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string }>;
@@ -386,6 +386,10 @@ export interface HeadlessSigner {
   pairPick(offer: string, number: number): Promise<void>;
   headsetCancel(): Promise<void>;
   pairFind(code: string): Promise<PairOffer[]>;
+  /** On the phone: show a QR for devices to scan (docs/phone-shows-the-code.md Q1). */
+  pairQrShow(): Promise<{ text: string; expires: number }>;
+  /** What answered it: one device (its offer), two or more (all refused), or nothing yet, or in time. */
+  pairQrPoll(): Promise<{ status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] }>;
   pairFound(offer: string): Promise<number>;
   pairEnd(offer: string): Promise<void>;
   pairAnswer(offer: string, number: number, family?: string, /** VR way, chosen on the phone. */ vr?: boolean): Promise<{ device: string; /** Way 2: the headset's own key, public half. */ deviceKey?: string; /** The whole account, where the offer asked for it: whether it was sent. */ account?: boolean }>;
@@ -843,8 +847,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairCancel() {
       await client.pairCancel();
     },
-    async headsetBegin(site, device, to, create, wants, account) {
-      return client.headsetBegin(site, device, to, create, wants, account);
+    async headsetBegin(site, device, to, create, wants, account, scanned) {
+      return client.headsetBegin(site, device, to, create, wants, account, scanned);
     },
     async acceptAccount(sealed) {
       return client.accountAccept(sealed);
@@ -869,6 +873,12 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     // Found, numbered and ended with nobody signed in too: a guest is secured from a phone that has no account yet.
     // The answer itself needs the account (the worker's own rule).
+    async pairQrShow() {
+      return client.pairQrShow();
+    },
+    async pairQrPoll() {
+      return client.pairQrPoll();
+    },
     async pairFind(code) {
       return (await client.pairFind(code)).offers;
     },

@@ -3,12 +3,12 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { accountPageOk, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, renderQrSvg, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
 const $ = (id) => document.getElementById(id);
-const STEPS = ["step-out", "step-holding", "step-code", "step-number", "step-type", "step-create", "step-secure", "step-ask"];
+const STEPS = ["step-out", "step-holding", "step-code", "step-qr", "step-number", "step-type", "step-create", "step-secure", "step-ask"];
 /** The press guard, as on Allow: a button shown less than this long ago does nothing (a tap meant for what was there). */
 const GUARD_MS = 900;
 let shownAt = 0;
@@ -95,18 +95,25 @@ $("step-code").addEventListener("submit", (e) => {
   show("step-holding");
 });
 
+/** The worker, the lock, and this phone's account taken up: false where it couldn't be, and it has ended. */
+const ready = async () => {
+  worker ??= await createHeadlessSigner(relays);
+  const lock = await worker.lockStatus().catch(() => null);
+  lockOn = lock?.on === true;
+  const restored = !me || lock?.locked ? null : await worker.restore().catch(() => null);
+  if (me && (!restored || restored.pubkey !== me.pubkey)) {
+    end(lock?.locked ? "BitLogin is locked on this phone. Open your account page, unlock it, then come back to this page." : "Sign in to BitLogin on this phone first, then come back to this page.");
+    return false;
+  }
+  return true;
+};
+
 const find = async (code) => {
   show(null);
   say("Looking for the headset.");
   try {
-    worker ??= await createHeadlessSigner(relays);
-    const lock = await worker.lockStatus().catch(() => null);
-    lockOn = lock?.on === true;
     shownCode = code;
-    const restored = !me || lock?.locked ? null : await worker.restore().catch(() => null);
-    if (me && (!restored || restored.pubkey !== me.pubkey)) {
-      return end(lock?.locked ? "BitLogin is locked on this phone. Open your account page, unlock it, then come back to this page." : "Sign in to BitLogin on this phone first, then come back to this page.");
-    }
+    if (!(await ready())) return;
     const offers = await worker.pairFind(code);
     if (offers.length === 0) return end("No headset is showing that code. Check it, or ask for a new one.");
     if (offers.length > 1) return end("Two devices are showing that code. Start again on the headset.");
@@ -160,16 +167,74 @@ const signInHere = async () => {
   show("step-secure");
 };
 
+// The phone shows the code (docs/phone-shows-the-code.md Q1, Q3, Q4): a QR of this phone's throwaway key and a secret,
+// for BitLogin's own page on the headset to scan. The device that answers it is found as a typed code's is, and goes on
+// the same way, with a four-digit number. Signed in only: an account is made from a typed code.
+let qrRun = 0;
+$("show-qr").addEventListener("click", () => {
+  if (!me) return show("step-out");
+  void showQr();
+});
+$("qr-type").addEventListener("click", () => {
+  // The QR stops being watched here; typing a code begins a pairing anew in the worker, and the QR is answered no more.
+  qrRun++;
+  show("step-code");
+  $("code").focus();
+});
+// Shown only while this page is in front (Q1): a phone left on a table shows nothing.
+document.addEventListener("visibilitychange", () => {
+  $("qr-box").hidden = document.hidden;
+});
+const showQr = async () => {
+  const run = ++qrRun;
+  show(null);
+  say("Making a code.");
+  try {
+    if (!(await ready())) return;
+    const { text, expires } = await worker.pairQrShow();
+    if (run !== qrRun) return;
+    const svg = new DOMParser().parseFromString(renderQrSvg(text, "A code for your headset to scan"), "image/svg+xml").documentElement;
+    $("qr-box").replaceChildren(document.importNode(svg, true));
+    $("qr-box").dataset.qr = text;
+    $("qr-box").hidden = document.hidden;
+    shownCode = "";
+    say("");
+    show("step-qr");
+    while (run === qrRun) {
+      $("qr-left").textContent = `It works for ${Math.max(0, Math.ceil((expires * 1000 - Date.now()) / 60_000))} more minutes.`;
+      const heard = await worker.pairQrPoll();
+      if (run !== qrRun) return;
+      if (heard.status === "expired") return end("The code ran out, and nothing was signed in. Start again to show a new one.");
+      if (heard.status === "two") return end("Two devices answered this code, so neither was signed in. Someone else may have seen it. Start again to show a new one.");
+      if (heard.status === "found") {
+        offer = heard.offers[0];
+        $("qr-box").replaceChildren();
+        // The whole account goes only to one of BitLogin's own pages (W2), before the number, as for a typed code.
+        if (offer.account && !accountPageOk(location.origin, offer.page)) {
+          await worker.pairEnd(offer.id).catch(() => {});
+          return end("That device asks for your whole account for a page that isn't BitLogin's own, so nothing was sent.");
+        }
+        return await showNumbers();
+      }
+      await new Promise((done) => setTimeout(done, 700));
+    }
+  } catch {
+    if (run === qrRun) end("That didn't work, and nothing was signed in. Start again.");
+  }
+};
+
 /** The headset is told a number, and the person is asked which number it shows. */
 const showNumbers = async () => {
   number = await worker.pairFound(offer.id);
   say("");
+  // From a QR, four digits (Q4), on the page that scanned it; from a typed code, two, beside the code.
+  $("number-where").textContent = offer.qr ? `On BitLogin's page on the ${offer.account && !offer.to ? "device" : "headset"} (${offer.device}).` : "It shows it beside the code.";
   $("numbers").replaceChildren(
-    ...numberChoices(number).map((n) => {
+    ...(offer.qr ? qrNumberChoices(number) : numberChoices(number)).map((n) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "btn secondary pair-number";
-      button.textContent = String(n);
+      button.textContent = offer.qr ? showQrNumber(n) : String(n);
       button.addEventListener("click", () => {
         if (shownLongEnough()) void tapped(n);
       });
@@ -254,7 +319,7 @@ const ask = () => {
     ? "It can do everything you can do here: your wallet, files, and signing in to sites."
     : `BitLogin on this headset (${new URL(offer.page ?? location.origin).host}) is signed in to your whole account too: your wallet, files, and signing in to sites.`;
   $("ask-only").textContent = wholeOnly ? "Only sign in a device you are holding." : "Only sign in a headset you are holding.";
-  $("ask-code").textContent = `Code ${shownCode}`;
+  $("ask-code").textContent = shownCode ? `Code ${shownCode}` : "";
   const known = knownAppName(offer.site);
   $("ask-lasts").textContent = [known ? `BitLogin knows this address: it is ${known}.` : "", lockOn ? "Your lock is on, so it stays signed in for this visit only." : ""].filter(Boolean).join(" ");
   // What the world's application asks for, where the offer carried it (2026-12-07): every item in words, before the one

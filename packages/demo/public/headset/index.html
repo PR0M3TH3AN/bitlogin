@@ -33,6 +33,14 @@
     <p id="check" class="connect-warning headset-check"><strong>Check that the address bar says bitlogin.network.</strong> If it says anything else, close this page: it isn't BitLogin's.</p>
     <p id="site-line" hidden><span id="site-what">Signing in</span> <span id="site" class="connect-site"></span></p>
 
+    <div id="step-scan" hidden>
+      <p><strong>Show this headset the code on your phone.</strong></p>
+      <p class="connect-small">On your phone, open <strong id="scan-phone-at">bitlogin.network/pair</strong> and press Show a code for the headset to scan. Then press the button here, and hold the phone in view.</p>
+      <div class="cta-row"><button id="scan-button" class="btn primary" type="button">Scan your phone's code</button></div>
+      <p class="connect-small"><button id="scan-typed" class="btn secondary" type="button">Can't scan? Show a code to type instead</button></p>
+    </div>
+    <p id="scan-number-line" class="headset-number" hidden>Tap <strong id="scan-number"></strong> on your phone.</p>
+
     <div id="step-code" hidden>
       <p>On your phone, scan this, or open <strong id="phone-at">bitlogin.network/pair</strong> and type the code.</p>
       <div id="qr" class="headset-qr" aria-hidden="true"></div>
