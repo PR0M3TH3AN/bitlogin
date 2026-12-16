@@ -5630,6 +5630,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // world to look for: only the scan and one short line, and success said plainly, with a way back.
         const fresh = await browser.newContext();
         await fresh.addInitScript(standIn);
+        // BitBrowser's Settings line (chromium 0034, browserTold.ts): what each page tells it, kept to be read.
+        await fresh.addInitScript(() => {
+          (window as any).nswp.signedIn = async (who: unknown) => {
+            ((window as any).__told ??= []).push(who);
+            return true;
+          };
+        });
         const cold = await fresh.newPage();
         await cold.goto(`${origin}/headset/`);
         await cold.locator("#scan-button").waitFor({ state: "visible", timeout: 60_000 });
@@ -5656,11 +5663,20 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await cold.locator("#title").textContent()).toBe("You're signed in");
         expect(await cold.locator("#said").textContent()).toBe("Signed in. Worlds that use BitLogin know you now: the first time in each, press Allow. Nothing to type.");
         expect(await cold.locator("#back-button").textContent()).toBe("Done");
+        // Told before the page can close: the npub, and nothing else of the account.
+        expect(await cold.evaluate(() => (window as any).__told)).toEqual([{ npub }]);
         await third.pair.locator("#said").filter({ hasText: "Signed in on that device, as your whole account." }).waitFor({ timeout: 60_000 });
         const own = await fresh.newPage();
         await own.goto(`${origin}/connect/`);
         await own.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 60_000 });
         expect(((await own.locator("#account-slot bitlogin-auth .pubkey").textContent()) ?? "").trim()).toBe(npub);
+        // /connect/ says it again on load, so a stale line is put right; a name only where one is known.
+        const told = (await own.evaluate(() => (window as any).__told)) as { npub: string; name?: string }[];
+        expect(told.length).toBeGreaterThan(0);
+        for (const who of told) expect(who.npub).toBe(npub);
+        // Signed out on the account page: the browser is told no one is.
+        await own.locator('#account-slot bitlogin-auth [data-action="logout"]').first().click();
+        await own.waitForFunction(() => (window as any).__told.at(-1) === null, null, { timeout: 30_000 });
         await fresh.close();
       } finally {
         for (const relay of relays) relay.keepsEphemeral = true;
