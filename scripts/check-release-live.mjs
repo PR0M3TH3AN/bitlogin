@@ -19,6 +19,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { underSource } from "./header-rules.mjs";
 
 // The checkout to compare: this one, or BITLOGIN_ROOT (to check bitlogin-main's build from another worktree).
 const root = process.env.BITLOGIN_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,23 +45,7 @@ const fetchLive = async (path) => {
 };
 
 // The headers vercel.json gives a path: every rule whose source matches it, later ones winning, as Vercel applies them.
-// The two shapes vercel.json uses, "/x/(.*)" and "/x/((?!a/|b/).*)", read as packages/widget/src/e2e/liveHeaders.ts
-// reads them; any other shape stops the check. No regular expression is built from the file.
-const underSource = (source, path) => {
-  const open = source.indexOf("(");
-  const prefix = source.slice(0, open);
-  const rest = source.slice(open);
-  const odd = () => {
-    throw new Error(`A header rule of a shape not read here: ${source}`);
-  };
-  if (open < 1 || !prefix.startsWith("/") || !prefix.endsWith("/")) odd();
-  if (!path.startsWith(prefix)) return false;
-  if (rest === "(.*)") return true;
-  if (!rest.startsWith("((?!") || !rest.endsWith(").*)")) odd();
-  const except = rest.slice("((?!".length, -").*)".length).split("|");
-  if (except.some((name) => !/^[a-z0-9-]+\/$/u.test(name))) odd();
-  return !except.some((name) => path.slice(prefix.length).startsWith(name));
-};
+// Its shapes are read in header-rules.mjs, as packages/widget/src/e2e/liveHeaders.ts reads them.
 const rules = JSON.parse(readFileSync(join(root, "vercel.json"), "utf8")).headers;
 const wantedHeaders = (path) => {
   const out = new Map();
