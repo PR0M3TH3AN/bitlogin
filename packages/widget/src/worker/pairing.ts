@@ -53,33 +53,73 @@ const ANSWER_REPEAT_MS = 30_000;
 /** Closes what `listen` opened; `reached` is how many relays it was listening on when it returned. */
 export type Listening = (() => void) & { reached: number };
 
-export async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS): Promise<Listening> {
+/**
+ * A relay that won't connect is asked again later each time, up to once a minute (2026-12-16: relay.mostr.pub answered
+ * 301, nostr-pub.wellorder.net 503 and nostr.oxtr.dev 502, each asked again about once a second while a code was up).
+ * Asked at its first chance once it connects again.
+ */
+export const RETRY_MOST_MS = 60_000;
+/**
+ * How long `listen` waits for the rest, once one relay is listening (2026-12-16): a relay that never answers holds
+ * nothing up for its 8 s, and joins when it can. With none yet, every relay is waited for, so a QR with no relay to
+ * hear it is said at once (`reached`).
+ */
+export const LISTEN_GRACE_MS = 1500;
+
+export async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS, mostMs = RETRY_MOST_MS): Promise<Listening> {
   const seen = new Set<string>();
   const connections: RelayConnection[] = [];
   const subs: { close(): void }[] = [];
+  let closed = false;
+  /** Relays that failed: when each is asked again, and how long it waited last. */
+  const later = new Map<RelayConnection, { at: number; wait: number }>();
+  const failed = (connection: RelayConnection) => {
+    const wait = Math.min((later.get(connection)?.wait ?? retryMs) * 2, mostMs);
+    later.set(connection, { at: Date.now() + wait, wait });
+  };
   // A socket that dropped is opened again: the connection asks for every subscription again as it opens. A no-op on
-  // an open one.
+  // an open one. One that keeps failing is asked less and less often.
   const watch = setInterval(() => {
-    for (const connection of connections) void connection.connect().catch(() => {});
+    const at = Date.now();
+    for (const connection of connections) {
+      const next = later.get(connection);
+      if (next && at < next.at) continue;
+      void connection.connect().then(
+        () => later.delete(connection),
+        () => failed(connection)
+      );
+    }
   }, retryMs);
-  await Promise.all(
-    urls.map(async (url) => {
-      try {
-        const connection = new RelayConnection(url);
-        connections.push(connection);
-        subs.push(
-          await connection.subscribeLive(filter, (event) => {
-            if (seen.has(event.id)) return;
-            seen.add(event.id);
-            onEvent(event);
-          })
-        );
-      } catch {
-        /* a relay that won't connect is left out */
-      }
-    })
-  );
+  const opening = urls.map(async (url) => {
+    const connection = new RelayConnection(url);
+    connections.push(connection);
+    try {
+      const sub = await connection.subscribeLive(filter, (event) => {
+        if (seen.has(event.id)) return;
+        seen.add(event.id);
+        onEvent(event);
+      });
+      if (closed) return void sub.close();
+      subs.push(sub);
+    } catch {
+      /* a relay that won't connect is left out, and asked again later */
+      failed(connection);
+    }
+  });
+  await new Promise<void>((done) => {
+    let grace: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (grace) clearTimeout(grace);
+      done();
+    };
+    void Promise.all(opening).then(finish);
+    for (const one of opening)
+      void one.then(() => {
+        if (subs.length && !grace) grace = setTimeout(finish, LISTEN_GRACE_MS);
+      });
+  });
   const close = () => {
+    closed = true;
     clearInterval(watch);
     for (const sub of subs) sub.close();
     for (const connection of connections) connection.close();

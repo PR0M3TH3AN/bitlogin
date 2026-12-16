@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAKE_CODE_MS, SCAN_WAIT_MS } from "../embedded/pairQr.js";
+import { MAKE_CODE_MS, SCAN_NUDGE_MS, SCAN_WAIT_MS } from "../embedded/pairQr.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json" };
@@ -90,7 +90,14 @@ describe.skipIf(!playwright)("every wait on the way to a code ends in words", ()
       // While the scan is open it is said as a scan, never as making a code.
       await box.getByText("Scanning. Hold your phone's code in view.").waitFor({ timeout: 10_000 });
       expect(await box.getByText("Making a code for your phone").count()).toBe(0);
-      await page.clock.fastForward(SCAN_WAIT_MS + 1000);
+      // The typed code is in view from the start, and offered first once nothing is read (SCAN_NUDGE_MS).
+      const typed = box.locator('[data-action="phone-typed"]');
+      expect(await typed.isVisible()).toBe(true);
+      expect(await typed.getAttribute("class")).toBe("secondary");
+      await page.clock.fastForward(SCAN_NUDGE_MS + 1000);
+      await box.getByText("Nothing read yet.", { exact: false }).waitFor({ timeout: 10_000 });
+      expect(await typed.getAttribute("class")).toBe("primary");
+      await page.clock.fastForward(SCAN_WAIT_MS - SCAN_NUDGE_MS);
       await box.getByText("The scan didn't answer.", { exact: false }).waitFor({ timeout: 10_000 });
       expect(await box.locator('[data-action="phone-scan"]').isVisible()).toBe(true);
       expect(await box.locator(".spinner").count()).toBe(0);
@@ -125,10 +132,31 @@ describe.skipIf(!playwright)("every wait on the way to a code ends in words", ()
       await page.goto(`${plain.origin}/headset/`, { waitUntil: "domcontentloaded" });
       await page.locator("#scan-button").click({ timeout: 60_000 });
       await page.locator("#said").filter({ hasText: "Scanning." }).waitFor({ timeout: 10_000 });
-      await page.clock.fastForward(SCAN_WAIT_MS + 1000);
+      expect(await page.locator("#scan-typed").isVisible()).toBe(true);
+      await page.clock.fastForward(SCAN_NUDGE_MS + 1000);
+      await page.locator("#said").filter({ hasText: "Nothing read yet." }).waitFor({ timeout: 10_000 });
+      expect(await page.locator("#scan-typed").getAttribute("class")).toBe("btn primary");
+      await page.clock.fastForward(SCAN_WAIT_MS - SCAN_NUDGE_MS);
       await page.locator("#said").filter({ hasText: "The scan didn't answer." }).waitFor({ timeout: 10_000 });
       expect(await page.locator("#scan-button").isEnabled()).toBe(true);
       expect(await page.locator("#scan-typed").isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
+  it("the typed code chosen while a scan is open is made at once, and the scan's later words never cover it", async () => {
+    const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+    try {
+      const { page } = await headset(browser);
+      await page.goto(`${held.origin}/headset/`, { waitUntil: "domcontentloaded" });
+      await page.locator("#scan-button").click({ timeout: 60_000 });
+      await page.locator("#said").filter({ hasText: "Scanning." }).waitFor({ timeout: 10_000 });
+      await page.locator("#scan-typed").click();
+      await page.locator("#said").filter({ hasText: "Making a code." }).waitFor({ timeout: 30_000 });
+      // Past the nudge: the line is the code's, not the scan's.
+      await page.clock.fastForward(SCAN_NUDGE_MS + 1000);
+      expect(await page.locator("#said").textContent()).not.toContain("Nothing read yet.");
     } finally {
       await browser.close();
     }

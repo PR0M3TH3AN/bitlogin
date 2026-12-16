@@ -83,6 +83,11 @@ export function makeQrSecret(): string {
  * - MAKE_CODE_MS: making a code, or answering a scanned one, start to finish (the worker, Argon2id, the relays).
  */
 export const SCAN_WAIT_MS = 120_000;
+/**
+ * A scan with nothing read after this long offers the typed code outright (2026-12-16, the orchestrator: two minutes is
+ * too long for a person in a headset). It is in view from the start; after this, it is the first thing offered.
+ */
+export const SCAN_NUDGE_MS = 20_000;
 export const MAKE_CODE_MS = 30_000;
 
 /** Thrown by `within` when the time is up. */

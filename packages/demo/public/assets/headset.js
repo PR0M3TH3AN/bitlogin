@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_WAIT_MS, showQrNumber, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
+import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -424,6 +424,13 @@ $("scan-button").addEventListener("click", async () => {
   $("scan-button").disabled = true;
   const run = ++makeRun;
   say("Scanning. Hold your phone's code in view.");
+  // The typed code in view while the scan is open, and offered first once nothing is read (SCAN_NUDGE_MS).
+  $("scan-other-ways").open = true;
+  const nudge = setTimeout(() => {
+    if (run !== makeRun) return;
+    $("scan-typed").className = "btn primary";
+    say("Nothing read yet. Hold your phone's code in view, or press Show a code to type on your phone instead.");
+  }, SCAN_NUDGE_MS);
   let text = null;
   let late = false;
   try {
@@ -433,6 +440,7 @@ $("scan-button").addEventListener("click", async () => {
     text = null;
     late = err instanceof TookTooLong;
   }
+  clearTimeout(nudge);
   if (run !== makeRun) return;
   $("scan-button").disabled = false;
   // Nothing read: the typed code, in view beside the press (2026-12-16).
@@ -468,6 +476,9 @@ $("scan-button").addEventListener("click", async () => {
   }
 });
 $("scan-typed").addEventListener("click", () => {
+  // A scan still open is let go: what it reads later, or its nudge, is not shown.
+  makeRun++;
+  $("scan-button").disabled = false;
   typedInstead = true;
   $("step-scan").hidden = true;
   void begin();
