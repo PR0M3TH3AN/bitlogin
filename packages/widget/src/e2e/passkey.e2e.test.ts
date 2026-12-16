@@ -49,14 +49,19 @@ import { liveHeaders } from "./liveHeaders.js";
 /**
  * "Back into VR" pressed on the headset page, which then closes: the close is what is checked. Playwright can report
  * the click itself as failed when the page closes before the click returns, so that failure is let pass only once
- * the page is closed.
+ * the page is closed. The page also goes back by itself 3 s after the sign-in (2026-12-16): one already closed is
+ * what was asked.
  */
 const pressBackIntoVr = async (p: { waitForEvent(e: "close", o: { timeout: number }): Promise<unknown>; isClosed(): boolean; locator(s: string): { click(o: { timeout: number }): Promise<void> } }, timeout = 60_000) => {
+  if (p.isClosed()) return;
   const closed = p.waitForEvent("close", { timeout });
   await p.locator("#back-button").click({ timeout }).catch((error: unknown) => {
     if (!p.isClosed()) throw error;
   });
-  await closed;
+  // Closed by itself between the look and the wait: the wait's own error is let pass, as the click's is.
+  await closed.catch((error: unknown) => {
+    if (!p.isClosed()) throw error;
+  });
 };
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = {
@@ -5293,7 +5298,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
         expect(await page.locator("#title").textContent()).toBe("You're signed in");
         expect(await page.locator("#said").textContent()).toContain("BitLogin on this headset is signed in too.");
-        await pressBackIntoVr(page, 30_000);
+        // Back into VR with no press (2026-12-16): the page says where it is going, then closes itself.
+        expect(await page.locator("#lead").textContent()).toBe("Going back into VR…");
+        await page.waitForEvent("close", { timeout: 30_000 }).catch((error: unknown) => {
+          if (!page.isClosed()) throw error;
+        });
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked), null, { timeout: 30_000 });
         const state = await world.evaluate(() => (window as any).ask({ t: "state" }));
         expect(state).toMatchObject({ unlocked: true, remembered: true });

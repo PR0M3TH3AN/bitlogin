@@ -100,16 +100,22 @@ window.addEventListener("focus", lookNow);
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && lookNow());
 
 /**
- * Back to the world, at the person's own press, once the phone has signed this headset in (2026-12-09: on a Quest,
- * a page that only closed itself, or said "Go back to the world" in small type, read as a crash). The world, in front
- * again, takes the person back into VR.
+ * Back to the world once the phone has signed this headset in: by itself after BACK_AFTER_MS, or at once at the press
+ * (2026-12-16, the orchestrator, on the owner's "decide when best for UX"). Only a page that closes itself gives the
+ * world its way back into VR. On 2026-12-09 a page that only closed itself, with nothing said, read as a crash on a
+ * Quest: so it says where it is going, and the button stays for anyone who wants to go now.
  */
+const BACK_AFTER_MS = 3000;
 const showBack = (told) => {
-  $("lead").textContent = "Press the button to go back into VR.";
+  $("lead").textContent = "Going back into VR…";
   $("back").hidden = false;
   $("back-button").focus();
-  $("back-button").onclick = () => {
-    // The phone is told first, or 3 s more at most: the button doesn't wait on a slow relay.
+  let going = false;
+  const go = () => {
+    if (going) return;
+    going = true;
+    clearTimeout(soon);
+    // The phone is told first, or 3 s more at most: going back doesn't wait on a slow relay.
     void Promise.race([told, new Promise((r) => setTimeout(r, 3000))]).then(() => {
       try {
         window.opener?.focus();
@@ -118,9 +124,15 @@ const showBack = (told) => {
       }
       window.close();
       // A page this browser won't close: the person closes it, and the world is behind it.
-      setTimeout(() => say("Close this page to go back into VR."), 500);
+      setTimeout(() => {
+        $("lead").textContent = "Press the button to go back into VR.";
+        going = false;
+        say("Close this page to go back into VR.");
+      }, 500);
     });
   };
+  const soon = setTimeout(go, BACK_AFTER_MS);
+  $("back-button").onclick = go;
 };
 
 const begin = async () => {
