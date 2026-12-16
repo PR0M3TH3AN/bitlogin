@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getPublicKeyHex, generatePrivateKey } from "@bitlogin/core/crypto";
 import { noAllowApp, NO_ALLOW_APP_FAMILIES } from "./family.js";
-import { handoffMessage, MONEY_RECORD_KINDS, readHandoffMessage } from "./policy.js";
+import { handoffMessage, MONEY_RECORD_KINDS, PROTOCOL_VERSION, readHandoffMessage, readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 
 /** BitBlocks' own apps with no Allow (docs/no-allow.md NA9): which sites, and the one new question. */
 describe("BitBlocks' own apps, signed in with no Allow (NA9)", () => {
@@ -22,6 +22,14 @@ describe("BitBlocks' own apps, signed in with no Allow (NA9)", () => {
       42
     ])
       expect(noAllowApp(no), String(no)).toBe(false);
+  });
+
+  it("tells a client that waits through \"asking\" from one that doesn't: only its own word, `asks: true`, counts", () => {
+    const set = { name: "An app", sign: [1], read: [7375] };
+    const want = (extra: Record<string, unknown>) => readSignerRequest({ nswp: SIGNER_PROTOCOL, v: PROTOCOL_VERSION, id: "w1", t: "want", permissions: set, ...extra });
+    expect(want({ asks: true })).toMatchObject({ t: "want", asks: true });
+    // 79261c5's client sends no `asks`: it is an older client, and keeps its Allow.
+    for (const older of [{}, { asks: "true" }, { asks: 1 }, { asks: false }]) expect(want(older), JSON.stringify(older)).not.toHaveProperty("asks");
   });
 
   it("asks to open a NIP-60 wallet record by kind and time only, and nothing else", () => {

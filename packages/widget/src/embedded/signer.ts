@@ -135,6 +135,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let app: AppPermissions | null = null;
   /** What the site has said it wants, for the window to show the next time it is opened. Approves nothing. */
   let wanted: AppPermissions | null = null;
+  /** The page's client said it waits through "asking" (NA9): only then is its set held with no Allow. */
+  let wantedAsks = false;
   /** The site asked for a set it may not hold at this address. The window says so, so the user is not shown the
    *  plain question with no word that more was asked. */
   let turnedDown = false;
@@ -363,7 +365,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
   const takeUp = async (makeGuest = false): Promise<void> => {
     if (!site) return;
-    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined);
+    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted && wantedAsks ? wanted : undefined);
     if (!kept) return;
     visitor = kept.visitor === true;
     noAsk = visitor && kept.noAsk === true;
@@ -570,6 +572,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // may not hold at all (a kind reserved to another address) is not remembered, so the window never shows it.
       const taken = mayHold(site, ask.permissions);
       wanted = taken ? ask.permissions : null;
+      wantedAsks = ask.asks === true;
       turnedDown = !taken;
       // The page is an application's own client: from here this frame may take up the address's own set, where one
       // was allowed. Until it said so, it was a site of the family, as any frame here that declares nothing stays.

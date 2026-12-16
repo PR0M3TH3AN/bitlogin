@@ -413,7 +413,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
         const answered = await Promise.race([request({ t: "want", family, ...(asGuest ? { guest: true } : {}) }).then(() => true, () => false), new Promise<boolean>((done) => setTimeout(() => done(false), FAMILY_WAIT_MS))]);
         if (!answered || familyTaken === undefined) familyTaken = false;
       }
-      await request({ t: "want", permissions: wanted });
+      // `asks`: this client waits through BitLogin's question on a wallet record or a deletion (docs/no-allow.md NA9).
+      await request({ t: "want", permissions: wanted, asks: true });
       return current;
     })().catch((error: unknown) => {
       introduced = null;

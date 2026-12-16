@@ -357,7 +357,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
-  it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; an app elsewhere still needs its Allow", async () => {
+  it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; a client older than NA9 keeps its Allow and every answer at once; an app elsewhere still needs its Allow", async () => {
     const APP = "https://relay.bitblocks.network";
     const set = { name: "A BitBlocks app", sign: [1, 5, 7375], read: [7375], appData: [], proofs: [], peers: [] };
     const browser = await launch();
@@ -369,7 +369,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const page = await context.newPage();
       await page.goto(`${APP}/app.html`);
       await page.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
-      expect((await askWorld(page, { t: "want", permissions: set })).reply).toMatchObject({ taken: true });
+      expect((await askWorld(page, { t: "want", permissions: set, asks: true })).reply).toMatchObject({ taken: true });
       // No Allow: the account signed in to BitLogin, holding the app's set, and nothing kept for it.
       await expect.poll(async () => (await askWorld(page, { t: "state" })).reply, { timeout: 60_000 }).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
       // In its set, with no question: a note, and a wallet record sealed to the account.
@@ -402,11 +402,30 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       expect(deleting.reply.t).toBe("asking");
       await sayYes("Ask relays to delete this?");
       expect(await laterReply(page, deleting.id)).toMatchObject({ t: "signed", event: { kind: 5, pubkey: me } });
+      // An older client at the same address (79261c5's bitlogin-client.js declares its set with no `asks`, and takes
+      // "asking" for a refusal): today's way, untouched. Nothing with no Allow; after its Allow, every answer at once.
+      const older = await context.newPage();
+      await older.goto(`${APP}/app.html`);
+      await older.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
+      expect((await askWorld(older, { t: "want", permissions: set })).reply).toMatchObject({ taken: true, unlocked: false });
+      expect(await signRefused(older)).toBe(true);
+      const allowing = context.waitForEvent("page", { timeout: 60_000 });
+      await older.mouse.click(5, 5);
+      expect(await older.evaluate(() => (window as any).openBitLogin())).toBe(true);
+      const allowWin = await allowing;
+      await allowWin.locator("#allow").waitFor({ state: "visible", timeout: 120_000 });
+      await allowWin.waitForTimeout(1200);
+      await allowWin.locator("#allow").click();
+      await older.waitForFunction(() => (window as any).replies.some((r: { t: string; unlocked?: boolean; id?: string }) => r.t === "state" && r.unlocked === true && !r.id), undefined, { timeout: 60_000 });
+      const read = await askWorld(older, { t: "read", event: record.event });
+      expect(read.reply).toMatchObject({ t: "text", text: "the proofs" });
+      const deleted = await askWorld(older, { t: "sign", event: { kind: 5, content: "", tags: [["e", (record.event as { id: string }).id]], created_at: Math.floor(Date.now() / 1000) } });
+      expect(deleted.reply).toMatchObject({ t: "signed", event: { kind: 5, pubkey: me } });
       // The same set from an app elsewhere: nothing until its Allow.
       const other = await context.newPage();
       await other.goto(`${world}/world.html`);
       await other.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
-      expect((await askWorld(other, { t: "want", permissions: set })).reply).toMatchObject({ taken: true, unlocked: false });
+      expect((await askWorld(other, { t: "want", permissions: set, asks: true })).reply).toMatchObject({ taken: true, unlocked: false });
       expect(await signRefused(other)).toBe(true);
     } finally {
       await browser.close();

@@ -149,7 +149,7 @@ describe("the embedded signer and the window, as written", () => {
     // And an application's own set only by a frame whose page declared one (the rule per frame, signerGrant.ts).
     // Signed in means signed in (docs/no-allow.md, the owner 2026-12-16): where nothing is kept, the account signed in
     // to BitLogin itself, taken up in the worker on BitLogin's own storage, behind the one switch that can put it back.
-    expect(signer).toContain("restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined)");
+    expect(signer).toContain("restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted && wantedAsks ? wanted : undefined)");
     expect(signer).toContain("if (taken && !declares) {");
     expect(signer.split("declares = true").length - 1).toBe(1);
     expect(signer.split("restoreSignerGrant(").length - 1).toBe(1);

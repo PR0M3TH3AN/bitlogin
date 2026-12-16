@@ -277,7 +277,16 @@ export type SignerRequest =
   | { t: "open"; id: string; event: unknown }
   // From an application (§SW9). A world sends none of these.
   /** What the application would like to be approved for. Shown in the window the next time it is opened. */
-  | { t: "want"; id: string; permissions: AppPermissions }
+  | {
+      t: "want";
+      id: string;
+      permissions: AppPermissions;
+      /**
+       * The client waits through "asking" on `read` and `sign` (docs/no-allow.md NA9). Only such a client is given its set
+       * with no Allow at a BitBlocks address: an older one would take the question for a refusal, so it keeps its Allow.
+       */
+      asks?: true;
+    }
   // From a world that would be let do more than a note and a reaction (NSWP-10, "Asking for more"; follows.ts).
   /** By name, from a short closed list. It approves nothing: the window shows it, in BitLogin's words. */
   | { t: "wantMore"; id: string; more: WorldMore[] }
@@ -544,7 +553,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "reach" && Array.isArray(d.relays) && d.relays.length <= 8 && d.relays.every((r) => typeof r === "string" && r.length <= 200)) return { t: "reach", id: d.id, relays: d.relays as string[] };
   if (d.t === "want") {
     const permissions = readPermissions(d.permissions);
-    return permissions ? { t: "want", id: d.id, permissions } : null;
+    return permissions ? { t: "want", id: d.id, permissions, ...(d.asks === true ? { asks: true as const } : {}) } : null;
   }
   if ((d.t === "encrypt" || d.t === "decrypt") && typeof d.peer === "string" && HEX64.test(d.peer) && typeof d.text === "string" && d.text.length <= 200_000) {
     return { t: d.t, id: d.id, peer: d.peer, text: d.text, scheme: d.scheme === "nip04" ? "nip04" : "nip44" };
