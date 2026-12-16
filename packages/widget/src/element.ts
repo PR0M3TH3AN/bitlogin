@@ -34,7 +34,7 @@ import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
 import { isSignInAddress } from "./embedded/permissions.js";
-import { MAKE_CODE_MS, readQrText, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./embedded/pairQr.js";
+import { MAKE_CODE_MS, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./embedded/pairQr.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
 const withStoresLine = (message: string): string => {
@@ -142,6 +142,9 @@ export class BitLoginAuthElement extends HTMLElement {
   private phoneScanReady = false;
   /** The browser's scan is open: said as a scan, never as making a code (2026-12-16). */
   private phoneScanning = false;
+  /** Nothing read after SCAN_NUDGE_MS: the typed code is offered first. */
+  private phoneScanSlow = false;
+  private phoneSlowTimer: ReturnType<typeof setTimeout> | null = null;
   /** A scan that read nothing opens "Other ways", so the typed code is one press away, in view (2026-12-16). */
   private phoneOtherOpen = false;
   /** The person asked for the typed code instead of the scan, on this screen. */
@@ -1965,8 +1968,15 @@ export class BitLoginAuthElement extends HTMLElement {
     const run = ++this.phoneRun;
     this.phoneScanReady = false;
     this.phoneScanning = true;
+    this.phoneScanSlow = false;
     this.phoneSaid = "";
     this.render();
+    this.phoneSlowTimer = setTimeout(() => {
+      this.phoneSlowTimer = null;
+      if (run !== this.phoneRun || !this.phoneScanning) return;
+      this.phoneScanSlow = true;
+      this.render();
+    }, SCAN_NUDGE_MS);
     let text: unknown = null;
     let late = false;
     try {
@@ -1976,8 +1986,11 @@ export class BitLoginAuthElement extends HTMLElement {
       text = null;
       late = err instanceof TookTooLong;
     }
+    if (this.phoneSlowTimer !== null) clearTimeout(this.phoneSlowTimer);
+    this.phoneSlowTimer = null;
     if (run !== this.phoneRun) return;
     this.phoneScanning = false;
+    this.phoneScanSlow = false;
     if (this.screen !== "phone") return;
     if (typeof text !== "string" || !readQrText(text)) {
       this.phoneScanReady = true;
@@ -2106,6 +2119,9 @@ export class BitLoginAuthElement extends HTMLElement {
     this.phoneRun++;
     this.phoneOffer = null;
     this.phoneScanning = false;
+    this.phoneScanSlow = false;
+    if (this.phoneSlowTimer !== null) clearTimeout(this.phoneSlowTimer);
+    this.phoneSlowTimer = null;
   }
 
   private async handleLoginSubmit(): Promise<void> {
@@ -3068,7 +3084,9 @@ export class BitLoginAuthElement extends HTMLElement {
              ${offer.number !== undefined ? `<p class="phone-number">Your phone asks: <strong data-phone-number>${offer.number}</strong></p>` : ""}
              <p class="small">The code lasts ${offer.minutes} minutes and works once. Your phone has to be signed in to BitLogin.</p>`
           : this.phoneScanning
-            ? `<p class="sub"><span class="spinner"></span>Scanning. Hold your phone's code in view.</p>`
+            ? // The typed code in view while the scan is open, and offered first once nothing is read (SCAN_NUDGE_MS).
+              `<p class="sub"><span class="spinner"></span>${this.phoneScanSlow ? "Nothing read yet. Hold your phone's code in view, or show a code to type on your phone instead." : "Scanning. Hold your phone's code in view."}</p>
+               <button class="${this.phoneScanSlow ? "primary" : "secondary"}" type="button" data-action="phone-typed">Show a code to type on your phone instead</button>`
           : this.phoneSaid
             ? `<button class="secondary" type="button" data-action="goto-phone">Show a new code</button>`
             : `<p class="sub"><span class="spinner"></span>Making a code for your phone…</p>`;
