@@ -551,6 +551,41 @@ const askPostOrFollow = () => {
     }
   };
 };
+/**
+ * A BitBlocks app opening one of the person's NIP-60 wallet records (docs/no-allow.md NA9): asked each time, with no
+ * "Don't ask again", since what is inside is money. The record stays with the app's signer: this page says only which
+ * kind it is and when it was made, and the signer opens it on the yes.
+ */
+const UNSEAL_WORDS = {
+  7375: ["Open your ecash tokens?", "These are tokens you hold. Anyone who reads them can spend them."],
+  7376: ["Open your ecash wallet's history?", "This is what your wallet received and spent, and when."],
+  17375: ["Open your ecash wallet?", "This holds your wallet's own key and the mints it uses. Anyone who reads it can take what the wallet receives."]
+};
+const askUnseal = () => {
+  if (!sameAccount()) return;
+  const asked = found.ask;
+  const [title, warning] = UNSEAL_WORDS[asked.kind];
+  $("confirm-title").textContent = title;
+  $("confirm-site").textContent = found.site;
+  $("confirm-each").textContent = "This site is asking. You are asked each time it opens one.";
+  $("confirm-who").textContent = who.name || "An account with no name";
+  $("confirm-who-key").textContent = who.npub;
+  $("confirm-warning").textContent = warning;
+  fill("confirm-lines", [asked.created ? `Saved ${new Date(asked.created * 1000).toLocaleString()}` : "When it was saved isn't known."]);
+  $("confirm-no-ask-row").hidden = true;
+  $("confirm-yes").textContent = "Open it";
+  $("confirm-no").textContent = "Don't open";
+  status("A site wants to open a record of your money.");
+  toClient({ t: "size", size: "menu" });
+  $("confirm").hidden = false;
+  askedAt = performance.now();
+  $("confirm-no").onclick = () => void answered(null);
+  $("confirm-yes").onclick = () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    $("confirm-yes").disabled = true;
+    void answered({ confirmed: true }, "Done. It was opened for the site.");
+  };
+};
 const askSign = async () => {
   if (!sameAccount()) return;
   const event = found.ask.event;
@@ -803,7 +838,7 @@ const ask = () => {
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

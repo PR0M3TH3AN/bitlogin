@@ -277,7 +277,17 @@ export type SignerRequest =
   | { t: "open"; id: string; event: unknown }
   // From an application (§SW9). A world sends none of these.
   /** What the application would like to be approved for. Shown in the window the next time it is opened. */
-  | { t: "want"; id: string; permissions: AppPermissions }
+  | {
+      t: "want";
+      id: string;
+      permissions: AppPermissions;
+      /**
+       * The client waits through "asking" on `read` and `sign` (docs/no-allow.md NA9). At a BitBlocks address, only such a
+       * client is asked about a wallet record or a deletion; an older one, which would take the question for a refusal,
+       * is refused them.
+       */
+      asks?: true;
+    }
   // From a world that would be let do more than a note and a reaction (NSWP-10, "Asking for more"; follows.ts).
   /** By name, from a short closed list. It approves nothing: the window shows it, in BitLogin's words. */
   | { t: "wantMore"; id: string; more: WorldMore[] }
@@ -544,7 +554,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "reach" && Array.isArray(d.relays) && d.relays.length <= 8 && d.relays.every((r) => typeof r === "string" && r.length <= 200)) return { t: "reach", id: d.id, relays: d.relays as string[] };
   if (d.t === "want") {
     const permissions = readPermissions(d.permissions);
-    return permissions ? { t: "want", id: d.id, permissions } : null;
+    return permissions ? { t: "want", id: d.id, permissions, ...(d.asks === true ? { asks: true as const } : {}) } : null;
   }
   if ((d.t === "encrypt" || d.t === "decrypt") && typeof d.peer === "string" && HEX64.test(d.peer) && typeof d.text === "string" && d.text.length <= 200_000) {
     return { t: d.t, id: d.id, peer: d.peer, text: d.text, scheme: d.scheme === "nip04" ? "nip04" : "nip44" };
@@ -599,7 +609,16 @@ export type Asked =
   | { what: "buy"; listing: string }
   | { what: "guests"; world: string; list: NostrEvent | null; change: GuestChange; key: string; none: boolean }
   | ({ what: "save"; private: boolean } & OfferedFile)
-  | { what: "pick" };
+  | { what: "pick" }
+  /**
+   * One of the person's NIP-60 wallet records, opened for a BitBlocks app that holds them with no Allow (docs/no-allow.md
+   * NA9): asked at each opening, since what is inside is money. The record stays with the frame; the page sees only
+   * which kind it is and when it was made, and answers yes or no. The frame opens it on the yes.
+   */
+  | { what: "unseal"; kind: number; created: number };
+
+/** The NIP-60 records whose opening asks each time, for a BitBlocks app (NA9): ecash proofs, their history, the wallet. */
+export const MONEY_RECORD_KINDS: readonly number[] = [7375, 7376, 17375];
 
 /** The longest text a purchase may deliver to a site (a key for a sealed world, say). */
 export const DELIVERY_MOST = 20_000;
@@ -673,6 +692,10 @@ function readAsked(input: unknown, world: string): Asked | null {
     const add = typeof f.add === "string" && HEX64.test(f.add) ? f.add : null;
     const remove = typeof f.remove === "string" && HEX64.test(f.remove) ? f.remove : null;
     return (add ? !remove && f.remove === undefined : !!remove && f.add === undefined) ? { what: "follow", ...(add ? { add } : { remove: remove! }) } : null;
+  }
+  if (a.what === "unseal") {
+    const u = a as { kind?: unknown; created?: unknown };
+    return typeof u.kind === "number" && MONEY_RECORD_KINDS.includes(u.kind) && typeof u.created === "number" && Number.isInteger(u.created) && u.created >= 0 ? { what: "unseal", kind: u.kind, created: u.created } : null;
   }
   if (a.what === "post") {
     // Only a note, prepared as a world's note is, with the site's mark, and read back as itself.
