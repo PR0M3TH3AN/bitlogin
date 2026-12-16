@@ -43,7 +43,7 @@ Replies: `{ t: "asking", id }` at once, then `{ t: "signed", id, event, files: {
 | `guest` | signed in as a guest account, not yet secured |
 | `item` | a sale, a behaviour or place NSWP doesn't know, or a description that doesn't build |
 | `files` | a file that isn't what its place takes, too large, or missing |
-| `host` | the person has no file server, or none took the files: nothing was signed |
+| `host` | no file server could be used (their list couldn't be read, or BitBlocks' wasn't offered or pressed), or none took the files: nothing was signed |
 | `slow` | more than two asks a minute, or ten an hour |
 | (none) | the person said no, or nothing came back |
 
@@ -65,7 +65,9 @@ refuses a note that still holds a stand-in.
 
 ## Saving the files
 
-Public, in the world's own folder in the person's Files, through the same engine as Files (docs/files.md). A server
+Public, in the world's own folder in the person's Files, through the same engine as Files (docs/files.md). A person
+who has chosen no file server is offered BitBlocks' own on the card, and the same press makes it theirs (docs/files.md
+F5; the owner, 2026-12-16). A server
 that charges is paid as Files pays it: from the person's ecash wallet, without asking up to what they allowed there,
 and otherwise only on a yes to the server's own question, asked on the same card. **If signing fails after the files
 were saved, they stay on the server** (the owner, 2026-12-16): they are in the person's Files, where they can delete
@@ -96,4 +98,3 @@ files it names." Buttons: "Publish it" and "No".
   their key later); the fee is BitUnlock's published policy (1%, at least 10 sats, from the seller's part only); share
   lines show only once the owner switches shares on, the world that brought the buyer then being one. A maker who isn't
   yet a BitUnlock seller is told on the page how to become one, inside the game where possible.
-- `blossom.bitblocks.network` offered in a new account's server list (kind 10063), with the person's yes.

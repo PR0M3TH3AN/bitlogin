@@ -102,6 +102,20 @@ change, and nothing else: no name, no server, no hash, no key.
   take a file from this account (BUD-06), and marked **Free, any file**,
   **Pictures and video only**, **Charges**, **Not open to you** or
   **Didn't say**. A count is a hint, and the screen says so.
+- **BitBlocks' own server is suggested** (the owner, 2026-12-16): `https://blossom.bitblocks.network`, BitRelay's
+  Blossom (`SUGGESTED_SERVER`, `drive/tree.ts`). It is shown first under "Suggested" on the servers screen until it is
+  chosen, marked like any other by asking it (BUD-06), and **added to the person's list only by their press**. At a
+  press that saves files (a Forge item or a look, docs/forge-items.md) by a person whose list was read and is empty,
+  the card says so and offers it in words: "You haven't chosen a file server yet. Publishing it also makes
+  blossom.bitblocks.network, BitBlocks' own file server, yours, and saves the files there in public." The press then
+  publishes their list naming it (kind 10063) before saving. It counts only where that line was on the card when they
+  pressed. Its room and file size are the server's own (BitRelay's, at the time of writing: 25 MB for a BitLogin
+  account, files up to 2 MB); like any server, it refuses a file over them in its own words.
+  - It needs nothing in BitLogin's content rules: Files and the press run only on `/connect/` and `/connect/panel/`,
+    whose `connect-src` already takes `https:`. The upload is fetched by the page; the worker only signs.
+  - Its permission note is the one every server gets: `["t", verb]`, `["expiration", now + 300]`,
+    `["server", "blossom.bitblocks.network"]` (the host name, lower case) and `["x", sha256]`, sent as
+    `Authorization: Nostr <base64url, no padding>` (`worker/driveStore.ts`).
 - **Many public servers take pictures and video only.** Asked on
   2026-11-21 with a throwaway key and nothing uploaded, five of the eight
   most listed servers refused `application/octet-stream` or did not

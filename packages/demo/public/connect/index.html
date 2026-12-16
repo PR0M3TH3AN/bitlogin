@@ -168,6 +168,7 @@
     </div>
     <ul id="look-lines"></ul>
     <p id="look-first" class="connect-warning" hidden></p>
+    <p id="look-server" class="connect-warning" hidden></p>
     <form id="look-pay" class="connect-warning" hidden>
       <p id="look-pay-words"></p>
       <button id="look-pay-yes" class="btn primary" type="submit">Pay it</button>
@@ -190,6 +191,7 @@
     <p id="item-name" class="connect-who"></p>
     <ul id="item-lines"></ul>
     <p id="item-replaces" class="connect-warning" hidden></p>
+    <p id="item-server" class="connect-warning" hidden></p>
     <p class="connect-small">It's published in public, under your name: anyone can see it and the files it names.</p>
     <form id="item-pay" class="connect-warning" hidden>
       <p id="item-pay-words"></p>
@@ -503,6 +505,11 @@
       <ul id="files-mine" class="ecash-mints"></ul>
       <p id="files-mine-empty" class="ecash-quiet" hidden>You haven't chosen one yet.</p>
       <p class="ecash-quiet">Servers don't say how much room you have. What is shown is what you keep on each; a server says so only when it is full.</p>
+      <div id="files-suggested-box" hidden>
+        <h2 class="ecash-sub">Suggested</h2>
+        <p class="ecash-quiet">BitBlocks' own file server, free for BitLogin accounts. Like any server, it keeps your files only as long as it runs.</p>
+        <ul id="files-suggested" class="ecash-picks"></ul>
+      </div>
       <h2 class="ecash-sub">Servers people use</h2>
       <p id="files-picks-note" class="ecash-quiet">Looking on Nostr for the servers people use.</p>
       <ul id="files-picks" class="ecash-picks"></ul>
@@ -585,6 +592,9 @@
     <div class="connect-warning">
       <p>BitLogin shows your recovery phrase and private key only when you ask, here. Nothing else should ever ask you to type them in, and a world never needs them.</p>
     </div>
+    <!-- The account itself first, before the doors to Files, Purchases and the wallet (the owner and the orchestrator,
+         2026-12-16: below them it was missed). -->
+    <div id="account-slot"></div>
     <button id="open-files" class="ecash-door" type="button"><span class="ecash-door-name">Files <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Your files and folders, public or private, kept on servers you choose</span></button>
     <button id="open-library" class="ecash-door" type="button"><span class="ecash-door-name">Purchases <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Receipts for what you've bought in a world</span></button>
     <button id="open-ecash" class="ecash-door" type="button"><span class="ecash-door-name">Ecash wallet <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Sats you can spend in a world with one press</span></button>
@@ -602,7 +612,6 @@
       </div>
       <p id="sessions-relay-said" class="connect-small" role="status"></p>
     </form>
-    <div id="account-slot"></div>
     <div class="cta-row"><button id="account-back" class="btn secondary" type="button">Back</button></div>
   </section>
   <p class="panel-foot" data-panel-only hidden><button id="advanced" class="connect-link" type="button" data-bitlogin-name="account">My account</button> <span id="panel-client"></span></p>

@@ -485,6 +485,7 @@ const askLook = async () => {
   fill("look-lines", words.lines);
   $("look-first").textContent = LOOK_WORDS.first;
   $("look-first").hidden = !words.first;
+  void offerServer("look", found.ask.files);
   $("look-yes").textContent = LOOK_WORDS.yes;
   $("look-no").textContent = LOOK_WORDS.no;
   status("A site is asking to change how you look in every world. Read it first.");
@@ -494,6 +495,8 @@ const askLook = async () => {
   $("look-no").onclick = () => void answered(null);
   $("look-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
+    // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
+    const shownAtPress = !$("look-server").hidden;
     $("look-yes").disabled = true;
     let session = null;
     try {
@@ -506,7 +509,7 @@ const askLook = async () => {
       if (found.ask.files?.length) {
         status("Saving the model to your file servers.");
         const { saveForPress, NoHost } = await import("./press-files.js");
-        const where = await saveForPress(session, found.site, found.ask.files, askToPay("look")).catch((err) => (err instanceof NoHost ? "host" : null));
+        const where = await saveForPress(session, found.site, found.ask.files, askToPay("look"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null));
         if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take the model, so nothing was changed."));
         tags = where && fillStandins(event.tags, where);
         if (!tags) throw new Error("not saved");
@@ -547,6 +550,24 @@ const askToPay = (card) => (sats, server) =>
     $(`${card}-pay-no`).onclick = () => end(false);
   });
 /**
+ * A press that saves files, for a person who has chosen no file server: BitBlocks' own is offered on the card, said in
+ * words, and made theirs by the same press (the owner, 2026-12-16). Resolves to whether it was offered.
+ */
+const offerServer = (card, files) => {
+  $(`${card}-server`).hidden = true;
+  if (!files?.length) return Promise.resolve(false);
+  return prepare()
+    .then(async (session) => (await import("./press-files.js")).serverToOffer(session))
+    .then((address) => {
+      if (!address || finished) return false;
+      const words = card === "item" ? "Publishing it" : "Using this look";
+      $(`${card}-server`).textContent = `You haven't chosen a file server yet. ${words} also makes ${new URL(address).host}, BitBlocks' own file server, yours, and saves the files there in public.`;
+      $(`${card}-server`).hidden = false;
+      return true;
+    })
+    .catch(() => false);
+};
+/**
  * An item the person makes (the Forge, 2026-12-16): what it is in words, what it replaces where they have one by that
  * name, and its files. At the one press, the files are saved to their own servers and the item, as BitLogin built it,
  * is signed and published. Asked each time. The world's signer checks it is the item that was asked.
@@ -562,6 +583,7 @@ const askItem = async () => {
   $("item-name").textContent = words.title;
   fill("item-lines", words.lines);
   $("item-replaces").hidden = true;
+  void offerServer("item", asked.files);
   $("item-yes").disabled = false;
   status("A site is asking to publish an item you made. Read it first.");
   toClient({ t: "size", size: "menu" });
@@ -580,13 +602,15 @@ const askItem = async () => {
   $("item-no").onclick = () => void answered(null);
   $("item-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
+    // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
+    const shownAtPress = !$("item-server").hidden;
     $("item-yes").disabled = true;
     let session = null;
     try {
       session = await prepare();
       status(asked.files.length ? "Saving its files to your file servers." : "Publishing it.");
       const { saveForPress, NoHost } = await import("./press-files.js");
-      const where = asked.files.length ? await saveForPress(session, found.site, asked.files, askToPay("item")).catch((err) => (err instanceof NoHost ? "host" : null)) : {};
+      const where = asked.files.length ? await saveForPress(session, found.site, asked.files, askToPay("item"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null)) : {};
       if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take its files, so nothing was published."));
       const tags = where && fillStandins(asked.event.tags, where);
       if (!tags) throw new Error("not saved");

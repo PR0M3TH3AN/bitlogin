@@ -7,11 +7,8 @@ let lib = null;
 /** A save that couldn't happen: no server listed, or none took the file. */
 export class NoHost extends Error {}
 
-/**
- * Save each file, once by its hash. Resolves to where each is, by hash; throws NoHost where the person has no server,
- * or no server took one. Nothing is signed here.
- */
-export async function saveForPress(session, site, files, confirmPay) {
+/** The person's files, opened for a press: their own server list read from relays. */
+const openStore = async (session, confirmPay) => {
   lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
   const payer = {
     async quote(invoice) {
@@ -24,6 +21,34 @@ export async function saveForPress(session, site, files, confirmPay) {
   };
   const store = lib.createFiles(session.drive, { payer, confirmPay });
   await store.open();
+  return store;
+};
+
+/**
+ * Whether the person has chosen no file server: their list was read, and is empty. Then BitBlocks' own server is offered
+ * on the card, and added to their list by the same press. Its address, or "" where there is a list, or it couldn't be read.
+ */
+export async function serverToOffer(session) {
+  lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
+  const store = await openStore(session, async () => false);
+  return store.serversRead() && store.servers().length === 0 ? lib.SUGGESTED_SERVER : "";
+}
+
+/**
+ * Save each file, once by its hash. Resolves to where each is, by hash; throws NoHost where the person has no server,
+ * or no server took one. Nothing is signed here. `useOffered`: the card offered BitBlocks' server and the person pressed,
+ * so with no list it is made theirs first (published as their server list, BUD-03).
+ */
+export async function saveForPress(session, site, files, confirmPay, useOffered = false) {
+  lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
+  const store = await openStore(session, confirmPay);
+  if (useOffered && store.serversRead() && store.servers().length === 0) {
+    try {
+      await store.setServers([lib.SUGGESTED_SERVER]);
+    } catch {
+      throw new NoHost("list not saved");
+    }
+  }
   if (!store.serversRead() || store.servers().length === 0) throw new NoHost("no server");
   const folder = (await store.worldFolder(site)).id;
   const saved = {};

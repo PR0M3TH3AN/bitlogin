@@ -310,8 +310,18 @@ export async function openFiles({ worker, resize, request, done }) {
       })
     );
     // The servers people use are asked for here, where one is chosen, and once for this opening.
+    // BitBlocks' own server, offered first where it isn't chosen yet: added only by this press.
+    const suggested = lib.SUGGESTED_SERVER;
+    $("files-suggested-box").hidden = mine.includes(suggested);
+    if (!mine.includes(suggested)) {
+      const name = el("span", { className: "mint" }, host(suggested));
+      void files.check(suggested).then((check) => name.append(tag(check.state)));
+      const button = el("button", { type: "button", className: "ecash-pick", onclick: () => void use(suggested) }, name, el("span", { className: "why" }, "BitBlocks"));
+      button.dataset.server = suggested;
+      $("files-suggested").replaceChildren(el("li", {}, button));
+    }
     rankedOnce ??= files.rank().catch(() => files.ranked());
-    const picks = (await rankedOnce).filter((pick) => !files.servers().includes(pick.server));
+    const picks = (await rankedOnce).filter((pick) => !files.servers().includes(pick.server) && pick.server !== suggested);
     $("files-picks-note").textContent = picks.length
       ? "Counted from the server lists people publish on Nostr, people you follow first. A count is a hint, not a promise that a server will keep your files."
       : "No server lists were found just now. Enter a server's address below.";
