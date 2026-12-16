@@ -338,6 +338,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       // A second world, on another site: signed in through its panel.
       const page = await context.newPage();
       const panel = await showPanel(page, "account");
+      // The panel draws its account box again once the browser has answered: pressed only once it has settled.
+      await settled(panel.locator('#account-slot bitlogin-auth [data-action="goto-create"]').first());
       const me = await create(panel.locator("#account-slot bitlogin-auth"));
       // The first world is told, with no question asked and no reload: its frame holds the account now.
       await expect.poll(told, { timeout: 60_000 }).toMatchObject({ unlocked: true, remembered: false });
