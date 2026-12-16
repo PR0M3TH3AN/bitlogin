@@ -201,6 +201,24 @@
       <button id="item-no" class="btn secondary" type="button">No</button>
     </div>
   </section>
+  <!-- The BitLogin allowance on BitRelay, asked from BitRelay's own account page (docs/bitrelay-enroll.md): BitRelay's
+       disclosure exactly as it gives it, and the claim at a press here. -->
+  <section id="relayclaim" class="connect-card" hidden>
+    <h1>More room on BitRelay?</h1>
+    <p id="relayclaim-site" class="connect-site"></p>
+    <div class="connect-account">
+      <p class="connect-small">As</p>
+      <p class="connect-who"><strong id="relayclaim-who"></strong></p>
+      <p id="relayclaim-who-key" class="connect-key"></p>
+    </div>
+    <p id="relayclaim-plan"></p>
+    <p id="relayclaim-disclosure" class="connect-small connect-disclosure"></p>
+    <label id="relayclaim-key" class="connect-small" hidden><input id="relayclaim-key-saved" type="checkbox" /> I've saved this account's private key somewhere separate (from Export identity, under My account).</label>
+    <div class="cta-row">
+      <button id="relayclaim-yes" class="btn primary" type="button" disabled>Claim it</button>
+      <button id="relayclaim-no" class="btn secondary" type="button">Not now</button>
+    </div>
+  </section>
   <section id="confirm" class="connect-card" hidden>
     <h1 id="confirm-title">Sign this?</h1>
     <p id="confirm-site" class="connect-site"></p>

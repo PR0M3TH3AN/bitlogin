@@ -169,6 +169,12 @@ export interface HeadlessSigner {
   windowGuestOpen(sealed: { senderPublicKey: string; payload: string }): Promise<string>;
   /** BitLogin's own page only: the account's newest look, as relays hold it (docs/look-signed-once.md). */
   lookCurrent(): Promise<{ event: NostrEvent | null; answered: boolean }>;
+  /**
+   * BitLogin's own page only: one of the three BitRelay calls for the BitLogin allowance (docs/bitrelay-enroll.md),
+   * made by the worker with its own proof, and this account's memory of the claim. The worker refuses them anywhere else.
+   */
+  bitrelayCall(p: { path: string; body?: string }): Promise<{ status: number; body: unknown; retryAfter: string | null; setup: "new" | "imported" }>;
+  bitrelayMemory(set?: { enrolled?: true; offered?: true; pending?: { policyVersion: string; after: number } }): Promise<{ enrolled?: true; offered?: true; pending?: { policyVersion: string; after: number } }>;
   /** BitLogin's own page only: sign a look note exactly as BitLogin built it, and publish it. */
   lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }): Promise<{ event: NostrEvent; accepted: number }>;
   /** The person's own item with this name (kind 37303), where relays have one: what a new one would replace. */
@@ -556,6 +562,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async lookSave(event) {
       await requirePubkey();
       return client.lookSave(event);
+    },
+    async bitrelayCall(p) {
+      await requirePubkey();
+      return client.bitrelayCall(p);
+    },
+    async bitrelayMemory(set) {
+      await requirePubkey();
+      return client.bitrelayMemory(set ? { memory: set } : {});
     },
     async itemCurrent(d) {
       await requirePubkey();

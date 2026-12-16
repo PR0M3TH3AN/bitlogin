@@ -25,7 +25,7 @@
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
-import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, MONEY_RECORD_KINDS, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
+import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, MONEY_RECORD_KINDS, PROTOCOL_VERSION, readBitrelayResult, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
 import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
@@ -250,9 +250,22 @@ export interface BitLoginClient {
    * come back, at most one each. Nothing else held is told.
    */
   haveAll(listings: string[]): Promise<NostrEvent[]>;
+  /**
+   * BitRelay's own account page only (https://relay.bitblocks.network; docs/bitrelay-enroll.md): claim the BitLogin
+   * allowance for the signed-in account. Call it from the user's own press. BitLogin's page shows BitRelay's
+   * disclosure exactly as BitRelay gives it, and claims at a press there, with BitLogin's own proofs; this page hears
+   * only how it went. Anywhere else it is refused, with no reason.
+   */
+  claimBitRelay(options?: AskOptions): Promise<BitRelayClaim>;
   /** Remove the frame and stop listening. */
   destroy(): void;
 }
+
+/** How a claim on BitRelay went: claimed now, held already, kept for later, or why not. */
+export type BitRelayClaim =
+  | { result: "claimed" | "enrolled"; plan?: { label: string; liveBytes: number; dailyEvents: number } }
+  | { result: "later"; retryAfter: number }
+  | { refused: "guest" | "no" | "slow" | "unavailable" | "clock" };
 
 export interface AskOptions {
   /**
@@ -593,6 +606,15 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       if (reply?.t !== "signed" || !signed || !verifyNostrEvent(signed) || signed.pubkey !== raw.pubkey || !isLookNote(signed)) return null;
       // Only a look built from exactly these parts and this model: BitLogin's own building, compared tag for tag.
       return JSON.stringify(buildLookNote(read.parts, read.model, signed.created_at).tags) === JSON.stringify(signed.tags) ? signed : null;
+    },
+    async claimBitRelay(options) {
+      const reply = await askThePerson({ t: "bitrelay" }, options, true);
+      if (reply?.t === "bitrelay") {
+        const read = readBitrelayResult(reply);
+        if (read) return read;
+      }
+      const why = reply?.t === "refused" ? reply.why : undefined;
+      return { refused: why === "guest" || why === "slow" || why === "unavailable" || why === "clock" ? why : "no" };
     },
     async pay(invoice, options) {
       const clean = cleanInvoice(invoice);

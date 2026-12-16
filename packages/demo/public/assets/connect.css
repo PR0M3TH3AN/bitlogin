@@ -163,3 +163,8 @@ html.headset .connect-card { padding-left: 1rem; padding-right: 1rem; }
 html.headset .connect-card .btn, html.headset .connect-link, html.headset .connect-account-row, html.headset .connect-remember { min-height: 48px; }
 html.headset .connect-remember input { width: 24px; height: 24px; flex: none; }
 html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { font-size: 18px; min-height: 48px; box-sizing: border-box; }
+
+/* BitRelay's disclosure, exactly as it gives it: its own line breaks kept. */
+.connect-disclosure {
+  white-space: pre-wrap;
+}

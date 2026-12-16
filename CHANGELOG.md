@@ -8,6 +8,9 @@ would plausibly want. Newest first.
 
 ## 2026-12-16
 
+- **The BitRelay allowance can be claimed from BitRelay's own page** (docs/bitrelay-enroll.md, "From BitRelay's
+  page"): `client.claimBitRelay()`, taken only from `https://relay.bitblocks.network`. BitLogin's page shows BitRelay's
+  disclosure and claims at a press with BitLogin's own proofs; BitRelay's page hears only how it went.
 - **Items and looks made in a world** (docs/forge-items.md, the owner's Forge ask): a world may send `{t:"item"}`, an
   item's description (NSWP-17, kind 37303) and its files as bytes or addresses, and a `look` may carry its model's
   bytes. BitLogin's page says the item in words, and "This replaces your item …" where one has that name; at one

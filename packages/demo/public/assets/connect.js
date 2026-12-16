@@ -25,6 +25,8 @@ import {
   describeFollow,
   describeItem,
   fillStandins,
+  BitrelayEnroll,
+  SIGN_IN_ADDRESSES,
   encodeNpub,
   VR_WITH_SET,
   describePermissions,
@@ -431,6 +433,7 @@ const answered = async (result, done) => {
   $("confirm").hidden = true;
   $("look").hidden = true;
   $("item").hidden = true;
+  $("relayclaim").hidden = true;
   $("wallet").hidden = true;
   $("files").hidden = true;
   $("shop").hidden = true;
@@ -546,6 +549,72 @@ const askToPay = (card) => (sats, server) =>
     };
     $(`${card}-pay-no`).onclick = () => end(false);
   });
+/**
+ * The BitLogin allowance on BitRelay, asked from BitRelay's own account page (docs/bitrelay-enroll.md, "From BitRelay's
+ * page"): BitRelay's disclosure, exactly as it gives it, and the claim at a press here, made by BitLogin's worker with
+ * its own proofs, as on the account page. BitRelay's page hears only how it went. A local copy asks no real BitRelay:
+ * only where a test has put a stand-in for it.
+ */
+const askBitrelay = async () => {
+  if (!sameAccount()) return;
+  if (!SIGN_IN_ADDRESSES.includes(location.origin) && window.bitloginBitrelayStandIn !== true) return void answered({ failed: "unavailable" }, "BitRelay can't be asked from here.");
+  $("relayclaim-site").textContent = `Asked by ${new URL(found.site).host}.`;
+  $("relayclaim-who").textContent = who.name || "An account with no name";
+  $("relayclaim-who-key").textContent = who.npub;
+  $("relayclaim-plan").textContent = "";
+  $("relayclaim-disclosure").textContent = "";
+  $("relayclaim-key").hidden = true;
+  $("relayclaim-key-saved").checked = false;
+  $("relayclaim-yes").disabled = true;
+  status("Asking BitRelay what the claim means.");
+  toClient({ t: "size", size: "menu" });
+  $("relayclaim").hidden = false;
+  let pressed = false;
+  let ended = false;
+  const end = (result, words) => {
+    if (ended) return;
+    ended = true;
+    void answered(result, words);
+  };
+  let session;
+  try {
+    session = await prepare();
+  } catch {
+    return end({ failed: "unavailable" }, "BitRelay didn't answer. Your account is fine; you can try again later.");
+  }
+  const enroll = new BitrelayEnroll(who.pubkey, {
+    call: (p) => session.bitrelayCall(p),
+    memory: (set) => session.bitrelayMemory(set),
+    now: () => Date.now(),
+    changed: () => {
+      const view = enroll.view;
+      if (view.t === "confirm") {
+        // BitRelay's own words, as it gives them, and the allowance in BitLogin's.
+        $("relayclaim-plan").textContent = `${Math.round(view.plan.liveBytes / 1_000_000)} MB of saved records and ${view.plan.dailyEvents} new records a day, instead of 2 MB and 20.`;
+        $("relayclaim-disclosure").textContent = view.disclosure;
+        $("relayclaim-key").hidden = !view.keySaved;
+        $("relayclaim-yes").disabled = false;
+        status("BitRelay's page is asking to claim this account's allowance. Read what it means first.");
+        askedAt = performance.now();
+      }
+      if (view.t === "done") end({ claimed: { result: pressed ? "claimed" : "enrolled", ...(view.plan ? { plan: view.plan } : {}) } }, pressed ? `Done: your account has ${view.words}.` : "Your account has this already.");
+      if (view.t === "later") end({ claimed: { result: "later", retryAfter: view.retryAfter ?? 0 } }, "BitRelay is taking no more claims today. Your yes is kept, and the room is added on a later visit.");
+      if (view.t === "clock") end({ failed: "clock" }, "BitRelay says this device's clock looks wrong. Set the date and time to automatic, then try again.");
+      if (view.t === "unavailable") end({ failed: "unavailable" }, "BitRelay didn't answer. Your account is fine; you can try again later.");
+    }
+  });
+  $("relayclaim-no").onclick = () => end(null);
+  $("relayclaim-yes").onclick = () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    // An imported key: only with its private key saved somewhere separate, as on the account page.
+    if (!$("relayclaim-key").hidden && !$("relayclaim-key-saved").checked) return void status("Tick the box once this account's private key is saved somewhere separate.");
+    pressed = true;
+    $("relayclaim-yes").disabled = true;
+    status("Claiming it.");
+    void enroll.claim($("relayclaim-key-saved").checked);
+  };
+  await enroll.begin();
+};
 /**
  * An item the person makes (the Forge, 2026-12-16): what it is in words, what it replaces where they have one by that
  * name, and its files. At the one press, the files are saved to their own servers and the item, as BitLogin built it,
@@ -928,7 +997,7 @@ const ask = () => {
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "bitrelay" ? void askBitrelay() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

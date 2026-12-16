@@ -124,8 +124,8 @@ export type EnrollView =
   | { t: "offer"; once: boolean }
   | { t: "working" }
   | { t: "confirm"; disclosure: string; plan: BitrelayPlan; keySaved: boolean }
-  | { t: "done"; words: string }
-  | { t: "later" }
+  | { t: "done"; words: string; plan?: BitrelayPlan }
+  | { t: "later"; retryAfter?: number }
   | { t: "clock" }
   | { t: "unavailable" };
 
@@ -249,7 +249,7 @@ export class BitrelayEnroll {
     if (answer.t === "busy") {
       // Their yes is kept, and claimed on a visit after BitRelay's day turns. Nothing is lost.
       await this.remember({ ...(await this.memory()), offered: true, pending: { policyVersion, after: this.deps.now() + answer.retryAfter * 1000 } });
-      return this.show({ t: "later" });
+      return this.show({ t: "later", retryAfter: answer.retryAfter });
     }
     if (answer.t === "challenge-invalid" && retry) return this.resume(policyVersion);
     // It may or may not have happened: the same claim again, once, is safe (201 or 200).
@@ -272,11 +272,11 @@ export class BitrelayEnroll {
   private async finish(plan: BitrelayPlan | null): Promise<void> {
     await this.remember({ enrolled: true });
     this.challenge = null;
-    this.show({ t: "done", words: plan ? planWords(plan) : "the BitLogin allowance on BitRelay" });
+    this.show({ t: "done", words: plan ? planWords(plan) : "the BitLogin allowance on BitRelay", ...(plan ? { plan } : {}) });
   }
 
   private fallBack(answer: BitrelayAnswer): void {
-    if (answer.t === "busy") return this.show({ t: "later" });
+    if (answer.t === "busy") return this.show({ t: "later", retryAfter: answer.retryAfter });
     if (answer.t === "stale-clock") return this.show({ t: "clock" });
     this.show({ t: "unavailable" });
   }
