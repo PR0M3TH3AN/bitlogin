@@ -423,6 +423,8 @@ $("scan-button").addEventListener("click", async () => {
   }
   if (run !== makeRun) return;
   $("scan-button").disabled = false;
+  // Nothing read: the typed code, in view beside the press (2026-12-16).
+  if (late || typeof text !== "string" || !readQrText(text)) $("scan-other-ways").open = true;
   if (late) return say("The scan didn't answer. Press Scan your phone's code again, or show a code to type on your phone instead.");
   if (typeof text !== "string") return say("No code was read. Hold your phone's code in view, and press again.");
   if (!readQrText(text)) return say("That isn't a BitLogin code. On your phone, open bitlogin.network/pair: it shows the code to scan.");

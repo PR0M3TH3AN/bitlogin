@@ -142,6 +142,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private phoneScanReady = false;
   /** The browser's scan is open: said as a scan, never as making a code (2026-12-16). */
   private phoneScanning = false;
+  /** A scan that read nothing opens "Other ways", so the typed code is one press away, in view (2026-12-16). */
+  private phoneOtherOpen = false;
   /** The person asked for the typed code instead of the scan, on this screen. */
   private phoneTyped = false;
   private phoneSaid = "";
@@ -1350,6 +1352,7 @@ export class BitLoginAuthElement extends HTMLElement {
       case "goto-phone":
         if (!this.phoneHere) return;
         this.goto("phone");
+        this.phoneOtherOpen = false;
         // Where the browser gives this page a scan, the phone shows the code and this page reads it; else the typed code.
         if (this.scanHere && !this.phoneTyped) {
           this.phoneSaid = "";
@@ -1978,6 +1981,7 @@ export class BitLoginAuthElement extends HTMLElement {
     if (this.screen !== "phone") return;
     if (typeof text !== "string" || !readQrText(text)) {
       this.phoneScanReady = true;
+      this.phoneOtherOpen = true;
       this.phoneSaid = late
         ? "The scan didn't answer. Press Scan your phone's code again, or show a code to type on your phone instead."
         : typeof text !== "string"
@@ -3053,7 +3057,7 @@ export class BitLoginAuthElement extends HTMLElement {
           : this.phoneScanReady
             ? `<p class="sub">Show this device the code on your phone. On your phone, open <strong>${escapeHtml(new URL(phoneAddress(location.origin, document.documentElement.dataset.pairAt)).host)}/pair</strong> : it shows a code.</p>
                <button class="primary" type="button" data-action="phone-scan">Scan your phone's code</button>
-               <details class="small other-ways" data-other-ways>
+               <details class="small other-ways" data-other-ways${this.phoneOtherOpen ? " open" : ""}>
                  <summary>Other ways to sign in</summary>
                  <button class="secondary" type="button" data-action="phone-typed">Show a code to type on your phone instead</button>
                </details>`

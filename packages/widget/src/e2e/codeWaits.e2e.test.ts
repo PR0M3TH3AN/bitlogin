@@ -64,12 +64,16 @@ describe.skipIf(!playwright)("every wait on the way to a code ends in words", ()
     held?.server.close();
   });
 
-  /** A headset's browser with BitBrowser's scan stood in by one that never answers. */
-  const headset = async (browser: import("playwright").Browser) => {
+  /**
+   * A headset's browser. `scan`: BitBrowser's scan stood in by one that never answers ("never"), or answers null as a
+   * cancelled scan does ("null"); "none", a browser with no scan at all (BitBrowser 18w).
+   */
+  const headset = async (browser: import("playwright").Browser, scan: "never" | "null" | "none" = "never") => {
     const context = await browser.newContext({ userAgent: QUEST });
-    await context.addInitScript(() => {
-      (window as any).nswp = { scanCode: () => new Promise(() => {}) };
-    });
+    if (scan !== "none")
+      await context.addInitScript((how) => {
+        (window as any).nswp = { scanCode: () => (how === "null" ? Promise.resolve(null) : new Promise(() => {})) };
+      }, scan);
     const page = await context.newPage();
     await page.clock.install();
     return { context, page };
@@ -90,6 +94,25 @@ describe.skipIf(!playwright)("every wait on the way to a code ends in words", ()
       await box.getByText("The scan didn't answer.", { exact: false }).waitFor({ timeout: 10_000 });
       expect(await box.locator('[data-action="phone-scan"]').isVisible()).toBe(true);
       expect(await box.locator(".spinner").count()).toBe(0);
+      // The typed code is in view beside it.
+      expect(await box.locator('[data-action="phone-typed"]').isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
+  it("the account page's scan that answers null says nothing was read, with the scan and the typed code in view", async () => {
+    const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+    try {
+      const { page } = await headset(browser, "null");
+      await page.goto(`${plain.origin}/connect/`, { waitUntil: "domcontentloaded" });
+      const box = page.locator("#account-slot bitlogin-auth");
+      await box.locator('[data-action="goto-phone"]').click({ timeout: 60_000 });
+      await box.locator('[data-action="phone-scan"]').click({ timeout: 30_000 });
+      await box.getByText("No code was read.", { exact: false }).waitFor({ timeout: 10_000 });
+      expect(await box.getByText("Making a code for your phone").count()).toBe(0);
+      expect(await box.locator('[data-action="phone-scan"]').isVisible()).toBe(true);
+      expect(await box.locator('[data-action="phone-typed"]').isVisible()).toBe(true);
     } finally {
       await browser.close();
     }
@@ -105,18 +128,19 @@ describe.skipIf(!playwright)("every wait on the way to a code ends in words", ()
       await page.clock.fastForward(SCAN_WAIT_MS + 1000);
       await page.locator("#said").filter({ hasText: "The scan didn't answer." }).waitFor({ timeout: 10_000 });
       expect(await page.locator("#scan-button").isEnabled()).toBe(true);
+      expect(await page.locator("#scan-typed").isVisible()).toBe(true);
     } finally {
       await browser.close();
     }
   }, 180_000);
 
-  it("/headset/'s code that is never made is said, with Show a new code", async () => {
+  it("/headset/ in a browser with no scan, opened with no world behind it: no scan is shown, and a code that is never made is said, with Show a new code", async () => {
     const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
     try {
-      const { page } = await headset(browser);
+      // BitBrowser 18w: no nswp.scanCode. The typed code is made at once; the worker holds its making.
+      const { page } = await headset(browser, "none");
       await page.goto(`${held.origin}/headset/`, { waitUntil: "domcontentloaded" });
-      // The typed code, where the scan isn't wanted: its making is held by the worker.
-      await page.locator("#scan-typed").click({ timeout: 60_000 });
+      expect(await page.locator("#step-scan").isVisible()).toBe(false);
       await page.locator("#said").filter({ hasText: "Making a code." }).waitFor({ timeout: 30_000 });
       // Past this page's limit, and short of the worker call's own minute: the page's limit is the one that answers.
       await page.clock.fastForward(MAKE_CODE_MS + 1000);
