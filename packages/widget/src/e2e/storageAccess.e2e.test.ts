@@ -99,7 +99,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
     if (!existsSync(file)) return void res.writeHead(404).end();
     let body: Buffer | string = await readFile(file);
-    if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) {
+    if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html", "/pair/index.html", "/headset/index.html"].includes(relative)) {
       const bring = req.headers.host && newIn.endsWith(`//${req.headers.host}`) ? ` data-bring-from="${signIn}"` : "";
       body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}"${bring}>`);
     }
@@ -353,6 +353,108 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await expect.poll(told, { timeout: 60_000 }).toMatchObject({ unlocked: false });
       expect((await askWorld(other, { t: "state" })).reply).toMatchObject({ unlocked: false });
     } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  /**
+   * BitBrowser's Settings sign-in (2026-12-16): /headset/ opened on its own in `headset`, signed in from a phone (a
+   * throwaway account in its own context) by the phone showing its code, then Done and the page gone.
+   */
+  const signInAlone = async (browser: import("playwright").Browser, headset: BrowserContext) => {
+    const phone = await browser.newContext();
+    const made = await phone.newPage();
+    await made.goto(`${signIn}/connect/widget-test.html`);
+    const npub = await create(made.locator("bitlogin-auth"));
+    const me = await made.evaluate(() => (window as any).bitlogin.activeSession().publicKey as string);
+    const pair = await phone.newPage();
+    await pair.goto(`${signIn}/pair/`);
+    await pair.locator("#step-qr").waitFor({ state: "visible", timeout: 60_000 });
+    const qr = (await pair.locator("#qr-box").getAttribute("data-qr")) ?? "";
+    expect(qr.startsWith(`${signIn}/headset/#q1.`)).toBe(true);
+    const alone = await headset.newPage();
+    await alone.goto(`${signIn}/headset/`);
+    await alone.locator("#scan-button").waitFor({ state: "visible", timeout: 60_000 });
+    await alone.evaluate((text) => ((window as any).__qr = text), qr);
+    await alone.locator("#scan-button").click();
+    await alone.locator("#scan-number-line").waitFor({ state: "visible", timeout: 60_000 });
+    const number = ((await alone.locator("#scan-number").textContent()) ?? "").trim();
+    await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+    await pair.waitForTimeout(1000);
+    await pair.locator("#numbers button", { hasText: number }).click();
+    await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+    await pair.waitForTimeout(1000);
+    await pair.locator("#ask-site-only").click();
+    await alone.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+    const title = await alone.locator("#title").textContent();
+    const said = (await alone.locator("#said").textContent()) ?? "";
+    // Done, and the page gone, as BitBrowser's Settings panel goes.
+    await alone.locator("#back-button").click();
+    await alone.waitForTimeout(1500);
+    if (!alone.isClosed()) await alone.close();
+    await phone.close();
+    return { npub, me, title, said };
+  };
+  /** BitBrowser's "Your BitLogin account": BitLogin's own page, in a new window. Who it shows within 30 s, or null. */
+  const accountShown = async (headset: BrowserContext) => {
+    const own = await headset.newPage();
+    await own.goto(`${signIn}/connect/`);
+    const shown = own.locator("#account-slot bitlogin-auth .pubkey");
+    const npub = await shown
+      .first()
+      .waitFor({ timeout: 30_000 })
+      .then(async () => ((await shown.first().textContent()) ?? "").trim())
+      .catch(() => null);
+    await own.close();
+    return npub;
+  };
+  const scanStandIn = () => {
+    (window as any).nswp = { scanCode: async () => (window as any).__qr ?? null };
+  };
+
+  it("the owner's path in BitBrowser (2026-12-16): /headset/ on its own, signed in from the phone, Done and closed; then /connect/ in a new window shows the account, and another site's BitLogin frame is signed in as it", async () => {
+    for (const relay of relaySet) relay.keepsEphemeral = false;
+    const browser = await launch();
+    try {
+      const headset = await browser.newContext();
+      await headset.addInitScript(scanStandIn);
+      const got = await signInAlone(browser, headset);
+      expect(got.title).toBe("You're signed in");
+      expect(got.said).toMatch(/^Signed in\. Worlds that use BitLogin know you now\./u);
+      expect(await accountShown(headset)).toBe(got.npub);
+      // Another site, as a portal's page: its BitLogin frame is signed in as that account, with no press.
+      const portal = await headset.newPage();
+      expect(await worldState(portal)).toMatchObject({ unlocked: true, pubkey: got.me, remembered: false });
+    } finally {
+      for (const relay of relaySet) relay.keepsEphemeral = true;
+      await browser.close();
+    }
+  }, 600_000);
+
+  it("the owner's path where this browser was signed in before, as another account: the phone's account is the one signed in after, and the other stays in Accounts", async () => {
+    for (const relay of relaySet) relay.keepsEphemeral = false;
+    const browser = await launch();
+    try {
+      const headset = await browser.newContext();
+      await headset.addInitScript(scanStandIn);
+      const before = await makeAccount(headset);
+      const got = await signInAlone(browser, headset);
+      expect(got.me).not.toBe(before);
+      expect(got.title).toBe("You're signed in");
+      expect(await accountShown(headset)).toBe(got.npub);
+      // The one before is still kept, one press away in Accounts.
+      const own = await headset.newPage();
+      await own.goto(`${signIn}/connect/`);
+      const w = own.locator("#account-slot bitlogin-auth");
+      await w.locator(".pubkey").waitFor({ timeout: 30_000 });
+      await expect.poll(() => w.locator('[data-action="goto-accounts"]').textContent(), { timeout: 30_000 }).toBe("Switch account");
+      await w.locator('[data-action="goto-accounts"]').click();
+      await w.locator(`[data-action="account-switch"][data-pubkey="${before}"]`).waitFor({ timeout: 30_000 });
+      await own.close();
+      const portal = await headset.newPage();
+      expect(await worldState(portal)).toMatchObject({ unlocked: true, pubkey: got.me });
+    } finally {
+      for (const relay of relaySet) relay.keepsEphemeral = true;
       await browser.close();
     }
   }, 600_000);
