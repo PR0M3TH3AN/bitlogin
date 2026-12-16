@@ -20,7 +20,9 @@ and `itemSave`.
   and a thing the item sends may each name its file as bytes (`{ bytes, type? }`) or as an address with its hash.
 - Each file given as bytes is at most 25 MB (`FILE_LIMIT_BYTES`) and must be what its place takes: a GLB for a model
   (VRM is one), PNG or WebP for a picture, Ogg, MP3, WAV or WebM for a sound, and whole UTF-8 text with no NUL for a
-  script (JavaScript, as NSWP-17 runs it). The description, with bytes counted as
+  script (JavaScript, as NSWP-17 runs it), at most 64 000 characters: NSWP core's `SCRIPT_LIMITS.bytes`, measured as a
+  world's box measures it, so no page signs a script no world will run. A script given as an address can't be measured
+  here; the world's box refuses it if it is longer. The description, with bytes counted as
   nothing, is at most 64 KB.
 - Built by BitLogin with NSWP's builder, ported at NSWP 65320b4 (PR 1834) and pinned to its `building` vectors
   (`item.vectors.json`, `item.test.ts`).
