@@ -185,10 +185,22 @@ describe("every other way under connect-src (the review of 63684d9)", () => {
     await f("https://bitlogin.network/relays.json");
     await expect(f("https://mint.example/v1/info")).rejects.toThrow(/no other address over https/u);
     await expect(f("https://relay.example/")).rejects.toThrow();
+    await expect(f("https://relay.bitblocks.network/v1/me/usage")).rejects.toThrow(/no other address over https/u);
     expect(asked).toEqual(["https://bitlogin.network/relays.json"]);
+    // The worker's: BitRelay's one origin as well (the BitLogin allowance's claim), and nothing like it.
+    const { BITRELAY } = await import("../bitrelayEnroll.js");
+    const withRelay = guardWorkerFetch((async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      return new Response("ok");
+    }) as typeof fetch, "https://bitlogin.network", [BITRELAY]);
+    await withRelay("https://relay.bitblocks.network/v1/me/usage");
+    for (const near of ["https://relay.bitblocks.network.example/v1/me/usage", "https://evil.relay.bitblocks.network/", "https://bitblocks.network/", "https://relay.bitblocks.network:8443/", "https://mint.example/"]) {
+      await expect(withRelay(near)).rejects.toThrow(/no other address over https/u);
+    }
+    expect(asked).toEqual(["https://bitlogin.network/relays.json", "https://relay.bitblocks.network/v1/me/usage"]);
     const { readFileSync } = await import("node:fs");
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
-    expect(worker).toContain('if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin());');
+    expect(worker).toContain('if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin(), [BITRELAY]);');
     const frame = readFileSync(new URL("./vrSigner.ts", import.meta.url), "utf8");
     expect(frame.indexOf("refuseOtherWays(globalThis")).toBeGreaterThan(frame.indexOf("globalThis.fetch = guard.wrap("));
   });

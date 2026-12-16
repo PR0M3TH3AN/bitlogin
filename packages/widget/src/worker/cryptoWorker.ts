@@ -148,6 +148,13 @@ import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
 import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
+import { BITRELAY, BITRELAY_PATHS, claimBodyOk, memoryKey, parseMemory, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "../bitrelayEnroll.js";
+
+/** BitRelay's claim is BitLogin's account page's alone (docs/bitrelay-enroll.md): a BitLogin account, at one of
+ *  BitLogin's own addresses, on a page of its own. */
+function bitrelayHere(): void {
+  if (session.signerOnly || !session.accountId || onOwnStorage || !isSignInAddress(selfOrigin())) throw new Error("That is done on BitLogin's own account page.");
+}
 import { sealAccount, readAccount } from "./accountHandoff.js";
 import { readQrText } from "../embedded/pairQr.js";
 import type {
@@ -261,7 +268,7 @@ interface SessionState {
 }
 
 // The worker's own fetch reaches BitLogin's own address, and over https nothing else, whatever any page's policy says.
-if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin());
+if (typeof globalThis.fetch === "function") globalThis.fetch = guardWorkerFetch(globalThis.fetch.bind(globalThis), selfOrigin(), [BITRELAY]);
 
 const session: SessionState = {
   signer: null,
@@ -3963,6 +3970,61 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // handed-over session may ask, so no embedded signer, and so no site, can read a token.
     // ---- A person's files (docs/files.md). A full session only: none of these is on the list a handed-over
     // session may ask, so no embedded signer, and so no site, can read the index or have a permission note signed.
+    // The BitLogin allowance on BitRelay (docs/bitrelay-enroll.md): one of its three calls, made here, to its pinned
+    // address only, with a NIP-98 proof signed with the everyday key. Only a BitLogin account at one of BitLogin's own
+    // addresses, on a page of its own (never a frame's worker on BitLogin's storage, never a handed-over session: that
+    // one is refused before here). The claim says how the key came, from the account itself: "new" where the phrase
+    // rebuilds it, "imported" otherwise.
+    case "bitrelayCall": {
+      const { signer } = requireUnlocked();
+      bitrelayHere();
+      const p = payload as { path?: unknown; body?: unknown };
+      const path = p.path as BitrelayPath;
+      const setup = session.everydayKeyDerived ? "new" : "imported";
+      const method = path === BITRELAY_PATHS.usage ? "GET" : "POST";
+      let bodyHash: string | null = null;
+      if (method === "POST") {
+        if (typeof p.body !== "string" || !claimBodyOk(path, p.body)) throw new Error("Not a BitRelay call BitLogin makes.");
+        if (path === BITRELAY_PATHS.claim && (JSON.parse(p.body) as { setup: string }).setup !== setup) throw new Error("Not how this account's key came.");
+        bodyHash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(p.body))));
+      } else if (p.body !== undefined) throw new Error("Not a BitRelay call BitLogin makes.");
+      const event = signer.signEvent(relayProofTemplate(path, method, bodyHash, bytesToHex(randomBytes(16)), Date.now() / 1000));
+      const json = new TextEncoder().encode(JSON.stringify(event));
+      let binary = "";
+      for (const byte of json) binary += String.fromCharCode(byte);
+      const response = await fetch(`${BITRELAY}${path}`, {
+        method,
+        headers: { Authorization: `Nostr ${btoa(binary)}`, ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+        ...(method === "POST" ? { body: p.body as string } : {}),
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        // BitRelay's own answer only: a redirect anywhere is an error, never followed.
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000)
+      });
+      const text = (await response.text().catch(() => "")).slice(0, 16_384);
+      let body: unknown = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+      return { status: response.status, body, retryAfter: response.headers.get("Retry-After"), setup };
+    }
+    // What this device remembers of the claim, for the account signed in: in the worker's store, beside its session.
+    case "bitrelayMemory": {
+      requireUnlocked();
+      bitrelayHere();
+      const key = memoryKey(getPublicKeyHex(session.everydayPrivateKey!));
+      const set = (payload as { memory?: EnrollMemory }).memory;
+      if (set !== undefined) {
+        const m = parseMemory(JSON.stringify(set));
+        if (!m.enrolled && !m.offered && !m.pending) await store.delete(key);
+        else await store.set(key, JSON.stringify(m));
+      }
+      return parseMemory(await store.get(key));
+    }
     case "blossomAuth": {
       const { signer } = requireUnlocked();
       return { token: blossomAuth(signer, payload as { verb: unknown; server: unknown; sha256?: unknown }) };
@@ -4529,7 +4591,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
-  "driveLoad", "driveSave", "blossomAuth", "blossomServers", "blossomSetServers",
+  "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",
   "vaultSetBinding", "vaultDelete", "vaultOfferCheck",
   "nip46Connect", "nip46NostrconnectStart", "nip46NostrconnectAwait", "nip46SignEvent",
