@@ -1,0 +1,43 @@
+// Files a world handed over to be saved at the person's one press (an item or a look, from the Forge): saved in
+// public to the person's own file servers, in that world's folder, through the same engine as Files (docs/files.md).
+// A server that charges is paid from the person's own ecash wallet, as Files pays one: without asking up to what they
+// allowed there, and otherwise only on a yes to its own question, asked on this page (`confirmPay`).
+let lib = null;
+
+/** A save that couldn't happen: no server listed, or none took the file. */
+export class NoHost extends Error {}
+
+/**
+ * Save each file, once by its hash. Resolves to where each is, by hash; throws NoHost where the person has no server,
+ * or no server took one. Nothing is signed here.
+ */
+export async function saveForPress(session, site, files, confirmPay) {
+  lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
+  const payer = {
+    async quote(invoice) {
+      const ecash = await import("../vendor/bitlogin/bitlogin-ecash.js");
+      const wallet = ecash.createEcashWallet(session.ecash);
+      await wallet.open();
+      const quoted = await wallet.quote(invoice);
+      return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await wallet.pay(quoted)).preimage };
+    }
+  };
+  const store = lib.createFiles(session.drive, { payer, confirmPay });
+  await store.open();
+  if (!store.serversRead() || store.servers().length === 0) throw new NoHost("no server");
+  const folder = (await store.worldFolder(site)).id;
+  const saved = {};
+  for (const file of files) {
+    if (saved[file.sha256]) continue;
+    let put;
+    try {
+      put = await store.put(folder, { name: file.name, type: file.type, bytes: file.bytes }, { private: false });
+    } catch {
+      throw new NoHost("not taken");
+    }
+    const url = store.link(put.id);
+    if (!url || put.sha256 !== file.sha256) throw new NoHost("not as given");
+    saved[file.sha256] = url;
+  }
+  return saved;
+}

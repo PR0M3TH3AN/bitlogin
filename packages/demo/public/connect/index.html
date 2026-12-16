@@ -168,9 +168,37 @@
     </div>
     <ul id="look-lines"></ul>
     <p id="look-first" class="connect-warning" hidden></p>
+    <form id="look-pay" class="connect-warning" hidden>
+      <p id="look-pay-words"></p>
+      <button id="look-pay-yes" class="btn primary" type="submit">Pay it</button>
+      <button id="look-pay-no" class="btn secondary" type="button">Don't pay</button>
+    </form>
     <div class="cta-row">
       <button id="look-yes" class="btn secondary" type="button">Use this look everywhere</button>
       <button id="look-no" class="btn secondary" type="button">Not now</button>
+    </div>
+  </section>
+  <!-- An item the person makes (the Forge): its description in words, saved and published at one press, each time. -->
+  <section id="item" class="connect-card" hidden>
+    <h1 id="item-title">Publish this item?</h1>
+    <p id="item-site" class="connect-site"></p>
+    <div class="connect-account">
+      <p class="connect-small">As</p>
+      <p class="connect-who"><strong id="item-who"></strong></p>
+      <p id="item-who-key" class="connect-key"></p>
+    </div>
+    <p id="item-name" class="connect-who"></p>
+    <ul id="item-lines"></ul>
+    <p id="item-replaces" class="connect-warning" hidden></p>
+    <p class="connect-small">It's published in public, under your name: anyone can see it and the files it names.</p>
+    <form id="item-pay" class="connect-warning" hidden>
+      <p id="item-pay-words"></p>
+      <button id="item-pay-yes" class="btn primary" type="submit">Pay it</button>
+      <button id="item-pay-no" class="btn secondary" type="button">Don't pay</button>
+    </form>
+    <div class="cta-row">
+      <button id="item-yes" class="btn primary" type="button">Publish it</button>
+      <button id="item-no" class="btn secondary" type="button">No</button>
     </div>
   </section>
   <section id="confirm" class="connect-card" hidden>

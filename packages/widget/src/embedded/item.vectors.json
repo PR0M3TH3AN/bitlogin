@@ -1,0 +1,661 @@
+{
+ "source": "NSWP vectors/items.json, the `building` set, at 65320b4 (PR 1834)",
+ "sha256OfSource": "5a377971de2ce667a0c19d7b780ab69366facc544edc2aec080c66ac9870bf55",
+ "building": [
+  {
+   "name": "a_plain_item",
+   "why": "The least: its name, title, model and size, then `alt`.",
+   "input": {
+    "d": "tin-mug",
+    "title": "Tin mug",
+    "model": {
+     "url": "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "size": [
+     0.1,
+     0.1,
+     0.1
+    ]
+   },
+   "expect": [
+    [
+     "d",
+     "tin-mug"
+    ],
+    [
+     "title",
+     "Tin mug"
+    ],
+    [
+     "model",
+     "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "glb",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     "size",
+     "0.1 0.1 0.1"
+    ],
+    [
+     "alt",
+     "Item: Tin mug"
+    ]
+   ]
+  },
+  {
+   "name": "a_hat",
+   "why": "A worn thing (protocol/17-items.md, \"Worn things\"): wearable, fits the head, with two colours left to whoever wears it.",
+   "input": {
+    "d": "horns",
+    "title": "Horns",
+    "summary": "Two curved horns, each with a collar at its base.",
+    "model": {
+     "url": "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "thumb": {
+     "url": "https://items.example/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.webp",
+     "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "size": [
+     0.32,
+     0.174,
+     0.074
+    ],
+    "behaviors": [
+     "wearable"
+    ],
+    "fits": [
+     "head"
+    ],
+    "tints": [
+     {
+      "slot": "horns",
+      "label": "Horns",
+      "color": "#c0262e"
+     },
+     {
+      "slot": "collars",
+      "label": "Collars",
+      "color": "#1c2532"
+     }
+    ]
+   },
+   "expect": [
+    [
+     "d",
+     "horns"
+    ],
+    [
+     "title",
+     "Horns"
+    ],
+    [
+     "summary",
+     "Two curved horns, each with a collar at its base."
+    ],
+    [
+     "model",
+     "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "glb",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     "thumb",
+     "https://items.example/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.webp",
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    [
+     "size",
+     "0.32 0.174 0.074"
+    ],
+    [
+     "behavior",
+     "wearable"
+    ],
+    [
+     "fits",
+     "head"
+    ],
+    [
+     "tint",
+     "horns",
+     "Horns",
+     "#c0262e"
+    ],
+    [
+     "tint",
+     "collars",
+     "Collars",
+     "#1c2532"
+    ],
+    [
+     "alt",
+     "Item: Horns"
+    ]
+   ]
+  },
+  {
+   "name": "the_lantern",
+   "why": "A hit box, animations, where it fits, a script and a licence. (BitLogin's first cut refuses an ask with a script: the tags are NSWP-17's either way.)",
+   "input": {
+    "d": "brass-lantern",
+    "title": "Brass lantern",
+    "summary": "A lantern that swings as you walk.",
+    "model": {
+     "url": "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "thumb": {
+     "url": "https://items.example/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.webp",
+     "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "size": [
+     0.18,
+     0.42,
+     0.18
+    ],
+    "colliders": [
+     {
+      "shape": "box",
+      "centre": [
+       0,
+       0.21,
+       0
+      ],
+      "size": [
+       0.18,
+       0.42,
+       0.18
+      ]
+     }
+    ],
+    "clips": {
+     "idle": "Swing",
+     "use": "Flare"
+    },
+    "behaviors": [
+     "holdable"
+    ],
+    "fits": [
+     "place",
+     "hand-left",
+     "hand-right"
+    ],
+    "script": {
+     "url": "https://items.example/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.js",
+     "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "license": "CC-BY-4.0"
+   },
+   "expect": [
+    [
+     "d",
+     "brass-lantern"
+    ],
+    [
+     "title",
+     "Brass lantern"
+    ],
+    [
+     "summary",
+     "A lantern that swings as you walk."
+    ],
+    [
+     "model",
+     "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "glb",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     "thumb",
+     "https://items.example/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.webp",
+     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    [
+     "size",
+     "0.18 0.42 0.18"
+    ],
+    [
+     "collider",
+     "box",
+     "0 0.21 0",
+     "0.18 0.42 0.18"
+    ],
+    [
+     "clip",
+     "idle",
+     "Swing"
+    ],
+    [
+     "clip",
+     "use",
+     "Flare"
+    ],
+    [
+     "behavior",
+     "holdable"
+    ],
+    [
+     "fits",
+     "place",
+     "hand-left",
+     "hand-right"
+    ],
+    [
+     "script",
+     "https://items.example/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.js",
+     "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    ],
+    [
+     "license",
+     "CC-BY-4.0"
+    ],
+    [
+     "alt",
+     "Item: Brass lantern"
+    ]
+   ]
+  },
+  {
+   "name": "a_dart_blaster",
+   "why": "Everything a thing that sends does: sounds, a send with its flight, rounds, moments' sounds, a hit, the presses' words, an aim, two grips, a carry and a muzzle. Numbers to three places: a grip at 0.0225 is written 0.023.",
+   "input": {
+    "d": "dart-blaster",
+    "title": "Dart blaster",
+    "model": {
+     "url": "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "size": [
+     0.075,
+     0.24,
+     0.306
+    ],
+    "behaviors": [
+     "holdable"
+    ],
+    "fits": [
+     "hand-right"
+    ],
+    "sounds": {
+     "fire": {
+      "url": "https://items.example/1111111111111111111111111111111111111111111111111111111111111111.ogg",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+     },
+     "reload": {
+      "url": "https://items.example/2222222222222222222222222222222222222222222222222222222222222222.ogg",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+     },
+     "equip": {
+      "url": "https://items.example/3333333333333333333333333333333333333333333333333333333333333333.ogg",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+     }
+    },
+    "sends": [
+     {
+      "name": "dart",
+      "model": {
+       "url": "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "size": [
+       0.02,
+       0.02,
+       0.09
+      ],
+      "lands": "fire",
+      "trail": 0.22,
+      "speed": 40,
+      "stick": 3,
+      "spread": 0.015
+     }
+    ],
+    "rounds": [
+     {
+      "of": "dart",
+      "count": 5,
+      "reload": 1.4,
+      "every": 0.3
+     }
+    ],
+    "clips": {
+     "use": "fire",
+     "reload": "reload",
+     "rounds": "pose#"
+    },
+    "plays": {
+     "use": "fire",
+     "reload": "reload",
+     "held": "equip"
+    },
+    "effects": [
+     {
+      "of": "dart",
+      "state": "health",
+      "take": 1
+     }
+    ],
+    "does": {
+     "use": "Fire",
+     "second": "Look along it"
+    },
+    "aim": {
+     "at": [
+      0,
+      0.217,
+      -0.076
+     ],
+     "zoom": 0.6
+    },
+    "grips": [
+     {
+      "at": [
+       0.0225,
+       0.056,
+       0.108
+      ],
+      "palm": [
+       -1,
+       0,
+       0
+      ],
+      "fingers": [
+       0,
+       -0.35,
+       -1
+      ],
+      "close": "wrap",
+      "trigger": [
+       0,
+       0.092,
+       0.053
+      ]
+     },
+     {
+      "at": [
+       0,
+       -0.01,
+       0.105
+      ],
+      "palm": [
+       0,
+       1,
+       0
+      ],
+      "fingers": [
+       1,
+       0.25,
+       0
+      ],
+      "close": "flat",
+      "closed": 0.5
+     }
+    ],
+    "carry": "aimed",
+    "muzzle": [
+     0,
+     0.141,
+     -0.153
+    ]
+   },
+   "expect": [
+    [
+     "d",
+     "dart-blaster"
+    ],
+    [
+     "title",
+     "Dart blaster"
+    ],
+    [
+     "model",
+     "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "glb",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     "size",
+     "0.075 0.24 0.306"
+    ],
+    [
+     "clip",
+     "use",
+     "fire"
+    ],
+    [
+     "clip",
+     "reload",
+     "reload"
+    ],
+    [
+     "clip",
+     "rounds",
+     "pose#"
+    ],
+    [
+     "behavior",
+     "holdable"
+    ],
+    [
+     "fits",
+     "hand-right"
+    ],
+    [
+     "sound",
+     "fire",
+     "https://items.example/1111111111111111111111111111111111111111111111111111111111111111.ogg",
+     "1111111111111111111111111111111111111111111111111111111111111111"
+    ],
+    [
+     "sound",
+     "reload",
+     "https://items.example/2222222222222222222222222222222222222222222222222222222222222222.ogg",
+     "2222222222222222222222222222222222222222222222222222222222222222"
+    ],
+    [
+     "sound",
+     "equip",
+     "https://items.example/3333333333333333333333333333333333333333333333333333333333333333.ogg",
+     "3333333333333333333333333333333333333333333333333333333333333333"
+    ],
+    [
+     "sends",
+     "dart",
+     "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "glb",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "0.02 0.02 0.09",
+     "lands=fire",
+     "trail=0.22",
+     "speed=40",
+     "stick=3",
+     "spread=0.015"
+    ],
+    [
+     "rounds",
+     "dart",
+     "5",
+     "reload=1.4",
+     "every=0.3"
+    ],
+    [
+     "plays",
+     "held",
+     "equip"
+    ],
+    [
+     "plays",
+     "use",
+     "fire"
+    ],
+    [
+     "plays",
+     "reload",
+     "reload"
+    ],
+    [
+     "effect",
+     "dart",
+     "health",
+     "-1"
+    ],
+    [
+     "does",
+     "use",
+     "Fire"
+    ],
+    [
+     "does",
+     "second",
+     "Look along it"
+    ],
+    [
+     "aim",
+     "0 0.217 -0.076",
+     "0.6"
+    ],
+    [
+     "grip",
+     "0.023 0.056 0.108",
+     "-1 0 0",
+     "0 -0.35 -1",
+     "wrap",
+     "trigger=0 0.092 0.053"
+    ],
+    [
+     "grip",
+     "0 -0.01 0.105",
+     "0 1 0",
+     "1 0.25 0",
+     "flat",
+     "closed=0.5"
+    ],
+    [
+     "carry",
+     "aimed"
+    ],
+    [
+     "muzzle",
+     "0 0.141 -0.153"
+    ],
+    [
+     "alt",
+     "Item: Dart blaster"
+    ]
+   ]
+  },
+  {
+   "name": "its_own_order",
+   "why": "Given in another order, written in the builder's: behaviours, fits and moments each in their list's order, `use` and `guests` after `fits`, the licence last but `alt`.",
+   "input": {
+    "license": "CC0-1.0",
+    "guests": false,
+    "use": "granted",
+    "fits": [
+     "hand-right",
+     "place",
+     "head"
+    ],
+    "behaviors": [
+     "wearable",
+     "holdable"
+    ],
+    "clips": {
+     "use": "Flare",
+     "idle": "Swing"
+    },
+    "size": [
+     0.2,
+     0.2,
+     0.2
+    ],
+    "model": {
+     "url": "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "title": "Members' badge",
+    "d": "members-badge"
+   },
+   "expect": [
+    [
+     "d",
+     "members-badge"
+    ],
+    [
+     "title",
+     "Members' badge"
+    ],
+    [
+     "model",
+     "https://items.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.glb",
+     "glb",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     "size",
+     "0.2 0.2 0.2"
+    ],
+    [
+     "clip",
+     "idle",
+     "Swing"
+    ],
+    [
+     "clip",
+     "use",
+     "Flare"
+    ],
+    [
+     "behavior",
+     "holdable"
+    ],
+    [
+     "behavior",
+     "wearable"
+    ],
+    [
+     "fits",
+     "place",
+     "head",
+     "hand-right"
+    ],
+    [
+     "use",
+     "granted"
+    ],
+    [
+     "guests",
+     "no"
+    ],
+    [
+     "license",
+     "CC0-1.0"
+    ],
+    [
+     "alt",
+     "Item: Members' badge"
+    ]
+   ]
+  },
+  {
+   "name": "refused",
+   "why": "Each word it needs, wrong: no tags at all, and a signer refuses it (`why` `item`).",
+   "input": {
+    "d": "Tin Mug",
+    "title": "  ",
+    "model": {
+     "url": "http://items.example/m.glb",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "size": [
+     0.1,
+     5,
+     0.1
+    ]
+   },
+   "expect": null
+  }
+ ]
+}

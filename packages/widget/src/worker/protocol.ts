@@ -782,6 +782,10 @@ export type WorkerActionMap = {
    * relays and BitLogin's: only a note that is exactly a look BitLogin builds. Never a signer's session.
    */
   lookSave: [{ event: { kind: number; tags: string[][]; content: string; created_at: number } }, { event: NostrEvent; accepted: number }];
+  /** The person's own item with this name (kind 37303), the newest, where one is found: "This replaces your item …". */
+  itemCurrent: [{ d: string }, { event: NostrEvent | null; answered: boolean }];
+  /** An item BitLogin built, signed at the person's press on BitLogin's page and published to their relays. */
+  itemSave: [{ event: { kind: number; tags: string[][]; content: string; created_at: number } }, { event: NostrEvent; accepted: number }];
   takeBack: [TakeBackPayload, TakeBackResult];
   signerCheck: [SignerSitePayload, SignerCheckResult];
   accountsList: [Record<string, never>, { accounts: KeptAccountInfo[] }];

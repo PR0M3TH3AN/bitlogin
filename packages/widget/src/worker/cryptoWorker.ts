@@ -148,6 +148,7 @@ import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
 import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
+import { UPLOAD_STANDIN } from "../embedded/itemAsk.js";
 import { BITRELAY, BITRELAY_PATHS, claimBodyOk, memoryKey, parseMemory, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "../bitrelayEnroll.js";
 
 /** BitRelay's claim is BitLogin's account page's alone (docs/bitrelay-enroll.md): a BitLogin account, at one of
@@ -846,6 +847,29 @@ function tellAccountChanged(): void {
     channel.close();
   } catch {
     /* no channel here: frames take it up at their next load */
+  }
+}
+
+/** An item's description (NSWP-17). */
+const ITEM_NOTE_KIND = 37303;
+
+/**
+ * A note of the person's own, signed at their press on BitLogin's page (a look, an item): published to their own write
+ * relays and BitLogin's, so it follows them even if the world that asked drops it.
+ */
+async function publishOwn(event: NostrEvent, me: string): Promise<{ event: NostrEvent; accepted: number }> {
+  let mine: string[] = [];
+  const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+  try {
+    mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+  } finally {
+    finder.closeAll();
+  }
+  const pool = readPool([...new Set([...mine, ...session.relays, ...vaultRelayUrls])].slice(0, 16));
+  try {
+    return { event, accepted: countAcknowledgements(await pool.publishAll(event, 6000)) };
+  } finally {
+    pool.closeAll();
   }
 }
 
@@ -4258,22 +4282,40 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const unsigned = { kind: p.kind, tags: p.tags as string[][], content: p.content, created_at: Math.floor(p.created_at) };
       // The floor: exactly a look BitLogin builds, and dated near now (later than their newest is the page's to set).
       if (!isLookNote(unsigned) || Math.abs(unsigned.created_at - Date.now() / 1000) > 600) throw new Error("refused");
-      const event = signer.signEvent(unsigned);
+      return publishOwn(signer.signEvent(unsigned), signer.getPublicKey());
+    }
+    // An item the person makes (the Forge): theirs, found by its name, so the page can say what a new one replaces.
+    case "itemCurrent": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("refused");
+      const d = String((payload as { d?: unknown }).d ?? "");
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(d)) throw new Error("refused");
       const me = signer.getPublicKey();
-      // Their own write relays, and BitLogin's: the look follows them even if the world that asked drops it.
-      let mine: string[] = [];
-      const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+      const relayUrls = [...new Set([...session.relays, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 10);
+      if (relayUrls.length === 0) return { event: null, answered: false };
+      const pool = readPool(relayUrls);
       try {
-        mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
-      } finally {
-        finder.closeAll();
-      }
-      const pool = readPool([...new Set([...mine, ...session.relays, ...vaultRelayUrls])].slice(0, 16));
-      try {
-        return { event, accepted: countAcknowledgements(await pool.publishAll(event, 6000)) };
+        const found = await pool.queryQuorum({ kinds: [ITEM_NOTE_KIND], authors: [me], "#d": [d], limit: 2 }, 3500);
+        const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === ITEM_NOTE_KIND && event.pubkey === me && verifyNostrEvent(event) && event.tags.some((t) => t[0] === "d" && t[1] === d)).sort((a, b) => b.created_at - a.created_at)[0];
+        return { event: newest ?? null, answered: found.respondedCount > 0 };
       } finally {
         pool.closeAll();
       }
+    }
+    case "itemSave": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("refused");
+      const p = (payload as { event?: { kind?: unknown; tags?: unknown; content?: unknown; created_at?: unknown } }).event;
+      if (!p || !Array.isArray(p.tags) || p.content !== "" || p.kind !== ITEM_NOTE_KIND || typeof p.created_at !== "number") throw new Error("refused");
+      const tags = p.tags as unknown[];
+      // The floor: an item's tags, named, with every file saved (no stand-in left), and dated near now.
+      if (!tags.every((t) => Array.isArray(t) && t.length > 0 && t.every((v) => typeof v === "string" && v.length <= 400))) throw new Error("refused");
+      const typed = tags as string[][];
+      const d = typed.find((t) => t[0] === "d")?.[1] ?? "";
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(d) || typed.some((t) => t.some((v) => v.startsWith(UPLOAD_STANDIN)))) throw new Error("refused");
+      const unsigned = { kind: ITEM_NOTE_KIND, tags: typed, content: "", created_at: Math.floor(p.created_at) };
+      if (Math.abs(unsigned.created_at - Date.now() / 1000) > 600) throw new Error("refused");
+      return publishOwn(signer.signEvent(unsigned), signer.getPublicKey());
     }
 
     case "profileContent": {
@@ -4589,7 +4631,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",
