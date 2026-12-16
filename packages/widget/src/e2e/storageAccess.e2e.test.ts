@@ -380,9 +380,9 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         const frame = page.frames().find((f) => f.url().startsWith(`${signIn}/signer/`))!;
         const access = await frame.evaluate(() => document.hasStorageAccess());
         if (cookies === "allowed") {
-          // The handle's own path: on BitLogin's own storage, the visitor is known.
+          // The handle's own path: on BitLogin's own storage, signed in means signed in (docs/no-allow.md).
           expect(access).toBe(true);
-          expect((state.known as { pubkey: string }).pubkey).toBe(me);
+          expect(state).toMatchObject({ unlocked: true, pubkey: me });
         } else {
           expect(access).toBe(false);
           expect(state.known).toBeUndefined();
