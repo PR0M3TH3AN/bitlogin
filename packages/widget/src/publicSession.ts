@@ -52,7 +52,7 @@ export function parsePublicSession(raw: string | null | undefined): PublicSessio
  *  blocking IndexedDB must never break the login/rotate call that triggered it. */
 /**
  * The channel BitLogin's signer frames share (embedded/signer.ts): `{ site }` when what is kept for a site changed,
- * `{ account: true }` when who is signed in to BitLogin changed (the crypto worker, docs/no-allow.md NA6).
+ * `{ account: true }` when who is signed in to BitLogin changed (the crypto worker, docs/no-allow.md NA8).
  */
 export const SIGNER_CHANNEL = "bitlogin-signer:v1";
 

@@ -823,7 +823,7 @@ async function signedOutHere(): Promise<void> {
 }
 
 /**
- * Who is signed in to BitLogin changed on this storage (docs/no-allow.md NA6, the owner 2026-12-16: "once logged in,
+ * Who is signed in to BitLogin changed on this storage (docs/no-allow.md NA8, the owner 2026-12-16: "once logged in,
  * any site that is open, refreshed or whatever shuld be logged in now"). Said on the signer frames' channel, where
  * every BitLogin frame on this same storage hears it, in every world: on BitLogin's own storage, this worker's
  * channel is BitLogin's own (a frame's worker is started from its storage handle); on a world's own store, only that

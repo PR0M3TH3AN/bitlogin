@@ -325,7 +325,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
-  it("signed in anywhere, signed in everywhere (docs/no-allow.md NA6): a sign-in through one world's panel flips another world, open, with no reload; signing out flips it back", async () => {
+  it("signed in anywhere, signed in everywhere (docs/no-allow.md NA8): a sign-in through one world's panel flips another world, open, with no reload; signing out flips it back", async () => {
     // The owner (2026-12-16): "once logged in, any site that is open, refreshed or whatever shuld be logged in now".
     const browser = await launch();
     try {

@@ -459,7 +459,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
         if (!site || !remembering) return;
         const news = e.data as { site?: unknown; account?: unknown } | null;
-        // Who is signed in to BitLogin changed, in any world or on BitLogin's own page (docs/no-allow.md NA6): taken
+        // Who is signed in to BitLogin changed, in any world or on BitLogin's own page (docs/no-allow.md NA8): taken
         // up again, and the world told unasked. A grant kept for this site stays what it was.
         if (news?.account === true) return void again().then(() => say(state()));
         if (news?.site !== site) return;
