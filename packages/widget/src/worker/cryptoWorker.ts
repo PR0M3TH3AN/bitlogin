@@ -2793,6 +2793,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           wipe(got.everydayPrivateKey);
           if (got.connectionVaultRoot) wipe(got.connectionVaultRoot);
         }
+        // The account the phone just sent is the one signed in here from now (the owner, 2026-12-16): the one before it
+        // stays in Accounts, never the other way round. Taken up from its own slot, as Accounts switches to one.
+        const switched = await restoreFromCache(keptSlot(pubkey)).catch(() => null);
+        if (switched?.restored && switched.everydayPublicKey === pubkey) {
+          await persistSession();
+          return { session: "kept", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
+        }
         return { session: "beside", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
       }
       clearSession();

@@ -2099,7 +2099,8 @@ export class BitLoginAuthElement extends HTMLElement {
       return false;
     }
     if (got.session === "beside") {
-      // Someone else is signed in here: the phone's account is kept beside them, never in their place.
+      // Only where the phone's account could not be taken up from its own slot: kept beside, in Accounts. Otherwise it
+      // is the one signed in now, and the one before stays in Accounts (the owner, 2026-12-16).
       void this.refreshAccounts();
       this.phoneSaid = "Signed in. Your account is kept on this device beside the one already signed in: switch to it from Accounts on this device.";
       this.render();
