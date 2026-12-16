@@ -210,7 +210,9 @@ best for the visitor.
     BitLogin's own storage in every world.
   - As built (worker/lockKeeper.ts, worker/keeperLink.ts): one SharedWorker under a fixed name, with
     `extendedLifetime: true`, started only where BitLogin's own storage is (a frame's handle, or BitLogin's own page at
-    the top). It is `cryptoWorker.js` itself under that name, so no new file is shipped. It holds only the lock's opened
+    the top). Since 12-16 it is its own classic script, `bitlogin-lock-keeper.js`, under `bitlogin-lock-keeper-2`
+    (docs/backlog/phone-sign-in-reliable.md K1.2): until then it was `cryptoWorker.js` itself as a module, which
+    BitBrowser never loaded. A keeper that fails to load is dropped, and each frame keeps its own lock. It holds only the lock's opened
     key, in memory, while any BitLogin frame is open and five minutes after the last stops answering. Each world's
     frame keeps its own worker and session, exactly as in step 1; nothing else crosses. The frame page hands the
     keeper's port straight to its worker.

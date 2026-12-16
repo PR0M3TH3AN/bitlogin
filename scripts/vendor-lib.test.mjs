@@ -13,6 +13,7 @@ const built = {
   "bitlogin-shared-B.js": b('import"./bitlogin-shared-A.js";'),
   "bitlogin-shared-C.js": b(""),
   "cryptoWorker.js": b('import { a } from "./bitlogin-shared-A.js"; import "./bitlogin-shared-K.js";'),
+  "bitlogin-lock-keeper.js": b("(function(){})();"),
   "bitlogin-shared-K.js": b("")
 };
 const source = { repository: "https://github.com/PR0M3TH3AN/bitlogin.git", commit: "a".repeat(40), commitDate: "2026-11-20T00:00:00Z", dirty: false, provenance: "attributed", toolchain: { node: "v22" } };
@@ -26,11 +27,12 @@ describe("vendoring BitLogin into an app", () => {
   it("takes every file for 'all', and only what the widget loads for 'widget'", () => {
     expect(chooseFiles(built, "all")).toEqual(Object.keys(built).sort());
     // The worker, and what only the worker loads, are always there: the widget names the worker at run time.
-    expect(chooseFiles(built, "widget")).toEqual(["bitlogin-headless.js", "bitlogin-session.js", "bitlogin-shared-A.js", "bitlogin-shared-B.js", "bitlogin-shared-K.js", "bitlogin.js", "cryptoWorker.js"]);
+    expect(chooseFiles(built, "widget")).toEqual(["bitlogin-headless.js", "bitlogin-session.js", "bitlogin-shared-A.js", "bitlogin-shared-B.js", "bitlogin-shared-K.js", "bitlogin.js", "bitlogin-lock-keeper.js", "cryptoWorker.js"].sort());
   });
 
   it("refuses a set with a hole in it, and a set it does not know", () => {
-    expect(() => chooseFiles({ "bitlogin.js": b('import "./gone.js"'), "bitlogin-headless.js": b(""), "bitlogin-session.js": b(""), "cryptoWorker.js": b("") }, "widget")).toThrow(/gone\.js/u);
+    expect(() => chooseFiles({ "bitlogin.js": b('import "./gone.js"'), "bitlogin-headless.js": b(""), "bitlogin-session.js": b(""), "cryptoWorker.js": b(""), "bitlogin-lock-keeper.js": b("") }, "widget")).toThrow(/gone\.js/u);
+    expect(() => chooseFiles({ "bitlogin.js": b(""), "bitlogin-headless.js": b(""), "bitlogin-session.js": b(""), "cryptoWorker.js": b("") }, "widget")).toThrow(/bitlogin-lock-keeper\.js/u);
     expect(() => chooseFiles({ "bitlogin.js": b(""), "bitlogin-headless.js": b(""), "bitlogin-session.js": b("") }, "widget")).toThrow(/cryptoWorker\.js/u);
     expect(() => chooseFiles(built, "everything")).toThrow(/unknown set/u);
   });

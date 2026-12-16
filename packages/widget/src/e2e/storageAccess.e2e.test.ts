@@ -633,6 +633,87 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
   }, 1_200_000);
 
   /**
+   * A lock-keeper that never loads (docs/backlog/phone-sign-in-reliable.md K1.2): BitBrowser never loaded it while it was
+   * the crypto worker as a module. Stood in: the keeper's script missing, on the handle and off it. Its error is heard,
+   * the keeper dropped, and each world keeps its own lock: the PIN in each, and signed in all the same.
+   */
+  it("a lock-keeper that never loads leaves each world on its own lock, asking its PIN, and signed in all the same", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const { grant } = await blocking(context);
+      await context.addInitScript((bitlogin) => {
+        if (location.origin !== bitlogin) return;
+        const w = window as any;
+        w.__keeperErrors = 0;
+        const away = (url: string | URL) => String(url).replace("bitlogin-lock-keeper.js", "no-such-keeper.js");
+        const heard = (worker: SharedWorker) => {
+          if (worker) worker.addEventListener("error", () => w.__keeperErrors++);
+          return worker;
+        };
+        const Real = window.SharedWorker;
+        if (typeof Real === "function") {
+          w.SharedWorker = function (url: string | URL, options?: WorkerOptions) {
+            return String(url).includes("bitlogin-lock-keeper.js") ? heard(new Real(away(url), options)) : new Real(url, options);
+          };
+        }
+        const request = Document.prototype.requestStorageAccess;
+        Document.prototype.requestStorageAccess = async function (this: Document, types?: unknown) {
+          const handle = await (request as any).call(this, types);
+          if (!handle || typeof handle.SharedWorker !== "function") return handle;
+          const start = handle.SharedWorker.bind(handle);
+          return new Proxy(handle, {
+            get: (target, prop) => {
+              if (prop === "SharedWorker") return (url: string | URL, options?: WorkerOptions) => (String(url).includes("bitlogin-lock-keeper.js") ? heard(start(away(url), options)) : start(url, options));
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            }
+          });
+        } as never;
+      }, signIn);
+      grant(shell);
+      grant(shell2);
+      const a = await context.newPage();
+      const panelA = await showPanel(a, "account");
+      await settled(panelA.locator('#account-slot bitlogin-auth [data-action="goto-create"]').first());
+      const acctA = panelA.locator("#account-slot bitlogin-auth");
+      const shown = await create(acctA);
+      for (let i = 0; i < 10 && !(await acctA.locator('input[name="newLockPin"]').isVisible()); i++) {
+        await acctA.locator('[data-action="goto-lock-settings"]').first().click({ timeout: 30_000 }).catch(() => {});
+        await acctA.locator('input[name="newLockPin"]').waitFor({ timeout: 10_000 }).catch(() => {});
+      }
+      await acctA.locator('input[name="newLockPin"]').fill("pin-428517");
+      await acctA.locator('input[name="newLockPinAgain"]').fill("pin-428517");
+      await acctA.locator('form[data-form="lock-enable"] button[type="submit"]').click();
+      await acctA.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+      await acctA.locator('[data-action="goto-dashboard"]').first().click();
+      await acctA.locator('[data-action="lock-now"]').click();
+      await acctA.locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
+      await acctA.locator('input[name="lockPin"]').fill("pin-428517");
+      await acctA.locator('form[data-form="lock-open"] button[type="submit"]').click();
+      await acctA.locator(".pubkey").waitFor({ timeout: 120_000 });
+      // The keeper's load failed, and BitLogin's frame heard it.
+      const frameA = a.frames().find((f) => f.url().startsWith(signIn))!;
+      await frameA.waitForFunction(() => (window as any).__keeperErrors > 0, undefined, { timeout: 30_000 });
+
+      // World B: the same account, but no keeper carries A's open lock, so its PIN is asked there; and it opens.
+      const b = await context.newPage();
+      const panelB = await showPanel(b, "account", shell2);
+      const acctB = panelB.locator("#account-slot bitlogin-auth");
+      await acctB.locator('form[data-form="lock-open"]').waitFor({ timeout: 120_000 });
+      await sleep(1200);
+      await acctB.locator('input[name="lockPin"]').fill("pin-428517");
+      await acctB.locator('form[data-form="lock-open"] button[type="submit"]').click();
+      await acctB.locator(".pubkey").waitFor({ timeout: 120_000 });
+      expect((await acctB.locator(".pubkey").innerText()).trim()).toBe(shown);
+      // A is still open: its own lock, untouched.
+      expect(await acctA.locator(".pubkey").isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
+  /**
    * BitLogin's accounts brought to its second address (docs/one-site-login.md), as to login.bitportal.network: an
    * account kept at the first address with its lock on, brought at the panel's one press, with the PIN typed once in
    * the first address's window; then signed in at the second, with the lock as it was, and no PIN asked again.

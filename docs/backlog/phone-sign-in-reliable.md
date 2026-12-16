@@ -87,6 +87,20 @@ said.
 - **Cost:** one more file in `release/` for BitPortal to vendor. The keeper also no longer carries the crypto
   worker's code, which is smaller and better.
 
+#### K1.2 as built (12-16)
+
+Built without waiting for K1.1's BitBrowser rows. Those need two https hosts the Quest trusts, which are new hosts and
+the owner's word, so the orchestrator dropped them. Classic SharedWorker is on in BitBrowser's Chromium 150, and the
+classic keeper with no imports removes both suspects. The proof is the owner's log after the release: no "Failed to
+fetch a worker script", and one PIN across worlds.
+- `worker/keeperWorker.ts`, built by `vite.keeper.config.ts` as `bitlogin-lock-keeper.js`: one IIFE of about 1 kB.
+- Started from `new URL(KEEPER_FILE, workerUrl)` with `{ name: "bitlogin-lock-keeper-2", extendedLifetime: true }`.
+  `extendedLifetime` is kept: it is what keeps the key five minutes past the last frame, it is on in BitBrowser's
+  Chromium, and it has nothing to do with fetching the script.
+- Its `error` event sends the worker `KEEPER_GONE`: the worker closes the port and stops pinging (`dropKeeper`).
+- `cryptoWorker.js` still runs as the keeper when started under the old name, for a page from before.
+- The vendored "widget" set names `bitlogin-lock-keeper.js`, as it names `cryptoWorker.js`.
+
 ### K1.3 If no SharedWorker runs there
 
 Then nothing in a page can hold one opened key across worlds in BitBrowser. What could, and what each costs:
@@ -114,6 +128,7 @@ The recommendation, if K1.1 finds no SharedWorker at all: 2, asked of the owner 
 
 ### K1.4 Order
 
-1. BitBrowser runs K1.1 and reports the grid.
+1. BitBrowser runs K1.1 and reports the grid. (Its BitBrowser rows were dropped on 12-16; the desktop Chromium rows
+   still run.)
 2. K1.2 (or the K1.3 choice put to the owner), with the quiet error. One PR into beta.
 3. BitBrowser's trial: two worlds, the lock on, one PIN.
