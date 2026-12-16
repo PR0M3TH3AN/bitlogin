@@ -72,6 +72,8 @@ let me = await readCachedSession().catch(() => null);
 // Signed out, a code may still be a headset's guest asking for an account ("Create an account using Phone"), where
 // that is offered: what the code is for is known only once its headset is found.
 let startOnQr = false;
+// Signed out, a person new to BitLogin (BitBrowser's first page sends them here, 2026-12-16) is told where to start.
+$("code-out").hidden = !!me;
 // QR first (2026-12-16, the owner: "This QR login method should be the only method users see by default. Not the pair
 // code."): signed in, the page opens on the QR, and the typed code is under "Other ways to sign in". A code that came
 // in the address goes straight to its question. Signed out, the typed code stays in front: an account is made from it,

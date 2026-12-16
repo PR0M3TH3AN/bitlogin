@@ -5459,7 +5459,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   );
 
   it(
-    "The phone shows the code, and BitLogin's own page reads it (docs/phone-shows-the-code.md Q1–Q5, Q9), with the browser's scan stood in: on /headset/ one scan signs the world in and BitLogin on the headset as the whole account, four digits on both screens; no code read, or text that isn't a BitLogin code, puts the press back; a code posted by the opener is ignored; on /connect/ the scan signs the page in as the whole account, and the typed code stays one press away",
+    "The phone shows the code, and BitLogin's own page reads it (docs/phone-shows-the-code.md Q1–Q5, Q9), with the browser's scan stood in: on /headset/ one scan signs the world in and BitLogin on the headset as the whole account, four digits on both screens; no code read, or text that isn't a BitLogin code, puts the press back; a code posted by the opener is ignored; on /connect/ the scan signs the page in as the whole account, and the typed code stays one press away; /headset/ opened on its own (BitBrowser's first page) shows only the scan and one line, and signs the browser in as the whole account",
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;
       const QUEST = "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/35.1 Chrome/126.0 VR Safari/537.36";
@@ -5616,6 +5616,43 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await widget.locator(".pubkey").waitFor({ timeout: 60_000 });
         expect(((await widget.locator(".pubkey").textContent()) ?? "").trim()).toBe(npub);
         await second.pair.locator("#said").filter({ hasText: "Signed in on that device, as your whole account." }).waitFor({ timeout: 60_000 });
+
+        // BitBrowser's first page (2026-12-16): /headset/ opened on its own, by a browser no one has signed in on. No
+        // world to look for: only the scan and one short line, and success said plainly, with a way back.
+        const fresh = await browser.newContext();
+        await fresh.addInitScript(standIn);
+        const cold = await fresh.newPage();
+        await cold.goto(`${origin}/headset/`);
+        await cold.locator("#scan-button").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await cold.locator("#title").textContent()).toBe("Sign in with your phone");
+        expect(await cold.locator("#lead").textContent()).toMatch(/^Open .+\/pair on your phone: it shows a code\. Scan it here, and this browser is signed in to BitLogin\.$/u);
+        expect(await cold.locator("#scan-lines").isVisible()).toBe(false);
+        expect(await cold.locator("#site-line").isVisible()).toBe(false);
+        expect(await cold.locator("#scan-typed").isVisible()).toBe(false);
+        expect(await cold.locator("#step-code").isVisible()).toBe(false);
+        expect(await cold.locator("#said").textContent()).not.toContain("Finding the world");
+        const third = await showQr();
+        await cold.evaluate((text) => ((window as any).__qr = text), third.text);
+        await cold.locator("#scan-button").click();
+        await cold.locator("#scan-number-line").waitFor({ state: "visible", timeout: 60_000 });
+        const firstNumber = ((await cold.locator("#scan-number").textContent()) ?? "").trim();
+        await third.pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+        await third.pair.waitForTimeout(1000);
+        await third.pair.locator("#numbers button", { hasText: firstNumber }).click();
+        await third.pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await third.pair.locator("#ask-title").textContent()).toBe("Sign this device in to your whole BitLogin account?");
+        await third.pair.waitForTimeout(1000);
+        await third.pair.locator("#ask-site-only").click();
+        await cold.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await cold.locator("#title").textContent()).toBe("You're signed in");
+        expect(await cold.locator("#said").textContent()).toBe("Signed in. Worlds that use BitLogin know you now: the first time in each, press Allow. Nothing to type.");
+        expect(await cold.locator("#back-button").textContent()).toBe("Done");
+        await third.pair.locator("#said").filter({ hasText: "Signed in on that device, as your whole account." }).waitFor({ timeout: 60_000 });
+        const own = await fresh.newPage();
+        await own.goto(`${origin}/connect/`);
+        await own.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 60_000 });
+        expect(((await own.locator("#account-slot bitlogin-auth .pubkey").textContent()) ?? "").trim()).toBe(npub);
+        await fresh.close();
       } finally {
         for (const relay of relays) relay.keepsEphemeral = true;
         await browser.close();

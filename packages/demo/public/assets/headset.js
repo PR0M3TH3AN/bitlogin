@@ -44,6 +44,12 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 // "Create an account using Phone" (docs/pair-a-headset.md): the world's guest account is secured on the phone, and this
 // headset is then signed in as that account. The number is this page's own, shown here only, and typed on the phone.
 const creating = location.hash === "#create";
+/**
+ * Opened with no world behind it (2026-12-16): BitBrowser's first page, and its Settings' "BitLogin", open this page on
+ * their own. There is no world to find, so the page doesn't look for one: the phone signs BitLogin in on this browser
+ * as the whole account, as the account page's "Sign in with your phone" does.
+ */
+const alone = !creating && !window.opener;
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 let handedOver = false;
 
@@ -119,6 +125,7 @@ const begin = async () => {
   $("back").hidden = true;
   $("step-code").hidden = true;
   $("step-scan").hidden = true;
+  if (alone) return beginAlone();
   say("Finding the world you came from.");
   findingSince ||= Date.now();
   // Where the page has two signers (an application's client and a family site's beside it), the family site's: a
@@ -192,6 +199,89 @@ const begin = async () => {
   }
 };
 
+/** BitLogin on this browser, signed in from the phone, with no world: one short line, then the scan (or the code). */
+const beginAlone = async () => {
+  document.title = "BitLogin — sign in with your phone";
+  $("title").textContent = "Sign in with your phone";
+  $("lead").textContent = `Open ${$("scan-phone-at").textContent} on your phone: it shows a code. Scan it here, and this browser is signed in to BitLogin.`;
+  $("site-line").hidden = true;
+  $("again-button").textContent = "Show a new code";
+  handedOver = false;
+  scanned = false;
+  $("scan-number-line").hidden = true;
+  if (scanHere() && !typedInstead) {
+    $("scan-lines").hidden = true;
+    $("step-scan").hidden = false;
+    $("scan-button").disabled = false;
+    say("");
+    return;
+  }
+  try {
+    worker ??= await createHeadlessSigner(relays);
+    const accountKey = await worker.beginHandoff();
+    const offer = await worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, accountKey);
+    const url = headsetPairUrl(location.origin, offer.code, document.documentElement.dataset.pairAt);
+    const svg = new DOMParser().parseFromString(renderQrSvg(url, "A QR code for your phone"), "image/svg+xml").documentElement;
+    $("qr").replaceChildren(document.importNode(svg, true));
+    $("qr").dataset.url = url;
+    $("code").textContent = offer.code;
+    $("number-line").hidden = true;
+    const minutes = Math.max(1, Math.round((offer.expires - Date.now() / 1000) / 60));
+    $("lasts").textContent = `The code lasts ${minutes} minutes and works once.`;
+    $("step-code").hidden = false;
+    say("");
+    look();
+  } catch {
+    say("That didn't work. Check this device is online, then show a new code.");
+    $("again").hidden = false;
+  }
+};
+
+/**
+ * Whether this browser gives BitLogin's frame its storage in every world, with no prompt (BitBrowser 19f, 2026-12-16).
+ * Said by the browser itself: a top-level page can't read it from the standard storage-access checks, which answer
+ * only for the page that asks. A world is then known with no press; acting as the person still asks (storage-access.md
+ * SA8).
+ */
+const carriedToWorlds = () => window.nswp?.storageAccess === "granted-for-bitlogin";
+
+/** The whole account from the phone, with no world: said plainly how it ended, and a way back. */
+const finishAlone = async (account) => {
+  $("step-code").hidden = true;
+  $("scan-number-line").hidden = true;
+  say("Signing in.");
+  const whole = await worker.acceptAccount(account).catch(() => null);
+  const ok = whole?.session === "kept" || whole?.session === "here" || whole?.session === "beside";
+  const told = worker.headsetTell(ok).catch(() => undefined);
+  if (!ok) {
+    $("again").hidden = false;
+    return say(
+      whole?.session === "locked"
+        ? "BitLogin in this browser is locked. Open it with its PIN, then press Show a new code and scan again."
+        : "This browser couldn't use that sign-in, so nothing changed. Press Show a new code, and scan it with your phone again."
+    );
+  }
+  $("title").textContent = "You're signed in";
+  say(
+    whole.session === "beside"
+      ? "Signed in. Your account is kept in this browser beside the one already signed in: switch to it from Accounts at bitlogin.network."
+      : carriedToWorlds()
+        ? "Signed in. Worlds that use BitLogin know you now. Before one does anything as you, it asks once: press Allow. Nothing to type."
+        : "Signed in. Worlds that use BitLogin know you now: the first time in each, press Allow. Nothing to type."
+  );
+  $("lead").textContent = "Press Done to go back.";
+  $("back-button").textContent = "Done";
+  $("back").hidden = false;
+  $("back-button").focus();
+  $("back-button").onclick = () => {
+    void Promise.race([told, new Promise((r) => setTimeout(r, 3000))]).then(() => {
+      window.close();
+      // A page this browser won't close: back where the person came from, or, with nowhere to go back to, said.
+      setTimeout(() => (history.length > 1 ? history.back() : say("Signed in. You can close this page.")), 300);
+    });
+  };
+};
+
 const look = async () => {
   let now;
   try {
@@ -222,6 +312,7 @@ const look = async () => {
     }
     say("Finish on your phone: choose a login name, and save the password and the phrase it shows. Keep this page open until it says you are signed in.");
   }
+  if (alone && now.status === "paired" && now.account) return finishAlone(now.account);
   if (now.status === "paired" && now.sealed) {
     $("step-code").hidden = true;
     $("scan-number-line").hidden = true;
@@ -288,7 +379,7 @@ const look = async () => {
 };
 
 $("scan-button").addEventListener("click", async () => {
-  if (!found || !scanHere()) return;
+  if ((!found && !alone) || !scanHere()) return;
   $("scan-button").disabled = true;
   let text = null;
   try {
@@ -303,11 +394,14 @@ $("scan-button").addEventListener("click", async () => {
   say("Answering your phone.");
   try {
     worker ??= await createHeadlessSigner(relays);
-    // Settled just before the answer (184, 186): the world's signer's key now, and its application's set.
-    const set = await found.worldSet();
-    // One scan does both: the world's grant, and BitLogin on this headset as the whole account (W1).
     const accountKey = await worker.beginHandoff();
-    await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text);
+    if (alone) await worker.headsetBegin(location.origin, deviceLabel(navigator.userAgent), undefined, false, undefined, accountKey, text);
+    else {
+      // Settled just before the answer (184, 186): the world's signer's key now, and its application's set.
+      const set = await found.worldSet();
+      // One scan does both: the world's grant, and BitLogin on this headset as the whole account (W1).
+      await worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text);
+    }
     scanned = true;
     say("Your phone shows a number in a moment.");
     look();

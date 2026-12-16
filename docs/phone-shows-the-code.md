@@ -454,3 +454,23 @@ Tests (stand-in relays only):
 - `/headset/` with `scanCode` shows only the scan press; "Other ways" reveals "Show a code to type instead".
 - `/headset/` without `scanCode` shows the typed code, with no "Other ways" in front of it.
 - A QR with no relay reachable says so, at once.
+
+## /headset/ with no world: BitBrowser's first page (2026-12-16)
+
+BitBrowser's welcome screen and its Settings › BitLogin open https://bitlogin.network/headset/ in a tab of their own
+(no `window.opener`), for a visitor who may never have been to bitlogin.network. Its "Your BitLogin account" opens
+/connect/ (there is no /account/).
+
+- With no opener and no `#create`, the page doesn't look for a world. It says "Sign in with your phone" and one line
+  ("Open bitlogin.network/pair on your phone: it shows a code. Scan it here, and this browser is signed in to
+  BitLogin."), with only "Scan your phone's code"; typing a code is under "Other ways to sign in". Where nothing can
+  scan, the typed code is in front.
+- The phone signs this browser in to the whole account, as the account page's "Sign in with your phone" does.
+- Success: "You're signed in", "Signed in. Worlds that use BitLogin know you now: the first time in each, press Allow.
+  Nothing to type." (the orchestrator's words), and Done (closes the tab, or goes back). Where the browser says it gives
+  BitLogin's frame its storage in every world (`window.nswp.storageAccess === "granted-for-bitlogin"`, BitBrowser 19g),
+  "…know you now. Before one does anything as you, it asks once: press Allow. Nothing to type." The ask before acting
+  stays (storage-access.md SA8) until the owner says otherwise.
+- A phone with no account: /pair/ signed out says "No BitLogin account on this phone yet? Make one, or sign in, then
+  come back to this page".
+- Test: passkey.e2e "The phone shows the code…", its last part, with a fresh browser profile.

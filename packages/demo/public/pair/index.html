@@ -27,8 +27,8 @@
     <h1 id="title">Sign in a headset</h1>
 
     <div id="step-out" hidden>
-      <p>Sign in to BitLogin on this phone first, then come back to this page.</p>
-      <div class="cta-row"><a class="btn primary" href="../connect/">Sign in</a></div>
+      <p>Sign in to BitLogin on this phone first, or make an account, then come back to this page.</p>
+      <div class="cta-row"><a class="btn primary" href="../connect/">Make an account, or sign in</a></div>
     </div>
 
     <div id="step-holding" hidden>
@@ -41,6 +41,7 @@
     </div>
 
     <form id="step-code" hidden>
+      <p id="code-out" class="connect-small" hidden>No BitLogin account on this phone yet? <a href="../connect/">Make one, or sign in</a>, then come back to this page: it shows the code for your headset to scan.</p>
       <p>Type the code your headset shows.</p>
       <p><input id="code" class="connect-input" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="12" placeholder="K7QF-3MPX" aria-label="The code your headset shows" /></p>
       <div class="cta-row"><button id="find" class="btn primary" type="submit">Find the headset</button></div>
