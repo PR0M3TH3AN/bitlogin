@@ -1,0 +1,54 @@
+# The BitLogin allowance on BitRelay
+
+BitRelay, BitBlocks' relay, gives a key enrolled through BitLogin 10 MB of saved records and 100 new records a day,
+instead of the Public 2 MB and 20. One claim per key, kept for good; claiming again from any device is answered as
+already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.md`.
+
+## Where it is offered
+
+- **On BitLogin's own account page only:** top-level, at one of BitLogin's addresses (`SIGN_IN_ADDRESSES`), for a
+  BitLogin account. Never in a frame, a world, a site's copy of the widget, a signer-only session, or an extension
+  or remote-signer sign-in. The worker's `bitrelayProof` refuses anything else, whatever the page asks.
+- **A local copy** (development, the e2e) never asks the real BitRelay. It asks only where a test has put a
+  stand-in for it, with `localStorage["bitlogin:bitrelay-stand-in"] = "1"`.
+- **Who:**
+  - A new account, whose key the phrase rebuilds, claims as `setup: "new"`.
+  - Any other account claims as `setup: "imported"`: an imported key, or one from before phrase-derived keys. It is
+    asked, in the claim itself, to confirm that its private key is saved somewhere separate.
+
+## What happens
+
+1. **The account page is shown.** BitLogin asks `GET /v1/me/usage`, which creates nothing.
+   - **Enrolled:** nothing is shown, and this device asks nothing again for that account.
+   - **Not enrolled:** a one-time notice offers it, with "Not now". A lasting "Claim 10 MB on BitRelay" row stays
+     among the account's actions until it is claimed.
+   - **BitRelay offline or refusing:** nothing is shown, and the account is unaffected.
+2. **"See what it means".** BitLogin asks `POST /v1/enrollment/challenge` and shows BitRelay's disclosure exactly as
+   given, with the allowance in words. Closing it registers nothing.
+3. **"Claim it".** BitLogin sends `POST /v1/enrollment/claim` with `{challenge, setup}`.
+   - **Done, or already done:** it says so, and this device asks nothing again.
+   - **"Try later" (429, its daily caps):** the yes is kept. On a visit after `Retry-After`, a new challenge is
+     claimed under the same policy, with no second disclosure. If BitRelay's policy has changed, its disclosure is
+     shown again.
+   - **No answer:** the same claim is sent once more, which is safe.
+   - **A stale challenge:** a new one is asked for.
+   - **A wrong device clock:** it says so.
+
+Every call carries a NIP-98 proof (kind 27235), signed by the everyday key in the worker. The proof gives:
+- `u`: exactly `https://relay.bitblocks.network` plus the path;
+- `method`;
+- `payload`: the hex SHA-256 of the exact body, on a POST;
+- `nonce`: a fresh value.
+
+The worker signs a proof for those three calls only, with only the bodies above. BitRelay's address is pinned, and
+its staging address is in no build.
+
+## What this device keeps
+
+`bitlogin:bitrelay-enroll:<pubkey>` in `localStorage` records three things:
+- that the account is enrolled;
+- that the one-time offer was shown;
+- a kept yes, with its policy and the time after which it is claimed.
+
+BitRelay is the record across devices: another device learns from `/v1/me/usage`. Nothing is written to the
+account's capsule.

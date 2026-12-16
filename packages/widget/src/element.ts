@@ -34,7 +34,8 @@ import { isOwnBitLoginPage } from "./ownPage.js";
 import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
-import { isSignInAddress } from "./embedded/permissions.js";
+import { isSignInAddress, SIGN_IN_ADDRESSES } from "./embedded/permissions.js";
+import { BitrelayEnroll, type EnrollView } from "./bitrelayEnroll.js";
 import { MAKE_CODE_MS, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./embedded/pairQr.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
@@ -257,6 +258,42 @@ export class BitLoginAuthElement extends HTMLElement {
   // key and requires it to be acknowledged as saved before the session exists.
   private keySavedCheckbox = false;
   private registeredByImport = false;
+
+  /** The BitLogin allowance on BitRelay (docs/bitrelay-enroll.md), for the account shown: only on BitLogin's own
+   *  account page, top-level, for a BitLogin account. Never in a frame, a world, or a site's copy of this widget. */
+  private bitrelay: BitrelayEnroll | null = null;
+  private bitrelayFor(): BitrelayEnroll | null {
+    const session = this.session;
+    let topLevel = false;
+    try {
+      // A local copy (development, the e2e) never asks the real BitRelay: only where a test has put a stand-in for it.
+      const local = !SIGN_IN_ADDRESSES.includes(location.origin);
+      topLevel = window.top === window && isSignInAddress(location.origin) && (!local || window.localStorage.getItem("bitlogin:bitrelay-stand-in") === "1");
+    } catch {
+      topLevel = false;
+    }
+    if (!session || session.method !== "bitlogin" || !session.accountId || !topLevel) return (this.bitrelay = null);
+    if (this.bitrelay?.pubkey !== session.publicKey) {
+      let storage: Storage | null = null;
+      try {
+        storage = window.localStorage;
+      } catch {
+        storage = null;
+      }
+      this.bitrelay = new BitrelayEnroll(session.publicKey, {
+        proof: (p) => this.worker.bitrelayProof(p),
+        fetch: (input, init) => fetch(input, init),
+        storage,
+        now: () => Date.now(),
+        changed: () => {
+          if (this.screen === "dashboard") this.render();
+        }
+      });
+      const enroll = this.bitrelay;
+      queueMicrotask(() => void enroll.check());
+    }
+    return this.bitrelay;
+  }
 
   /** The capsule's own record (spec §12.1) of whether the recovery phrase
    *  alone rebuilds this identity. False for imported, pre-v0.7 and unknown,
@@ -1464,6 +1501,14 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.handleSignTestEvent();
       case "reveal-nsec":
         return this.handleRevealNsec();
+      case "bitrelay-begin":
+        return void this.bitrelay?.begin();
+      case "bitrelay-not-now":
+        return this.bitrelay?.notNow();
+      case "bitrelay-claim":
+        return void this.bitrelay?.claim((this.root.querySelector("#bitrelay-key-saved") as HTMLInputElement | null)?.checked ?? false);
+      case "bitrelay-close":
+        return this.bitrelay?.close();
       case "logout":
         return this.logout();
       case "goto-accounts":
@@ -2826,6 +2871,41 @@ export class BitLoginAuthElement extends HTMLElement {
    * it arrives. Everything from a profile is escaped, and a picture is only ever an https address the worker
    * cleaned.
    */
+  /** The claim on the account page: the one-time offer, BitRelay's own disclosure to confirm, and how it went. */
+  private renderBitrelay(view: EnrollView): string {
+    const close = `<button class="link-inline" type="button" data-action="bitrelay-close">Close</button>`;
+    switch (view.t) {
+      case "offer":
+        return view.once
+          ? `<div class="notice info" data-bitrelay-offer>Your account can keep 10 MB on BitRelay, BitBlocks' relay, at no cost: room for more of your records. <button class="link-inline" type="button" data-action="bitrelay-begin">See what it means</button> <button class="link-inline" type="button" data-action="bitrelay-not-now">Not now</button></div>`
+          : "";
+      case "working":
+        return `<div class="notice info" data-bitrelay-working><span class="spinner"></span>Asking BitRelay…</div>`;
+      case "confirm":
+        return `<div class="notice info" data-bitrelay-confirm>
+            <p><strong>More room on BitRelay:</strong> ${escapeHtml(`${Math.round(view.plan.liveBytes / 1_000_000)} MB of saved records and ${view.plan.dailyEvents} new records a day`)}, instead of 2 MB and 20.</p>
+            <p class="small" style="white-space:pre-wrap" data-bitrelay-disclosure>${escapeHtml(view.disclosure)}</p>
+            ${
+              view.keySaved
+                ? `<label class="checkbox-row"><input type="checkbox" id="bitrelay-key-saved" /> I've saved this account's private key somewhere separate (from <button class="link-inline" type="button" data-action="goto-export">Export identity</button>).</label>`
+                : ""
+            }
+            <button class="primary" type="button" data-action="bitrelay-claim">Claim it</button>
+            <button class="link-inline" type="button" data-action="bitrelay-close">Not now</button>
+          </div>`;
+      case "done":
+        return `<div class="notice info" data-bitrelay-done>Done: your account has ${escapeHtml(view.words)}. ${close}</div>`;
+      case "later":
+        return `<div class="notice info" data-bitrelay-later>BitRelay is taking no more claims today. Your yes is kept, and the room is added on a later visit; nothing is lost. ${close}</div>`;
+      case "clock":
+        return `<div class="notice warn" data-bitrelay-clock>BitRelay says this device's clock looks wrong. Set the date and time to automatic, then try again. <button class="link-inline" type="button" data-action="bitrelay-begin">Try again</button></div>`;
+      case "unavailable":
+        return `<div class="notice warn" data-bitrelay-unavailable>BitRelay didn't answer. Your account is fine; you can try again later. ${close}</div>`;
+      default:
+        return "";
+    }
+  }
+
   private renderWho(): string {
     const session = this.session;
     if (!session) return "";
@@ -3459,7 +3539,8 @@ export class BitLoginAuthElement extends HTMLElement {
           <button class="secondary" type="button" data-action="goto-vault-manage">Wallet connections</button>
           <button class="secondary" type="button" data-action="goto-health">Check account backup health</button>
           <button class="secondary" type="button" data-action="goto-change-password">Rotate password</button>
-          <button class="secondary" type="button" data-action="goto-export">Export identity</button>`;
+          <button class="secondary" type="button" data-action="goto-export">Export identity</button>
+          ${this.bitrelay?.view.t === "offer" ? `<button class="secondary" type="button" data-action="bitrelay-begin" data-bitrelay-row>Claim 10 MB on BitRelay</button>` : ""}`;
         const passkeyStanding = this.passkeySession
           ? `<p class="small">Signed in with a passkey — it unlocks this account from your device's password manager; your identity lives on the open Nostr network. Your recovery phrase works even if the passkey is lost.</p>`
           : "";
@@ -3476,6 +3557,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderWho()}
           ${method === "bitlogin" ? `<button class="link" type="button" data-action="goto-accounts">${this.accounts.length > 1 ? "Switch account" : "Add another account"}</button>` : ""}
           ${keyBackupNotice}
+          ${this.renderBitrelay(this.bitrelayFor()?.view ?? { t: "hidden" })}
           ${passkeyStanding}
           ${this.renderError()}
           <button class="secondary" type="button" data-action="sign-test-event">Sign a test event</button>

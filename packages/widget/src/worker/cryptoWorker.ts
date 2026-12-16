@@ -148,6 +148,7 @@ import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
 import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
+import { BITRELAY_PATHS, claimBodyOk, relayProofTemplate, type BitrelayPath } from "../bitrelayEnroll.js";
 import { sealAccount, readAccount } from "./accountHandoff.js";
 import { readQrText } from "../embedded/pairQr.js";
 import type {
@@ -3960,6 +3961,27 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // handed-over session may ask, so no embedded signer, and so no site, can read a token.
     // ---- A person's files (docs/files.md). A full session only: none of these is on the list a handed-over
     // session may ask, so no embedded signer, and so no site, can read the index or have a permission note signed.
+    // The BitLogin allowance on BitRelay (docs/bitrelay-enroll.md): a NIP-98 proof for one of its three calls, signed
+    // with the everyday key. Only a BitLogin account at one of BitLogin's own addresses, on a page of its own (never a
+    // frame's worker on BitLogin's storage, never a handed-over session: that one is refused before here). The claim
+    // says how the key came, from the account itself: "new" where the phrase rebuilds it, "imported" otherwise.
+    case "bitrelayProof": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly || !session.accountId || onOwnStorage || !isSignInAddress(selfOrigin())) throw new Error("That is done on BitLogin's own account page.");
+      const p = payload as { path?: unknown; method?: unknown; body?: unknown };
+      const path = p.path as BitrelayPath;
+      let bodyHash: string | null = null;
+      if (path !== BITRELAY_PATHS.usage) {
+        if (typeof p.body !== "string" || !claimBodyOk(path, p.body)) throw new Error("Not a BitRelay call BitLogin makes.");
+        if (path === BITRELAY_PATHS.claim && (JSON.parse(p.body) as { setup: string }).setup !== (session.everydayKeyDerived ? "new" : "imported")) throw new Error("Not how this account's key came.");
+        bodyHash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(p.body))));
+      } else if (p.body !== undefined) throw new Error("Not a BitRelay call BitLogin makes.");
+      const event = signer.signEvent(relayProofTemplate(path, p.method, bodyHash, bytesToHex(randomBytes(16)), Date.now() / 1000));
+      const json = new TextEncoder().encode(JSON.stringify(event));
+      let binary = "";
+      for (const byte of json) binary += String.fromCharCode(byte);
+      return { authorization: `Nostr ${btoa(binary)}`, setup: session.everydayKeyDerived ? "new" : "imported" };
+    }
     case "blossomAuth": {
       const { signer } = requireUnlocked();
       return { token: blossomAuth(signer, payload as { verb: unknown; server: unknown; sha256?: unknown }) };
@@ -4526,7 +4548,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
-  "driveLoad", "driveSave", "blossomAuth", "blossomServers", "blossomSetServers",
+  "driveLoad", "driveSave", "blossomAuth", "bitrelayProof", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",
   "vaultSetBinding", "vaultDelete", "vaultOfferCheck",
   "nip46Connect", "nip46NostrconnectStart", "nip46NostrconnectAwait", "nip46SignEvent",

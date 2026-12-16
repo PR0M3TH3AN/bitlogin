@@ -743,6 +743,9 @@ export class WorkerClient {
   driveSave(changes: WorkerActionMap["driveSave"][0]) {
     return this.call("driveSave", changes);
   }
+  bitrelayProof(payload: WorkerActionMap["bitrelayProof"][0]) {
+    return this.call("bitrelayProof", payload);
+  }
   blossomAuth(payload: WorkerActionMap["blossomAuth"][0]) {
     return this.call("blossomAuth", payload);
   }
