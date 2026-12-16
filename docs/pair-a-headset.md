@@ -309,3 +309,41 @@ Tests, stand-in relays only: the pairing (`e2e/pairingCreate.e2e.test.ts`: the o
 only after the right number; an answer not heard before it; one wrong number ends it; a second phone gets nothing; the
 phone's kept phrase sealed, read for twenty minutes, forgotten), and one Chromium case from the world's press to the
 world signed in as the account with the guest's key, and still so after a reload.
+
+## Sign in using phone, on BitLogin's own account page (2026-12-15)
+
+**Asked:** the owner, word for word: "I don't see an option for "sign in with phone" anywhere on the bitlogin website
+admin area". Until then the phone's way started only from a world's menu. Nothing on bitlogin.network led to it.
+
+**What the page shows (built, this change):**
+- **The press:** "Sign in using phone", the kit's menu row in BitLogin's sentence case, so it reads as one feature (the
+  orchestrator, 2026-12-15). It sits beside the password on the welcome screen and the password form, after Sign in.
+  In a headset it comes first, as the primary press, above the password form. A headset here means a headset's
+  browser (`inHeadsetBrowser`), or one whose `navigator.xr` says it can run `immersive-vr`.
+- **Only on BitLogin's own account page:** the press appears where /connect/ asks for it (the element's
+  `phone-sign-in` attribute), at one of BitLogin's own addresses (`isSignInAddress`). The phone's /pair/ takes codes
+  only from those. An embedding site's `<bitlogin-auth>` is unchanged.
+- **The code:** the same code, QR and number as `/headset/`. The offer names this page's own worker's one-time key
+  (`handoffBegin`) as `to`, so only this page can open the answer. The number the phone asks is shown here only. A
+  wrong number on the phone ends it on both sides. A code that runs out, or a phone that says no, offers a new code.
+  Leaving the screen drops the code, here and in the worker.
+- **"Sign in another device":** once signed in, the account page offers it. It opens BitLogin's /pair/ (at
+  bitlogin.network, also from login.bitportal.network, `phoneAddress`), where this phone answers another device's code.
+
+**What the phone gives this page (the owner, 2026-12-15: "The whole account"):** a phone pairing gives a site the
+everyday key, as Allow does. On BitLogin's own page that would be a signing-only session. It would not open the wallet,
+the password, the phrase or export, and it could not Allow other sites. The owner chose the whole account: the phone
+seals to this page what a password sign-in opens, under its own payload kind, with the same address check and number
+match. The phone asks "Sign this device in to your whole BitLogin account?". Its cost: a pairing someone is fooled into
+gives the whole account, not one site's grant. That is the device-flow phish that P4a's number match stands against.
+Specified and built in `docs/phone-shows-the-code.md` ("Since 12-15", W1–W6). With it the press is on at BitLogin's
+live addresses, and the account opened is kept as a password sign-in is. Before it (PR 194) the press was on only at a
+local address, and nothing was opened.
+
+**Tests (stand-in relays only):** `e2e/passkey.e2e.test.ts`, "Sign in using phone on BitLogin's own account page":
+- the order of the presses on a computer and in a headset;
+- the code, the QR's address and the number;
+- a wrong number ending it on both sides, and a new code after;
+- the page signed in as the phone's whole account, kept after a reload;
+- a code asking for the account for a page that isn't BitLogin's, refused by the phone before the number;
+- "Sign in another device" leading to /pair/.

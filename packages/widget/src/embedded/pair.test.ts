@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { makePairSalt, pairHint, pairSecret, deviceLabel, makeCode, normalizeCode, numberChoices, PAIR_KIND, PAIRING_PAUSED, pairingPaused, PAUSED_WORDS, pairUrl, readOffer, phoneAddress, headsetPairUrl, headsetPagesFor, readPairLink } from "./pair.js";
+import { makePairSalt, pairHint, pairSecret, deviceLabel, makeCode, normalizeCode, numberChoices, PAIR_KIND, PAIRING_PAUSED, pairingPaused, PAUSED_WORDS, pairUrl, readOffer, phoneAddress, headsetPairUrl, headsetPagesFor, readPairLink, accountPageOk } from "./pair.js";
 import { isTakenBack, mergeTakenBack, NOTHING_TAKEN_BACK, readTakenBack, takeBack, writeTakenBack } from "./takeBack.js";
 
 const SITE = "https://portal.bitblocks.network";
@@ -56,6 +56,14 @@ describe("a pairing code", () => {
       ...o
     });
     expect(readOffer(offer(), now)).toEqual({ id: "bb".repeat(32), key: KEY, hash: TAG, salt: SALT, hint: "7f", at: now - 10, site: SITE, device: "Meta Quest Browser", expires: now + 290 });
+    // The whole account (2026-12-15): the page's key and address, read only together, only an address, never with create.
+    const P = "dd".repeat(32);
+    const withAccount = (extra: Record<string, unknown>) => offer({ content: JSON.stringify({ device: "a browser", salt: SALT, hint: "7f", ...extra }) });
+    expect(readOffer(withAccount({ account: P, page: "https://bitlogin.network" }), now)).toMatchObject({ account: P, page: "https://bitlogin.network" });
+    expect(readOffer(withAccount({ account: P }), now)?.account).toBeUndefined();
+    expect(readOffer(withAccount({ account: P, page: "https://bitlogin.network/connect/" }), now)?.account).toBeUndefined();
+    expect(readOffer(withAccount({ account: "zz", page: "https://bitlogin.network" }), now)?.account).toBeUndefined();
+    expect(readOffer(withAccount({ account: P, page: "https://bitlogin.network", to: "ee".repeat(32), create: true }), now)?.account).toBeUndefined();
     // An offer with no salt or no hint is of the kind before 2026-11-30, whose code could be searched for: no offer.
     expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser" }) }), now)).toBeNull();
     expect(readOffer(offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT }) }), now)).toBeNull();
@@ -152,8 +160,16 @@ describe("pairing, paused (the owner's \"Yes, pause it now\", 2026-11-25)", () =
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
     // Way 1: the phone answers only an offer naming the world's signer (from /headset/), and seals to that signer.
     const answer = worker.slice(worker.indexOf('case "pairAnswer": {'), worker.indexOf('case "handoffAccept": {'));
-    expect(answer.indexOf("if (PAIRING_PAUSED && !offer.to) pairingPaused();")).toBeGreaterThan(-1);
-    expect(answer.indexOf("if (PAIRING_PAUSED && !offer.to) pairingPaused();")).toBeLessThan(answer.indexOf("sealHandoff("));
+    // The whole account (2026-12-15) is the one other offer answered: for one of BitLogin's own pages only, refused
+    // otherwise before anything is sealed.
+    const paused = "if (PAIRING_PAUSED && !offer.to && !offer.account) pairingPaused();";
+    expect(answer.indexOf(paused)).toBeGreaterThan(-1);
+    expect(answer.indexOf(paused)).toBeLessThan(answer.indexOf("sealHandoff("));
+    const address = "if (offer.account && (!offer.page || !isSignInAddress(offer.page))) {";
+    expect(answer.indexOf(address)).toBeGreaterThan(-1);
+    expect(answer.indexOf(address)).toBeLessThan(answer.indexOf("sealAccount("));
+    expect(answer.indexOf(address)).toBeLessThan(answer.indexOf("sealHandoff("));
+    expect(answer.indexOf(address)).toBeLessThan(answer.indexOf("phonePaired.numbers.get("));
     // Way 2: the headset's own key where the switch is on, else the account's, as Way 1.
     expect(answer).toContain("sealHandoff(own ?? everydayPrivateKey, offer.to ?? offer.key,");
     for (const action of ["pairBegin"]) {
@@ -199,5 +215,19 @@ describe("the headset page at login.bitportal.network sends the phone to bitlogi
     expect(readPairLink("", OLD)).toEqual({ code: "", page: OLD });
     // Local copies take each other's.
     expect(readPairLink("#K7QF-3MPX@http://127.0.0.1:4000", "http://127.0.0.1:4001")).toEqual({ code: "K7QF-3MPX", page: "http://127.0.0.1:4000" });
+  });
+});
+
+describe("the whole account's page, on the phone (2026-12-15)", () => {
+  it("is one of BitLogin's own pages this phone takes codes from, and nothing else", () => {
+    expect(accountPageOk("https://bitlogin.network", "https://bitlogin.network")).toBe(true);
+    expect(accountPageOk("https://bitlogin.network", "https://login.bitportal.network")).toBe(true);
+    expect(accountPageOk("https://bitlogin.network", "https://bitlogin.network.evil.example")).toBe(false);
+    expect(accountPageOk("https://bitlogin.network", "https://portal.bitblocks.network")).toBe(false);
+    expect(accountPageOk("https://bitlogin.network", undefined)).toBe(false);
+    expect(accountPageOk("https://bitlogin.network", "https://bitlogin.network/")).toBe(false);
+    // A local copy takes local addresses, for tests, and nothing from outside.
+    expect(accountPageOk("http://127.0.0.1:4001", "http://127.0.0.1:4000")).toBe(true);
+    expect(accountPageOk("http://127.0.0.1:4001", "https://bitlogin.network")).toBe(false);
   });
 });

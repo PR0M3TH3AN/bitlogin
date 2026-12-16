@@ -14,7 +14,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
-import { cleanShareLabel, splitPrice } from "./shares.js";
+import { cleanShareLabel, SHARE_PLACE, splitPrice } from "./shares.js";
 
 /**
  * A purchase stopped after a part of it was paid. The money that went is with whoever it was paid to, there is no
@@ -130,13 +130,16 @@ export interface FeePolicy {
  * Hold a payment plan to the listing its seller signed (docs/paying.md PY14).
  *
  * An ordinary listing has a part for its seller and at most one for the service, and nothing else. A listing whose
- * price is shared is divided here, by the rule, and the plan must be one of exactly two: the division with the
- * client paid, or the one with no client (the service pays only a key registered with it to be paid, which BitLogin
- * can't know of the client). Any other plan is refused: a part for an amount the seller didn't write, a share left
- * out or added, or one labelled for a key the seller didn't name. The service's own fee is the one part taken from
- * the plan, and it is held to the service's signed policy.
+ * price is shared is divided here, by the rule (shares.ts, NSWP's), and the plan must be one of its right answers:
+ * the division with the client paid or not (the service pays only a key registered with it to be paid, which BitLogin
+ * can't know of the client), and with the place paid or not. The place is the world the buyer stood in, which the
+ * service names, under the platform's terms; BitLogin knows it only as the key the plan says, so a key the plan pays
+ * that the listing doesn't name is tried as the place, and the rule says whether it may be (never the buyer, the
+ * seller or the author). Any other plan is refused: a part for an amount the listing didn't write, a share left out
+ * or added, or one labelled for a key the listing didn't name. The service's own fee is the one part taken from the
+ * plan, and it is held to the service's signed policy.
  */
-export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; fee?: FeePolicy | null } = {}): void {
+export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; buyer?: string; fee?: FeePolicy | null } = {}): void {
   const bad = (): never => {
     throw new PurchaseError("plan", "The seller's service answered with a payment plan that isn't what the seller wrote. Nothing was spent.");
   };
@@ -149,7 +152,11 @@ export function holdToListing(plan: Plan, listing: Listing, o: { client?: string
   const charge = services[0]?.sats ?? 0;
   if (o.fee && charge !== Math.min(Math.max(Math.floor((listing.priceSats * o.fee.bps) / 10_000), o.fee.min), o.fee.max)) return bad();
   if (plan.totalSats !== listing.priceSats) return bad();
-  const right = [splitPrice(listing.priceSats, listing.shares, listing.seller, { ...(o.client ? { client: o.client } : {}), charge }), splitPrice(listing.priceSats, listing.shares, listing.seller, { charge })];
+  const named = new Set(listing.shares.map((share) => share.to));
+  const places = listing.shares.some((share) => share.to === SHARE_PLACE) ? [...new Set(shareLegs.map((leg) => leg.to ?? "").filter((to) => to && !named.has(to) && to !== o.client))] : [];
+  const right = [o.client, undefined].flatMap((client) =>
+    [...places, undefined].map((place) => splitPrice(listing.priceSats, listing.shares!, listing.seller, { ...(client ? { client } : {}), ...(place ? { place } : {}), ...(o.buyer ? { buyer: o.buyer } : {}), charge }))
+  );
   const fits = right.some((split) => {
     if (!split.ok) return false;
     const others = split.parts.filter((part) => !part.seller);

@@ -3,7 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
 import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
-import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys } from "./unlock.js";
+import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
 /** The seller's wallet, and the buyer's: an invoice is paid when the buyer's side says so. */
@@ -342,6 +342,31 @@ describe("a price shared between several people (docs/paying.md PY14)", () => {
     holdToListing(without, listing, { client: clientKey, fee });
     // And with no client named at all.
     holdToListing(await client.quote(listing, newOrderKey()), listing, { fee });
+  });
+
+  it("takes a place's share (a shop, NSWP 2026-12-03) paid or not, to a key the plan names, never the buyer's", async () => {
+    const services = [localService(service.named)!];
+    const client = createUnlockClient(services[0]!, buyerKeys(new NostrSigner(generatePrivateKey())));
+    const fee = (await client.policy()).fee;
+    const { listing } = shared("a hat in a shop");
+    const honest = await client.quote(listing, newOrderKey());
+    const seller = listing.seller;
+    const shop = "45".repeat(32);
+    const buyer = "67".repeat(32);
+    // Sold by its seller, with a share for the maker and one for the world the buyer stands in. 2100 sats, a 21 sat fee.
+    const withPlace = { ...listing, shares: [{ to: seller, parts: 8000, label: "seller" }, { to: maker, parts: 1000, label: "maker" }, { to: "place", parts: 1000, label: "shop" }] };
+    const plan = (legs: [Plan["legs"][number]["role"], number, string?, string?][]) => ({ ...honest, totalSats: 2100, legs: legs.map(([role, sats, to, label], i) => ({ ...honest.legs[0]!, role, sats, invoice: `lnbc${i}`, ...(to ? { to } : {}), ...(label ? { label } : {}) })) });
+    // The shop paid: its 210, and the seller what is left.
+    holdToListing(plan([["seller", 1659], ["service", 21], ["share", 210, maker, "maker"], ["share", 210, shop, "shop"]]), withPlace, { buyer, fee });
+    // Not paid (the service says it may not be): its part is the seller's.
+    holdToListing(plan([["seller", 1869], ["service", 21], ["share", 210, maker, "maker"]]), withPlace, { buyer, fee });
+    // The buyer can't be the place, nor the maker: there it is the seller's, so a plan paying it so is refused.
+    expect(() => holdToListing(plan([["seller", 1659], ["service", 21], ["share", 210, maker, "maker"], ["share", 210, buyer, "shop"]]), withPlace, { buyer, fee })).toThrow(PurchaseError);
+    expect(() => holdToListing(plan([["seller", 1659], ["service", 21], ["share", 420, maker, "maker"]]), withPlace, { buyer, fee })).toThrow(PurchaseError);
+    // Nor a sat more than its parts.
+    expect(() => holdToListing(plan([["seller", 1658], ["service", 21], ["share", 210, maker, "maker"], ["share", 211, shop, "shop"]]), withPlace, { buyer, fee })).toThrow(PurchaseError);
+    // And a listing with no place share never pays a key it doesn't name.
+    expect(() => holdToListing(plan([["seller", 1659], ["service", 21], ["share", 210, maker, "maker"], ["share", 210, shop, "shop"]]), { ...listing, shares: [{ to: seller, parts: 9000, label: "seller" }, { to: maker, parts: 1000, label: "maker" }] }, { buyer, fee })).toThrow(PurchaseError);
   });
 
   it("refuses any plan that isn't one of the two the seller's listing allows", async () => {

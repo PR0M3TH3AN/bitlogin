@@ -280,7 +280,7 @@ export function createVrHandler(deps: {
       if (heldElsewhere) return refuse(id, "This isn't for sale just now. Nothing was spent.");
       throw err;
     }
-    holdToListing(plan, listing, { client: "", fee: policy.fee });
+    holdToListing(plan, listing, { client: "", ...(me ? { buyer: me } : {}), fee: policy.fee });
 
     // What each unpaid part costs to send, from the mint: before anything is spent, and before anything is shown.
     if (w.state().mints.length === 0) return refuse(id, "You have no ecash wallet yet. Add a mint on BitLogin's own page first.");

@@ -13,6 +13,8 @@ import { pairTag } from "../worker/pairing.js";
 import { readPermissions } from "../embedded/permissions.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
 import { phonePairing, startHeadsetPairing } from "../worker/pairing.js";
+import { readAccount, sealAccount } from "../worker/accountHandoff.js";
+import { readQrText } from "../embedded/pairQr.js";
 
 const SITE = "https://portal.bitblocks.network";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -60,6 +62,60 @@ describe("pairing a headset from a phone", () => {
       await phone.answer(offers[0]!, sealHandoff(generatePrivateKey(), offers[0]!.key, generatePrivateKey(), undefined, { site: SITE, remember: true }));
       await sleep(600);
       expect(getPublicKeyHex(headset.state().opened!.key)).toBe(getPublicKeyHex(everyday));
+    } finally {
+      headset.cancel();
+    }
+  }, 30_000);
+
+  it("the whole account (2026-12-15): the offer names the page's key and address; the answer carries the account beside the world's grant, or alone, kept sealed for that page", async () => {
+    const PAGE = "https://bitlogin.network";
+    const event = (id: string): NostrEvent => ({ id, pubkey: "a".repeat(64), created_at: 1, kind: 30078, tags: [], content: "", sig: "b".repeat(128) });
+    const whole = { everydayPrivateKey: generatePrivateKey(), accountId: "acct", recoveryPublicKey: "c".repeat(64), activeCredentialEvent: event("cred"), activeRecoveryEvent: event("rec") };
+    const world = generatePrivateKey();
+    const page = generatePrivateKey();
+    // Beside a world's grant: one answer, two seals, each for its own key.
+    const both = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to: getPublicKeyHex(world), account: { key: getPublicKeyHex(page), page: PAGE } });
+    // Alone, for BitLogin's own account page.
+    const alone = await startHeadsetPairing({ relayUrls: urls, site: PAGE, device: "a browser", republishMs: 300, account: { key: getPublicKeyHex(page), page: PAGE } });
+    try {
+      for (const [headset, withGrant] of [[both, true], [alone, false]] as const) {
+        const phone = phonePairing({ relayUrls: urls });
+        const offers = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+        expect(offers).toHaveLength(1);
+        expect(offers[0]).toMatchObject({ account: getPublicKeyHex(page), page: PAGE });
+        expect(!!offers[0]!.to).toBe(withGrant);
+        await phone.found(offers[0]!);
+        expect(await until(() => headset.state().status === "found")).toBe(true);
+        const grant = withGrant ? sealHandoff(whole.everydayPrivateKey, offers[0]!.to!, generatePrivateKey(), undefined, { site: SITE, remember: true }) : null;
+        await phone.answer(offers[0]!, grant, sealAccount(whole, offers[0]!.account!, offers[0]!.page!, 1));
+        expect(await until(() => headset.state().status === "paired")).toBe(true);
+        const state = headset.state();
+        expect(!!state.sealed).toBe(withGrant);
+        const got = readAccount(new NostrSigner(page.slice()).nip44Decrypt(state.account!.senderPublicKey, state.account!.payload), PAGE);
+        expect(getPublicKeyHex(got.everydayPrivateKey)).toBe(getPublicKeyHex(whole.everydayPrivateKey));
+        phone.stop();
+      }
+    } finally {
+      both.cancel();
+      alone.cancel();
+    }
+  }, 40_000);
+
+  it("the whole account: an offer that doesn't ask for it keeps no account an answer carries", async () => {
+    const world = generatePrivateKey();
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to: getPublicKeyHex(world) });
+    try {
+      const phone = phonePairing({ relayUrls: urls });
+      const offers = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+      expect(offers[0]!.account).toBeUndefined();
+      await phone.found(offers[0]!);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      const event = (id: string): NostrEvent => ({ id, pubkey: "a".repeat(64), created_at: 1, kind: 30078, tags: [], content: "", sig: "b".repeat(128) });
+      const whole = { everydayPrivateKey: generatePrivateKey(), accountId: "acct", recoveryPublicKey: "c".repeat(64), activeCredentialEvent: event("cred"), activeRecoveryEvent: event("rec") };
+      await phone.answer(offers[0]!, sealHandoff(whole.everydayPrivateKey, offers[0]!.to!, generatePrivateKey(), undefined, { site: SITE, remember: true }), sealAccount(whole, getPublicKeyHex(generatePrivateKey()), "https://bitlogin.network", 1));
+      expect(await until(() => headset.state().status === "paired")).toBe(true);
+      expect(headset.state().account).toBeUndefined();
+      phone.stop();
     } finally {
       headset.cancel();
     }
@@ -409,3 +465,138 @@ describe("pairing a headset from a phone", () => {
     }
   }, 30_000);
 });
+
+describe("the phone shows the code, a device reads it (docs/phone-shows-the-code.md Q1–Q5)", () => {
+  let relays: MockRelay[] = [];
+  let urls: string[] = [];
+  beforeEach(async () => {
+    relays = await Promise.all([MockRelay.start(), MockRelay.start()]);
+    for (const r of relays) r.keepsEphemeral = false;
+    urls = relays.map((r) => r.url);
+  });
+  afterEach(async () => {
+    await Promise.all(relays.map((r) => r.close()));
+  });
+  const scanOf = (text: string) => {
+    const read = readQrText(text);
+    if (!read) throw new Error("not a QR");
+    return { phoneKey: read.phoneKey, secret: read.secret };
+  };
+  const polled = async (phone: ReturnType<typeof phonePairing>, ms = 8000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const heard = phone.qrPoll();
+      if (heard.status !== "waiting" || Date.now() > end) return heard;
+      await sleep(100);
+    }
+  };
+
+  it("signs a world in, and the whole account beside it: the same four digits on both screens", async () => {
+    const phone = phonePairing({ relayUrls: urls });
+    const { text } = await phone.qrShow("https://bitlogin.network");
+    const R = getPublicKeyHex(generatePrivateKey());
+    const pageKey = generatePrivateKey();
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "Meta Quest Browser", republishMs: 300, to: R, account: { key: getPublicKeyHex(pageKey), page: "https://bitlogin.network" }, qr: scanOf(text) });
+    try {
+      expect(headset.code).toBe("");
+      const heard = await polled(phone);
+      expect(heard.status).toBe("found");
+      const offer = heard.offers![0]!;
+      expect(offer).toMatchObject({ qr: true, site: SITE, device: "Meta Quest Browser", to: R, account: getPublicKeyHex(pageKey), page: "https://bitlogin.network" });
+      const number = await phone.found(offer);
+      expect(number).toBeGreaterThanOrEqual(0);
+      expect(number).toBeLessThan(10_000);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      expect(headset.state().number).toBe(number);
+      // The grant to the world's signer, and the account to the page, in one answer.
+      const everyday = generatePrivateKey();
+      const sealed = sealHandoff(everyday, R, generatePrivateKey(), undefined, { site: SITE, remember: true, device: "0123456789abcdef0123456789abcdef" });
+      const account = sealAccount(
+        { everydayPrivateKey: everyday, accountId: "acct", recoveryPublicKey: "d".repeat(64), activeCredentialEvent: { id: "x" } as unknown as NostrEvent, activeRecoveryEvent: { id: "y" } as unknown as NostrEvent, connectionVaultRoot: null, everydayKeyDerived: true },
+        getPublicKeyHex(pageKey),
+        "https://bitlogin.network",
+        Date.now() / 1000
+      );
+      await phone.answer(offer, sealed, account);
+      expect(await until(() => headset.state().status === "paired")).toBe(true);
+      expect(headset.state().sealed).toEqual(sealed);
+      expect(headset.state().account).toEqual(account);
+      // And the phone hears how it ended.
+      const said = phone.outcome(offer, { waitMs: 8000 });
+      await headset.tell(true);
+      expect(await said).toBe(true);
+    } finally {
+      headset.cancel();
+      phone.stop();
+    }
+  }, 40_000);
+
+  it("refuses both where two devices answer one QR", async () => {
+    const phone = phonePairing({ relayUrls: urls });
+    const { text } = await phone.qrShow("https://bitlogin.network");
+    const mine = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: getPublicKeyHex(generatePrivateKey()), qr: scanOf(text) });
+    // Someone who saw the QR over a shoulder answers it too.
+    const theirs = await startHeadsetPairing({ relayUrls: urls, site: "https://evil.example", device: "a browser", republishMs: 300, to: getPublicKeyHex(generatePrivateKey()), qr: scanOf(text) });
+    try {
+      const heard = await polled(phone);
+      expect(heard.status).toBe("two");
+      expect(heard.offers!.length).toBe(2);
+      // Both are told, and neither shows a number.
+      for (const offer of heard.offers!) await phone.end(offer);
+      expect(await until(() => mine.state().status === "ended" && theirs.state().status === "ended")).toBe(true);
+      expect(mine.state().number).toBeUndefined();
+    } finally {
+      mine.cancel();
+      theirs.cancel();
+      phone.stop();
+    }
+  }, 40_000);
+
+  it("hears no answer that lacks the QR's secret, nor one to a QR shown before", async () => {
+    const phone = phonePairing({ relayUrls: urls });
+    const first = await phone.qrShow("https://bitlogin.network");
+    const read = scanOf(first.text);
+    // A device that has the phone's key from a relay, but not the secret.
+    const guess = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: getPublicKeyHex(generatePrivateKey()), qr: { phoneKey: read.phoneKey, secret: "A".repeat(22) } });
+    try {
+      expect((await polled(phone, 2500)).status).toBe("waiting");
+      // A new QR: an answer to the first one is not heard.
+      await phone.qrShow("https://bitlogin.network");
+      const late = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: getPublicKeyHex(generatePrivateKey()), qr: read });
+      try {
+        expect((await polled(phone, 2500)).status).toBe("waiting");
+      } finally {
+        late.cancel();
+      }
+    } finally {
+      guess.cancel();
+      phone.stop();
+    }
+  }, 40_000);
+
+  it("ends on both sides where the phone says the number was wrong, and sends nothing", async () => {
+    const phone = phonePairing({ relayUrls: urls });
+    const { text } = await phone.qrShow("https://bitlogin.network");
+    const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300, to: getPublicKeyHex(generatePrivateKey()), qr: scanOf(text) });
+    try {
+      const heard = await polled(phone);
+      const offer = heard.offers![0]!;
+      await phone.found(offer);
+      expect(await until(() => headset.state().status === "found")).toBe(true);
+      await phone.end(offer);
+      expect(await until(() => headset.state().status === "ended")).toBe(true);
+      expect(headset.state().sealed).toBeUndefined();
+    } finally {
+      headset.cancel();
+      phone.stop();
+    }
+  }, 40_000);
+
+  it("is never a way to make an account: create stays on the typed code", async () => {
+    const phone = phonePairing({ relayUrls: urls });
+    const { text } = await phone.qrShow("https://bitlogin.network");
+    await expect(startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", to: getPublicKeyHex(generatePrivateKey()), create: true, qr: scanOf(text) })).rejects.toThrow("typed code");
+    phone.stop();
+  });
+});
+

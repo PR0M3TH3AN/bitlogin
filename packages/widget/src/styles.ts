@@ -414,4 +414,16 @@ button.account-row:hover { border-color: var(--bl-fg); }
   margin: 14px auto;
 }
 .qr-wrap svg { display: block; width: 100%; height: auto; }
+
+/* "Sign in using phone": the code is read across a room or typed on a phone, so it is large and spaced. */
+.phone-code {
+  margin: 4px 0 10px;
+  text-align: center;
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+}
+.phone-number { text-align: center; font-size: 1.1rem; margin: 0 0 10px; }
+.phone-number strong { font-size: 1.6rem; margin-left: 6px; }
 `;

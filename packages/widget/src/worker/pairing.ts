@@ -16,6 +16,8 @@ import { RelayConnection, RelayPool, type NostrEvent, type NostrFilter } from "@
 import { deriveArgon2idAt, hexToBytes } from "@bitlogin/core/crypto";
 import { ANSWER_TTL_SEC, CREATE_WAIT_SEC, makeCode, makePairSalt, normalizeCode, PAIR_COST, PAIR_KIND, PAIR_TAG, PAIR_TRIED_MOST, PAIR_TTL_SEC, pairHint, pairNumber, pairSecret, readOffer, type PairOffer } from "../embedded/pair.js";
 import { openAppHandoff, type SealedHandoff } from "./handoff.js";
+import { QR_SETTLE_MS, QR_TAG, QR_TTL_SEC, makeQrSecret, qrNumber, qrTag, qrText } from "../embedded/pairQr.js";
+import { readQrAnswer } from "../embedded/pair.js";
 import type { AppPermissions } from "../embedded/permissions.js";
 
 type Opened = ReturnType<typeof openAppHandoff>;
@@ -48,7 +50,7 @@ const FOUND_REPEAT_MS = 90_000;
 const ANSWER_REPEAT_MS = 30_000;
 
 /** Listen live on every relay that will connect: each event once. Closed by what it returns. */
-async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS): Promise<() => void> {
+export async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (event: NostrEvent) => void, retryMs = PAIR_RETRY_MS): Promise<() => void> {
   const seen = new Set<string>();
   const connections: RelayConnection[] = [];
   const subs: { close(): void }[] = [];
@@ -81,7 +83,7 @@ async function listen(urls: readonly string[], filter: NostrFilter, onEvent: (ev
   };
 }
 
-const expired = (event: NostrEvent): boolean => {
+export const expired = (event: NostrEvent): boolean => {
   const until = Number(event.tags.find((t) => t[0] === "expiration")?.[1]);
   return !Number.isSafeInteger(until) || until <= now();
 };
@@ -93,7 +95,7 @@ export interface HeadsetPairing {
   readonly code: string;
   /** When it stops being offered, in seconds. */
   readonly expires: number;
-  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
+  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff; /** The whole account, sealed to this page's own worker's key (W1), where the offer asked for it and the phone sent it. */ account?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
   /** A note to the phone that typed the right number, and to no other: the guest's phrase, sealed to its key. */
   send(content: string): Promise<void>;
   /** Stop: the one-time key is dropped, and nothing more is heard. */
@@ -130,20 +132,34 @@ export async function startHeadsetPairing(opts: {
   create?: boolean;
   /** Way 1: what the world's application asks for, for the phone to show and allow in its one Allow. Already read. */
   wants?: AppPermissions;
+  /**
+   * The whole account (W1): this page's own worker's one-time key, and this page's address. With `to`, the phone sends
+   * both the world's grant and the account; without, the account alone (BitLogin's own account page).
+   */
+  account?: { key: string; page: string };
+  /**
+   * The phone showed the code, and this page read it (docs/phone-shows-the-code.md Q3): the phone's throwaway key and
+   * the pairing's secret. Then nothing is offered: the answer is published, sealed to the phone, under the secret's
+   * tag, and the number is worked out from the phone's `n` (Q4). Never with `create` (create stays on the typed code).
+   */
+  qr?: { phoneKey: string; secret: string };
 }): Promise<HeadsetPairing> {
+  if (opts.qr && opts.create) throw new Error("An account is made from a typed code only.");
   const key = generatePrivateKey();
   const me = getPublicKeyHex(key);
   const signer = new NostrSigner(key.slice());
-  const code = normalizeCode(opts.code) || makeCode();
+  const code = opts.qr ? "" : normalizeCode(opts.code) || makeCode();
   const salt = makePairSalt();
-  const hash = await pairTag(code, salt, me);
-  const hint = pairHint(code, salt, me);
-  const expires = now() + Math.min(opts.ttlSec ?? PAIR_TTL_SEC, PAIR_TTL_SEC);
+  const hash = opts.qr ? "" : await pairTag(code, salt, me);
+  const hint = opts.qr ? "" : pairHint(code, salt, me);
+  const qrTagged = opts.qr ? await qrTag(opts.qr.secret) : "";
+  const expires = now() + Math.min(opts.ttlSec ?? (opts.qr ? QR_TTL_SEC : PAIR_TTL_SEC), opts.qr ? QR_TTL_SEC : PAIR_TTL_SEC);
   const pool = new RelayPool([...opts.relayUrls]);
   let status: HeadsetStatus = "waiting";
   let number: number | undefined;
   let opened: Opened | undefined;
   let kept: SealedHandoff | undefined;
+  let keptAccount: SealedHandoff | undefined;
   /** The phone that found it first: the only one heard after. */
   let phone: string | null = null;
   let stopListening: () => void = () => {};
@@ -167,36 +183,62 @@ export async function startHeadsetPairing(opts: {
     if (ending) clearTimeout(ending);
     stopListening();
     // Paired on BitLogin's own page, with a phone to tell: the key is kept to tell it how it ended, and no longer.
-    if (to === "paired" && opts.to && phone) telling = setTimeout(drop, TELL_WITHIN_MS);
+    if (to === "paired" && (opts.to || opts.account) && phone) telling = setTimeout(drop, TELL_WITHIN_MS);
     else drop();
   };
   const offer = () => {
     if (status !== "waiting" && status !== "found") return;
+    if (opts.qr) {
+      // The answer (Q3), said again while it waits: sealed to the phone, with the secret inside to show the QR was read.
+      if (status !== "waiting") return;
+      const content = signer.nip44Encrypt(
+        opts.qr.phoneKey,
+        JSON.stringify({ s: opts.qr.secret, site: opts.site, device: opts.device, ...(opts.to ? { to: opts.to } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.account ? { account: opts.account.key, page: opts.account.page } : {}) })
+      );
+      void pool.publishAll(signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [[QR_TAG, qrTagged], ["expiration", String(expires)]], content }), 4000).catch(() => []);
+      return;
+    }
     const event = signer.signEvent({
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.account && !opts.create ? { account: opts.account.key, page: opts.account.page } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };
 
+  /** Working out the number from the phone's `n`: one at a time, and only the first is taken. */
+  let numbering = false;
   stopListening = await listen(opts.relayUrls, { kinds: [PAIR_KIND], "#p": [me], since: now() - 10 }, (event) => {
     if ((status !== "waiting" && status !== "found" && status !== "picked") || expired(event)) return;
+    // Read from the phone whose QR this is, and from no other key.
+    if (opts.qr && event.pubkey !== opts.qr.phoneKey) return;
     // The answer: a sealed hand-off, as the window's Allow sends, from the phone that found this.
     let sealed: SealedHandoff | null = null;
+    let account: SealedHandoff | null = null;
     try {
-      const parsed = JSON.parse(event.content) as Partial<SealedHandoff>;
-      if (typeof parsed.senderPublicKey === "string" && typeof parsed.payload === "string") sealed = parsed as SealedHandoff;
+      const parsed = JSON.parse(event.content) as Partial<SealedHandoff> & { account?: Partial<SealedHandoff> };
+      if (typeof parsed.senderPublicKey === "string" && typeof parsed.payload === "string") sealed = { senderPublicKey: parsed.senderPublicKey, payload: parsed.payload };
+      const a = parsed.account;
+      if (opts.account && a && typeof a === "object" && typeof a.senderPublicKey === "string" && typeof a.payload === "string") account = { senderPublicKey: a.senderPublicKey, payload: a.payload };
     } catch {
       sealed = null;
+    }
+    // The whole account alone, for BitLogin's own account page: kept sealed, for this page's worker to open (W5).
+    if (!sealed && account && !opts.to) {
+      if (status !== "found" || event.pubkey !== phone) return;
+      keptAccount = account;
+      stop("paired");
+      return;
     }
     if (sealed) {
       // For a guest being secured, only after the right number was typed: a phone can't skip it.
       if (status !== (opts.create ? "picked" : "found") || event.pubkey !== phone) return;
       if (opts.to) {
-        // Not this page's to open: kept as it came, for the signer it was sealed to.
+        // Not this page's to open: kept as it came, for the signer it was sealed to. The account beside it, where the
+        // phone's account is a whole one, is this page's own (one scan does both, 2026-12-15).
         kept = sealed;
+        if (account) keptAccount = account;
         stop("paired");
         return;
       }
@@ -214,7 +256,20 @@ export async function startHeadsetPairing(opts: {
     } catch {
       return;
     }
-    if (status === "waiting" && Number.isSafeInteger(said.found) && (said.found as number) >= 10 && (said.found as number) <= 99) {
+    const qr = opts.qr;
+    if (qr && status === "waiting" && !numbering && typeof (said as { n?: unknown }).n === "string" && /^[0-9a-f]{32}$/u.test((said as { n: string }).n)) {
+      // Q4: the number from both keys, the signer's key and the phone's `n`, chosen after those were fixed.
+      numbering = true;
+      void qrNumber(qr.secret, qr.phoneKey, me, opts.to ?? opts.account?.key ?? "", (said as { n: string }).n).then((n) => {
+        if (status !== "waiting") return;
+        phone = qr.phoneKey;
+        number = n;
+        status = "found";
+      });
+      return;
+    }
+    if (qr && said.end === true && status === "waiting") return stop("ended");
+    if (!qr && status === "waiting" && Number.isSafeInteger(said.found) && (said.found as number) >= 10 && (said.found as number) <= 99) {
       // Only a phone that knows the code this headset shows (2026-11-30): the offer is public, and anyone listening
       // could otherwise be "the first phone", and sign this headset in as an account of their own. One that doesn't
       // is not heard: nothing ends and nothing is shown, so it costs the real phone nothing.
@@ -242,7 +297,7 @@ export async function startHeadsetPairing(opts: {
   return {
     code,
     expires,
-    state: () => ({ status, ...(number !== undefined ? { number } : {}), ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
+    state: () => ({ status, ...(number !== undefined ? { number } : {}),  ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(keptAccount ? { account: keptAccount } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
     async send(content) {
       if (status !== "picked" || !phone) throw new Error("No phone typed this headset's number.");
       const event = signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", phone], ["expiration", String(now() + ANSWER_TTL_SEC)]], content });
@@ -272,15 +327,25 @@ export interface PhonePairing {
   found(offer: PairOffer): Promise<number>;
   /** A wrong tap, or "Not this one": the headset stops. */
   end(offer: PairOffer): Promise<void>;
-  /** The sealed hand-off, to the headset's one-time key. */
-  answer(offer: PairOffer, sealed: SealedHandoff): Promise<void>;
+  /** The sealed hand-off, to the headset's one-time key; and the whole account, sealed to its page's own key (W1). */
+  answer(offer: PairOffer, sealed: SealedHandoff | null, account?: SealedHandoff): Promise<void>;
   /**
    * Securing a guest: send the number the person typed, and wait for what the headset seals to this phone if it was
    * right. Null where nothing came: the number was wrong (the headset stopped), or it didn't answer.
    */
   pick(offer: PairOffer, number: number, opts?: { waitMs?: number }): Promise<string | null>;
-  /** Stop saying the last note again: the pairing is over here. */
+  /** Stop saying the last note again, and stop listening for answers to a QR: the pairing is over here. */
   stop(): void;
+  /**
+   * The phone shows the code (docs/phone-shows-the-code.md Q1): a new secret, the QR's text for this phone's address,
+   * and listening for answers to it, for three minutes. A QR shown before is no longer answered.
+   */
+  qrShow(phoneAt: string): Promise<{ text: string; expires: number }>;
+  /**
+   * What answered the QR shown (Q3): nothing yet, one device, two or more (all refused), or nothing in time. Once one
+   * or more answered and 2 s passed, listening stops.
+   */
+  qrPoll(): { status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] };
   /**
    * What the headset said once it had the answer (2026-12-07): true, the world took it and is signed in; false, it
    * didn't; null, nothing came within `waitMs`. Heard from the moment the answer was sent.
@@ -311,6 +376,13 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
         /* not that note */
       }
     });
+  };
+  /** The QR this phone shows, and what answered it. */
+  let shown: { secret: string; expires: number; heard: Map<string, PairOffer>; settled: boolean; close: () => void; settle: ReturnType<typeof setTimeout> | null } | null = null;
+  const unshow = () => {
+    if (!shown) return;
+    shown.close();
+    if (shown.settle) clearTimeout(shown.settle);
   };
   /** The note being said again, one at a time: the next note to the headset replaces it. */
   let repeating: (() => void) | null = null;
@@ -380,6 +452,14 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       return offers;
     },
     async found(offer) {
+      if (offer.qr) {
+        // Q4: `n`, chosen now, after the answer fixed both keys; the number is worked out from it on both sides.
+        if (!shown || !shown.heard.has(offer.id)) throw new Error("That device didn't answer this phone's code.");
+        const n = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+        const number = await qrNumber(shown.secret, signer.getPublicKey(), offer.key, offer.to ?? offer.account ?? "", n);
+        await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ n })), FOUND_REPEAT_MS);
+        return number;
+      }
       // The code goes only to an offer it was found to fit, sealed to that headset's key: never to one that merely
       // asked, which would be told the code and could use it on the real headset.
       const code = codes.get(offer.key);
@@ -391,9 +471,9 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
     async end(offer) {
       await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ end: true })));
     },
-    async answer(offer, sealed) {
+    async answer(offer, sealed, account) {
       await listenForOutcome(offer).catch(() => {});
-      await note(offer, JSON.stringify(sealed), ANSWER_REPEAT_MS);
+      await note(offer, JSON.stringify({ ...(sealed ?? {}), ...(account ? { account } : {}) }), ANSWER_REPEAT_MS);
     },
     async outcome(offer, { waitMs = 45_000 } = {}) {
       const entry = outcomes.get(offer.id);
@@ -405,7 +485,51 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       if (entry.said !== null) quiet();
       return entry.said;
     },
-    stop: quiet,
+    stop: () => {
+      quiet();
+      unshow();
+    },
+    async qrShow(phoneAt) {
+      unshow();
+      const secret = makeQrSecret();
+      const tag = await qrTag(secret);
+      const expires = now() + QR_TTL_SEC;
+      const mine: NonNullable<typeof shown> = { secret, expires, heard: new Map(), settled: false, close: () => {}, settle: null };
+      shown = mine;
+      const close = await listen(opts.relayUrls, { kinds: [PAIR_KIND], since: now() - 10 }, (event) => {
+        if (shown !== mine || mine.settled || expired(event) || event.tags.find((t) => t[0] === QR_TAG)?.[1] !== tag) return;
+        let plain: string;
+        try {
+          plain = signer.nip44Decrypt(event.pubkey, event.content);
+        } catch {
+          return;
+        }
+        // Only an answer that carries this QR's secret, sealed: one copied from a relay has none (Q8).
+        const offer = readQrAnswer(event, plain, secret, now());
+        if (!offer) return;
+        mine.heard.set(offer.id, offer);
+        // After the first, a moment more for a second: two answers to one QR are both refused (Q3).
+        mine.settle ??= setTimeout(() => {
+          mine.settled = true;
+          mine.close();
+        }, QR_SETTLE_MS);
+      });
+      if (shown !== mine) close();
+      else mine.close = close;
+      return { text: qrText(phoneAt, signer.getPublicKey(), secret), expires };
+    },
+    qrPoll() {
+      if (!shown) return { status: "expired" };
+      // By device: the same device's answer said again is one answer.
+      const devices = new Map<string, PairOffer>();
+      for (const offer of shown.heard.values()) devices.set(offer.key, offer);
+      if (shown.settled) return devices.size === 1 ? { status: "found", offers: [...devices.values()] } : { status: "two", offers: [...devices.values()] };
+      if (now() >= shown.expires) {
+        unshow();
+        return { status: "expired" };
+      }
+      return { status: "waiting" };
+    },
     async pick(offer, number, { waitMs = 25_000 } = {}) {
       const me = signer.getPublicKey();
       return new Promise<string | null>((done) => {

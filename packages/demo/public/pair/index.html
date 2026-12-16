@@ -43,11 +43,20 @@
       <p>Type the code your headset shows.</p>
       <p><input id="code" class="connect-input" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="12" placeholder="K7QF-3MPX" aria-label="The code your headset shows" /></p>
       <div class="cta-row"><button id="find" class="btn primary" type="submit">Find the headset</button></div>
+      <p class="connect-small">Or, where the headset can scan: <button id="show-qr" class="btn secondary" type="button">Show a code for the headset to scan</button></p>
     </form>
+
+    <div id="step-qr" hidden>
+      <p><strong>Hold this code where your headset can see it.</strong></p>
+      <p class="connect-small">On the headset, press Scan your phone's code on BitLogin's own page. Then it shows a number.</p>
+      <div id="qr-box" class="qr-wrap"></div>
+      <p id="qr-left" class="connect-small" aria-live="polite"></p>
+      <div class="cta-row"><button id="qr-type" class="btn secondary" type="button">Type the headset's code instead</button></div>
+    </div>
 
     <div id="step-number" hidden>
       <p><strong>Which number does your headset show?</strong></p>
-      <p class="connect-small">It shows it beside the code.</p>
+      <p id="number-where" class="connect-small">It shows it beside the code.</p>
       <div id="numbers" class="cta-row"></div>
     </div>
 
@@ -74,9 +83,13 @@
     </div>
 
     <div id="step-ask" hidden>
-      <p><strong>Sign in this headset?</strong></p>
+      <p><strong id="ask-title">Sign in this headset?</strong></p>
       <p id="ask-device" class="connect-site"></p>
       <p id="ask-site"></p>
+      <ul id="ask-account" class="connect-warning" hidden>
+        <li id="ask-account-what">It can do everything you can do here: your wallet, files, and signing in to sites.</li>
+        <li>It stays signed in until you sign out on it.</li>
+      </ul>
       <p id="ask-code" class="connect-small"></p>
       <p id="ask-lasts" class="connect-small"></p>
       <div id="ask-app" hidden>
@@ -108,7 +121,7 @@
         <button id="ask-site-only" class="btn primary" type="button"></button>
         <button id="ask-no" class="btn secondary" type="button">Not this one</button>
       </div>
-      <p class="connect-small">Only sign in a headset you are holding.</p>
+      <p id="ask-only" class="connect-small">Only sign in a headset you are holding.</p>
     </div>
 
     <p id="said" class="connect-status" role="status" hidden></p>

@@ -614,8 +614,11 @@ export class WorkerClient {
   pairCancel() {
     return this.call("pairCancel", {});
   }
-  headsetBegin(site: string, device: string, to: string, create?: boolean, wants?: unknown) {
-    return this.call("headsetBegin", { site, device, to, ...(create ? { create: true } : {}), ...(wants !== undefined && wants !== null ? { wants } : {}) });
+  headsetBegin(site: string, device: string, to: string | undefined, create?: boolean, wants?: unknown, account?: string, scanned?: string) {
+    return this.call("headsetBegin", { site, device, ...(to ? { to } : {}), ...(create ? { create: true } : {}), ...(wants !== undefined && wants !== null ? { wants } : {}), ...(account ? { account } : {}), ...(scanned !== undefined ? { scanned } : {}) });
+  }
+  accountAccept(sealed: { senderPublicKey: string; payload: string }) {
+    return this.call("accountAccept", { sealed });
   }
   headsetSend(sealed: { senderPublicKey: string; payload: string }) {
     return this.call("headsetSend", { sealed });
@@ -665,6 +668,12 @@ export class WorkerClient {
   }
   headsetCancel() {
     return this.call("headsetCancel", {});
+  }
+  pairQrShow() {
+    return this.call("pairQrShow", {});
+  }
+  pairQrPoll() {
+    return this.call("pairQrPoll", {});
   }
   pairFind(code: string) {
     return this.call("pairFind", { code });
