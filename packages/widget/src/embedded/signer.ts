@@ -40,7 +40,8 @@ import { FROM_PHONE } from "./deviceGrant.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
-import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, type AppPermissions } from "./permissions.js";
+import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
+import { noteRefusal } from "./refusals.js";
 import type { Profile } from "./profile.js";
 import {
   ASK_LIMITS,
@@ -662,7 +663,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Everything else is asked of an unlocked signer. Every way it can fail says the same thing: refused.
     const refuse = () => say({ t: "refused", id: ask.id });
     if (pubkey && Date.now() / 1000 >= until) void lock();
-    if (!headless || !pubkey) return refuse();
+    // Why, for the person, in BitLogin's own storage: the site still hears only "refused" (refusals.ts).
+    if (!headless || !pubkey) {
+      noteRefusal(known ? { site, why: "BitLogin is locked on this browser, so it signed nothing for this site.", fix: "unlock" } : { site, why: "Nobody is signed in to BitLogin on this browser, so it signed nothing for this site.", fix: "sign-in" });
+      return refuse();
+    }
     // Way 2: a headset holding its own key makes passes and nothing else, and says so in words a world can show.
     if (deviceGrant && ask.t !== "pass") return say({ t: "refused", id: ask.id, words: FROM_PHONE });
     // VR way: off can be pressed in VR, the safe direction. On again only at a pairing.
@@ -964,7 +969,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // "sign".
     const now = Date.now();
     const prepared = app ? prepareForApp(app, ask.event, site, now / 1000) : guest ? prepareForGuest(ask.event, site, now / 1000) : prepareForSite(ask.event, site, now / 1000);
-    if (!prepared) return refuse();
+    if (!prepared) {
+      noteRefusal({ site, why: app ? whyAppRefuses(app, ask.event, site) : "What it asked to sign isn't something BitLogin signs for a site.", fix: "site" });
+      return refuse();
+    }
     // A visitor with no grant here: a note asks "are you sure?" on BitLogin's page first; a reaction doesn't
     // (docs/no-allow.md NA2).
     // A BitBlocks app holding its set with no Allow (docs/no-allow.md NA9): a deletion in its set is still put to the
@@ -985,7 +993,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return say({ t: "asking", id });
     }
     const counted = app ? limitClass(prepared.kind) : null;
-    if (!(counted ? gates[counted] : gate).take(now)) return refuse();
+    if (!(counted ? gates[counted] : gate).take(now)) {
+      noteRefusal({ site, why: "It asked BitLogin to sign more often than BitLogin allows a site, so the rest were refused for a while.", fix: "wait" });
+      return refuse();
+    }
     try {
       const signed = await headless.signEvent(prepared);
       if (signed.pubkey !== pubkey) return refuse();

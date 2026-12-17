@@ -6,6 +6,21 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+
+## 2026-12-17 (errors with context)
+
+- **BitLogin says why it refused, to the person only** (the owner: "all the errors like this need more context so
+  users can get a better idea of what the issue is"). A site still hears only "refused", so it can't probe the
+  account. BitLogin's own /sites/ page now has "What BitLogin refused lately, and why", with one fix for each:
+  - locked: Unlock BitLogin;
+  - nobody signed in: Sign in to BitLogin;
+  - not allowed for this site, naming what was missing (for example "It didn't ask, when you allowed it, to sign
+    requests for api.bitunlock.network"): Copy this for the site;
+  - asked too often: wait.
+- **`client.whyRefused()`** opens that page, for a site's "See why in BitLogin" button after a refusal.
+- Kept in BitLogin's own storage only: the site's address, the sentence, the fix and the time; at most 20, for a
+  day. Never what was asked, and no key.
+
 ## 2026-12-17
 
 - **`buy()` results carry a `status`** (docs/paying.md PY16): `"bought"` with the receipt, or `"paid-unconfirmed"`

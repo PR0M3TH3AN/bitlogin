@@ -239,6 +239,12 @@ export interface BitLoginClient {
    */
   readonly panelHosts: readonly string[];
   /**
+   * Opens BitLogin's own page of what it refused lately, and why (errors with context): for a site's "See why in
+   * BitLogin" button, after a refusal. Call it from the person's press. The site is never told the reason: the
+   * person reads it there, with the one thing that fixes it. False where the browser blocked the window.
+   */
+  whyRefused(): boolean;
+  /**
    * Whether the user holds a receipt for a listing, whoever sold it and
    * wherever it was bought (2026-12-04), where they let worlds be told. No
    * question is put. Null where they hold none, or none this application may
@@ -512,6 +518,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   };
   return {
     panelHosts,
+    whyRefused: () => !!at && !!window.open(`${at}/sites/`, "bitlogin-sites", "popup,width=480,height=760"),
     ready: () => introduce(),
     state: () => current,
     onChange(listener) {

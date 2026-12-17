@@ -299,6 +299,20 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
       await page.waitForFunction(() => (window as any).result === null, undefined, { timeout: 30_000 });
       await page.waitForFunction(() => !(window as any).slot.querySelector("iframe"), undefined, { timeout: 10_000 });
       expect(windows).toBe(0);
+
+      // Errors with context (the owner, 2026-12-17): a proof for an address the shop didn't ask for is refused, and
+      // the shop hears only that. BitLogin's own /sites/ page says why, with what to do; whyRefused() opens it.
+      const proof = { kind: 27235, content: "", created_at: Math.floor(Date.now() / 1000), tags: [["u", "https://api.bitunlock.network/v1/quotes"], ["method", "POST"]] };
+      const heard = await page.evaluate((e) => (window as any).c.signEvent(e).then(() => "signed", (err: Error) => String(err?.message ?? err)), proof);
+      expect(heard).not.toBe("signed");
+      expect(heard).not.toContain("api.bitunlock.network");
+      const opening = context.waitForEvent("page");
+      expect(await page.evaluate(() => (window as any).c.whyRefused())).toBe(true);
+      const why = await opening;
+      expect(new URL(why.url()).pathname).toBe("/sites/");
+      const said = why.locator("#refused-list");
+      await said.getByText("It didn't ask, when you allowed it, to sign kind 27235 (a proof for a web request).").waitFor({ timeout: 30_000 });
+      expect(await said.getByRole("button", { name: "Copy this for the site" }).count()).toBe(1);
     } finally {
       await browser.close();
     }
