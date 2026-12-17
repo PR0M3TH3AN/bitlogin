@@ -22,11 +22,13 @@ export interface MockBlossom {
   /** Take pictures and video only, as many public servers do. */
   mediaOnly: boolean;
   requests: string[];
+  /** The host name it stands in for, where a test routes another address to it: what a permission note must name. */
+  answersAs: string;
   close(): Promise<void>;
 }
 
 export async function startMockBlossom(): Promise<MockBlossom> {
-  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, requests: [], close: () =>
+  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, requests: [], answersAs: "", close: () =>
       new Promise((resolve) => {
         // Every connection cut first: one a page holds open would otherwise hold close() forever.
         server.closeAllConnections();
@@ -49,7 +51,7 @@ export async function startMockBlossom(): Promise<MockBlossom> {
     if (event.created_at > now) return { error: "created in the future" };
     if (!(Number(tag("expiration")[0]) > now)) return { error: "expired" };
     if (tag("t")[0] !== verb) return { error: "wrong verb" };
-    if (tag("server").length && !tag("server").includes(new URL(self.url).hostname)) return { error: "for another server" };
+    if (tag("server").length && !tag("server").includes(self.answersAs || new URL(self.url).hostname)) return { error: "for another server" };
     if (!tag("x").includes(sha256)) return { error: "for another blob" };
     return { pubkey: event.pubkey };
   };

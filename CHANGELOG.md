@@ -8,6 +8,10 @@ would plausibly want. Newest first.
 
 ## 2026-12-16
 
+- **BitBlocks' own file server is suggested** (docs/files.md F5): `https://blossom.bitblocks.network`, first under
+  "Suggested" in Files until chosen, and offered in words on an item's or a look's card when the person has chosen no
+  server; the one press makes it theirs (their kind 10063 list) and saves the files there. Never added without that
+  press.
 - **Items and looks made in a world** (docs/forge-items.md, the owner's Forge ask): a world may send `{t:"item"}`, an
   item's description (NSWP-17, kind 37303) and its files as bytes or addresses, and a `look` may carry its model's
   bytes. BitLogin's page says the item in words, and "This replaces your item …" where one has that name; at one
