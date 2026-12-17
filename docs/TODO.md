@@ -1142,7 +1142,7 @@ opt-in passkey reruns:
 - [ ] **On hold: NSWP-05 and NSWP-10's text, and the kit's `addLookEditor` sending `look`.** Waits for NSWP's kit and spec (`docs/look-signed-once.md:240`).
 - [ ] **On hold: the first real tip:** timing on real relays, how real lightning addresses round or refuse, whether the note shows, the fee reserve returned. Waits for the owner's first real tip (`docs/first-real-payment.md:28`).
 - [ ] **On hold: recovering a failed payment by asking the mint what was spent,** tried only on a mock mint. Waits for a real mint (`docs/first-real-payment.md:52`).
-- [ ] **On hold: open buying at bitlogin.network** (`BUYING_OPEN_AT` names the beta site only). Waits for an end-to-end purchase against BitUnlock's test service, BitUnlock's fix for listing names with a space being live, and then the owner's word (`docs/paying.md:258`, `:286`).
+- [x] **Open buying at bitlogin.network** (2026-12-16): on the owner's word, after an end-to-end purchase against BitUnlock's sandbox and with BitUnlock's fix for names with a space live. It's open at login.bitportal.network too (`docs/paying.md` PY11).
 - [ ] **On hold: BitUnlock's `already_owned` answer lets a world learn a visitor owns an item;** only BitUnlock can close it (`docs/vr-way.md:129`).
 - [ ] **On hold: an S3 import screen** warning about unscoped keys and suggesting an object prefix. Waits for the external vault review (`docs/vault-ux.md:63`).
 - [ ] **On hold: phone approval for revealing high-tier records** (a key split two ways). Waits for `docs/second-factor.md` §SF5 to §SF7 (`docs/vault-ux.md:80`).
