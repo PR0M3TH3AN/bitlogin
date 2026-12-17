@@ -43,7 +43,7 @@ export function panelClientAllowed(client: string, me: string, mode?: PanelMode)
   const c = cleanOrigin(client);
   if (!c) return false;
   if (isLocalAddress(me)) return isLocalAddress(c);
-  return PANEL_CLIENTS.includes(c) || (mode === "ask" && PANEL_BUY_HOSTS.includes(c));
+  return PANEL_CLIENTS.includes(c) || (!!mode && (PANEL_SITE_MODES[c] ?? []).includes(mode));
 }
 
 /**
@@ -53,6 +53,21 @@ export function panelClientAllowed(client: string, me: string, mode?: PanelMode)
  * delay, the total shown and the spend limit are what guard a press there. Never a staging address.
  */
 export const PANEL_BUY_HOSTS: readonly string[] = ["https://relay.bitblocks.network"];
+
+/**
+ * What each such site may show in its own page, mode by mode, each on the owner's word: relay.bitblocks.network a
+ * purchase ("ask", above) and the person's Drive ("files": the owner, 2026-12-17, "yes for bitrelay blossom files").
+ * In "files" a page could cover the panel, so Delete and Make public wait out a press delay and name the file.
+ */
+export const PANEL_SITE_MODES: Readonly<Record<string, readonly PanelMode[]>> = {
+  "https://relay.bitblocks.network": ["ask", "files"],
+};
+
+/** Whether a site, not one of BitPortal's, is showing the panel in its page: Drive presses then wait and name. */
+export function panelFramedBySite(client: string): boolean {
+  const c = cleanOrigin(client);
+  return !!c && !PANEL_CLIENTS.includes(c) && Object.hasOwn(PANEL_SITE_MODES, c);
+}
 
 /** Every page `/connect/panel/` may be framed by: its `frame-ancestors`, exactly (a test pins the two). */
 export const PANEL_FRAMED_BY: readonly string[] = [...PANEL_CLIENTS, ...PANEL_BUY_HOSTS];

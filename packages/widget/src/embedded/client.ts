@@ -30,7 +30,7 @@ import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
 import { buyingOpenAt, isLocalAddress } from "./permissions.js";
-import { PANEL_BUY_HOSTS, panelMessage, readPanelReply } from "./panel.js";
+import { PANEL_SITE_MODES, panelMessage, readPanelReply, type PanelMode } from "./panel.js";
 /** The account page's name and its button, for a world's own menu to say what BitLogin's pages say. */
 export { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 
@@ -239,6 +239,17 @@ export interface BitLoginClient {
    */
   readonly panelHosts: readonly string[];
   /**
+   * The person's Drive, shown inside this page (the Drive everywhere, 2026-12-17): BitLogin's own panel, in `panel`,
+   * where this site is one BitLogin lets show it (`panelHosts`). The page sees none of it. Delete and Make public
+   * wait a moment and name the file there, since a page could cover the panel. Null where it can't be shown here.
+   */
+  files(options: { panel: HTMLElement }): { close(): void } | null;
+  /**
+   * The hashes of the person's Drive files on this site's own file server, so its own list can leave them out.
+   * Only for a site allowed in, and only its own server; empty where refused.
+   */
+  driveHashes(): Promise<string[]>;
+  /**
    * Whether the user holds a receipt for a listing, whoever sold it and
    * wherever it was bought (2026-12-04), where they let worlds be told. No
    * question is put. Null where they hold none, or none this application may
@@ -320,7 +331,7 @@ const FAMILY_WAIT_MS = 3000;
 export function createBitLoginClient(options: BitLoginClientOptions): BitLoginClient {
   const at = cleanOrigin(options.at);
   /** Where `buy` may show the panel in the page (PY15): the listed sites at BitLogin's address; on a local copy, a local page. */
-  const panelHosts: readonly string[] = at && isLocalAddress(at) ? (typeof location !== "undefined" && isLocalAddress(location.origin) ? [location.origin] : []) : PANEL_BUY_HOSTS;
+  const panelHosts: readonly string[] = at && isLocalAddress(at) ? (typeof location !== "undefined" && isLocalAddress(location.origin) ? [location.origin] : []) : Object.keys(PANEL_SITE_MODES);
   if (!at) throw new Error("`at` must be the sign-in address's origin, such as https://bitlogin.network");
   const wanted = readPermissions(options.permissions);
   if (!wanted) throw new Error("`permissions` is not a permission set BitLogin will show a user. See docs/sign-in-window.md §SW9.2.");
@@ -512,6 +523,17 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   };
   return {
     panelHosts,
+    files: ({ panel }) => {
+      if (!(panel instanceof HTMLElement) || !panelHosts.includes(location.origin)) return null;
+      const shown = hostPanel(panel, "files");
+      shown.show();
+      return { close: shown.close };
+    },
+    driveHashes: async () => {
+      const reply = await request({ t: "driveHashes" }).catch(() => null);
+      const sent = reply?.t === "hashes" && Array.isArray(reply.hashes) ? (reply.hashes as unknown[]) : [];
+      return [...new Set(sent.filter((h): h is string => typeof h === "string" && /^[0-9a-f]{64}$/u.test(h)))];
+    },
     ready: () => introduce(),
     state: () => current,
     onChange(listener) {
@@ -639,7 +661,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const coordinate = cleanCoordinate(listing);
       // Not yet open at every sign-in address (permissions.ts): there, nothing is asked and nothing is bought.
       if (!coordinate || !buyingOpenAt(at)) return null;
-      const inPage = options?.panel && panelHosts.includes(location.origin) ? hostPanel(options.panel) : null;
+      const inPage = options?.panel && panelHosts.includes(location.origin) ? hostPanel(options.panel, "ask") : null;
       const reply = await askThePerson({ t: "buy", listing: coordinate }, inPage ? { show: inPage.show } : options).finally(() => inPage?.close());
       // Believed only as far as the receipt goes: a known service signed it, for this listing and this account.
       // Money went and no receipt can be given: never null, so a page never asks for it again (PY16).
@@ -708,7 +730,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
    * BitLogin's panel, shown inside the page for a purchase (PY15): its own frame, added to the element the page gave,
    * told which page it is for, and sized as it asks. Taken away when the purchase ends or the panel says it's done.
    */
-  function hostPanel(element: HTMLElement): { show: () => boolean; close: () => void } {
+  function hostPanel(element: HTMLElement, mode: PanelMode): { show: () => boolean; close: () => void } {
     let frame: HTMLIFrameElement | null = null;
     let hello: ReturnType<typeof setInterval> | undefined;
     const close = () => {
@@ -734,7 +756,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       frame.style.cssText = "display:block;width:100%;height:420px;border:0;background:transparent";
       addEventListener("message", heard);
       element.appendChild(frame);
-      const say = () => frame?.contentWindow?.postMessage(panelMessage({ t: "hello", mode: "ask", world: location.origin }), at);
+      const say = () => frame?.contentWindow?.postMessage(panelMessage({ t: "hello", mode, world: location.origin }), at);
       // Said again until it answers "ready": a hello sent before the panel listened is not lost.
       hello = setInterval(say, 300);
       frame.addEventListener("load", say);

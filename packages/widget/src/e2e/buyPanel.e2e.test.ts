@@ -299,6 +299,20 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
       await page.waitForFunction(() => (window as any).result === null, undefined, { timeout: 30_000 });
       await page.waitForFunction(() => !(window as any).slot.querySelector("iframe"), undefined, { timeout: 10_000 });
       expect(windows).toBe(0);
+
+      // The person's Drive in the same page (docs/files.md F6b): BitLogin's panel in "files", with no window.
+      const handle = await page.evaluate(() => {
+        const shown = (window as any).c.files({ panel: (window as any).slot });
+        (window as any).filesShown = shown;
+        return !!shown;
+      });
+      expect(handle).toBe(true);
+      await panel.locator("#files").waitFor({ state: "visible", timeout: 60_000 });
+      expect(windows, "the Drive opened no window").toBe(0);
+      await page.evaluate(() => (window as any).filesShown.close());
+      await page.waitForFunction(() => !(window as any).slot.querySelector("iframe"), undefined, { timeout: 10_000 });
+      // Not a site with a file server of its own: no hashes, and nothing else said.
+      expect(await page.evaluate(() => (window as any).c.driveHashes())).toEqual([]);
     } finally {
       await browser.close();
     }

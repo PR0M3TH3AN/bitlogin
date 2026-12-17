@@ -43,7 +43,7 @@ export { askLockDevice } from "../lockDevice.js";
 // BitLogin's passkey window, for login.bitportal.network where the browser can't use bitlogin.network's passkeys (docs/one-site-login.md).
 export { servePasskeyWindow } from "../passkeyWindowAnswer.js";
 export { passkeyStoresLine } from "../passkey.js";
-export { PANEL_BUY_HOSTS, PANEL_CLIENTS, PANEL_FRAMED_BY, panelClientAllowed, panelMessage, readPanelControl, readPanelHello, type PanelHello, type PanelMode, type PanelToClient } from "./panel.js";
+export { PANEL_BUY_HOSTS, PANEL_CLIENTS, PANEL_FRAMED_BY, PANEL_SITE_MODES, panelClientAllowed, panelFramedBySite, panelMessage, readPanelControl, readPanelHello, type PanelHello, type PanelMode, type PanelToClient } from "./panel.js";
 
 export interface FoundSigner {
   /** The site the signer is embedded in, as the browser reported it to the signer. Show this, exactly. */

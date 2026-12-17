@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+
+## 2026-12-17 (the Drive inside BitRelay's page)
+
+- **relay.bitblocks.network may show the person's Drive in its own page** (the owner: "yes for bitrelay blossom
+  files"): `client.files({ panel })`. Delete and a public save name the file, and wait a moment, there.
+- **`client.driveHashes()`**: the hashes of the person's Drive files on the site's own file server, for a site
+  allowed in (docs/files.md F6b).
+- blossom.bitblocks.network is labelled as the room a BitRelay plan includes.
+
 ## 2026-12-17
 
 - **`buy()` results carry a `status`** (docs/paying.md PY16): `"bought"` with the receipt, or `"paid-unconfirmed"`

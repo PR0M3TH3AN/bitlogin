@@ -66,7 +66,9 @@ import {
   signerMessage,
   type HandoffMessage,
   type SignGate,
-  type SignerReply
+  type SignerReply,
+  DRIVE_HASH_SERVERS,
+  DRIVE_HASHES_MOST
 } from "./policy.js";
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
@@ -663,6 +665,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     const refuse = () => say({ t: "refused", id: ask.id });
     if (pubkey && Date.now() / 1000 >= until) void lock();
     if (!headless || !pubkey) return refuse();
+    if (ask.t === "driveHashes") {
+      // Only an application allowed in, about its own file server only (DRIVE_HASH_SERVERS), at the read pace.
+      const server = Object.hasOwn(DRIVE_HASH_SERVERS, site) ? DRIVE_HASH_SERVERS[site] : null;
+      if (!app || !server || !gates.read.take(Date.now())) return refuse();
+      const drive = await headless.drive.peek().catch(() => null);
+      if (!drive) return refuse();
+      const hashes = new Set<string>();
+      for (const folder of drive.folders) for (const file of folder.files) if (file.servers.includes(server)) hashes.add(file.sha256);
+      return say({ t: "hashes", id: ask.id, hashes: [...hashes].slice(0, DRIVE_HASHES_MOST) });
+    }
     // Way 2: a headset holding its own key makes passes and nothing else, and says so in words a world can show.
     if (deviceGrant && ask.t !== "pass") return say({ t: "refused", id: ask.id, words: FROM_PHONE });
     // VR way: off can be pressed in VR, the safe direction. On again only at a pairing.

@@ -14,6 +14,7 @@ import {
   inHeadsetBrowser,
   PANEL_CLIENTS,
   panelClientAllowed,
+  panelFramedBySite,
   panelMessage,
   readPanelControl,
   readPanelHello,
@@ -902,7 +903,7 @@ const showFiles = async () => {
   $("account").hidden = true;
   status("");
   const { openFiles } = await import("./files-ui.js");
-  await openFiles({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
+  await openFiles({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
