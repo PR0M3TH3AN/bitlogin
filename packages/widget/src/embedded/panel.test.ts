@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { framesOfClient, PANEL_CLIENTS, panelClientAllowed, panelMessage, readPanelControl, readPanelHello, readPanelReply } from "./panel.js";
+import { framesOfClient, PANEL_BUY_HOSTS, PANEL_CLIENTS, PANEL_FRAMED_BY, panelClientAllowed, panelMessage, readPanelControl, readPanelHello, readPanelReply } from "./panel.js";
 
 const REAL = "https://bitlogin.network";
+
+describe("a site that shows the panel only for a purchase (docs/paying.md PY15)", () => {
+  it("is named one by one, never a staging address, and is let in only to ask", () => {
+    expect(PANEL_BUY_HOSTS).toEqual(["https://relay.bitblocks.network"]);
+    expect(PANEL_FRAMED_BY).toEqual([...PANEL_CLIENTS, "https://relay.bitblocks.network"]);
+    const me = "https://bitlogin.network";
+    expect(panelClientAllowed("https://relay.bitblocks.network", me, "ask")).toBe(true);
+    for (const mode of ["account", "switch", "wallet", "files", "library", "secure"] as const) expect(panelClientAllowed("https://relay.bitblocks.network", me, mode), mode).toBe(false);
+    expect(panelClientAllowed("https://relay.bitblocks.network", me)).toBe(false);
+    // BitPortal is let in for every mode, as before.
+    expect(panelClientAllowed("https://bitportal.network", me, "account")).toBe(true);
+    for (const other of ["https://staging.relay.bitblocks.network", "http://relay.bitblocks.network", "https://relay.bitblocks.network.evil.example"]) expect(panelClientAllowed(other, me, "ask"), other).toBe(false);
+  });
+});
 
 describe("the sign-in panel (sign-in-window.md §SW19)", () => {
   it("is shown only by a client BitLogin lists, by exact origin", () => {

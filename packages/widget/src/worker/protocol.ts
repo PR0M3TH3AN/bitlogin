@@ -829,7 +829,7 @@ export type WorkerActionMap = {
   blossomServers: [{ ranked?: boolean }, { mine: string[]; ranked: RankedServer[] }];
   blossomSetServers: [{ servers: string[] }, { mine: string[] }];
   /** Whom a tip is for: the name and lightning address in that account's own signed profile. */
-  payProfile: [{ pubkey: string }, { name: string; address: string; answered: boolean }];
+  payProfile: [{ pubkey: string }, { name: string; /** From their signed profile, where it names one. Shown as an image only. */ picture?: string; address: string; answered: boolean }];
   /** A listing, by coordinate, as relays hold it. Checked by the page that asked (pay/listing.ts). */
   payListing: [{ coordinate: string; relays: string[] }, { event: NostrEvent | null; answered: boolean }];
   /** A buyer's permission note (NIP-98) for one request to a selling service BitLogin knows. */

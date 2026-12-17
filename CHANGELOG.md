@@ -8,6 +8,16 @@ would plausibly want. Newest first.
 
 ## 2026-12-17
 
+- **`buy()` results carry a `status`** (docs/paying.md PY16): `"bought"` with the receipt, or `"paid-unconfirmed"`
+  (money went, no receipt yet: don't ask the person to pay again), and null only where nothing was paid. A page that
+  read `r?.receipt` still works; one that took any non-null as bought should check `status`.
+- **The buy screen shows the seller as a person:** picture and name, with the npub shortened below (npub1 + 6 … 6),
+  and the short npub as the name where there's no profile. It was the raw hex key.
+
+- **`client.buy(listing, { panel })`** (docs/paying.md PY15): on a page BitLogin names in `client.panelHosts`
+  (https://relay.bitblocks.network), the purchase runs in BitLogin's panel inside an element of the page, not in a
+  window. The panel's `frame-ancestors` adds that origin, for "ask" mode only.
+
 - **"Open my wallet" on the buy screen no longer ends the purchase.** It used to answer the site "no" at once, so
   `buy()` returned null while the person was still adding sats. Now the wallet opens with the site still waiting, and
   closing it brings the same purchase back to Pay, asked afresh. `buy()` resolves once, with the receipt.
