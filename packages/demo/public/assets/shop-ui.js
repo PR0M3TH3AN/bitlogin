@@ -173,7 +173,9 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     show("working");
     $("shop-working").textContent = text;
   };
-  $("shop-close").onclick = () => finish(null);
+  /** Money went and there is no receipt: the order and how much, so the site is told "paid, not confirmed", never "no" (PY16). */
+  let moneyMoved = null;
+  $("shop-close").onclick = () => finish(moneyMoved ? { unconfirmed: moneyMoved } : null);
   // Asked by a site, or opened from Purchases to finish something: then there is no site to name, or to answer.
   $("shop-for").hidden = !request.site;
   $("shop-site").textContent = request.site || "";
@@ -314,8 +316,24 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     /** A share: the seller's word for it, the name in that person's own profile, and their key shortened beside it. */
     const shareLine = (leg) => `To ${shareNames.get(leg.to) || "an account with no name"} (${leg.to.slice(0, 8)}…${leg.to.slice(-4)}), for the ${leg.label}`;
     $("shop-title").textContent = listing.title;
-    $("shop-seller").textContent = seller.name || "an account with no name";
-    $("shop-seller-key").textContent = listing.seller;
+    // The seller as every site shows a person (the owner's rule): picture and name, the npub shortened below, and the
+    // short npub as the name where they have no profile.
+    const npub = lib.encodeNpub(listing.seller);
+    const shortNpub = `${npub.slice(0, 11)}…${npub.slice(-6)}`;
+    $("shop-seller").textContent = seller.name || shortNpub;
+    $("shop-seller-key").textContent = shortNpub;
+    $("shop-seller-key").title = npub;
+    const pic = $("shop-seller-pic");
+    const letter = () => pic.replaceChildren(document.createTextNode((seller.name || "?").trim().slice(0, 1).toUpperCase()));
+    letter();
+    if (typeof seller.picture === "string" && /^https:\/\//u.test(seller.picture)) {
+      const img = new Image();
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.onload = () => pic.replaceChildren(img);
+      img.onerror = letter;
+      img.src = seller.picture;
+    }
     $("shop-price").textContent = plan.totalSats.toLocaleString();
     $("shop-lines").replaceChildren(
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
@@ -374,6 +392,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) }), 1400);
       } catch (err) {
         // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
+        if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
+        else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
         if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
         if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
         // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.

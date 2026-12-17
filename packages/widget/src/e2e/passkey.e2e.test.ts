@@ -1472,7 +1472,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await panel.locator('[data-shop="confirm"]').waitFor({ state: "visible", timeout: 60_000 });
             expect(await panel.locator("#shop-site").textContent()).toBe(world);
             expect(await panel.locator("#shop-title").textContent()).toBe("Season pass");
-            expect(await panel.locator("#shop-seller-key").textContent()).toBe(made.seller.getPublicKey());
+            // The seller as every site shows a person: no profile here, so the short npub is the name and the line below.
+            const sellerNpub = encodeNpub(made.seller.getPublicKey());
+            const sellerShort = `${sellerNpub.slice(0, 11)}…${sellerNpub.slice(-6)}`;
+            expect(await panel.locator("#shop-seller-key").textContent()).toBe(sellerShort);
+            expect(await panel.locator("#shop-seller").textContent()).toBe(sellerShort);
             expect(await panel.locator("#shop-price").textContent()).toBe("2,100");
             // Every share is shown before anything is paid: the seller's word for it, who it is for, and how much.
             const lines = (await panel.locator("#shop-lines div").allTextContents()).map((line) => line.replace(/\s+/gu, " ").trim());
@@ -1506,6 +1510,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             expect((await ask({ t: "have", listing: `30078:${"ab".repeat(32)}:other` })).t).toBe("none");
             expect((await ask({ t: "have", listing: "nonsense" })).t).toBe("no answer");
             // Asked to buy it again: the receipt, and nothing charged.
+            const secondBuyAt = Date.now();
             await propose({ t: "buy", listing: made.coordinate }, "b2");
             await asking("b2");
             await showFor();
@@ -1551,6 +1556,23 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             expect(gold).toMatchObject({ t: "bought", delivery: "the gold key" });
             expect(JSON.parse(gold.receipt.content)).toMatchObject({ productCoordinate: dear.coordinate });
             expect(await worldFrame.evaluate(() => (window as any).heard.filter((m: any) => m.data?.id === "b3" && m.data.t !== "asking").length)).toBe(1);
+
+            // Paid in full, and the service doesn't unlock (docs/paying.md PY16): the world is told "unconfirmed", with the
+            // order, never a "no", so it doesn't ask the person to pay again.
+            const later = unlock.listing({ d: "season-pass-later", priceSats: 500, title: "Season pass, later", delivers: "the later key", seller });
+            await publish([later.event]);
+            await page.waitForTimeout(Math.max(0, secondBuyAt + 61_000 - Date.now()));
+            unlock.failUnlocks = 1;
+            await propose({ t: "buy", listing: later.coordinate }, "b4");
+            await asking("b4");
+            await showFor();
+            await panel.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+            await page.waitForTimeout(1000);
+            await panel.locator("#shop-yes").click();
+            await panel.locator("#shop-done").filter({ hasText: "not finished" }).waitFor({ timeout: 60_000 });
+            await panel.locator("#shop-close").click();
+            expect(await waitFor("b4")).toMatchObject({ t: "unconfirmed", order: expect.stringMatching(/^order_/u) });
+            unlock.failUnlocks = 0;
 
           }
 

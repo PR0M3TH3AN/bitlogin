@@ -13,3 +13,4 @@ export { belongsTo, bestReceipt, cleanCoordinate, LEAST_PRICE_SATS, localService
 export { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PartPaidError, PurchaseError, readPlan, type BuyerKeys, type Plan, type PlanLeg, type UnlockClient } from "../pay/unlock.js";
 export { readShares, SHARE_LIMITS, splitPrice, type Share } from "../pay/shares.js";
 export { sharesOpenAt } from "../embedded/permissions.js";
+export { encodeNpub } from "@bitlogin/core/nostr";
