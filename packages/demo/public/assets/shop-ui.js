@@ -146,7 +146,8 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   resize      tell a client the size this would like
  *   request     { site, listing }: the site that asked, and the listing's coordinate
  *   done        ({ receipt, delivery? } | null), once
- *   openWallet  called after a "no" where the person asked for their wallet, to add sats
+ *   openWallet  (back) => void: the person asked for their wallet, to add sats. The site isn't answered: `back` brings
+ *               them to this purchase again, asked afresh, and `done` is still called once, at its end
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
 export async function openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy = "" }, lookedAtService = false) {
@@ -334,8 +335,12 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const askedAt = performance.now();
     $("shop-no").onclick = () => finish(null);
     $("shop-wallet").onclick = () => {
-      finish(null);
-      openWallet?.();
+      if (!openWallet) return void finish(null);
+      // This view ends here without an answer: the purchase goes on once they are back from the wallet, where the
+      // plan and what they hold are read again.
+      finished = true;
+      $("shop").hidden = true;
+      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy }, lookedAtService));
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;

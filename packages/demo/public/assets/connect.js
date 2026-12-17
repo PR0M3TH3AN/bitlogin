@@ -779,7 +779,6 @@ const askBuy = async () => {
   const { openShop } = await import("./shop-ui.js");
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
-  let wantsWallet = false;
   await openShop({
     worker: session,
     pubkey: who.pubkey,
@@ -787,14 +786,9 @@ const askBuy = async () => {
     request: { site: found.site, listing: found.ask.listing },
     // The page showing this panel is the client that brought the buyer. In a window of BitLogin's own there is none.
     client: inPanel && client ? client : "",
-    openWallet: () => (wantsWallet = true),
-    done: async (bought) => {
-      if (!wantsWallet) return void answered(bought ? { bought } : null, "Done. The site has your receipt.");
-      // They asked for their wallet, to add sats: the site is told no, and the wallet opens in place of leaving.
-      await found.answer(null).catch(() => false);
-      finished = true;
-      void showEcash();
-    }
+    // The wallet, to add sats, and then back to this purchase: the site keeps waiting for its answer meanwhile.
+    openWallet: (back) => void showEcash(back),
+    done: (bought) => void answered(bought ? { bought } : null, "Done. The site has your receipt.")
   });
 };
 /**
@@ -908,11 +902,12 @@ const showFiles = async () => {
   await openFiles({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
 };
 /** The wallet opened on its own, from the account page. */
-const showEcash = async () => {
+/** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
+const showEcash = async (back) => {
   $("account").hidden = true;
   status("");
   const { openEcash } = await import("./ecash-ui.js");
-  await openEcash({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
+  await openEcash({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
 };
 
 const askWallet = () => {

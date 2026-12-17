@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## 2026-12-17
+
+- **"Open my wallet" on the buy screen no longer ends the purchase.** It used to answer the site "no" at once, so
+  `buy()` returned null while the person was still adding sats. Now the wallet opens with the site still waiting, and
+  closing it brings the same purchase back to Pay, asked afresh. `buy()` resolves once, with the receipt.
+
 ## 2026-12-16
 
 - **Buying is open at bitlogin.network and login.bitportal.network** (docs/paying.md PY11). A site's `buy`, and
