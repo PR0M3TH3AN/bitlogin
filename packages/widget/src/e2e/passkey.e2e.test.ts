@@ -1465,6 +1465,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             made = unlock.listing({ d: "season-pass", priceSats: 2100, title: "Season pass", delivers: "the key to the back room", seller, tags: [["nswp:share", seller.getPublicKey(), "8500", "world"], ["nswp:share", alice.getPublicKey(), "1000", "maker"], ["nswp:share", "client", "500"]] });
             await publish([made.event]);
             expect((await ask({ t: "have", listing: made.coordinate })).t).toBe("none");
+            const firstBuyAt = Date.now();
             await propose({ t: "buy", listing: made.coordinate }, "b1");
             await asking("b1");
             await showFor();
@@ -1513,15 +1514,53 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             // Paid as the seller wrote, the service's part first and the seller's last.
             expect(mint.paid.slice(2).map((invoice) => /^lnbc(\d+)n1/u.exec(invoice)![1])).toEqual(["210", "1050", "2100", "17640"]);
 
+            // More than the wallet holds (2026-12-17, the owner's "It breaks at the 'open my wallet'"): "Open my wallet"
+            // opens it without answering the site, and once sats are added the same purchase comes back to Pay. The
+            // world's buy() is still waiting all the while, and is answered once, with the receipt.
+            const dear = unlock.listing({ d: "season-pass-gold", priceSats: 5000, title: "Season pass, gold", delivers: "the gold key", seller });
+            await publish([dear.event]);
+            // Two asks to buy a minute is the most a site gets (ASK_LIMITS): b1 and b2 were this minute's.
+            await page.waitForTimeout(Math.max(0, firstBuyAt + 61_000 - Date.now()));
+            await propose({ t: "buy", listing: dear.coordinate }, "b3");
+            await asking("b3");
+            await showFor();
+            await panel.locator('[data-shop="confirm"]').waitFor({ state: "visible", timeout: 60_000 });
+            expect(await panel.locator("#shop-short").isVisible()).toBe(true);
+            expect(await panel.locator("#shop-yes").isVisible()).toBe(false);
+            await page.waitForTimeout(1000);
+            await panel.locator("#shop-wallet").click();
+            await panel.locator("#ecash-go-fund").waitFor({ state: "visible", timeout: 30_000 });
+            const answeredB3 = () => worldFrame.evaluate(() => (window as any).heard.some((m: any) => m.data?.id === "b3" && m.data.t !== "asking"));
+            expect(await answeredB3(), "the world isn't answered while the wallet is open").toBe(false);
+            await panel.locator("#ecash-go-fund").click();
+            await panel.locator("#ecash-fund-amount").fill("6000");
+            await panel.locator('#ecash-fund-form button[type="submit"]').click();
+            await panel.locator("#ecash-qr svg").waitFor({ timeout: 30_000 });
+            mint.payAllFunding();
+            await panel.locator("#ecash-note").filter({ hasText: "Added 6,000 sats." }).waitFor({ timeout: 30_000 });
+            expect(await answeredB3()).toBe(false);
+            await panel.locator("#ecash-back").click();
+            // Back at the same purchase, asked afresh: now it can be paid.
+            await panel.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+            expect(await panel.locator("#shop-title").textContent()).toBe("Season pass, gold");
+            expect(await panel.locator("#shop-yes").textContent()).toBe("Pay 5,000 sats");
+            expect(await answeredB3()).toBe(false);
+            await page.waitForTimeout(1000);
+            await panel.locator("#shop-yes").click();
+            const gold = await waitFor("b3");
+            expect(gold).toMatchObject({ t: "bought", delivery: "the gold key" });
+            expect(JSON.parse(gold.receipt.content)).toMatchObject({ productCoordinate: dear.coordinate });
+            expect(await worldFrame.evaluate(() => (window as any).heard.filter((m: any) => m.data?.id === "b3" && m.data.t !== "asking").length)).toBe(1);
+
           }
 
           // What was bought is in the panel, under the account.
           await page.evaluate(() => (window as any).showPanel({ mode: "library" }));
           await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
-          await panel.locator("#library-list li").waitFor({ timeout: 60_000 });
-          expect(await panel.locator("#library-list li").textContent()).toMatch(live ? /Until |Yours to keep/u : /Season pass/u);
-          if (!live) expect(await panel.locator("#library-list li").textContent()).toContain("Yours to keep");
-          expect(await panel.locator("#library-list li").textContent()).toContain(`Bought at ${new URL(world).host}`);
+          await panel.locator("#library-list li").first().waitFor({ timeout: 60_000 });
+          expect(await panel.locator("#library-list li").first().textContent()).toMatch(live ? /Until |Yours to keep/u : /Season pass/u);
+          if (!live) expect(await panel.locator("#library-list li").first().textContent()).toContain("Yours to keep");
+          expect(await panel.locator("#library-list li").first().textContent()).toContain(`Bought at ${new URL(world).host}`);
           if (process.env.BITLOGIN_SHOTS) await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/library.png` });
           await panel.locator("#library-back").click();
 
