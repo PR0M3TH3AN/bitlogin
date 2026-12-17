@@ -164,12 +164,12 @@ export const SIGN_IN_ADDRESSES: readonly string[] = ["https://bitlogin.network",
 export const isSignInAddress = (origin: unknown): boolean => typeof origin === "string" && (SIGN_IN_ADDRESSES.includes(origin) || isLocalAddress(origin));
 
 /**
- * Where `buy` is taken (docs/paying.md PY11): the test address and a local copy, and not yet BitLogin's real
- * address. A purchase has not been tried end to end against the selling service, so at the real address a site
- * that asks to buy is answered as for a request the signer doesn't know: nobody can pay real sats down a path no one
- * has tried. Opening it there is the owner's decision, made by adding the address here.
+ * Where `buy` is taken (docs/paying.md PY11): every address BitLogin signs in at, and a local copy. It opened at
+ * BitLogin's real addresses on the owner's word of 2026-12-16 ("yes please. We need to start testing all this for
+ * real"), after a purchase was tried end to end against BitUnlock's sandbox. An address not named here answers a site
+ * that asks to buy as for a request the signer doesn't know.
  */
-export const BUYING_OPEN_AT: readonly string[] = ["https://bitlogin-beta.vercel.app"];
+export const BUYING_OPEN_AT: readonly string[] = ["https://bitlogin.network", "https://bitlogin-beta.vercel.app", "https://login.bitportal.network"];
 export const buyingOpenAt = (origin: unknown): boolean => typeof origin === "string" && (BUYING_OPEN_AT.includes(origin) || isLocalAddress(origin));
 
 /**
