@@ -128,6 +128,12 @@ describe("the messages", () => {
 
   it("the window's and the signer's are read back as sent, and nothing misshapen is read", () => {
     expect(readHandoffMessage(handoffMessage({ t: "hello", nonce: "n1" }))).toEqual({ t: "hello", nonce: "n1" });
+    // Paid with no receipt (docs/paying.md PY16): the order and how much, exactly, or the answer is nothing.
+    const order = "order_0123456789abcdef";
+    expect(readHandoffMessage(handoffMessage({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } }))).toEqual({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } });
+    for (const bad of [{ order: "nope", paidSats: 500 }, { order, paidSats: 0 }, { order, paidSats: 1.5 }, { order }, "yes"]) expect(readHandoffMessage({ ...handoffMessage({ t: "answer", nonce: "n1", world: SITE }), unconfirmed: bad }), JSON.stringify(bad)).toBeNull();
+    // Never beside a receipt: one answer says one thing.
+    expect(readHandoffMessage({ ...handoffMessage({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } }), bought: { receipt: { kind: 30078 } } })).toBeNull();
     expect(readHandoffMessage(handoffMessage({ t: "frame", nonce: "n1", world: `${SITE}/x`, recipient: key }))).toEqual({ t: "frame", nonce: "n1", world: SITE, recipient: key });
     const grant = { t: "grant" as const, nonce: "n1", world: SITE, sealed: { senderPublicKey: key, payload: "ciphertext" }, name: "Alice" };
     expect(readHandoffMessage(handoffMessage(grant))).toEqual(grant);

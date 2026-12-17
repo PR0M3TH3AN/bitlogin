@@ -485,3 +485,24 @@ if (typeof client.buy === "function" && client.panelHosts?.includes(location.ori
   - the total is shown before Pay;
   - the spend limit.
 
+## PY16. Paid, and no receipt the page can be given (2026-12-17)
+
+BitUnlock's end-to-end run found a page told "null" after the buyer had paid. Its checkout then said "BitLogin didn't
+finish the payment", and the buyer could pay again. `buy` now never answers null once money moved:
+
+- `{ status: "bought", receipt, delivery? }`: bought, with a receipt checked to be a known service's, for this
+  listing and this account.
+- `{ status: "paid-unconfirmed", order? }`: money went and there is no receipt to hand over. Part was paid, or all of
+  it with the service not unlocking yet (a 503), or a receipt didn't check out in the page's client. Tell the person
+  it's paid and not to pay again. It is finished from Purchases on BitLogin, or by asking again, and is never charged
+  twice. `order` is the service's order id, where BitLogin's page had it.
+- `null`: nothing was paid. Refused, closed before paying, or never asked.
+
+The signer answers `{ t: "unconfirmed", id, order? }`, from BitLogin's page's answer `unconfirmed: { order, paidSats }`,
+or where the page said bought and the receipt didn't check out there.
+
+**A local service, for a page's own client.** A local copy of BitLogin names a local service on its pages
+(`data-unlock-service`, above). The page's client checks receipts again, so give it the same:
+`createBitLoginClient({ at, permissions, localUnlockService: "http://localhost:4317|<its key>" })`. Only on a local
+page with a local BitLogin; the real address ignores it.
+

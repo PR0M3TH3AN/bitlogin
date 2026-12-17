@@ -25,7 +25,7 @@
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
-import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, MONEY_RECORD_KINDS, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
+import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, ORDER_ID, MONEY_RECORD_KINDS, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
 import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
@@ -232,7 +232,7 @@ export interface BitLoginClient {
    * something; or null. Something already held is answered with its
    * receipt, and nothing is charged.
    */
-  buy(listing: string, options?: BuyOptions): Promise<{ receipt: NostrEvent; delivery?: string } | null>;
+  buy(listing: string, options?: BuyOptions): Promise<BuyResult | null>;
   /**
    * The pages that may show BitLogin's panel inside themselves for `buy` (its `panel` option), by exact origin. A
    * page not named here gets BitLogin's window. Check `panelHosts.includes(location.origin)` before offering it.
@@ -259,6 +259,15 @@ export interface BitLoginClient {
   /** Remove the frame and stop listening. */
   destroy(): void;
 }
+
+/**
+ * What `buy` ends with (docs/paying.md PY16). "bought": the receipt, checked here to be a known service's, for this
+ * listing and this account. "paid-unconfirmed": money went and there is no receipt this page can be given yet. Part
+ * was paid, or all of it with the service not unlocking yet, or a receipt didn't check out. Tell the person not to
+ * pay again: it is finished from Purchases on BitLogin, or by asking again, and is never charged twice. Null: nothing
+ * was paid (refused, closed, or not asked).
+ */
+export type BuyResult = { status: "bought"; receipt: NostrEvent; delivery?: string } | { status: "paid-unconfirmed"; order?: string };
 
 export interface AskOptions {
   /**
@@ -633,9 +642,11 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const inPage = options?.panel && panelHosts.includes(location.origin) ? hostPanel(options.panel) : null;
       const reply = await askThePerson({ t: "buy", listing: coordinate }, inPage ? { show: inPage.show } : options).finally(() => inPage?.close());
       // Believed only as far as the receipt goes: a known service signed it, for this listing and this account.
+      // Money went and no receipt can be given: never null, so a page never asks for it again (PY16).
+      if (reply?.t === "unconfirmed") return { status: "paid-unconfirmed", ...(typeof reply.order === "string" && ORDER_ID.test(reply.order) ? { order: reply.order } : {}) };
       const receipt = reply?.t === "bought" ? readReceipt(reply.receipt) : null;
-      if (!receiptGood(receipt, { buyer: raw.pubkey ?? "", listing: coordinate, now: Date.now() / 1000 })) return null;
-      return { receipt: receipt!.event, ...(typeof reply!.delivery === "string" ? { delivery: reply!.delivery as string } : {}) };
+      if (!receiptGood(receipt, { buyer: raw.pubkey ?? "", listing: coordinate, now: Date.now() / 1000 })) return reply?.t === "bought" ? { status: "paid-unconfirmed" } : null;
+      return { status: "bought", receipt: receipt!.event, ...(typeof reply!.delivery === "string" ? { delivery: reply!.delivery as string } : {}) };
     },
     async have(listing) {
       const coordinate = cleanCoordinate(listing);

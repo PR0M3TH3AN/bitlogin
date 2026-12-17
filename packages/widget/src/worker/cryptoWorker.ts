@@ -4124,13 +4124,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const who = (payload as { pubkey?: unknown }).pubkey;
       if (typeof who !== "string" || !/^[0-9a-f]{64}$/u.test(who)) throw new Error("That is not an account.");
       const relayUrls = [...new Set([...session.relays, ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 10);
-      if (relayUrls.length === 0) return { name: "", address: "", answered: false };
+      if (relayUrls.length === 0) return { name: "", picture: "", address: "", answered: false };
       const pool = quick(relayUrls);
       try {
         const found = await pool.queryQuorum({ kinds: [0], authors: [who], limit: 2 }, 3500);
         const events = found.outcomes.flatMap((o) => o.events);
         const newest = events.filter((event) => event.kind === 0 && event.pubkey === who && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
-        return { name: newestProfile(events, who)?.name ?? "", address: newest ? lightningAddressOfProfile(newest.content, { local: isLocalAddress(selfOrigin()) }) : "", answered: found.respondedCount > 0 };
+        const profile = newestProfile(events, who);
+        return { name: profile?.name ?? "", picture: profile?.picture ?? "", address: newest ? lightningAddressOfProfile(newest.content, { local: isLocalAddress(selfOrigin()) }) : "", answered: found.respondedCount > 0 };
       } finally {
         pool.closeAll();
       }

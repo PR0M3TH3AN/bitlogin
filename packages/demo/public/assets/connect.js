@@ -788,7 +788,10 @@ const askBuy = async () => {
     client: inPanel && client ? client : "",
     // The wallet, to add sats, and then back to this purchase: the site keeps waiting for its answer meanwhile.
     openWallet: (back) => void showEcash(back),
-    done: (bought) => void answered(bought ? { bought } : null, "Done. The site has your receipt.")
+    done: (result) =>
+      void (result?.unconfirmed
+        ? answered({ unconfirmed: result.unconfirmed }, "The site was told this was paid and has no receipt yet, so it won't ask you to pay again.")
+        : answered(result ? { bought: result } : null, "Done. The site has your receipt."))
   });
 };
 /**

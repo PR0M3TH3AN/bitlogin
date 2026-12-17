@@ -8,6 +8,20 @@ take-back is checked on every load (#85) and an open page hears it within second
 2026-12-08 ticked what is done; the sections at the end gather what was only in session notes, branches and the
 design docs' own "later" paragraphs, so that nothing lives anywhere else.
 
+## storageAccess e2e red in the full gate on the ThinkPad (found 2026-12-17, in #243's release)
+
+- [ ] Find why two storageAccess tests time out under the full gate, and fix the cause (never by raising a limit).
+  They are "an account switched in another tab" (:390, the world never hears the switch back within its 60 s poll)
+  and "granted with no press, but its worker never starts there" (worldState's 30 s wait for "ready"). Both pass
+  alone (2/2) and with their file (21/21).
+  - 2026-12-17 runs, full-check.sh on the ThinkPad: 7 red of 9, at 45292e1, at a38f5b8, at a38f5b8 with 243's
+    product code taken out, and at 79c115c, from before 243. That last one started at load 3.0 and 55 °C.
+    79c115c was green earlier the same day, and in the four release gates before it.
+  - So it isn't #243. The orchestrator ruled: ship, and log it here. BitUnlock's and BitRelay's trial browsers ran
+    beside some of these runs, but not beside the 79c115c control.
+  - Next: run the file under the full gate with Playwright traces on, to see whether the signer frame's
+    BroadcastChannel message or the worker start is what's missing.
+
 ## A second clear while BitLogin reopens: "signed out" about 30 s late (found 2026-12-16, in #236)
 
 **What happens.** Clearing BitLogin's site data closes each worker's storage connection. The worker then reopens its

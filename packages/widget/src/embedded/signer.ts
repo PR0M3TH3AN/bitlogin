@@ -1084,8 +1084,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           reply = { t: "bought", id: was.id, receipt: receipt!.event, ...(msg.bought.delivery ? { delivery: msg.bought.delivery } : {}) };
           held = heldReceipts([receipt!.event, ...held.filter((event) => event.id !== receipt!.event.id)], pubkey, services);
           keepHeld();
-        }
+        } else reply = { t: "unconfirmed", id: was.id }; // BitLogin's page said bought: never "refused" after that (PY16).
       }
+      if (was.ask.what === "buy" && msg.unconfirmed) reply = { t: "unconfirmed", id: was.id, order: msg.unconfirmed.order };
       // A world's list: passed on only if it is exactly the list the world handed over, with the one change, signed by
       // this account, for that world. What the page built is checked here again, as a proposed profile is.
       if (was.ask.what === "guests" && msg.listed && isListAsked(msg.listed, { pubkey, world: was.ask.world, change: was.ask.change, key: was.ask.key, list: was.ask.list, now: Date.now() / 1000 })) reply = { t: "signed", id: was.id, event: msg.listed };

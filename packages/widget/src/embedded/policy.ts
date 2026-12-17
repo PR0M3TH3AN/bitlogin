@@ -228,6 +228,9 @@ export function createSignGate(limits: { burst: number; perMs: number; hourly: n
 
 // ---- What a site and the signer say to each other: `{ nswp: "nswp-signer", v: 1, t, ... }`.
 
+/** A selling service's order id, as BitUnlock gives them. */
+export const ORDER_ID = /^order_[A-Za-z0-9_-]{12,80}$/u;
+
 export type SignerRequest =
   | { t: "state"; id: string }
   | { t: "lock"; id: string }
@@ -412,6 +415,12 @@ export type SignerReply =
   | { t: "paid"; id: string; preimage?: string }
   /** Answers `buy`, once bought (or already held): the receipt, whole, and what the purchase delivers, where it delivers something. */
   | { t: "bought"; id: string; receipt: NostrEvent; delivery?: string }
+  /**
+   * Answers `buy` where money went and there is no receipt this site can be given (docs/paying.md PY16): part paid, or
+   * paid in full with the service not unlocking yet, or a receipt that didn't check out. Never "refused" after money
+   * moved: the site must not ask the person to pay again. `order` is the service's order id, where BitLogin's page had it.
+   */
+  | { t: "unconfirmed"; id: string; order?: string }
   /** Answers `have`: the receipt held for that listing. */
   | { t: "receipt"; id: string; receipt: NostrEvent }
   /** Answers `have`: none is held that this site may be told of. */
@@ -587,7 +596,7 @@ export type HandoffMessage =
    *  what that site said it wants, if it is an application (§SW9). */
   | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
-  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
+  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** Money went and there is no receipt yet: the order, and how much was paid. */ unconfirmed?: { order: string; paidSats: number }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
@@ -797,11 +806,14 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     const bt = d.bought && typeof d.bought === "object" ? (d.bought as Record<string, unknown>) : null;
     const bought = bt && bt.receipt && typeof bt.receipt === "object" ? { receipt: bt.receipt as NostrEvent, ...(typeof bt.delivery === "string" && bt.delivery.length > 0 && bt.delivery.length <= DELIVERY_MOST ? { delivery: bt.delivery } : {}) } : null;
     if (d.bought !== undefined && !bought) return null;
+    const uc = d.unconfirmed && typeof d.unconfirmed === "object" ? (d.unconfirmed as Record<string, unknown>) : null;
+    const unconfirmed = uc && typeof uc.order === "string" && ORDER_ID.test(uc.order) && typeof uc.paidSats === "number" && Number.isSafeInteger(uc.paidSats) && uc.paidSats > 0 ? { order: uc.order, paidSats: uc.paidSats } : null;
+    if (d.unconfirmed !== undefined && !unconfirmed) return null;
     const listed = d.listed && typeof d.listed === "object" ? (d.listed as NostrEvent) : undefined;
     if (d.listed !== undefined && !listed) return null;
     if (d.failed !== undefined && d.failed !== "host") return null;
-    if ([event, wallet, paid, saved, file, tipped, bought, listed, d.confirmed === true, d.failed === "host"].filter(Boolean).length > 1) return null;
-    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(d.failed === "host" ? { failed: "host" as const } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
+    if ([event, wallet, paid, saved, file, tipped, bought, unconfirmed, listed, d.confirmed === true, d.failed === "host"].filter(Boolean).length > 1) return null;
+    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(d.failed === "host" ? { failed: "host" as const } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}), ...(unconfirmed ? { unconfirmed } : {}) };
   }
   if (d.t === "held" && cleanOrigin(d.world) && Array.isArray(d.receipts) && d.receipts.length <= HELD_MOST && d.receipts.every((r) => r && typeof r === "object")) {
     return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[] };
