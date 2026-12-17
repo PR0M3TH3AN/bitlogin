@@ -492,12 +492,17 @@ describe("describePermissions", () => {
 });
 
 describe("where buying is open (docs/paying.md PY11)", () => {
-  it("is the test address and a local copy, and not yet BitLogin's real address", async () => {
+  it("is every address BitLogin signs in at, and a local copy, and nowhere else", async () => {
     const { BUYING_OPEN_AT, buyingOpenAt } = await import("./permissions.js");
-    expect(BUYING_OPEN_AT).toEqual(["https://bitlogin-beta.vercel.app"]);
+    expect(BUYING_OPEN_AT).toEqual(["https://bitlogin.network", "https://bitlogin-beta.vercel.app", "https://login.bitportal.network"]);
     expect(buyingOpenAt("https://bitlogin-beta.vercel.app")).toBe(true);
     expect(buyingOpenAt("http://localhost:5173")).toBe(true);
-    expect(buyingOpenAt("https://bitlogin.network")).toBe(false);
+    expect(buyingOpenAt("https://bitlogin.network")).toBe(true);
+    expect(buyingOpenAt("https://login.bitportal.network")).toBe(true);
+    // Only the exact addresses: a look-alike, another scheme or another port is not one of them.
+    expect(buyingOpenAt("https://bitlogin.network.evil.example")).toBe(false);
+    expect(buyingOpenAt("http://bitlogin.network")).toBe(false);
+    expect(buyingOpenAt("https://bitlogin.network:8443")).toBe(false);
     expect(buyingOpenAt("https://evil.example")).toBe(false);
     expect(buyingOpenAt(undefined)).toBe(false);
   });

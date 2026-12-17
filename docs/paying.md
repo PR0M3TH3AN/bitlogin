@@ -1,8 +1,8 @@
 # Paying for Things: Tips, Purchases and Receipts
 
 **Date:** 2026-11-21
-**Status:** On `main` and bitlogin.network since 2026-11-21, with buying
-closed there (PY11). Tried against a
+**Status:** On `main` and bitlogin.network since 2026-11-21. Buying opened
+there on 2026-12-16 (PY11). Tried against a
 pretend selling service with real signatures, and a mock mint. **Not tried
 against BitUnlock itself, and not with real money.** Experimental, and
 marked so in the interface.
@@ -261,13 +261,25 @@ it, which a `buy` or opening Purchases does.
 
 ## PY11. Where buying is open, and a purchase that stops half way
 
-**`buy` is open at the test address and on a local copy only**
-(`BUYING_OPEN_AT` in `embedded/permissions.ts`), by the coordinator's
-answer for the owner on 2026-11-21. At `https://bitlogin.network` a site
-that sends `buy` gets no answer, as for a request the signer doesn't know,
-and `client.buy` returns null. Tips, the limit, `have` and Purchases are
-not held back. It opens there when a purchase has been tried end to end
-against BitUnlock's sandbox and the owner says so.
+**`buy` is open at every address BitLogin signs in at** (bitlogin.network,
+login.bitportal.network, the test address) **and on a local copy**
+(`BUYING_OPEN_AT` in `embedded/permissions.ts`), on the owner's word of
+2026-12-16: "yes please. We need to start testing all this for real". At
+any other address a site that sends `buy` gets no answer, as for a request
+the signer doesn't know, and `client.buy` returns null.
+
+It was held at bitlogin.network from 2026-11-21 until a purchase had been
+tried end to end against BitUnlock's sandbox. That was done on 2026-12-16:
+- BitUnlock's own sandbox, run locally with pretend sats.
+- A throwaway seller made a tenant and a product named "bitlogin test pass"
+  (with a space), 1,000 sats for 30 days.
+- A throwaway buyer bought it with BitLogin's purchase code (`pay/unlock.ts`):
+  session, quote (990 to the seller, 10 to BitUnlock), each part settled
+  (the fee first), unlock.
+- The receipt was signed by the service's key, read as belonging to the
+  spaced listing, and ran 30 days. The delivery opened, the status answered
+  200, and the buyer's receipts listed it as active.
+- The real service's key doesn't believe that receipt.
 
 **Two invoices, and the second fails.** BitUnlock's fee comes out of the
 price as a second invoice (490 and 10 at 500 sats). The person is shown

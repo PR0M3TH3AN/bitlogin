@@ -8,6 +8,10 @@ would plausibly want. Newest first.
 
 ## 2026-12-16
 
+- **Buying is open at bitlogin.network and login.bitportal.network** (docs/paying.md PY11). A site's `buy`, and
+  `client.buy`, now work at BitLogin's real addresses. Until now they answered nothing there and `client.buy` returned
+  null. Real sats, from the buyer's own wallet, on the buyer's press.
+
 - **BitBlocks' own file server is suggested** (docs/files.md F5): `https://blossom.bitblocks.network`, first under
   "Suggested" in Files until chosen, and offered in words on an item's or a look's card when the person has chosen no
   server; the one press makes it theirs (their kind 10063 list) and saves the files there. Never added without that
