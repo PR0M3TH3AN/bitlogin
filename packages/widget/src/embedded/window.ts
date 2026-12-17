@@ -35,6 +35,7 @@ export { isSignInAddress } from "./permissions.js";
 export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, describeFollow, type AskedWords } from "./careful.js";
 export { encodeNpub } from "@bitlogin/core/nostr";
+export { forgetRefusals, loadRefusals, type Refusal, type RefusalFix } from "./refusals.js";
 export { readTypedAddress } from "./takeBack.js";
 export { LOOK_PARTS, LOOK_WORDS, lookLines, readLookNote, type LookModel, type LookParts } from "./look.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";

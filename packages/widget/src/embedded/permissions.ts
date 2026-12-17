@@ -368,6 +368,25 @@ function allowedWebProof(perms: AppPermissions, site: string, tags: string[][]):
   });
 }
 
+/**
+ * Why `prepareForApp` would refuse this, in words for the person only (errors with context, the owner 2026-12-17).
+ * Never told to the site: it hears "refused", so it can't probe the account. Names the permission the site didn't
+ * ask for, where that is the reason; otherwise says what was asked doesn't fit what was allowed.
+ */
+export function whyAppRefuses(perms: AppPermissions, input: unknown, site: string): string {
+  const e = input && typeof input === "object" ? (input as { kind?: unknown; tags?: unknown }) : {};
+  const kind = typeof e.kind === "number" ? e.kind : NaN;
+  if (!Number.isInteger(kind)) return "It asked to sign something that isn't a Nostr event.";
+  if (NEVER_FOR_APPS.includes(kind)) return `It asked to sign kind ${kind}, which BitLogin never signs for a site.`;
+  if (!perms.sign.includes(kind)) return `It didn't ask, when you allowed it, to sign kind ${kind}${kind === KIND_HTTP_PROOF ? " (a proof for a web request)" : ""}.`;
+  if (kind === KIND_HTTP_PROOF) {
+    const tags = Array.isArray(e.tags) ? (e.tags as unknown[]).filter((t): t is string[] => Array.isArray(t) && t.every((x) => typeof x === "string")) : [];
+    const missing = tagValues(tags, "u").map((u) => cleanOrigin(u)).find((origin) => origin !== "" && origin !== site && !perms.proofs.includes(origin));
+    if (missing) return `It didn't ask, when you allowed it, to sign requests for ${new URL(missing).host}.`;
+  }
+  return "What it asked to sign doesn't fit what you allowed it.";
+}
+
 export interface PreparedForApp {
   kind: number;
   created_at: number;
