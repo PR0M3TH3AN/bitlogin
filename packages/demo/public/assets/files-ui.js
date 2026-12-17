@@ -68,6 +68,8 @@ export async function openFiles({ worker, resize, request, done }) {
   };
   /** The browser's copy is on screen while relays are asked: read-only until they answer. */
   let checking = false;
+  /** Said on the servers screen where the relays didn't answer for the list. */
+  let unreadWords = "";
   /** The servers people use, asked for once in an opening, where a server is chosen. */
   let rankedOnce = null;
   const show = (name) => {
@@ -289,7 +291,10 @@ export async function openFiles({ worker, resize, request, done }) {
     resize("tall");
     const mine = files.servers();
     const usage = new Map(files.usage().map((u) => [u.server, u]));
-    $("files-mine-empty").hidden = mine.length > 0;
+    // Until the relays have answered, the list isn't known: not "none chosen", and nothing is suggested in its place.
+    const known = files.serversRead();
+    $("files-mine-empty").textContent = known ? "You haven't chosen one yet." : unreadWords || "Checking with your relays for the servers you chose.";
+    $("files-mine-empty").hidden = known && mine.length > 0;
     $("files-autopay").value = String(files.state().settings.autoPaySats);
     const tag = (state) => {
       const words = { free: "Free, any file", paid: "Charges", closed: "Not open to you", "too-large": "Free, any file", "media-only": "Pictures and video only", unknown: "Didn't say", unreachable: "Didn't answer" }[state] ?? "";
@@ -312,7 +317,7 @@ export async function openFiles({ worker, resize, request, done }) {
     // The servers people use are asked for here, where one is chosen, and once for this opening.
     // BitBlocks' own server, offered first where it isn't chosen yet: added only by this press.
     const suggested = lib.SUGGESTED_SERVER;
-    $("files-suggested-box").hidden = mine.includes(suggested);
+    $("files-suggested-box").hidden = !known || mine.includes(suggested);
     if (!mine.includes(suggested)) {
       const name = el("span", { className: "mint" }, host(suggested));
       void files.check(suggested).then((check) => name.append(tag(check.state)));
@@ -436,8 +441,17 @@ export async function openFiles({ worker, resize, request, done }) {
     $("files-save-size").textContent = `${sizeOf(request.save.bytes.length)}. It is saved in the folder shown above: go to another to save it there.`;
     $("files-save-private").checked = request.save.private !== false;
   }
-  if (!files.serversRead()) return void (show("browse"), draw(), ($("files-note").textContent = "Your relays didn't answer for your server list, so nothing can be uploaded or changed now. Open Files again to try again."));
-  if (files.servers().length === 0) return void drawServers();
+  // Where the person went to their servers while the list was being read, they stay there, drawn again with the list.
+  const chose = view === "servers";
+  if (!files.serversRead()) {
+    unreadWords = "Your relays didn't answer for your server list. Open Files again to try again.";
+    if (chose) void drawServers();
+    else (show("browse"), draw());
+    $("files-note").textContent = "Your relays didn't answer for your server list, so nothing can be uploaded or changed now. Open Files again to try again.";
+    return;
+  }
+  unreadWords = "";
+  if (files.servers().length === 0 || chose) return void drawServers();
   show("browse");
   draw();
 }

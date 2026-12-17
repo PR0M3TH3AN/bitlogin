@@ -1612,10 +1612,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // there, and signs the look naming it. BitBlocks' address is answered here by a stand-in server.
         const bitblocks = await startMockBlossom();
         bitblocks.answersAs = "blossom.bitblocks.network";
-        await context.route("https://blossom.bitblocks.network/**", async (route) => {
+        const toBitblocks = async (route: import("playwright").Route) => {
           const u = new URL(route.request().url());
-          await route.fulfill({ response: await route.fetch({ url: `${bitblocks.url}${u.pathname}${u.search}` }) });
-        });
+          // A stand-in that has gone answers as a server that is down: refused at once, never left hanging.
+          const answer = await route.fetch({ url: `${bitblocks.url}${u.pathname}${u.search}` }).catch(() => null);
+          await (answer ? route.fulfill({ response: answer }) : route.abort("connectionrefused"));
+        };
+        await context.route("https://blossom.bitblocks.network/**", toBitblocks);
         const blossom = await startMockBlossom();
         try {
           await worldFrame.evaluate((to) => {
@@ -1802,6 +1805,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect((await waitFor("i2")).t).toBe("refused");
         } finally {
           await blossom.close();
+          await context.unroute("https://blossom.bitblocks.network/**", toBitblocks);
           await bitblocks.close();
         }
 
@@ -1856,10 +1860,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const all = (tree: Tree): Tree["frame"][] => [tree.frame, ...(tree.childFrames ?? []).flatMap(all)];
           const frames = all(((await cdp.send("Page.getFrameTree")) as { frameTree: Tree }).frameTree).filter((f) => f.url.startsWith(`${origin}/connect/panel/`) || f.url.startsWith(`${origin}/signer/`));
           expect(frames.length).toBe(2);
-          for (const f of frames) {
-            const { storageKey } = (await cdp.send("Storage.getStorageKeyForFrame", { frameId: f.id })) as { storageKey: string };
-            await cdp.send("Storage.clearDataForStorageKey", { storageKey, storageTypes: "indexeddb" });
-          }
+          // Each storage once, as a person clearing the site's data does: the panel and the world's frame may share one, and
+          // clearing it twice over reopens that happened in between is not something a person does.
+          const keys = new Set<string>();
+          for (const f of frames) keys.add(((await cdp.send("Storage.getStorageKeyForFrame", { frameId: f.id })) as { storageKey: string }).storageKey);
+          for (const storageKey of keys) await cdp.send("Storage.clearDataForStorageKey", { storageKey, storageTypes: "indexeddb" });
           await cdp.detach();
         }
         const cleared = /BitLogin data was cleared, so you're signed out here/u;
@@ -1874,7 +1879,12 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           });
         expect(await panel.locator("#confirm").isVisible()).toBe(false);
         expect((await waitFor("c1")).t).not.toBe("signed");
-        await worldFrame.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked === false), null, { timeout: 30_000 });
+        await worldFrame
+          .waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked === false), null, { timeout: 30_000 })
+          .catch(async (err) => {
+            const worldHeard = JSON.stringify(await worldFrame.evaluate(() => (window as any).heard.slice(-6).map((m: any) => m.data)));
+            throw new Error(`the world wasn't told it is signed out; it heard last: ${worldHeard} (${err})`);
+          });
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: false });
         expect((await ask({ t: "sign", event: { kind: 1, content: "after the clear", tags: [] } })).t).not.toBe("signed");
         await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
