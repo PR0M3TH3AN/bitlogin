@@ -8,6 +8,33 @@ take-back is checked on every load (#85) and an open page hears it within second
 2026-12-08 ticked what is done; the sections at the end gather what was only in session notes, branches and the
 design docs' own "later" paragraphs, so that nothing lives anywhere else.
 
+## A second clear while BitLogin reopens: "signed out" about 30 s late (found 2026-12-16, in #236)
+
+**What happens.** Clearing BitLogin's site data closes each worker's storage connection. The worker then reopens its
+storage to read whether its session is still kept (worker/stillHere.ts), and only then tells the pages "signed out".
+Suppose the same storage is cleared a second time while one of those reopens is under way. Chrome holds that reopen
+until it gives up, about 29 s later, with an AbortError. Until then, a world's frame isn't told it is signed out. It
+stays "unlocked" to its world, and its worker still holds the key in memory.
+
+**Who can reach it.** A person who clears the site's data twice in quick succession: two presses of "Clear site data",
+or devtools' clear right after the browser's own, within about a second. One clear doesn't: the reopen after it
+answered within milliseconds in every logged run. The SW19 e2e cleared the panel's storage and the world frame's
+storage one after the other. Those are the same storage, so it reached this 1 run in 2 or 3. #236 now clears each
+storage once.
+
+**Steps.**
+1. Signed in, with a world open that holds BitLogin's frame, and BitLogin's panel open over it.
+2. Clear BitLogin's site data twice, about 0 to 1 s apart.
+3. The panel may take about 30 s to say it's signed out, and the world can take as long to hear `unlocked: false`.
+
+**Fix, after #236.**
+- [ ] On a close under the store, stop using the session at once (as `leavingFrom` does): nothing is signed while
+      whether it's still kept is unknown. Tell the pages "locked", not "signed out", until the read answers.
+- [ ] An open that hasn't answered in a few seconds counts as "unreadable", and is tried again. Nothing waits on one
+      open for good.
+- [ ] An e2e with two clears 300 ms apart: the world hears it can't sign within 2 s, and hears "signed out" once the
+      read answers.
+
 ## QR first, and pages that are one release (2026-12-16)
 
 The owner: "This QR login method should be the only method users see by default. Not the pair code. That should be

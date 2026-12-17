@@ -23,6 +23,8 @@ import {
   declineFamily,
   describeAsked,
   describeFollow,
+  describeItem,
+  fillStandins,
   encodeNpub,
   VR_WITH_SET,
   describePermissions,
@@ -428,6 +430,7 @@ const sameAccount = () => {
 const answered = async (result, done) => {
   $("confirm").hidden = true;
   $("look").hidden = true;
+  $("item").hidden = true;
   $("wallet").hidden = true;
   $("files").hidden = true;
   $("shop").hidden = true;
@@ -482,6 +485,7 @@ const askLook = async () => {
   fill("look-lines", words.lines);
   $("look-first").textContent = LOOK_WORDS.first;
   $("look-first").hidden = !words.first;
+  void offerServer("look", found.ask.files);
   $("look-yes").textContent = LOOK_WORDS.yes;
   $("look-no").textContent = LOOK_WORDS.no;
   status("A site is asking to change how you look in every world. Read it first.");
@@ -491,6 +495,8 @@ const askLook = async () => {
   $("look-no").onclick = () => void answered(null);
   $("look-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
+    // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
+    const shownAtPress = !$("look-server").hidden;
     $("look-yes").disabled = true;
     let session = null;
     try {
@@ -498,10 +504,119 @@ const askLook = async () => {
       // Later than their newest look, so it replaces it; BitLogin's own clock otherwise.
       const newestAt = read?.event?.created_at ?? 0;
       const created_at = Math.max(Math.floor(Date.now() / 1000), newestAt + 1);
+      // The model's file, where the world gave its bytes: saved first, at this same press, and named in the note.
+      let tags = event.tags;
+      if (found.ask.files?.length) {
+        status("Saving the model to your file servers.");
+        const { saveForPress, NoHost } = await import("./press-files.js");
+        const where = await saveForPress(session, found.site, found.ask.files, askToPay("look"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null));
+        if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take the model, so nothing was changed."));
+        tags = where && fillStandins(event.tags, where);
+        if (!tags) throw new Error("not saved");
+      }
       // Signed by BitLogin's own session, exactly as it was shown, and published to their relays (the worker's floor
       // takes only a look it builds). The site's signer checks it is the note that was asked.
-      const saved = await session.lookSave({ kind: event.kind, tags: event.tags, content: event.content, created_at });
+      const saved = await session.lookSave({ kind: event.kind, tags, content: event.content, created_at });
       await answered({ event: saved.event }, "Done. Your look is changed in every world.");
+    } catch {
+      await answered(null);
+    } finally {
+      session?.destroy();
+    }
+  };
+};
+/**
+ * A file server's own question, before it is paid to keep a file saved at a press (as Files asks it): on this page,
+ * in the card that was pressed. Its host as the address says.
+ */
+const askToPay = (card) => (sats, server) =>
+  new Promise((resolve) => {
+    const form = $(`${card}-pay`);
+    let host = server;
+    try {
+      host = new URL(server).host;
+    } catch {}
+    $(`${card}-pay-words`).textContent = `${host} charges up to ${sats} sats to keep these files. Pay it from your ecash wallet?`;
+    form.hidden = false;
+    const end = (yes) => {
+      form.hidden = true;
+      form.onsubmit = null;
+      resolve(yes);
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      end(true);
+    };
+    $(`${card}-pay-no`).onclick = () => end(false);
+  });
+/**
+ * A press that saves files, for a person who has chosen no file server: BitBlocks' own is offered on the card, said in
+ * words, and made theirs by the same press (the owner, 2026-12-16). Resolves to whether it was offered.
+ */
+const offerServer = (card, files) => {
+  $(`${card}-server`).hidden = true;
+  if (!files?.length) return Promise.resolve(false);
+  return prepare()
+    .then(async (session) => (await import("./press-files.js")).serverToOffer(session))
+    .then((address) => {
+      if (!address || finished) return false;
+      const words = card === "item" ? "Publishing it" : "Using this look";
+      $(`${card}-server`).textContent = `You haven't chosen a file server yet. ${words} also makes ${new URL(address).host}, BitBlocks' own file server, yours, and saves the files there in public.`;
+      $(`${card}-server`).hidden = false;
+      return true;
+    })
+    .catch(() => false);
+};
+/**
+ * An item the person makes (the Forge, 2026-12-16): what it is in words, what it replaces where they have one by that
+ * name, and its files. At the one press, the files are saved to their own servers and the item, as BitLogin built it,
+ * is signed and published. Asked each time. The world's signer checks it is the item that was asked.
+ */
+const askItem = async () => {
+  if (!sameAccount()) return;
+  const asked = found.ask;
+  const words = describeItem(asked.event.tags, asked.files);
+  const d = asked.event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+  $("item-site").textContent = `Asked by ${new URL(found.site).host}.`;
+  $("item-who").textContent = who.name || "An account with no name";
+  $("item-who-key").textContent = who.npub;
+  $("item-name").textContent = words.title;
+  fill("item-lines", words.lines);
+  $("item-replaces").hidden = true;
+  void offerServer("item", asked.files);
+  $("item-yes").disabled = false;
+  status("A site is asking to publish an item you made. Read it first.");
+  toClient({ t: "size", size: "menu" });
+  $("item").hidden = false;
+  askedAt = performance.now();
+  // What it replaces: their own item by that name, where relays answer in time. Said, never a refusal.
+  void prepare()
+    .then((session) => session.itemCurrent(d))
+    .then((had) => {
+      const title = had?.event?.tags.find((t) => t[0] === "title")?.[1];
+      if (!had?.event || finished) return;
+      $("item-replaces").textContent = `This replaces your item ${title ? `"${title}"` : d}.`;
+      $("item-replaces").hidden = false;
+    })
+    .catch(() => {});
+  $("item-no").onclick = () => void answered(null);
+  $("item-yes").onclick = async () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
+    const shownAtPress = !$("item-server").hidden;
+    $("item-yes").disabled = true;
+    let session = null;
+    try {
+      session = await prepare();
+      status(asked.files.length ? "Saving its files to your file servers." : "Publishing it.");
+      const { saveForPress, NoHost } = await import("./press-files.js");
+      const where = asked.files.length ? await saveForPress(session, found.site, asked.files, askToPay("item"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null)) : {};
+      if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take its files, so nothing was published."));
+      const tags = where && fillStandins(asked.event.tags, where);
+      if (!tags) throw new Error("not saved");
+      status("Publishing it.");
+      const saved = await session.itemSave({ kind: asked.event.kind, tags, content: "", created_at: Math.floor(Date.now() / 1000) });
+      await answered({ event: saved.event }, "Done. Your item is published.");
     } catch {
       await answered(null);
     } finally {
@@ -837,7 +952,7 @@ const ask = () => {
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

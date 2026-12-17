@@ -56,6 +56,12 @@ export function cleanFileName(input: unknown): string {
   return cut === "." || cut === ".." ? "" : cut;
 }
 
+/**
+ * BitBlocks' own file server (BitRelay's Blossom), offered where a person has chosen none: in Files, and at a press that
+ * saves files (an item, a look) when their server list is empty. Only ever added to their list with their yes.
+ */
+export const SUGGESTED_SERVER = "https://blossom.bitblocks.network";
+
 /** A server's address as it is kept: https (http only on this machine, for a server under test), the origin alone. */
 export function cleanServer(input: unknown): string {
   if (typeof input !== "string" || input.length > 200) return "";

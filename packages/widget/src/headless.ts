@@ -171,6 +171,10 @@ export interface HeadlessSigner {
   lookCurrent(): Promise<{ event: NostrEvent | null; answered: boolean }>;
   /** BitLogin's own page only: sign a look note exactly as BitLogin built it, and publish it. */
   lookSave(event: { kind: number; tags: string[][]; content: string; created_at: number }): Promise<{ event: NostrEvent; accepted: number }>;
+  /** The person's own item with this name (kind 37303), where relays have one: what a new one would replace. */
+  itemCurrent(d: string): Promise<{ event: NostrEvent | null; answered: boolean }>;
+  /** An item, signed and published to the person's relays: only one BitLogin's page built, with every file saved. */
+  itemSave(event: { kind: number; tags: string[][]; content: string; created_at: number }): Promise<{ event: NostrEvent; accepted: number }>;
   /**
    * Paying and buying (docs/paying.md), for BitLogin's own sign-in page and panel, and refused anywhere else:
    * whom a tip is for, a listing as relays hold it, a buyer's permission note for one request to a selling
@@ -552,6 +556,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async lookSave(event) {
       await requirePubkey();
       return client.lookSave(event);
+    },
+    async itemCurrent(d) {
+      await requirePubkey();
+      return client.itemCurrent(d);
+    },
+    async itemSave(event) {
+      await requirePubkey();
+      return client.itemSave(event);
     },
     guests: {
       async find(subject, scope) {

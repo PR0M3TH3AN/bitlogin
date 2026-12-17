@@ -8,6 +8,17 @@ would plausibly want. Newest first.
 
 ## 2026-12-16
 
+- **BitBlocks' own file server is suggested** (docs/files.md F5): `https://blossom.bitblocks.network`, first under
+  "Suggested" in Files until chosen, and offered in words on an item's or a look's card when the person has chosen no
+  server; the one press makes it theirs (their kind 10063 list) and saves the files there. Never added without that
+  press.
+- **Items and looks made in a world** (docs/forge-items.md, the owner's Forge ask): a world may send `{t:"item"}`, an
+  item's description (NSWP-17, kind 37303) and its files as bytes or addresses, and a `look` may carry its model's
+  bytes. BitLogin's page says the item in words, and "This replaces your item …" where one has that name; at one
+  press the files are saved in public to the person's own file servers and the note, built by BitLogin, is signed and
+  published. An item's script is one more file, said on the page; a sale is refused for now (`why: "item"`), and so
+  is a behaviour or place NSWP doesn't know; a person with no server that takes the files hears
+  `why: "host"`, and nothing is signed. Asked each time.
 - **A world's first post or follow asks once** (docs/no-allow.md NA10, the owner's rule): the first yes on BitLogin's
   page is that world's standing yes for posting and following there, said under the buttons. The "Don't ask again in
   this world" box is gone. A no is for that ask only. BitLogin's sites list takes a world's yes back. A world's page

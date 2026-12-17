@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanFileName, cleanFolder, cleanServer, createDrive, DriveError, ROOT, sizeWords, type DriveFile } from "./tree.js";
+import { cleanFileName, cleanFolder, cleanServer, SUGGESTED_SERVER, createDrive, DriveError, ROOT, sizeWords, type DriveFile } from "./tree.js";
 
 const A = "https://a.example";
 const B = "https://b.example";
@@ -125,5 +125,12 @@ describe("a person's files and folders (docs/files.md)", () => {
 
   it("says a size the way a person reads one", () => {
     expect([0, 999, 1000, 15_300, 2_400_000, 3_000_000_000].map(sizeWords)).toEqual(["0 B", "999 B", "1.0 kB", "15.3 kB", "2.4 MB", "3.0 GB"]);
+  });
+});
+
+describe("BitBlocks' own server, offered where none is chosen", () => {
+  it("is kept as Files keeps any server: https, the origin alone", () => {
+    expect(SUGGESTED_SERVER).toBe("https://blossom.bitblocks.network");
+    expect(cleanServer(SUGGESTED_SERVER)).toBe(SUGGESTED_SERVER);
   });
 });

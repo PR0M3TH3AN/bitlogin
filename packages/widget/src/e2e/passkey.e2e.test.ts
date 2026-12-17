@@ -1607,26 +1607,68 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await mint.close();
         }
 
-        // Files (docs/files.md): the person's own file browser, in the panel. A server is chosen, a folder made, a file
-        // added sealed, copied, and deleted; then a world saves a file into its own folder, and is handed one back.
+        // A look whose model the world hands over as bytes, for a person who has chosen no file server yet (the owner,
+        // 2026-12-16): the card offers BitBlocks' own server in words, and the one press makes it theirs, saves the model
+        // there, and signs the look naming it. BitBlocks' address is answered here by a stand-in server.
+        const bitblocks = await startMockBlossom();
+        bitblocks.answersAs = "blossom.bitblocks.network";
+        const toBitblocks = async (route: import("playwright").Route) => {
+          const u = new URL(route.request().url());
+          // A stand-in that has gone answers as a server that is down: refused at once, never left hanging.
+          const answer = await route.fetch({ url: `${bitblocks.url}${u.pathname}${u.search}` }).catch(() => null);
+          await (answer ? route.fulfill({ response: answer }) : route.abort("connectionrefused"));
+        };
+        await context.route("https://blossom.bitblocks.network/**", toBitblocks);
         const blossom = await startMockBlossom();
         try {
+          await worldFrame.evaluate((to) => {
+            const model = new Uint8Array(64);
+            model.set([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]);
+            (document.getElementById("signer") as HTMLIFrameElement).contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: "lb1", t: "look", look: { head: "round" }, model: { bytes: model, format: "glb" } }, to);
+          }, origin);
+          await asking("lb1");
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+          await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+          await panel.locator("#look-server").waitFor({ state: "visible", timeout: 30_000 });
+          expect(await panel.locator("#look-server").textContent()).toBe("You haven't chosen a file server yet. Using this look also makes blossom.bitblocks.network, BitBlocks' own file server, yours, and saves the files there in public.");
+          expect(bitblocks.blobs.size).toBe(0);
+          await page.waitForTimeout(1000);
+          await panel.locator("#look-yes").click();
+          const bytesLook = await waitFor("lb1");
+          expect(bytesLook.t).toBe("signed");
+          expect(verifyNostrEvent(bytesLook.event)).toBe(true);
+          const lookModel = (bytesLook.event.tags as string[][]).find((t) => t[0] === "model")!;
+          expect(lookModel[1]).toBe(`https://blossom.bitblocks.network/${lookModel[3]}`);
+          expect(lookModel[2]).toBe("glb");
+          expect(bitblocks.blobs.has(lookModel[3]!)).toBe(true);
+          expect(bytesLook.files).toEqual({ model: { url: lookModel[1], sha256: lookModel[3] } });
+          // Their server list, published by that press, names BitBlocks' server and nothing else.
+          await expect.poll(() => relays.some((relay) => relay.storedEventKinds().includes(10063)), { timeout: 15_000 }).toBe(true);
+
+        // Files (docs/files.md): the person's own file browser, in the panel. A server is chosen, a folder made, a file
+        // added sealed, copied, and deleted; then a world saves a file into its own folder, and is handed one back.
           await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
           await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
           await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 30_000 });
           await panel.locator("#open-files").click();
-          // No server chosen yet: that comes first, and it says what a server is and is not.
-          await panel.locator('[data-files="servers"]').waitFor({ state: "visible", timeout: 60_000 });
+          // BitBlocks' server is theirs already, by the look's press: their files are shown, and the servers are a press away.
+          await panel.locator('[data-files="browse"]').waitFor({ state: "visible", timeout: 60_000 });
+          await panel.locator("#files-go-servers").click();
+          await panel.locator('[data-files="servers"]').waitFor({ state: "visible", timeout: 30_000 });
           expect(await panel.locator('[data-files="servers"]').textContent()).toContain("sealed before it leaves here");
           expect(await panel.locator("#files .exp-note").textContent()).toContain("Experimental");
           expect(await panel.locator("#files .exp-note").isVisible()).toBe(true);
+          await panel.locator('#files-mine li[data-server="https://blossom.bitblocks.network"]').waitFor({ timeout: 30_000 });
+          // Offered only where it isn't chosen yet.
+          expect(await panel.locator("#files-suggested-box").isVisible()).toBe(false);
           await panel.locator("#files-server").fill(blossom.url);
           await panel.locator('#files-server-form button[type="submit"]').click();
           await panel.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor({ timeout: 30_000 });
           await panel.locator(`#files-mine li[data-server="${blossom.url}"] .files-tag.free`).waitFor({ timeout: 15_000 });
           await panel.locator("#files-back").click();
           await panel.locator('[data-files="browse"]').waitFor({ state: "visible", timeout: 30_000 });
-          expect(await panel.locator("#files-usage").textContent()).toBe("You keep nothing on any server yet.");
+          // The look's model is the one thing kept so far, on BitBlocks' server.
+          expect(await panel.locator("#files-usage").textContent()).not.toBe("You keep nothing on any server yet.");
 
           // A folder, and a file added to the top, private unless they say otherwise.
           await panel.locator("#files-new-folder").click();
@@ -1702,8 +1744,69 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const heardFiles = JSON.stringify(await worldFrame.evaluate(() => (window as any).heard.filter((m: any) => String(m.data?.id).startsWith("f")).map((m: any) => ({ ...m.data, bytes: undefined }))));
           expect(heardFiles).not.toContain(blossom.url);
           expect(heardFiles).not.toMatch(/sha256|"key"|servers/u);
+
+          // An item (the Forge, 2026-12-16): the world hands over its description and its model's bytes. Nothing is
+          // saved or signed until the person's one press on BitLogin's page; then the model is saved in public to their
+          // own server, and the item, as BitLogin built it, names it there. Its script is one more file (the owner,
+          // 2026-12-16), said on the page; a sale is not taken yet.
+          const proposeItem = (item: Record<string, unknown>, id: string) =>
+            worldFrame.evaluate(
+              ({ it, i, to }) => {
+                const model = new Uint8Array(64);
+                model.set([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]);
+                const script = new TextEncoder().encode("item.on('use', () => item.play('Swing'));");
+                (document.getElementById("signer") as HTMLIFrameElement).contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: i, t: "item", item: { ...it, script: { bytes: script } }, model: { bytes: model } }, to);
+              },
+              { it: item, i: id, to: origin }
+            );
+          const blade = { d: "tin-blade", title: "Tin blade", summary: "A blunt practice blade", size: [0.1, 0.9, 0.05], behaviors: ["holdable"], fits: ["hand-right"] };
+          expect(await ask({ t: "item", item: { ...blade, sale: { price: 100 } }, model: { url: `https://x.example/${"b".repeat(64)}.glb`, sha256: "b".repeat(64) } })).toMatchObject({ t: "refused", why: "item" });
+          const blobsBefore = blossom.blobs.size;
+          await proposeItem(blade, "i1");
+          await asking("i1");
+          await page.waitForTimeout(1500);
+          expect(blossom.blobs.size).toBe(blobsBefore);
+          expect(relays.every((relay) => !relay.storedEventKinds().includes(37303))).toBe(true);
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+          await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+          await panel.locator("#item").waitFor({ state: "visible", timeout: 30_000 });
+          expect(await panel.locator("#item-name").textContent()).toBe("Tin blade");
+          const itemShown = await panel.locator("#item-lines li").allTextContents();
+          expect(itemShown).toContain('"A blunt practice blade"');
+          expect(itemShown).toContain("It can be: holdable.");
+          expect(itemShown).toContain("It goes: in the right hand.");
+          expect(itemShown.find((l) => l.startsWith("It has its own script (1 KB). It runs only for whoever carries it, shut away"))).toBeTruthy();
+          expect(itemShown.find((l) => l.startsWith("Saved to your file servers, in public: model") && l.includes("script"))).toBeTruthy();
+          expect(await panel.locator("#item-replaces").isVisible()).toBe(false);
+          await page.waitForTimeout(1000);
+          await panel.locator("#item-yes").click();
+          const signedItem = await waitFor("i1");
+          expect(signedItem.t).toBe("signed");
+          expect(verifyNostrEvent(signedItem.event)).toBe(true);
+          expect(signedItem.event).toMatchObject({ kind: 37303, content: "", pubkey: state.pubkey });
+          const modelTag = (signedItem.event.tags as string[][]).find((t) => t[0] === "model")!;
+          // Their first server is BitBlocks', made theirs by the look's press: a public file's address is on it.
+          expect(modelTag[1]!.startsWith("https://blossom.bitblocks.network/")).toBe(true);
+          expect(modelTag[1]!.endsWith(modelTag[3]!)).toBe(true);
+          expect(blossom.blobs.has(modelTag[3]!)).toBe(true);
+          const scriptTag = (signedItem.event.tags as string[][]).find((t) => t[0] === "script")!;
+          expect(scriptTag[1]!.startsWith("https://blossom.bitblocks.network/")).toBe(true);
+          expect(blossom.blobs.has(scriptTag[2]!)).toBe(true);
+          expect(signedItem.files).toEqual({ model: { url: modelTag[1], sha256: modelTag[3] }, script: { url: scriptTag[1], sha256: scriptTag[2] } });
+          await expect.poll(() => relays.some((relay) => relay.storedEventKinds().includes(37303)), { timeout: 15_000 }).toBe(true);
+          // Asked again by the same name: the page says what it replaces. A no signs nothing.
+          await proposeItem({ ...blade, title: "Tin blade, sharper" }, "i2");
+          await asking("i2");
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+          await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+          await panel.locator("#item-replaces").waitFor({ state: "visible", timeout: 30_000 });
+          expect(await panel.locator("#item-replaces").textContent()).toBe('This replaces your item "Tin blade".');
+          await panel.locator("#item-no").click();
+          expect((await waitFor("i2")).t).toBe("refused");
         } finally {
           await blossom.close();
+          await context.unroute("https://blossom.bitblocks.network/**", toBitblocks);
+          await bitblocks.close();
         }
 
         // Opened for the files alone, or the wallet alone, it goes straight there: one press from anywhere in a game.
@@ -1757,10 +1860,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const all = (tree: Tree): Tree["frame"][] => [tree.frame, ...(tree.childFrames ?? []).flatMap(all)];
           const frames = all(((await cdp.send("Page.getFrameTree")) as { frameTree: Tree }).frameTree).filter((f) => f.url.startsWith(`${origin}/connect/panel/`) || f.url.startsWith(`${origin}/signer/`));
           expect(frames.length).toBe(2);
-          for (const f of frames) {
-            const { storageKey } = (await cdp.send("Storage.getStorageKeyForFrame", { frameId: f.id })) as { storageKey: string };
-            await cdp.send("Storage.clearDataForStorageKey", { storageKey, storageTypes: "indexeddb" });
-          }
+          // Each storage once, as a person clearing the site's data does: the panel and the world's frame may share one, and
+          // clearing it twice over reopens that happened in between is not something a person does.
+          const keys = new Set<string>();
+          for (const f of frames) keys.add(((await cdp.send("Storage.getStorageKeyForFrame", { frameId: f.id })) as { storageKey: string }).storageKey);
+          for (const storageKey of keys) await cdp.send("Storage.clearDataForStorageKey", { storageKey, storageTypes: "indexeddb" });
           await cdp.detach();
         }
         const cleared = /BitLogin data was cleared, so you're signed out here/u;
@@ -1775,7 +1879,12 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           });
         expect(await panel.locator("#confirm").isVisible()).toBe(false);
         expect((await waitFor("c1")).t).not.toBe("signed");
-        await worldFrame.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked === false), null, { timeout: 30_000 });
+        await worldFrame
+          .waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked === false), null, { timeout: 30_000 })
+          .catch(async (err) => {
+            const worldHeard = JSON.stringify(await worldFrame.evaluate(() => (window as any).heard.slice(-6).map((m: any) => m.data)));
+            throw new Error(`the world wasn't told it is signed out; it heard last: ${worldHeard} (${err})`);
+          });
         expect(await ask({ t: "state" })).toMatchObject({ unlocked: false });
         expect((await ask({ t: "sign", event: { kind: 1, content: "after the clear", tags: [] } })).t).not.toBe("signed");
         await page.evaluate(() => (window as any).showPanel({ mode: "account" }));

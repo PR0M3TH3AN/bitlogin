@@ -10,6 +10,7 @@
  * it works unchanged. An application's own permission list (§SW9) will be a
  * later version.
  */
+import { UPLOAD_STANDIN, type FileToSave, type ItemRefusal } from "./itemAsk.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
 import { cleanSlot, fitsInSave } from "./saves.js";
@@ -241,6 +242,8 @@ export type SignerRequest =
   | { t: "carryOpen"; id: string; sealed: { senderPublicKey: string; payload: string } }
   /** A look, by parts only (docs/look-signed-once.md): BitLogin builds every tag, and the person presses on its page. */
   | { t: "look"; id: string; look: unknown; model?: unknown }
+  /** An item the person makes (the Forge, 2026-12-16): its description, and its files as bytes or addresses (itemAsk.ts). */
+  | { t: "item"; id: string; item: unknown; model: unknown; thumb?: unknown }
   /** A wallet connection for this world to use. */
   | { t: "wallet"; id: string }
   /** A Lightning invoice, paid from the person's own ecash wallet if they say so (docs/ecash.md). The site never sees the wallet. */
@@ -394,7 +397,7 @@ export type SignerReply =
       /** This signer is a guest account: made by BitLogin for a visitor who arrived signed out, not yet secured. */
       guest?: true;
     }
-  | { t: "signed"; id: string; event: NostrEvent; /** Way 2: a pass signed by the headset's own key, with the account's grant for it (kind 27305). */ device?: NostrEvent }
+  | { t: "signed"; id: string; event: NostrEvent; /** An item or look whose files were saved at the press: where each is, by what it is in the note ("model", "thumb", "sound boom"). */ files?: Record<string, { url: string; sha256: string }>; /** Way 2: a pass signed by the headset's own key, with the account's grant for it (kind 27305). */ device?: NostrEvent }
   /** A pairing under way: the code and address to show, until when, and, once a phone found it, its number. */
   | { t: "pairing"; id: string; code: string; url: string; expires: number; number?: number }
   /** The phone signed this headset in: the signer is unlocked, and says so in `state` too. */
@@ -436,7 +439,7 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | CarryRefusal | "not-sessions" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -500,11 +503,22 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "look" && d.look && typeof d.look === "object") {
     let size = 0;
     try {
-      size = JSON.stringify({ look: d.look, model: d.model }).length;
+      // A model given as bytes (itemAsk.ts) is held to the file limit there: only what is said about it counts here.
+      size = JSON.stringify({ look: d.look, model: d.model, }, (key, value) => (key === "bytes" ? 0 : value)).length;
     } catch {
       return null;
     }
     return size <= 4096 ? { t: "look", id: d.id, look: d.look, ...(d.model !== undefined ? { model: d.model } : {}) } : null;
+  }
+  // An item: its description read past 64 KB by nobody, its files' bytes apart (each held to the file limit there).
+  if (d.t === "item" && d.item && typeof d.item === "object" && !Array.isArray(d.item)) {
+    let size = 0;
+    try {
+      size = JSON.stringify({ item: d.item, model: d.model, thumb: d.thumb }, (key, value) => (key === "bytes" ? 0 : value)).length;
+    } catch {
+      return null;
+    }
+    return size <= 65_536 ? { t: "item", id: d.id, item: d.item, model: d.model, ...(d.thumb !== undefined ? { thumb: d.thumb } : {}) } : null;
   }
   if (d.t === "wallet") return { t: "wallet", id: d.id };
   if (d.t === "pay" && cleanInvoice(d.invoice)) return { t: "pay", id: d.id, invoice: cleanInvoice(d.invoice) };
@@ -573,7 +587,7 @@ export type HandoffMessage =
    *  what that site said it wants, if it is an application (§SW9). */
   | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
-  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent }
+  | { t: "answer"; nonce: string; world: string; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
@@ -590,7 +604,7 @@ export type HandoffMessage =
 
 /** What a site put to the person: a careful kind to sign, exactly as it would be signed, or the use of a wallet. */
 /** Why a `look` is refused, where a world can say something true (docs/look-signed-once.md). */
-export type LookRefusal = "guest" | "parts" | "model" | "slow";
+export type LookRefusal = "guest" | "parts" | "model" | "slow" | "files" | "host";
 
 export type Asked =
   | { what: "sign"; event: UnsignedForSite }
@@ -601,8 +615,13 @@ export type Asked =
   | { what: "post"; event: UnsignedForSite }
   /** Who the visitor follows, changed by one, as above. Done by the world's signer once the person said yes. */
   | { what: "follow"; add?: string; remove?: string }
-  /** A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. */
-  | { what: "look"; event: LookNote }
+  /**
+   * A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. Where the world gave
+   * the model's bytes, `files` are saved first, at the same press, and the note names where (itemAsk.ts).
+   */
+  | { what: "look"; event: LookNote; files?: FileToSave[] }
+  /** An item the person makes: the note BitLogin built (kind 37303), and the files saved at the same press. */
+  | { what: "item"; event: ItemNote; files: FileToSave[] }
   | { what: "wallet" }
   | { what: "pay"; invoice: string }
   | { what: "tip"; to?: string; sats: number }
@@ -630,6 +649,32 @@ export const DELIVERY_MOST = 20_000;
 export const HELD_MOST = 200;
 /** The most listings a world may name in one `have`: enough for a shop's shelf, in one answer rather than many. */
 export const HAVE_MOST = 100;
+
+/** An item's description as BitLogin builds it (item.ts), before it is signed. */
+export interface ItemNote {
+  kind: 37303;
+  created_at: number;
+  tags: string[][];
+  content: "";
+}
+
+/** A file to be saved at the press, as it passes from the frame to BitLogin's page: whole, with its hash, which is checked. */
+function readFileToSave(input: unknown): FileToSave | null {
+  if (!input || typeof input !== "object") return null;
+  const f = input as { slot?: unknown; sha256?: unknown };
+  const offered = readOfferedFile(input);
+  if (!offered || typeof f.slot !== "string" || !/^[a-z][a-z0-9 -]{0,40}$/u.test(f.slot) || typeof f.sha256 !== "string" || !HEX64.test(f.sha256)) return null;
+  return { slot: f.slot, name: offered.name, type: offered.type, bytes: offered.bytes, sha256: f.sha256 };
+}
+/** Files to save, each named by a stand-in in the note's tags, and every stand-in one of them: nothing more, nothing less. */
+function readFilesFor(tags: unknown, input: unknown): FileToSave[] | null {
+  if (!Array.isArray(input) || input.length > 32 || !Array.isArray(tags)) return null;
+  const files = input.map(readFileToSave);
+  if (files.some((f) => !f)) return null;
+  const named = new Set(tags.flat().filter((v): v is string => typeof v === "string" && v.startsWith(UPLOAD_STANDIN)).map((v) => v.slice(UPLOAD_STANDIN.length)));
+  const have = new Set((files as FileToSave[]).map((f) => f.sha256));
+  return named.size === have.size && [...named].every((h) => have.has(h)) ? (files as FileToSave[]) : null;
+}
 
 /** A file as it passes between pages: its name, what it is, and its bytes. */
 export interface OfferedFile {
@@ -685,7 +730,18 @@ function readAsked(input: unknown, world: string): Asked | null {
   if (a.what === "look") {
     // Read back as itself: exactly the note BitLogin builds from the parts it holds, and nothing else.
     const event = (a as { event?: unknown }).event as LookNote | null;
-    return event && typeof event === "object" && Array.isArray(event.tags) && typeof event.created_at === "number" && isLookNote(event) ? { what: "look", event } : null;
+    if (!(event && typeof event === "object" && Array.isArray(event.tags) && typeof event.created_at === "number" && isLookNote(event))) return null;
+    const given = (a as { files?: unknown }).files;
+    const files = readFilesFor(event.tags, given ?? []);
+    return files ? { what: "look", event, ...(files.length ? { files } : {}) } : null;
+  }
+  if (a.what === "item") {
+    const event = (a as { event?: unknown }).event as ItemNote | null;
+    if (!event || typeof event !== "object" || event.kind !== 37303 || event.content !== "" || typeof event.created_at !== "number" || !Array.isArray(event.tags) || !event.tags.every((t) => Array.isArray(t) && t.every((v) => typeof v === "string"))) return null;
+    const d = event.tags.find((t) => t[0] === "d")?.[1];
+    if (!d || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(d)) return null;
+    const files = readFilesFor(event.tags, (a as { files?: unknown }).files);
+    return files ? { what: "item", event, files } : null;
   }
   if (a.what === "follow") {
     const f = a as { add?: unknown; remove?: unknown };
@@ -743,8 +799,9 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     if (d.bought !== undefined && !bought) return null;
     const listed = d.listed && typeof d.listed === "object" ? (d.listed as NostrEvent) : undefined;
     if (d.listed !== undefined && !listed) return null;
-    if ([event, wallet, paid, saved, file, tipped, bought, listed, d.confirmed === true].filter(Boolean).length > 1) return null;
-    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
+    if (d.failed !== undefined && d.failed !== "host") return null;
+    if ([event, wallet, paid, saved, file, tipped, bought, listed, d.confirmed === true, d.failed === "host"].filter(Boolean).length > 1) return null;
+    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(d.failed === "host" ? { failed: "host" as const } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}) };
   }
   if (d.t === "held" && cleanOrigin(d.world) && Array.isArray(d.receipts) && d.receipts.length <= HELD_MOST && d.receipts.every((r) => r && typeof r === "object")) {
     return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[] };
