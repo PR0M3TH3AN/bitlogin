@@ -456,3 +456,32 @@ was seller 1,764, the service 21, client 105, maker 210, paid in the order
 service's signed fee, and the first, held to a division that names no
 client, was refused. Then the same purchase on the buy screen in a real
 browser, the client named by the page showing the panel. All passed.
+
+## PY15. Buying inside the seller's page, with no window (2026-12-17)
+
+The owner, asked whether relay.bitblocks.network may show BitLogin's buy panel in a frame, "the same risk you
+accepted for worlds": "yes please".
+
+```js
+if (typeof client.buy === "function" && client.panelHosts?.includes(location.origin)) {
+  const r = await client.buy("30078:<seller>:<name>", { panel: element });
+}
+```
+
+- **The panel:** `element` is any element of the page, a shadow root's too. BitLogin adds its own frame of
+  `/connect/panel/` to it, says hello in "ask" mode for the page's own origin, sizes it as the panel asks, and
+  removes it when the purchase ends or the panel closes.
+  - The frame carries `allow="publickey-credentials-get; storage-access"`. Signing in, or "Keep me signed in
+    here", happens inside it.
+- **The result:** the receipt, or null, exactly as `buy` without a panel.
+- **Where:** only the pages in `PANEL_BUY_HOSTS` (`embedded/panel.ts`), named one by one on the owner's word:
+  https://relay.bitblocks.network. They are let into the panel's `frame-ancestors`, and into "ask" mode only:
+  never the account, the wallet, files or switching. Anywhere else, `buy` opens BitLogin's window as before.
+- **The amount is never the page's.** It names a listing. BitLogin reads the listing, asks the service for the
+  price, shows the seller, each part and the total, pays every part at one press, and checks the receipt.
+  (BitUnlock's checkout asked for "pay this invoice" and took this instead, 2026-12-17.)
+- **The cost (owner-approved):** a page hosting the panel can cover it or slide it under a press. The guards are:
+  - a press in the panel's first 0.9 s is ignored;
+  - the total is shown before Pay;
+  - the spend limit.
+

@@ -1,7 +1,7 @@
 import { BITRELAY } from "./bitrelayEnroll.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PANEL_CLIENTS } from "./embedded/panel.js";
+import { PANEL_FRAMED_BY } from "./embedded/panel.js";
 import { liveHeaders, underSource } from "./e2e/liveHeaders.js";
 
 const widgetSource = readFileSync(
@@ -346,7 +346,10 @@ describe("widget security policy", () => {
     expect(new URL(BITRELAY).origin).toBe(BITRELAY);
     expect(sources("/headset/(.*)")).toEqual(["'self'", "wss:"]);
     expect(sources("/device/(.*)")).toEqual(["'self'", "wss:"]);
-    expect(JSON.stringify(vercel).split("relay.bitblocks.network").length - 1).toBe(1);
+    // Named twice in all: here, and as a site that may show the panel for a purchase (PANEL_BUY_HOSTS, pinned with the
+    // panel's frame-ancestors below).
+    expect(JSON.stringify(vercel).split("relay.bitblocks.network").length - 1).toBe(2);
+    expect(ruleFor("/connect/panel/(.*)").get("Content-Security-Policy")).toContain(`${BITRELAY};`);
   });
 
   it("lets the sign-in window keep its link to the page that opened it, and nothing else", () => {
@@ -453,9 +456,9 @@ describe("widget security policy", () => {
     const panel = ruleFor("/connect/panel/(.*)");
     const csp = panel.get("Content-Security-Policy") ?? "";
     // Exactly the list in embedded/panel.ts: never https:, never a wildcard, never a world.
-    expect(PANEL_CLIENTS.length).toBeGreaterThan(0);
-    for (const origin of PANEL_CLIENTS) expect(origin).toMatch(/^https:\/\/[a-z0-9.-]+$/u);
-    expect(csp).toContain(`frame-ancestors ${PANEL_CLIENTS.join(" ")};`);
+    expect(PANEL_FRAMED_BY.length).toBeGreaterThan(0);
+    for (const origin of PANEL_FRAMED_BY) expect(origin).toMatch(/^https:\/\/[a-z0-9.-]+$/u);
+    expect(csp).toContain(`frame-ancestors ${PANEL_FRAMED_BY.join(" ")};`);
     expect(csp).not.toMatch(/frame-ancestors[^;]*(\*|https:(?!\/\/)|http:)/u);
     // A header that forbids framing would contradict it.
     expect(panel.has("X-Frame-Options")).toBe(false);
@@ -465,7 +468,7 @@ describe("widget security policy", () => {
     // Everything else is the window's, word for word.
     const rest = new Map(connect);
     rest.delete("X-Frame-Options");
-    rest.set("Content-Security-Policy", (rest.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", `frame-ancestors ${PANEL_CLIENTS.join(" ")}`));
+    rest.set("Content-Security-Policy", (rest.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", `frame-ancestors ${PANEL_FRAMED_BY.join(" ")}`));
     rest.set("Permissions-Policy", `${rest.get("Permissions-Policy")}, publickey-credentials-get=(self), publickey-credentials-create=(self)`);
     expect([...panel].sort()).toEqual([...rest].sort());
   });

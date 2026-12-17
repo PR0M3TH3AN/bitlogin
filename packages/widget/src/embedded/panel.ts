@@ -39,12 +39,23 @@ export const PANEL_CLIENTS: readonly string[] = [
  * internet. The deployment's `frame-ancestors` still has to let the client
  * in: whoever serves a local copy sets that header for it.
  */
-export function panelClientAllowed(client: string, me: string): boolean {
+export function panelClientAllowed(client: string, me: string, mode?: PanelMode): boolean {
   const c = cleanOrigin(client);
   if (!c) return false;
   if (isLocalAddress(me)) return isLocalAddress(c);
-  return PANEL_CLIENTS.includes(c);
+  return PANEL_CLIENTS.includes(c) || (mode === "ask" && PANEL_BUY_HOSTS.includes(c));
 }
+
+/**
+ * Sites that may show the panel inside their own page for a purchase (docs/paying.md PY15): `client.buy` with its
+ * `panel` option, in "ask" mode only, and nothing else. Named one by one, on the owner's word for each: such a page
+ * can cover the panel, as a client can (the owner, 2026-12-17, for relay.bitblocks.network: "yes please"). The press
+ * delay, the total shown and the spend limit are what guard a press there. Never a staging address.
+ */
+export const PANEL_BUY_HOSTS: readonly string[] = ["https://relay.bitblocks.network"];
+
+/** Every page `/connect/panel/` may be framed by: its `frame-ancestors`, exactly (a test pins the two). */
+export const PANEL_FRAMED_BY: readonly string[] = [...PANEL_CLIENTS, ...PANEL_BUY_HOSTS];
 
 /** What the panel is opened for. */
 /**

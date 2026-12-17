@@ -96,6 +96,18 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     if (url.pathname === "/world.html") return html(worldPage(signIn));
     if (url.pathname === "/shell.html") return html(shellPage(signIn));
     if (url.pathname === "/shell-new.html") return html(shellPage(newIn));
+    // A shop that shows BitLogin's panel inside its own page for a purchase (PY15): the panel's frame goes into an
+    // element inside a shadow root, as BitUnlock's checkout gives it.
+    if (url.pathname === "/store.html")
+      return html(`<!doctype html><meta charset="utf-8"><div id="host"></div><script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  const c = createBitLoginClient({ at: "${signIn}", permissions: { name: "A shop", sign: [1] } });
+  const slot = document.createElement("div");
+  document.getElementById("host").attachShadow({ mode: "open" }).append(slot);
+  window.c = c;
+  window.slot = slot;
+  window.buy = (listing) => ((window.result = undefined), c.buy(listing, { panel: slot }).then((r) => (window.result = r ?? null)));
+</script>`);
     if (url.pathname === "/connect/widget-test.html") return html(ownPage(relays));
     const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
     const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
@@ -583,6 +595,55 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await browser.close();
     }
   }, 600_000);
+
+  it("a shop shows BitLogin's panel inside its own page for a purchase (docs/paying.md PY15): no window; the purchase waits on the panel; ended there, the page hears null and the frame is gone", async () => {
+    // Storage shared, as where the browser lets BitLogin keep it: this is about the panel in the page, not storage.
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext();
+      await makeAccount(context);
+      const page = await context.newPage();
+      await page.goto(`${world}/store.html`);
+      await page.waitForFunction(() => !!(window as any).c?.state().known, undefined, { timeout: 60_000 });
+      // The shop is allowed once, as any application is, in BitLogin's window. The purchase after it opens none.
+      const allowing = context.waitForEvent("page");
+      await page.evaluate(() => void (window as any).c.signIn());
+      const allow = await allowing;
+      await allow.locator("#allow-app").waitFor({ state: "visible", timeout: 30_000 });
+      await allow.waitForTimeout(1000);
+      await allow.locator("#allow-app").click();
+      let windows = 0;
+      context.on("page", () => windows++);
+      await page
+        .waitForFunction(() => (window as any).c?.state().signedIn === true, undefined, { timeout: 60_000 })
+        .catch(async (err) => {
+          throw new Error(`the shop never saw the account signed in: ${JSON.stringify(await page.evaluate(() => (window as any).c?.state()))}`, { cause: err });
+        });
+      // On a local copy, a local shop is the one host; BitLogin's real address names its sites one by one.
+      expect(await page.evaluate(() => (window as any).c.panelHosts)).toEqual([new URL(world).origin]);
+      // A listing nobody sells: the panel says so, and it is still the panel, in the page, that says it.
+      await page.evaluate((l) => void (window as any).buy(l), `30078:${"ab".repeat(32)}:nothing here`);
+      const panel = page.frameLocator("#host >> iframe");
+      await panel
+        .locator('[data-shop="done"]')
+        .waitFor({ state: "visible", timeout: 60_000 })
+        .catch(async (err) => {
+          const framed = await page.evaluate(() => ({ frame: !!(window as any).slot.querySelector("iframe"), result: (window as any).result }));
+          const shown = framed.frame ? await panel.locator("body").innerText({ timeout: 5000 }).catch(() => "(unreadable)") : "";
+          throw new Error(`no purchase in the panel: ${JSON.stringify(framed)} ${shown.replace(/\s+/gu, " ").slice(0, 400)}`, { cause: err });
+        });
+      expect(await page.evaluate(() => (window as any).slot.querySelector("iframe")?.getAttribute("allow"))).toBe("publickey-credentials-get; storage-access");
+      expect(await page.evaluate(() => (window as any).result)).toBeUndefined();
+      expect(windows, "no BitLogin window was opened").toBe(0);
+      await page.waitForTimeout(1000);
+      await panel.locator("#shop-close").click();
+      await page.waitForFunction(() => (window as any).result === null, undefined, { timeout: 30_000 });
+      await page.waitForFunction(() => !(window as any).slot.querySelector("iframe"), undefined, { timeout: 10_000 });
+      expect(windows).toBe(0);
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
 
   it("granted with no press, but its worker never starts there: answers the world all the same, on a worker of its own", async () => {
     // 2026-12-11: in Chrome with third-party cookies allowed, the NSWP builder's routed trial gave the frame a handle

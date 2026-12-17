@@ -1882,7 +1882,7 @@ const helloFromClient = () =>
     const on = (e) => {
       if (e.source !== window.parent || window.parent === window) return;
       const hello = readPanelHello(e.data);
-      if (!hello || !panelClientAllowed(e.origin, location.origin)) return;
+      if (!hello || !panelClientAllowed(e.origin, location.origin, hello.mode)) return;
       removeEventListener("message", on);
       clearTimeout(giveUp);
       resolve({ ...hello, client: e.origin });
@@ -1900,7 +1900,7 @@ if (inPanel) {
   $("panel-me").textContent = location.host;
   // Reloaded by itself to be up to date: what it was asked comes back, from the address already checked.
   const resumed = window.parent === window ? null : resumeAfterReload();
-  const hello = window.parent === window ? null : resumed && panelClientAllowed(resumed.client, location.origin) ? resumed : await helloFromClient();
+  const hello = window.parent === window ? null : resumed && panelClientAllowed(resumed.client, location.origin, resumed.mode) ? resumed : await helloFromClient();
   if (!hello) {
     for (const element of document.querySelectorAll(".panel-foot, .panel-close")) element.hidden = true;
     status(`This panel is shown inside ${PANEL_CLIENTS.map((origin) => new URL(origin).host).join(" or ")}, where a world asks to sign you in. There is nothing to do here on its own.`);
@@ -1938,6 +1938,8 @@ if (inPanel) {
       if (e.source !== window.parent || e.origin !== client) return;
       const control = readPanelControl(e.data);
       if (!control) return;
+      // A site that may show the panel only for a purchase is never shown another mode by asking again.
+      if (control.t === "show" && !panelClientAllowed(client, location.origin, control.mode)) return;
       if (control.t === "hide") return void hide();
       shown();
       // `show` is heard, and said so at once: a client waits only a moment for a size before it takes the kept frame
