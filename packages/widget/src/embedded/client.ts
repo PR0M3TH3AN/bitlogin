@@ -30,6 +30,7 @@ import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
 import { buyingOpenAt, isLocalAddress } from "./permissions.js";
+import { PANEL_BUY_HOSTS, panelMessage, readPanelReply } from "./panel.js";
 /** The account page's name and its button, for a world's own menu to say what BitLogin's pages say. */
 export { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 
@@ -231,7 +232,12 @@ export interface BitLoginClient {
    * something; or null. Something already held is answered with its
    * receipt, and nothing is charged.
    */
-  buy(listing: string, options?: AskOptions): Promise<{ receipt: NostrEvent; delivery?: string } | null>;
+  buy(listing: string, options?: BuyOptions): Promise<{ receipt: NostrEvent; delivery?: string } | null>;
+  /**
+   * The pages that may show BitLogin's panel inside themselves for `buy` (its `panel` option), by exact origin. A
+   * page not named here gets BitLogin's window. Check `panelHosts.includes(location.origin)` before offering it.
+   */
+  readonly panelHosts: readonly string[];
   /**
    * Whether the user holds a receipt for a listing, whoever sold it and
    * wherever it was bought (2026-12-04), where they let worlds be told. No
@@ -262,6 +268,15 @@ export interface AskOptions {
    * this out, and the sign-in window is opened, as `signIn()` opens it.
    */
   show?: () => boolean | Promise<boolean>;
+}
+
+export interface BuyOptions extends AskOptions {
+  /**
+   * An element of this page to show BitLogin's panel in, in place of its window, where this page is one of
+   * `panelHosts` (docs/paying.md PY15). BitLogin adds its own frame to the element, sizes it, and takes it away when
+   * the purchase ends. The element is used as it is given: it may be inside a shadow root.
+   */
+  panel?: HTMLElement;
 }
 
 /** What a pairing shows: the code, the address of BitLogin's /pair with it (for a QR), until when, and the number. */
@@ -295,6 +310,8 @@ const FAMILY_WAIT_MS = 3000;
 
 export function createBitLoginClient(options: BitLoginClientOptions): BitLoginClient {
   const at = cleanOrigin(options.at);
+  /** Where `buy` may show the panel in the page (PY15): the listed sites at BitLogin's address; on a local copy, a local page. */
+  const panelHosts: readonly string[] = at && isLocalAddress(at) ? (typeof location !== "undefined" && isLocalAddress(location.origin) ? [location.origin] : []) : PANEL_BUY_HOSTS;
   if (!at) throw new Error("`at` must be the sign-in address's origin, such as https://bitlogin.network");
   const wanted = readPermissions(options.permissions);
   if (!wanted) throw new Error("`permissions` is not a permission set BitLogin will show a user. See docs/sign-in-window.md §SW9.2.");
@@ -485,6 +502,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     return { opened: true, done };
   };
   return {
+    panelHosts,
     ready: () => introduce(),
     state: () => current,
     onChange(listener) {
@@ -612,7 +630,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const coordinate = cleanCoordinate(listing);
       // Not yet open at every sign-in address (permissions.ts): there, nothing is asked and nothing is bought.
       if (!coordinate || !buyingOpenAt(at)) return null;
-      const reply = await askThePerson({ t: "buy", listing: coordinate }, options);
+      const inPage = options?.panel && panelHosts.includes(location.origin) ? hostPanel(options.panel) : null;
+      const reply = await askThePerson({ t: "buy", listing: coordinate }, inPage ? { show: inPage.show } : options).finally(() => inPage?.close());
       // Believed only as far as the receipt goes: a known service signed it, for this listing and this account.
       const receipt = reply?.t === "bought" ? readReceipt(reply.receipt) : null;
       if (!receiptGood(receipt, { buyer: raw.pubkey ?? "", listing: coordinate, now: Date.now() / 1000 })) return null;
@@ -674,6 +693,45 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
    * "asking", have BitLogin's page shown and wait for the answer under the
    * same id. Null for every way it can end without one.
    */
+  /**
+   * BitLogin's panel, shown inside the page for a purchase (PY15): its own frame, added to the element the page gave,
+   * told which page it is for, and sized as it asks. Taken away when the purchase ends or the panel says it's done.
+   */
+  function hostPanel(element: HTMLElement): { show: () => boolean; close: () => void } {
+    let frame: HTMLIFrameElement | null = null;
+    let hello: ReturnType<typeof setInterval> | undefined;
+    const close = () => {
+      clearInterval(hello);
+      removeEventListener("message", heard);
+      frame?.remove();
+      frame = null;
+    };
+    const heard = (e: MessageEvent) => {
+      if (!frame || e.source !== frame.contentWindow || e.origin !== at) return;
+      const said = readPanelReply(e.data);
+      if (!said) return;
+      if (said.t === "ready") clearInterval(hello);
+      else if (said.t === "size") frame.style.height = `${said.height ?? (said.size === "tall" ? 640 : 420)}px`;
+      else if (said.t === "close" || said.t === "no-storage") close();
+    };
+    const show = () => {
+      frame = document.createElement("iframe");
+      frame.src = `${at}/connect/panel/`;
+      frame.title = "BitLogin";
+      // Passkeys and the browser's storage-access question are BitLogin's own, asked inside its frame.
+      frame.allow = "publickey-credentials-get; storage-access";
+      frame.style.cssText = "display:block;width:100%;height:420px;border:0;background:transparent";
+      addEventListener("message", heard);
+      element.appendChild(frame);
+      const say = () => frame?.contentWindow?.postMessage(panelMessage({ t: "hello", mode: "ask", world: location.origin }), at);
+      // Said again until it answers "ready": a hello sent before the panel listened is not lost.
+      hello = setInterval(say, 300);
+      frame.addEventListener("load", say);
+      return true;
+    };
+    return { show, close };
+  }
+
   async function askThePerson(message: Record<string, unknown>, options?: AskOptions, /** An answer at once, with no question, is the answer. */ direct = false): Promise<Record<string, unknown> | null> {
     if (!raw.unlocked) return null;
     await introduce();
