@@ -163,45 +163,68 @@ function onHandle(handle: StorageHandle, url: URL): Channel {
  * allowed, a frame is given the handle with no press; where the handle's SharedWorker then failed to load (in the
  * NSWP builder's trial, a fetch its test routing didn't serve), the frame kept the dead worker and never answered a
  * hello: "No BitLogin signer was found". Now the first worker is asked at once whether it started (an unknown action,
- * which a worker answers at once, outside its queue). Until it answers, what is posted is kept; if it fails first, the
- * frame goes on with a dedicated worker, as where no handle is given, and everything kept is posted there. A worker
- * that has answered is never swapped: its failure then fails the calls, as before.
+ * which a worker answers at once, outside its queue). Some browsers report neither a reply nor an error.
+ * Keep actual calls here until the probe answers so a late start can never execute a call twice. Once proven, a
+ * worker is never swapped. Leave time inside the embedding client's 20-second wait for a dedicated worker to load.
  */
 export const STARTED_PROBE = { id: "bitlogin-worker-started", action: "bitlogin-worker-started" } as const;
+const STARTUP_MS = 8_000;
 export function orElse(first: Channel, then: () => Channel, settled: (kept: boolean) => void): Channel {
   let now = first;
   let proven = false;
-  let waiting: unknown[] = [];
+  let ended = false;
+  const waiting: unknown[] = [];
   let on: ((event: MessageEvent) => void) | null = null;
   let failOn: (() => void) | null = null;
   let unreadableOn: (() => void) | null = null;
-  const swap = () => {
-    if (proven || now !== first) return;
-    first.end();
-    now = then();
-    settled(false);
-    if (on) now.listen(on);
-    if (failOn && unreadableOn) now.failed(failOn, unreadableOn);
+  const flush = () => {
     for (const message of waiting.splice(0)) now.post(message);
   };
+  const swap = () => {
+    if (ended || proven || now !== first) return;
+    clearTimeout(timer);
+    first.end();
+    settled(false);
+    try {
+      now = then();
+    } catch {
+      ended = true;
+      waiting.length = 0;
+      failOn?.();
+      return;
+    }
+    if (on) now.listen(on);
+    if (failOn && unreadableOn) now.failed(failOn, unreadableOn);
+    flush();
+  };
+  const timer = setTimeout(swap, STARTUP_MS);
   first.failed(
-    () => (proven ? failOn?.() : swap()),
-    () => unreadableOn?.()
+    () => {
+      if (!ended && now === first) return proven ? failOn?.() : swap();
+    },
+    () => {
+      if (!ended && now === first) return proven ? unreadableOn?.() : swap();
+    }
   );
   first.listen((event) => {
-    if (now !== first) return;
-    if (!proven) {
-      proven = true;
-      waiting = [];
-      settled(true);
-    }
-    on?.(event);
+    if (ended || now !== first) return;
+    if (proven) return on?.(event);
+    if (event.data?.id !== STARTED_PROBE.id) return;
+    clearTimeout(timer);
+    proven = true;
+    settled(true);
+    flush();
   });
-  first.post(STARTED_PROBE);
+  try {
+    first.post(STARTED_PROBE);
+  } catch {
+    swap();
+  }
   return {
     post: (message) => {
+      if (ended) return failOn?.();
       if (!proven && now === first) waiting.push(message);
-      now.post(message);
+      else now.post(message);
     },
     listen: (listener) => {
       on = listener;
@@ -210,9 +233,17 @@ export function orElse(first: Channel, then: () => Channel, settled: (kept: bool
     failed: (failure, unreadable) => {
       failOn = failure;
       unreadableOn = unreadable;
-      if (now !== first) now.failed(failure, unreadable);
+      if (ended) failure();
+      else if (now !== first) now.failed(failure, unreadable);
     },
-    end: () => now.end()
+    end: () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      waiting.length = 0;
+      if (!proven && now === first) settled(false);
+      now.end();
+    }
   };
 }
 

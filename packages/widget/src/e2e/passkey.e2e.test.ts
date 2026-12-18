@@ -232,6 +232,47 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     await Promise.all(relays.map((r) => r.close()));
   });
 
+  it("keeps Servers open when a cached folder is refreshed just after the press", async () => {
+    const browser = await playwright!.chromium.launch();
+    try {
+      const page = await browser.newPage();
+      // Just the Files card from the real panel and its built module. No account or external server.
+      const html = await readFile(join(DIST, "connect/index.html"), "utf8");
+      const card = html.match(/<section id="files"[\s\S]*?<\/section>/u)![0];
+      await page.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (url.pathname === "/files-test.html") {
+          const module = '<script type="module">import { openFiles } from "/assets/files-ui.js"; window.openFiles = openFiles;</script>';
+          return route.fulfill({ contentType: "text/html", body: card + module });
+        }
+        return route.continue();
+      });
+      await page.goto(origin + "/files-test.html");
+      await page.evaluate(() => {
+        const { openFiles } = window as any;
+        const data = { folders: [{ id: "root", name: "Files", at: 1, parent: "", files: [] }], settings: { autoPaySats: 0 } };
+        let release!: () => void;
+        const pending = new Promise((resolve) => { release = () => resolve(data); });
+        const drive = {
+          peek: async () => data,
+          load: () => pending,
+          servers: async () => ({ mine: ["https://blossom.bitblocks.network"], ranked: [] }),
+          auth: async () => { throw new Error("No live requests"); }
+        };
+        const opened = openFiles({ worker: { drive }, resize() {}, done() {} });
+        (window as any).finishFolders = () => { release(); return opened; };
+      });
+      await page.locator("#files.files-checking #files-go-servers").click();
+      expect(await page.locator('[data-files="servers"]').isVisible()).toBe(true);
+      await page.evaluate(() => (window as any).finishFolders());
+      expect(await page.locator('#files-mine li[data-server="https://blossom.bitblocks.network"]').isVisible()).toBe(true);
+      expect(await page.locator('[data-files="browse"]').isVisible()).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
   it(
     "shows a new account its recovery phrase even where the sign-up finishes before the page's first look for a kept session comes back (2026-11-30)",
     async () => {

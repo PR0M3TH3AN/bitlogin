@@ -229,7 +229,7 @@ describe("widget security policy", () => {
     );
   });
 
-  // Five sets of headers (docs/sign-in-window.md §SW6, §SW19; docs/pair-a-headset.md): every page; the headset page
+  // Separate speed-page policy and five sets of headers (docs/sign-in-window.md §SW6, §SW19; docs/pair-a-headset.md): every page; the headset page
   // (at /headset/ and /device/, the same headers twice)
   // and the sign-in window, which must each keep their link to the page that opened them; the embedded signer, which
   // other sites frame; and the sign-in panel, which only the clients BitLogin lists may frame. Nothing else differs.
@@ -239,9 +239,37 @@ describe("widget security policy", () => {
     return new Map(rule!.headers.map((header) => [header.key, header.value]));
   };
 
+  it("allows the exact BitPulse path only on the dedicated speed page", () => {
+    const endpoint = "https://collect.relay.bitblocks.network/v1/diagnostics";
+    const speed = ruleFor("/speed/(.*)");
+    const general = ruleFor(vercel.headers[0]!.source);
+    for (const [header, value] of general) {
+      expect(speed.get(header)).toBe(header === "Content-Security-Policy"
+        ? value.replace("wss: https://relay.bitblocks.network", endpoint) : value);
+    }
+    // The only other collector rules are exact public pages, limited to the totals path.
+    const totals = "https://collect.relay.bitblocks.network/v1/totals";
+    const publicPages = ["/", "/index.html", "/docs.html"];
+    for (const path of publicPages) {
+      expect(ruleFor(path).get("Content-Security-Policy")).toBe(
+        speed.get("Content-Security-Policy")!.replace(endpoint, totals),
+      );
+    }
+    expect(JSON.stringify(vercel).split("collect.relay.bitblocks.network")).toHaveLength(2 + publicPages.length);
+    expect(JSON.stringify(vercel).split(endpoint)).toHaveLength(2);
+    for (const [i, page] of demoPages.entries()) {
+      expect(page.includes('src="/assets/usage.js"')).toBe(i < 2);
+      expect(page.includes('src="/assets/public-usage.js"')).toBe(i < 2);
+    }
+    for (const path of ["/speed/", "/speed/index.html"]) {
+      expect(vercel.headers.filter(h => underSource(h.source, path)).map(h => h.source)).toEqual(["/speed/(.*)"]);
+    }
+  });
+
   it("pins the deployment CSP and baseline browser headers", () => {
     expect(vercel.headers.map((entry) => entry.source)).toEqual([
-      "/((?!signer/|connect/|headset/|device/).*)",
+      "/((?!signer/|connect/|headset/|device/|speed/).*)",
+      "/speed/(.*)",
       "/headset/(.*)",
       // Added 2026-12-16: the same page at a second address, for any device signed in from a phone, with its headers.
       "/device/(.*)",
@@ -250,8 +278,9 @@ describe("widget security policy", () => {
       "/connect/panel/(.*)",
       // Added 2026-12-09: the related-origins list for passkeys, served as JSON (docs/one-site-login.md).
       "/.well-known/webauthn",
+      "/", "/index.html", "/docs.html",
     ]);
-    const headers = ruleFor("/((?!signer/|connect/|headset/|device/).*)");
+    const headers = ruleFor("/((?!signer/|connect/|headset/|device/|speed/).*)");
     expect(headers.get("Content-Security-Policy")).toContain(
       "default-src 'none'",
     );
@@ -332,8 +361,8 @@ describe("widget security policy", () => {
   it("serves the workers, the signer frame's too, under the general rule: no https from a worker but BitRelay's one origin", () => {
     // A dedicated worker takes the policy of its own script's response: /vendor/ is under the general rule, so the
     // signer frame's widening to https (VR way) reaches its page and never its worker.
-    const general = ruleFor("/((?!signer/|connect/|headset/|device/).*)");
-    expect(new RegExp(vercel.headers.find((entry) => entry.source === "/((?!signer/|connect/|headset/|device/).*)")!.source.replace(/^\//u, "^/")).test("/vendor/bitlogin/cryptoWorker.js")).toBe(true);
+    const general = ruleFor("/((?!signer/|connect/|headset/|device/|speed/).*)");
+    expect(new RegExp(vercel.headers.find((entry) => entry.source === "/((?!signer/|connect/|headset/|device/|speed/).*)")!.source.replace(/^\//u, "^/")).test("/vendor/bitlogin/cryptoWorker.js")).toBe(true);
     expect(general.get("Content-Security-Policy")).toMatch(/(^|; )connect-src 'self' wss: https:\/\/relay\.bitblocks\.network(;|$)/u);
   });
 
@@ -341,19 +370,19 @@ describe("widget security policy", () => {
     // The account page's worker calls BitRelay (bitrelayEnroll.ts) and takes the general rule's policy. Exactly that
     // origin: no wildcard, no other host, no path, and nowhere else. The pages that had `wss:` alone still do.
     const sources = (rule: string) => (ruleFor(rule).get("Content-Security-Policy") ?? "").split("; ").find((d) => d.startsWith("connect-src "))!.split(" ").slice(1);
-    expect(sources("/((?!signer/|connect/|headset/|device/).*)")).toEqual(["'self'", "wss:", BITRELAY]);
+    expect(sources("/((?!signer/|connect/|headset/|device/|speed/).*)")).toEqual(["'self'", "wss:", BITRELAY]);
     expect(BITRELAY).toBe("https://relay.bitblocks.network");
     expect(new URL(BITRELAY).origin).toBe(BITRELAY);
     expect(sources("/headset/(.*)")).toEqual(["'self'", "wss:"]);
     expect(sources("/device/(.*)")).toEqual(["'self'", "wss:"]);
-    // Named twice in all: here, and as a site that may show the panel for a purchase (PANEL_BUY_HOSTS, pinned with the
+    // The exact BitRelay origin is named twice in all: here, and as a site that may show the panel for a purchase (PANEL_BUY_HOSTS, pinned with the
     // panel's frame-ancestors below).
-    expect(JSON.stringify(vercel).split("relay.bitblocks.network").length - 1).toBe(2);
+    expect(JSON.stringify(vercel).split("https://relay.bitblocks.network").length - 1).toBe(2);
     expect(ruleFor("/connect/panel/(.*)").get("Content-Security-Policy")).toContain(`${BITRELAY};`);
   });
 
   it("lets the sign-in window keep its link to the page that opened it, and nothing else", () => {
-    const everything = ruleFor("/((?!signer/|connect/|headset/|device/).*)");
+    const everything = ruleFor("/((?!signer/|connect/|headset/|device/|speed/).*)");
     const connect = ruleFor("/connect/((?!panel/).*)");
     // The window finds the signer through window.opener. Cross-Origin-Opener-Policy: same-origin would cut that.
     expect(connect.has("Cross-Origin-Opener-Policy")).toBe(false);
@@ -401,7 +430,7 @@ describe("widget security policy", () => {
     // Way 1 finds the world's signer through window.opener, as the sign-in window does. Served with
     // Cross-Origin-Opener-Policy: same-origin from 2026-11-25 to 2026-12-07, the page never found a world, and no
     // phone could sign a headset in on the live site.
-    const everything = ruleFor("/((?!signer/|connect/|headset/|device/).*)");
+    const everything = ruleFor("/((?!signer/|connect/|headset/|device/|speed/).*)");
     const headset = ruleFor("/headset/(.*)");
     expect(headset.has("Cross-Origin-Opener-Policy")).toBe(false);
     const rest = new Map(everything);
