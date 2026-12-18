@@ -798,7 +798,9 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   // Self-heal: a session cached before the public-record feature has an
   // encrypted entry but no cleartext one. Writing it here means the very
   // next lightweight read sees the identity, no re-login required.
-  await persistPublicSession();
+  // Opening a kept slot only prepares a switch. Its caller verifies the account and persists the active
+  // session before announcing the change. Otherwise another tab can wake up and restore the previous slot.
+  if (slot === undefined) await persistPublicSession();
   // An app this browser hasn't put in the person's record yet (TB11.2): once, in the background.
   void rememberSignedIn();
   return {

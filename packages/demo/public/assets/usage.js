@@ -3,19 +3,8 @@
   "use strict";
   if (window.BitPulseUsage) return;
   const hosts = {
-    "https://bitblocks.network": ["bitblocks", "landing"],
-    "https://portal.bitblocks.network": ["bitportal", "lobby", "world"],
-    "https://forge.bitblocks.network": ["forge", "stress", "world"],
-    "https://bitvid.network": ["bitvid", "feed", "player"],
-    "https://feed.bitblocks.network": ["bitfeed", "overview", "demo"],
     "https://bitlogin.network": ["bitlogin", "landing", "docs"],
-    "https://gate.bitblocks.network": ["bitgate", "landing", "docs"],
-    "https://bitunlock.network": ["bitunlock", "landing", "docs"],
-    "https://relay.bitblocks.network": ["bitrelay", "landing"],
-    "https://bitroad.network": ["bitroad", "landing"],
-    "https://browser.bitblocks.network": ["bitbrowser", "landing"],
-    "https://tessera.bitblocks.network": ["tessera", "landing"],
-    "https://adzaps.net": ["adzap", "landing"],
+    "https://login.bitblocks.network": ["bitlogin", "landing", "docs"],
   };
   const key = "bitpulse.usage.v1";
   const inert = Object.freeze({

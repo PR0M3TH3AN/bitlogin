@@ -337,6 +337,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     }
     rankedOnce ??= files.rank().catch(() => files.ranked());
     const picks = (await rankedOnce).filter((pick) => !files.servers().includes(pick.server) && pick.server !== suggested);
+    if (finished || view !== "servers") return;
     $("files-picks-note").textContent = picks.length
       ? "Counted from the server lists people publish on Nostr, people you follow first. A count is a hint, not a promise that a server will keep your files."
       : "No server lists were found just now. Enter a server's address below.";
@@ -410,6 +411,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     // and nothing can be changed until the relays have answered (docs/panel-speed-2026-11-23.md).
     if (!request) {
       const peeked = await files.peek().catch(() => null);
+      if (finished) return;
       if (peeked && peeked.folders.length > 0) {
         checking = true;
         $("files").classList.add("files-checking");
@@ -422,9 +424,9 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       // The folders, then the account's own server list behind them: the folders are shown as soon as they are read,
       // and nothing is changed or uploaded until the server list is in too.
       await files.open({ servers: false });
-      // Shown once the folders are read, even with none yet; the server list decides only whether nothing can be
-      // kept yet, in which case the screen for choosing a server follows.
-      {
+      if (finished) return;
+      // The cached folders already let someone open Servers. Keep their choice while the list loads.
+      if (view !== "servers") {
         checking = true;
         $("files").classList.add("files-checking");
         show("browse");
@@ -432,12 +434,14 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       }
       await files.loadServers();
     }
+    if (finished) return;
     if (files.serversRead()) {
       checking = false;
       $("files").classList.remove("files-checking");
     }
     // Otherwise the folders are read, but not the server list: they stay on screen, read-only (said below).
   } catch {
+    if (finished) return;
     show("browse");
     $("files-tools").hidden = true;
     error("Your files couldn't be opened. Nothing was changed.");

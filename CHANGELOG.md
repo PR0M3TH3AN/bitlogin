@@ -7,9 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## 2026-12-18 (framed sign-in and switching accounts)
+
+- A signer frame now waits for its storage worker to answer a startup probe before sending account operations. If the browser gives it a silent port, the frame falls back to its own isolated worker after eight seconds. Opening a kept account announces the change to other tabs only after verification and saving the active session. Re-vendor the widget to pick up both fixes.
+
 ## 2026-12-18 (public site usage)
 
-- BitPulse counts visible landing and documentation views by default on bitlogin.network. The on-page switch, Global Privacy Control or Do Not Track disables counting. This is separate from the optional speed report. Nothing changes in sign-in, account, recovery or widget code. No consumer update is required.
+- BitPulse counts visible landing and documentation views by default on bitlogin.network and login.bitblocks.network. Each origin stores its own opt-out. The on-page switch, Global Privacy Control or Do Not Track disables counting. This is separate from the optional speed report. Nothing changes in sign-in, account, recovery or widget code. No consumer update is required.
 
 ## 2026-12-17 (optional speed-test report)
 

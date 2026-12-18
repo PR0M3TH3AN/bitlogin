@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { orElse, STARTED_PROBE, type Channel } from "./workerClient.js";
 
 /** A stand-in channel: it keeps what was posted, and fails or answers only when told to. */
@@ -17,6 +17,81 @@ function fake() {
 }
 
 describe("a worker on the handle, or a dedicated one if it never starts", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("only sends the probe to a silent worker, then delivers each call once to the fallback", () => {
+    const first = fake();
+    const second = fake();
+    const settled = vi.fn();
+    const heard = vi.fn();
+    const failed = vi.fn();
+    const channel = orElse(first.channel, () => second.channel, settled);
+    channel.listen(heard);
+    channel.failed(failed, failed);
+    channel.post("one");
+    first.answer({ notify: "locked" });
+    channel.post("two");
+    vi.advanceTimersByTime(7999);
+    expect(first.posted).toEqual([STARTED_PROBE]);
+    expect(second.posted).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(first.ended()).toBe(true);
+    first.answer({ id: STARTED_PROBE.id, ok: false });
+    first.fail();
+    expect(settled.mock.calls).toEqual([[false]]);
+    expect(failed).not.toHaveBeenCalled();
+    expect(heard).not.toHaveBeenCalled();
+    channel.post("three");
+    expect(second.posted).toEqual(["one", "two", "three"]);
+    second.answer("ok");
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushes queued calls on the probe reply and cancels the deadline", () => {
+    const first = fake();
+    const fallback = vi.fn(() => fake().channel);
+    const settled = vi.fn();
+    const channel = orElse(first.channel, fallback, settled);
+    channel.post("one");
+    channel.post("two");
+    expect(first.posted).toEqual([STARTED_PROBE]);
+    first.answer({ id: STARTED_PROBE.id, ok: false });
+    vi.runAllTimers();
+    expect(first.posted).toEqual([STARTED_PROBE, "one", "two"]);
+    expect(settled.mock.calls).toEqual([[true]]);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("does not start a worker or replay calls after the frame closes", () => {
+    const first = fake();
+    const fallback = vi.fn(() => fake().channel);
+    const settled = vi.fn();
+    const channel = orElse(first.channel, fallback, settled);
+    channel.post("pending");
+    channel.end();
+    first.fail();
+    first.answer({ id: STARTED_PROBE.id });
+    vi.runAllTimers();
+    expect(first.ended()).toBe(true);
+    expect(first.posted).toEqual([STARTED_PROBE]);
+    expect(settled.mock.calls).toEqual([[false]]);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("reports failure if the dedicated worker cannot start", () => {
+    const first = fake();
+    const failed = vi.fn();
+    const channel = orElse(first.channel, () => { throw new Error("unavailable"); }, () => {});
+    channel.failed(failed, vi.fn());
+    channel.post("pending");
+    first.fail();
+    vi.runAllTimers();
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(first.posted).toEqual([STARTED_PROBE]);
+    expect(first.ended()).toBe(true);
+  });
+
   it("asks the first worker at once whether it started", () => {
     const first = fake();
     orElse(first.channel, () => fake().channel, () => {});
