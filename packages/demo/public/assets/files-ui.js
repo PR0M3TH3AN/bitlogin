@@ -26,7 +26,7 @@ let lib = null;
  *   request  where a site asked: { site, save: { name, type, bytes, private } } or { site, pick: true }
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done }) {
+export async function openFiles({ worker, resize, request, done, framedBySite = false }) {
   const views = [...document.querySelectorAll("#files [data-files]")];
   let files = null;
   let at = "root";
@@ -81,8 +81,15 @@ export async function openFiles({ worker, resize, request, done }) {
   };
 
   /** One line to type, or a yes and a no, in the page itself: a framed page may not use the browser's own prompts. */
-  const ask = (label, value) =>
+  /**
+   * Shown inside another site's page (framedBySite: the owner, 2026-12-17, "yes for bitrelay blossom files"), that
+   * page could cover this one and steer a press. So a yes to something that can't be taken back, or that shows a
+   * file to everyone, names the file and isn't taken until it has been on screen a moment.
+   */
+  const CAREFUL_MS = 1000;
+  const ask = (label, value, careful = false) =>
     new Promise((resolve) => {
+      const shownAt = performance.now();
       const form = $("files-ask");
       const input = $("files-ask-input");
       $("files-ask-label").textContent = label;
@@ -100,6 +107,7 @@ export async function openFiles({ worker, resize, request, done }) {
       };
       form.onsubmit = (e) => {
         e.preventDefault();
+        if (careful && framedBySite && performance.now() - shownAt < CAREFUL_MS) return;
         end(value === undefined ? true : input.value);
       };
       $("files-ask-no").onclick = () => end(null);
@@ -148,7 +156,7 @@ export async function openFiles({ worker, resize, request, done }) {
         "Delete",
         async () => {
           const what = isFolder ? `Delete the folder "${target.name}" and everything in it? This can't be undone.` : `Delete "${file.name}"? This can't be undone.`;
-          if (await ask(what)) await doing("Deleting.", () => files.remove(isFolder ? { folder: target.id } : { file: file.id }));
+          if (await ask(what, undefined, true)) await doing("Deleting.", () => files.remove(isFolder ? { folder: target.id } : { file: file.id }));
         },
         true
       )
@@ -263,6 +271,8 @@ export async function openFiles({ worker, resize, request, done }) {
     $("files-input").value = "";
     if (!chosen) return;
     const keepPrivate = $("files-private").checked;
+    // Public, inside another site's page: said by name, and pressed only after a moment (see `ask`).
+    if (!keepPrivate && framedBySite && !(await ask(`Make "${chosen.name}" public? Anyone with its link will be able to open it.`, undefined, true))) return;
     await doing(`Saving ${chosen.name}${keepPrivate ? ", sealed" : ""}.`, async () => files.put(at, { name: chosen.name, type: chosen.type, bytes: new Uint8Array(await chosen.arrayBuffer()) }, { private: keepPrivate }));
   };
 
@@ -321,7 +331,7 @@ export async function openFiles({ worker, resize, request, done }) {
     if (!mine.includes(suggested)) {
       const name = el("span", { className: "mint" }, host(suggested));
       void files.check(suggested).then((check) => name.append(tag(check.state)));
-      const button = el("button", { type: "button", className: "ecash-pick", onclick: () => void use(suggested) }, name, el("span", { className: "why" }, "BitBlocks"));
+      const button = el("button", { type: "button", className: "ecash-pick", onclick: () => void use(suggested) }, name, el("span", { className: "why" }, "BitBlocks: a BitRelay plan includes room here"));
       button.dataset.server = suggested;
       $("files-suggested").replaceChildren(el("li", {}, button));
     }

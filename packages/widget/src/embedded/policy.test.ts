@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
+  DRIVE_HASH_SERVERS,
   cleanName,
   cleanOrigin,
   createSignGate,
@@ -200,6 +201,9 @@ describe("tips, purchases and receipts, as a site and the signer say them (docs/
   it("reads buy and have: a listing's coordinate, and nothing else", () => {
     expect(ask({ t: "buy", listing })).toEqual({ t: "buy", id: "q1", listing });
     expect(ask({ t: "have", listing, buyer: key })).toEqual({ t: "have", id: "q1", listing });
+    // The Drive's hashes on the site's own server (docs/files.md F6b): asked with nothing else, and only one server.
+    expect(ask({ t: "driveHashes", server: "https://anywhere.example" })).toEqual({ t: "driveHashes", id: "q1" });
+    expect(DRIVE_HASH_SERVERS).toEqual({ "https://relay.bitblocks.network": "https://blossom.bitblocks.network" });
     for (const bad of ["season-pass", `1:${key}:x`, `30078:${key}:`, `30078:xyz:x`, 5, undefined]) {
       expect(ask({ t: "buy", listing: bad })).toBeNull();
       expect(ask({ t: "have", listing: bad })).toBeNull();

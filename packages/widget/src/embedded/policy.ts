@@ -228,6 +228,11 @@ export function createSignGate(limits: { burst: number; perMs: number; hourly: n
 
 // ---- What a site and the signer say to each other: `{ nswp: "nswp-signer", v: 1, t, ... }`.
 
+/** The one file server a site may ask about with `driveHashes`, by the site: its own, and no other. */
+export const DRIVE_HASH_SERVERS: Readonly<Record<string, string>> = { "https://relay.bitblocks.network": "https://blossom.bitblocks.network" };
+/** At most this many hashes in an answer. */
+export const DRIVE_HASHES_MOST = 5000;
+
 /** A selling service's order id, as BitUnlock gives them. */
 export const ORDER_ID = /^order_[A-Za-z0-9_-]{12,80}$/u;
 
@@ -267,6 +272,12 @@ export type SignerRequest =
   /** Does the person hold a receipt for this listing? Answered at once, with no question, and only for a listing that is this site's own. */
   /** One listing, or several (`listings`): answered only for what is named, never for anything else held. */
   | { t: "have"; id: string; listing?: string; listings?: string[] }
+  /**
+   * Which of the person's Drive files are on this site's own file server, by hash only (the Drive everywhere,
+   * 2026-12-17): so the site's own file list can leave out what the Drive already shows. Only for a site allowed in,
+   * only for the one server DRIVE_HASH_SERVERS names for it, which already knows who uploaded what there.
+   */
+  | { t: "driveHashes"; id: string }
   // Files (docs/files.md). The person's own file browser is shown: the site sees none of it.
   /** Offer a file to be saved in the person's files: in this site's own folder, unless they choose another. */
   | { t: "file-save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
@@ -431,6 +442,8 @@ export type SignerReply =
   | { t: "carried"; id: string; pubkey: string }
   /** Answers `have` with `listings`: the receipts held among those named, one per listing at most, and nothing else. */
   | { t: "receipts"; id: string; receipts: NostrEvent[] }
+  /** Answers `driveHashes`: hashes, nothing else. */
+  | { t: "hashes"; id: string; hashes: string[] }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
   | { t: "file-saved"; id: string; name: string; size: number; private: boolean; url?: string }
   /** Answers `file-pick`: the one file the person chose. */
@@ -541,6 +554,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
     return { t: "have", id: d.id, listings: [...new Set(named as string[])] };
   }
   if ((d.t === "buy" || d.t === "have") && cleanCoordinate(d.listing)) return { t: d.t, id: d.id, listing: cleanCoordinate(d.listing) };
+  if (d.t === "driveHashes") return { t: "driveHashes", id: d.id };
   if (d.t === "file-pick") return { t: "file-pick", id: d.id };
   if (d.t === "file-save") {
     const offered = readOfferedFile(d);
