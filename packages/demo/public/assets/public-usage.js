@@ -7,7 +7,7 @@
   ]);
   const surface = pages.get(location.pathname);
   const eligible = () =>
-    location.origin === "https://bitlogin.network" &&
+    ["https://bitlogin.network", "https://login.bitblocks.network"].includes(location.origin) &&
     !location.search &&
     pages.get(location.pathname) === surface;
   if (surface && eligible()) {

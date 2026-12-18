@@ -397,10 +397,13 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       expect(second).not.toBe(first);
       await expect.poll(async () => (await told())?.pubkey, { timeout: 60_000 }).toBe(second);
       expect((await askWorld(other, { t: "state" })).reply).toMatchObject({ unlocked: true, pubkey: second });
-      // Switched back from Accounts: the world holds the first again.
+      // Switched back from Accounts: the first notification must already see the newly active slot.
+      const beforeSwitch = await other.evaluate(() => (window as any).replies.length as number);
       await w.locator('[data-action="goto-accounts"]').click();
       await w.locator(`[data-action="account-switch"][data-pubkey="${first}"]`).click({ timeout: 30_000 });
       await expect.poll(async () => (await told())?.pubkey, { timeout: 60_000 }).toBe(first);
+      const update = await other.evaluate((from) => (window as any).replies.slice(from).find((r: { t: string; id?: string }) => r.t === "state" && !r.id), beforeSwitch);
+      expect(update).toMatchObject({ unlocked: true, pubkey: first });
       expect((await askWorld(other, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply).toMatchObject({ t: "signed", event: { kind: 7, pubkey: first } });
       // Signed out there: the world is told nobody is, and signs nothing as anyone.
       await w.locator('[data-action="logout"]').first().click();
@@ -584,15 +587,15 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
-  it("granted with no press, but its worker never starts there: answers the world all the same, on a worker of its own", async () => {
+  it.each(["missing script", "silent port"])("granted with no press, but its worker never starts there: answers the world all the same, on a worker of its own (%s)", async (failure) => {
     // 2026-12-11: in Chrome with third-party cookies allowed, the NSWP builder's routed trial gave the frame a handle
     // whose SharedWorker never loaded. The frame kept the dead worker, never answered, and BitLogin's window said "No
-    // BitLogin signer was found". Stood in: a handle whose SharedWorker's script is missing.
+    // BitLogin signer was found". Stood in: both a failed fetch and a port which gives no error or reply.
     const browser = await launch();
     try {
       const context = await browser.newContext();
       const me = await makeAccount(context);
-      await context.addInitScript((bitlogin) => {
+      await context.addInitScript(({ bitlogin, failure }) => {
         if (location.origin !== bitlogin || window.top === window) return;
         (window as any).__handleWorkers = 0;
         Document.prototype.hasStorageAccess = async () => true;
@@ -600,6 +603,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
           return {
             SharedWorker: (_url: URL, options: WorkerOptions) => {
               (window as any).__handleWorkers++;
+              if (failure === "silent port") return Object.assign(new EventTarget(), { port: new MessageChannel().port1 });
               return new SharedWorker(new URL("/vendor/bitlogin/no-such-worker.js", location.origin), options);
             },
             BroadcastChannel: (name: string) => new BroadcastChannel(name),
@@ -610,7 +614,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
             locks: navigator.locks
           };
         } as never;
-      }, signIn);
+      }, { bitlogin: signIn, failure });
       const page = await context.newPage();
       const state = await worldState(page);
       expect(state.t).toBe("state");
