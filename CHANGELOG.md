@@ -7,6 +7,10 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## 2026-12-18 (public site usage)
+
+- BitPulse counts visible landing and documentation views by default on bitlogin.network. The on-page switch, Global Privacy Control or Do Not Track disables counting. This is separate from the optional speed report. Nothing changes in sign-in, account, recovery or widget code. No consumer update is required.
+
 ## 2026-12-17 (optional speed-test report)
 
 - On the official site's `/speed/` page, visitors can send the two median benchmark times to BitPulse after a local test. The account pages, embedded signer, crypto workers and vendored widget are unchanged. No consumer update is required.

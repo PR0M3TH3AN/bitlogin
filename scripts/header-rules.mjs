@@ -13,6 +13,7 @@ const odd = (source) => {
 };
 
 export function underSource(source, path) {
+  if (source === "/") return path === "/";
   if (!source.includes("(")) {
     if (!/^\/[a-z0-9./-]+$/u.test(source) || source.endsWith("/")) odd(source);
     return path === source;
