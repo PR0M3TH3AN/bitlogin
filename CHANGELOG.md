@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+
+## 2026-12-17 (the Drive: from other apps)
+
+- **"From other apps"**: a folder at the top of the Drive showing what the person's servers hold for them that the
+  Drive doesn't name. Move one into the Drive, make a private copy, or delete it (docs/files.md F6b).
+  BitRelay's own list for blossom.bitblocks.network; BUD-02 list elsewhere.
+
 ## 2026-12-17 (the Drive inside BitRelay's page)
 
 - **relay.bitblocks.network may show the person's Drive in its own page** (the owner: "yes for bitrelay blossom

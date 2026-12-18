@@ -246,15 +246,16 @@ export async function saveDrive(deps: { signer: NostrSigner; store: KeyValueStor
 export function blossomAuth(signer: NostrSigner, input: { verb: unknown; server: unknown; sha256?: unknown }, now: number = Date.now() / 1000): string {
   const server = cleanServer(input.server);
   const verb = input.verb;
-  if (!server || (verb !== "upload" && verb !== "delete" && verb !== "get")) throw new Error("That is not something a file server is asked.");
+  if (!server || (verb !== "upload" && verb !== "delete" && verb !== "get" && verb !== "list")) throw new Error("That is not something a file server is asked.");
   const sha256 = typeof input.sha256 === "string" && /^[0-9a-f]{64}$/u.test(input.sha256) ? input.sha256 : "";
-  if (!sha256) throw new Error("A permission note names the one file it is for.");
+  // A list (BUD-02) names no file: it lets the server say what it holds for this key, at this server only.
+  if (!sha256 && verb !== "list") throw new Error("A permission note names the one file it is for.");
   const event = signer.signEvent({
     kind: BLOSSOM_AUTH_KIND,
     // In the past, as a server requires, by a margin wider than two clocks usually differ.
     created_at: Math.floor(now) - 30,
-    tags: [["t", verb], ["expiration", String(Math.floor(now) + 300)], ["server", new URL(server).hostname.toLowerCase()], ["x", sha256]],
-    content: verb === "upload" ? "Upload a file" : verb === "delete" ? "Delete a file" : "Fetch a file"
+    tags: [["t", verb], ["expiration", String(Math.floor(now) + 300)], ["server", new URL(server).hostname.toLowerCase()], ...(verb === "list" ? [] : [["x", sha256]])],
+    content: verb === "upload" ? "Upload a file" : verb === "delete" ? "Delete a file" : verb === "list" ? "List my files" : "Fetch a file"
   });
   const bytes = new TextEncoder().encode(JSON.stringify(event));
   let binary = "";

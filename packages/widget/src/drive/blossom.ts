@@ -10,7 +10,7 @@
  * the worker, one file and one server at a time.
  */
 
-export type BlossomVerb = "upload" | "delete" | "get";
+export type BlossomVerb = "upload" | "delete" | "get" | "list";
 /** Asks the worker for a permission note: the `Authorization` header's token. */
 export type BlossomSigner = (verb: BlossomVerb, server: string, sha256: string) => Promise<string>;
 
@@ -158,6 +158,42 @@ export async function downloadBlob(server: string, sha256: string, sign?: Blosso
   const bytes = new Uint8Array(await response.arrayBuffer());
   if ((await sha256Hex(bytes)) !== sha256) throw new BlossomError("mismatch", "The server handed back something other than the file.");
   return bytes;
+}
+
+/** A blob a server says it holds for a key (BUD-02 list, or BitRelay's own list). What a server says, checked for shape only. */
+export interface ListedBlob {
+  sha256: string;
+  size: number;
+  type: string;
+  url: string;
+  /** Seconds. */
+  uploaded: number;
+}
+
+const LISTED_MOST = 5000;
+
+/** Reads a server's list of blobs, keeping only well-formed entries. */
+export function readListed(input: unknown, server: string): ListedBlob[] {
+  if (!Array.isArray(input)) return [];
+  const out: ListedBlob[] = [];
+  for (const item of input.slice(0, LISTED_MOST)) {
+    if (!item || typeof item !== "object") continue;
+    const b = item as Record<string, unknown>;
+    if (typeof b.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(b.sha256)) continue;
+    const size = typeof b.size === "number" && Number.isSafeInteger(b.size) && b.size >= 0 ? b.size : 0;
+    const type = typeof b.type === "string" && b.type.length <= 200 ? b.type : "";
+    const uploaded = typeof b.uploaded === "number" ? b.uploaded : typeof b.uploadedAt === "number" ? b.uploadedAt : typeof b.uploadedAt === "string" ? Date.parse(b.uploadedAt) / 1000 : 0;
+    out.push({ sha256: b.sha256, size, type, url: `${server}/${b.sha256}`, uploaded: Number.isFinite(uploaded) ? Math.floor(uploaded) : 0 });
+  }
+  return out;
+}
+
+/** The blobs a server holds for a key (BUD-02), asked with a list permission note where the server wants one. */
+export async function listBlobs(server: string, pubkey: string, sign: BlossomSigner): Promise<ListedBlob[]> {
+  let response = await request(`${server}/list/${pubkey}`, { method: "GET" });
+  if (response.status === 401 || response.status === 403) response = await request(`${server}/list/${pubkey}`, { method: "GET", headers: authHeader(await sign("list", server, "")) });
+  if (!response.ok) throw new BlossomError("refused", "That server didn't list its files.", reasonOf(response));
+  return readListed(await response.json().catch(() => null), server);
 }
 
 /** Ask a server to delete a blob (BUD-12). True if it is gone from there. */

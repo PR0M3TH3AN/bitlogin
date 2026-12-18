@@ -170,7 +170,13 @@ the one file system everywhere: BitLogin, BitRelay's Files tab, and BitPortal.
   them out. Only for a site allowed in, only that one server (which already knows who uploaded what there), at the
   read pace. Hashes, nothing else: no names, folders or keys.
 - **Servers:** blossom.bitblocks.network is offered first, labelled as the room a BitRelay plan includes.
-- **Still to come:** files that other apps put on the person's servers, in a folder of their own; grid and list
+- **From other apps:** a folder at the top of the Drive shows the files the person's servers hold for their key
+  that the Drive doesn't name, put there by other apps. blossom.bitblocks.network is asked through BitRelay's own
+  list (GET https://relay.bitblocks.network/v1/me/files, a NIP-98 GET signed for that exact URL, page by page);
+  other servers through BUD-02 `/list/<key>` with a list permission note naming no file. A server that won't say is
+  named. Each file can be moved into the Drive (taken in as it is, public, under the name given), copied as a
+  private sealed copy (the original stays), or deleted from its server after a named, guarded confirmation.
+- **Still to come:** grid and list
   views, search and sort, folder sizes, share links and the storage meter; and leaving "Experimental" after a run
   against the real server. Marks from the framing site ("held", "reported") come with the file views.
 
