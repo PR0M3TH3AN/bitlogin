@@ -26,7 +26,7 @@
   <section class="connect-card">
     <h1>How fast is this device</h1>
     <p>This times the two slow steps BitLogin runs on purpose: checking a password when you sign in, and checking a code when you pair a headset.</p>
-    <p class="connect-small">Nothing is typed and nothing is sent: it runs on made-up input, on this device only, and keeps nothing.</p>
+    <p class="connect-small">Nothing is typed and nothing is sent when you run this test. It uses made-up input. You can share the two median times separately.</p>
     <div class="cta-row"><button id="run" class="btn primary" type="button">Time this device</button></div>
     <p id="said" class="connect-status" role="status"></p>
     <dl id="results" hidden>
@@ -34,6 +34,16 @@
       <dt>Pairing a headset</dt><dd id="pairing"></dd>
     </dl>
     <div class="cta-row"><button id="copy" class="btn secondary" type="button" hidden>Copy the numbers</button></div>
+    <div id="pulse" hidden>
+      <h2>Share this test with BitPulse?</h2>
+      <p class="connect-small">Send the two median times above and a random receipt once. No account, password, browser details or individual runs are included.</p>
+      <p class="connect-small">The BitPulse operator can read this report. Cloudflare processes the request and sees your IP address. Reports are encrypted in storage for up to 7 days, with up to 30 more days in backups.</p>
+      <div class="cta-row">
+        <button id="send-pulse" class="btn secondary" type="button">Send both times</button>
+        <button id="skip-pulse" class="btn secondary" type="button">Keep local</button>
+      </div>
+    </div>
+    <p id="pulse-result" class="connect-status" role="status"></p>
   </section>
 </main>
 

@@ -1,5 +1,34 @@
 // How fast is this device (/speed/, 2026-12-08): BitLogin's two slow hashes, timed in BitLogin's own worker, on
-// made-up input. Nothing is typed, nothing is sent, nothing is kept. The numbers are for the person to copy and say.
+// made-up input. The benchmark stays local. Sharing its medians is a separate, one-time action.
+import { submission } from "./pulse-submission.js";
+let share;
+function discard() {
+  share?.abort();
+  $("pulse").hidden = true;
+  $("send-pulse").onclick = null;
+  $("pulse-result").textContent = "";
+}
+function offer(metrics) {
+  const send = submission("bitlogin", metrics);
+  if (!send) return;
+  share = new AbortController();
+  const signal = share.signal;
+  const button = $("send-pulse");
+  button.disabled = false;
+  $("pulse").hidden = false;
+  button.onclick = async event => {
+    if (!event.isTrusted || button.disabled) return;
+    button.disabled = true;
+    $("skip-pulse").disabled = true;
+    $("pulse-result").textContent = "Sending…";
+    const ref = await send(event, signal);
+    if (signal.aborted) return;
+    $("skip-pulse").disabled = false;
+    $("pulse").hidden = Boolean(ref);
+    button.disabled = Boolean(ref);
+    $("pulse-result").textContent = ref ? "Sent to BitPulse. Receipt " + ref : "Delivery unconfirmed. Your results are still available.";
+  };
+}
 const $ = (id) => document.getElementById(id);
 const ROUNDS = 3;
 
@@ -10,6 +39,8 @@ const device = () => navigator.userAgent;
 
 let text = "";
 const run = () => {
+  discard();
+  $("skip-pulse").disabled = false;
   $("run").disabled = true;
   $("copy").hidden = true;
   $("results").hidden = true;
@@ -35,7 +66,9 @@ const run = () => {
       text = `BitLogin speed: sign-in ${ms(median(got.signIn))}, pairing ${ms(median(got.pairing))} (runs: ${got.signIn.join("/")} and ${got.pairing.join("/")}). Device: ${device()}`;
       $("results").hidden = false;
       $("copy").hidden = false;
-      end("Done. Copy the numbers and send them to whoever asked.");
+      end("Done. Your results are below.");
+      if (got.signIn.length === ROUNDS && got.pairing.length === ROUNDS)
+        offer({signInMs: Math.round(median(got.signIn)), pairingMs: Math.round(median(got.pairing))});
     } else if (m?.t === "failed") {
       end(`This device couldn't run it (${String(m.why)}). That is worth saying too.`);
     }
@@ -54,3 +87,6 @@ $("copy").addEventListener("click", async () => {
     $("said").textContent = text;
   }
 });
+
+$("skip-pulse").addEventListener("click", discard);
+window.addEventListener("pagehide", discard);

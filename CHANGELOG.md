@@ -7,6 +7,10 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## 2026-12-17 (optional speed-test report)
+
+- On the official site's `/speed/` page, visitors can send the two median benchmark times to BitPulse after a local test. The account pages, embedded signer, crypto workers and vendored widget are unchanged. No consumer update is required.
+
 ## 2026-12-17 (the Drive inside BitRelay's page)
 
 - **relay.bitblocks.network may show the person's Drive in its own page** (the owner: "yes for bitrelay blossom

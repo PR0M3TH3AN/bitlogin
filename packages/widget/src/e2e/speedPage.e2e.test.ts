@@ -12,13 +12,13 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { liveHeaders } from "./liveHeaders.js";
+import { liveHeaders, underSource } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".wasm": "application/wasm" };
 const vercel = JSON.parse(readFileSync(new URL("../../../../vercel.json", import.meta.url), "utf8")) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
 /** The page's own policy, as the live site sends it, less `upgrade-insecure-requests`: this server is plain http. */
-const CSP = vercel.headers[0]!.headers.find((h) => h.key === "Content-Security-Policy")!.value.replace(/;\s*upgrade-insecure-requests/u, "");
+const csp = (path: string) => vercel.headers.find(h => underSource(h.source, path))!.headers.find((h) => h.key === "Content-Security-Policy")!.value.replace(/;\s*upgrade-insecure-requests/u, "");
 
 let playwright: typeof import("playwright") | null = null;
 try {
@@ -37,7 +37,7 @@ describe.skipIf(!playwright)("how fast is this device", () => {
       const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
       const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
       if (!existsSync(file)) return void res.writeHead(404).end();
-      res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...liveHeaders(url.pathname), "content-security-policy": CSP }).end(await readFile(file));
+      res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...liveHeaders(url.pathname), "content-security-policy": csp(url.pathname) }).end(await readFile(file));
     });
     site = await new Promise((done) => server.listen(0, "127.0.0.1", () => done({ server, origin: `http://localhost:${(server.address() as { port: number }).port}` })));
   });
