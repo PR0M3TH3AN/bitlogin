@@ -247,7 +247,20 @@ describe("widget security policy", () => {
       expect(speed.get(header)).toBe(header === "Content-Security-Policy"
         ? value.replace("wss: https://relay.bitblocks.network", endpoint) : value);
     }
-    expect(JSON.stringify(vercel).split("collect.relay.bitblocks.network")).toHaveLength(2);
+    // The only other collector rules are exact public pages, limited to the totals path.
+    const totals = "https://collect.relay.bitblocks.network/v1/totals";
+    const publicPages = ["/", "/index.html", "/docs.html"];
+    for (const path of publicPages) {
+      expect(ruleFor(path).get("Content-Security-Policy")).toBe(
+        speed.get("Content-Security-Policy")!.replace(endpoint, totals),
+      );
+    }
+    expect(JSON.stringify(vercel).split("collect.relay.bitblocks.network")).toHaveLength(2 + publicPages.length);
+    expect(JSON.stringify(vercel).split(endpoint)).toHaveLength(2);
+    for (const [i, page] of demoPages.entries()) {
+      expect(page.includes('src="/assets/usage.js"')).toBe(i < 2);
+      expect(page.includes('src="/assets/public-usage.js"')).toBe(i < 2);
+    }
     for (const path of ["/speed/", "/speed/index.html"]) {
       expect(vercel.headers.filter(h => underSource(h.source, path)).map(h => h.source)).toEqual(["/speed/(.*)"]);
     }
@@ -265,6 +278,7 @@ describe("widget security policy", () => {
       "/connect/panel/(.*)",
       // Added 2026-12-09: the related-origins list for passkeys, served as JSON (docs/one-site-login.md).
       "/.well-known/webauthn",
+      "/", "/index.html", "/docs.html",
     ]);
     const headers = ruleFor("/((?!signer/|connect/|headset/|device/|speed/).*)");
     expect(headers.get("Content-Security-Policy")).toContain(
