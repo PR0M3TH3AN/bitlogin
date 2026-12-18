@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  whyAppRefuses,
   APP_LIMITS,
   APP_SITE_TAG,
   describePermissions,
@@ -93,6 +94,24 @@ describe("readPermissions", () => {
       { sign: [27235], proofs: Array.from({ length: 9 }, (_, i) => `https://h${i}.example`) }
     ];
     for (const input of bad) expect(readPermissions(input), JSON.stringify(input)).toBeNull();
+  });
+});
+
+describe("whyAppRefuses (errors with context, the person's words only)", () => {
+  const perms = set();
+  const proof = (u: string) => ({ kind: 27235, content: "", tags: [["u", u], ["method", "POST"]], created_at: NOW });
+  it("names the kind the site didn't ask to sign", () => {
+    expect(whyAppRefuses(set({ sign: [1], proofs: [] }), proof("https://api.example/x"), SITE)).toBe("It didn't ask, when you allowed it, to sign kind 27235 (a proof for a web request).");
+    expect(whyAppRefuses(perms, { kind: 4, content: "", tags: [] }, SITE)).toBe("It didn't ask, when you allowed it, to sign kind 4.");
+  });
+  it("names the address a proof was for, where the site didn't ask for it (2026-12-17's failure)", () => {
+    expect(whyAppRefuses(perms, proof("https://api.bitunlock.network/v1/quotes"), SITE)).toBe("It didn't ask, when you allowed it, to sign requests for api.bitunlock.network.");
+    // One it asked for, or its own: not that reason.
+    expect(whyAppRefuses(perms, proof("https://api.example/x"), SITE)).toBe("What it asked to sign doesn't fit what you allowed it.");
+    expect(whyAppRefuses(perms, proof(`${SITE}/x`), SITE)).toBe("What it asked to sign doesn't fit what you allowed it.");
+  });
+  it("says something plain for anything else", () => {
+    expect(whyAppRefuses(perms, "nope", SITE)).toBe("It asked to sign something that isn't a Nostr event.");
   });
 });
 

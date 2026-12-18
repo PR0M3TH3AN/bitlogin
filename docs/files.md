@@ -153,6 +153,27 @@ answered `asking` at once:
 - **25 MB** at most in one file either way. Each is a press. A site sees
   nothing of what the person keeps: not a list, not its own folder.
 
+## F6b. The Drive inside a site's own page (2026-12-17)
+
+The owner: "yes for bitrelay blossom files", and "lets unify the bitlogin and bitrelay files thing". The Drive is
+the one file system everywhere: BitLogin, BitRelay's Files tab, and BitPortal.
+
+- **Who may show it:** `PANEL_SITE_MODES` names each site and what it may show in its own page, on the owner's word
+  for each. Today that is https://relay.bitblocks.network, for "ask" (a purchase) and "files". Nothing else, never
+  a staging address. On a local copy, a local page.
+- **The call:** `client.files({ panel })` → `{ close() }`, or null where this page can't show it. The page sees
+  nothing inside. No `server` option: a page doesn't choose where the person's files go.
+- **Guarded presses:** shown inside another site's page, the page could cover the panel and steer a press. So
+  Delete and a public save name the file, and a press in the first second after they are shown isn't taken.
+- **`client.driveHashes()`** → the hashes of the person's Drive files on the site's own file server
+  (`DRIVE_HASH_SERVERS`: relay.bitblocks.network → blossom.bitblocks.network), so the site's own list can leave
+  them out. Only for a site allowed in, only that one server (which already knows who uploaded what there), at the
+  read pace. Hashes, nothing else: no names, folders or keys.
+- **Servers:** blossom.bitblocks.network is offered first, labelled as the room a BitRelay plan includes.
+- **Still to come:** files that other apps put on the person's servers, in a folder of their own; grid and list
+  views, search and sort, folder sizes, share links and the storage meter; and leaving "Experimental" after a run
+  against the real server. Marks from the framing site ("held", "reported") come with the file views.
+
 ## F7. Not built
 
 - A site keeping files in its own folder **without a press**, or listing

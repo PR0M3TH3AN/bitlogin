@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { describeAllowed, describePermissions, inFamily, loadAllowed, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -357,3 +357,48 @@ if (me) {
     session?.destroy();
   }
 }
+
+// What BitLogin refused lately, and why (errors with context, the owner 2026-12-17). The site heard only "refused";
+// the reason, and the one thing that fixes it, are shown here. Each line is BitLogin's own words and the site's address.
+const FIXES = {
+  unlock: { label: "Unlock BitLogin", href: "../connect/" },
+  "sign-in": { label: "Sign in to BitLogin", href: "../connect/" },
+  site: { label: "Copy this for the site", copy: true },
+  wait: {},
+};
+const showRefused = () => {
+  const list = loadRefusals();
+  $("refused").hidden = list.length === 0;
+  $("refused-list").replaceChildren(
+    ...list.map((r) => {
+      const item = el("li", "", "sites-item");
+      let host = r.site;
+      try {
+        host = new URL(r.site).host;
+      } catch {
+        /* shown as it was kept */
+      }
+      item.append(el("strong", host), el("p", r.why, "connect-small"), el("p", `At ${new Date(r.at).toLocaleTimeString(undefined, { timeStyle: "short" })}`, "connect-small"));
+      const fix = FIXES[r.fix];
+      if (fix.href) {
+        const a = el("a", fix.label, "btn secondary");
+        a.href = fix.href;
+        item.append(a);
+      } else if (fix.copy) {
+        const b = el("button", fix.label, "btn secondary");
+        b.type = "button";
+        b.onclick = () => void navigator.clipboard?.writeText(`BitLogin refused ${r.site} at ${new Date(r.at).toISOString()}: ${r.why}`).then(() => (b.textContent = "Copied"), () => (b.textContent = "Couldn't copy"));
+        item.append(b);
+      } else item.append(el("p", "Nothing to press: BitLogin lets this site ask again after a short while.", "connect-small"));
+      return item;
+    }),
+  );
+};
+$("refused-clear").onclick = () => {
+  forgetRefusals();
+  showRefused();
+};
+showRefused();
+addEventListener("storage", (e) => {
+  if (e.key === null || e.key === "bitlogin:refused") showRefused();
+});

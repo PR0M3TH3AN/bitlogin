@@ -35,6 +35,7 @@ export { isSignInAddress } from "./permissions.js";
 export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, describeFollow, type AskedWords } from "./careful.js";
 export { encodeNpub } from "@bitlogin/core/nostr";
+export { forgetRefusals, loadRefusals, type Refusal, type RefusalFix } from "./refusals.js";
 export { readTypedAddress } from "./takeBack.js";
 export { LOOK_PARTS, LOOK_WORDS, lookLines, readLookNote, type LookModel, type LookParts } from "./look.js";
 export { applyChange, keepersOf, readOwnerList, resolveOwnerList, scopeOf, type GuestChange } from "./guests.js";
@@ -43,7 +44,7 @@ export { askLockDevice } from "../lockDevice.js";
 // BitLogin's passkey window, for login.bitportal.network where the browser can't use bitlogin.network's passkeys (docs/one-site-login.md).
 export { servePasskeyWindow } from "../passkeyWindowAnswer.js";
 export { passkeyStoresLine } from "../passkey.js";
-export { PANEL_BUY_HOSTS, PANEL_CLIENTS, PANEL_FRAMED_BY, panelClientAllowed, panelMessage, readPanelControl, readPanelHello, type PanelHello, type PanelMode, type PanelToClient } from "./panel.js";
+export { PANEL_BUY_HOSTS, PANEL_CLIENTS, PANEL_FRAMED_BY, PANEL_SITE_MODES, panelClientAllowed, panelFramedBySite, panelMessage, readPanelControl, readPanelHello, type PanelHello, type PanelMode, type PanelToClient } from "./panel.js";
 
 export interface FoundSigner {
   /** The site the signer is embedded in, as the browser reported it to the signer. Show this, exactly. */
