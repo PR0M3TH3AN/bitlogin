@@ -31,3 +31,12 @@ it("limits usage to both official public sites and rechecks eligibility at dispa
   }
   expect(install).not.toHaveBeenCalled();
 });
+
+it("keeps usage in the footer without injecting floating controls", () => {
+  for (const page of ["index.html", "docs.html"]) {
+    expect(read("../" + page)).toMatch(/<footer>[\s\S]*<summary>Privacy<\/summary>[\s\S]*id="usage-sharing"[\s\S]*<\/footer>/);
+  }
+  expect(client).not.toContain("Usage totals on");
+  expect(client).not.toContain("document.body.append");
+  expect(client).toContain("BitPulseUsage.bind(input");
+});
