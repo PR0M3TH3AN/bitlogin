@@ -98,6 +98,37 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         return {local,changed,preview,reviewClosed:!done,saves,empty:!root.childElementCount};
       });
       expect(result).toEqual({local:"Local",changed:"Local",preview:"Public",reviewClosed:true,saves:0,empty:true});
+
+      // An existing multi-line bio must survive both the headset's single-line
+      // draft and a second trip through the page's own edit form.
+      const about = "First line\r\nSecond line\nThird line";
+      const lines = await page.evaluate(async bio => {
+        const root = document.body.appendChild(document.createElement("section"));
+        root.id = "bio-test";
+        const editor = (window as any).testEditor({
+          root, account:{pubkey:"me",npub:"test"}, current:async()=>true, close:()=>{}, published:()=>{},
+          worker:{
+            publicProfileRead:async()=>({pubkey:"me",revision:"1",fields:{name:"First",display_name:"",about:bio}}),
+            publicProfileSave:async(draft:unknown)=>{ (window as any).savedDraft=draft; return {accepted:2}; }
+          }
+        });
+        await new Promise(done=>setTimeout(done,0));
+        const draft=editor.draft();
+        await draft.review(["Updated","",draft.lines[2]]);
+        return draft.lines;
+      }, about);
+      expect(lines[2]).toBe("First line Second line Third line");
+      const form = page.locator("#bio-test");
+      expect(await form.locator("strong").allTextContents()).toEqual(["Public username"]);
+      await form.getByText("Keep editing").click();
+      await form.getByLabel("Display name").fill("New display");
+      await form.getByText("Review changes").click();
+      expect(await form.locator("strong").allTextContents()).toEqual(["Public username","Display name"]);
+      await page.waitForTimeout(550);
+      await form.getByText("Publish public profile").click();
+      await form.getByText("Done",{exact:true}).waitFor({timeout:3000});
+      expect(await page.evaluate(()=>(window as any).savedDraft.fields))
+        .toEqual({name:"Updated",display_name:"New display",about});
     } finally { await browser.close(); }
   },30000);
 
@@ -152,6 +183,9 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await page.setViewportSize({width:480,height:760});
         await page.goto(`${site.origin}/connect/#profile`, { waitUntil: "domcontentloaded" });
         const editor=page.locator("#public-profile");
+        await page.evaluate(() => {
+          (window as any).nswp = { signedIn: async (info: { name?: string }) => { (window as any).seenName = info?.name; } };
+        });
         await editor.getByLabel("Public username").waitFor({timeout:15000});
         await editor.getByLabel("Public username").fill("guest-sample");
         await editor.getByLabel("Display name").fill("Sample Visitor");
@@ -172,10 +206,54 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await publish.click();
         await editor.getByText("Done",{exact:true}).waitFor({timeout:15000});
         expect(published().length).toBeGreaterThanOrEqual(2);
+        expect(await page.evaluate(() => (window as any).seenName)).toBe("Sample Visitor");
         await page.reload();
         await editor.getByLabel("Display name").waitFor({timeout:15000});
         expect(await editor.getByLabel("Display name").inputValue()).toBe("Sample Visitor");
         expect(await editor.getByLabel("About you").inputValue()).toBe("Building a little world.");
+        // Another tab switches the public session after the page's own check but before signing.
+        const other = await context.newPage();
+        await other.goto(site.origin + "/assets/profile-editor.js");
+        const replacePublic = (restore: boolean) => other.evaluate(async restore => {
+          const key = "bitlogin:session-public:v1";
+          const db = await new Promise<IDBDatabase>((resolve,reject) => {
+            const r = indexedDB.open("bitlogin");
+            r.onsuccess = () => resolve(r.result);
+            r.onerror = () => reject(r.error);
+          });
+          try {
+            await new Promise<void>((resolve,reject) => {
+              const tx = db.transaction("kv","readwrite");
+              const kv = tx.objectStore("kv");
+              const get = kv.get(key);
+              get.onsuccess = () => {
+                if (!restore) (window as any).originalPublic = get.result;
+                kv.put(restore ? (window as any).originalPublic : JSON.stringify({pubkey:"b".repeat(64),npub:"stand-in"}),key);
+              };
+              tx.oncomplete = () => resolve();
+              tx.onabort = () => reject(tx.error);
+            });
+          } finally { db.close(); }
+        },restore);
+        await page.bringToFront();
+        await editor.getByLabel("Public username").fill("must-not-publish");
+        await editor.getByText("Review changes").click();
+        await page.waitForTimeout(1100);
+        // The mock relay consults its EOSE delay only after receiving a query.
+        let started = false;
+        for (const relay of relays) Object.defineProperty(relay,"eoseDelayMs",{configurable:true,get(){ started=true; return 750; }});
+        try {
+          await publish.click();
+          await expect.poll(() => started,{timeout:3000,interval:10}).toBe(true);
+          await replacePublic(false);
+          await editor.getByText("Couldn’t confirm publication.",{exact:false}).waitFor({timeout:10000});
+          expect(relays.some(r=>r.storedEvents().some(e=>e.kind===0 && JSON.parse(e.content).name==="must-not-publish"))).toBe(false);
+        } finally {
+          for (const relay of relays) Object.defineProperty(relay,"eoseDelayMs",{configurable:true,writable:true,value:0});
+          if (await other.evaluate(() => Boolean((window as any).originalPublic))) await replacePublic(true);
+          await other.close();
+        }
+        await page.reload();
         await editor.getByText("Cancel").click();
         await page.setViewportSize({width:1280,height:720});
         await page.goto(`${site.origin}/demo.html`, { waitUntil:"domcontentloaded" });

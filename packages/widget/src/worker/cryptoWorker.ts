@@ -80,7 +80,7 @@ import { buildMessageRelayAuth, buildMessageRelays, cleanMessageRelay, MESSAGE_A
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, WORLD_MORE, type WorldMore } from "../embedded/follows.js";
 import { addNoAsk, loadNoAsk, noAskFor, removeNoAsk } from "./noAsk.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
-import { buildRoomPass, newestProfile, type Profile } from "../embedded/profile.js";
+import { buildRoomPass, newestProfile, profileFromMetadata, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
 import { keepReceipts, loadReceipts, peekReceipts } from "./receiptStore.js";
 import { loadPaySettings, savePaySettings } from "./paySettings.js";
@@ -4343,11 +4343,22 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const current = found.outcomes.flatMap(o => o.events)
           .filter(e => e.kind === 0 && e.pubkey === me && verifyNostrEvent(e))
           .sort((a,b) => b.created_at-a.created_at || a.id.localeCompare(b.id))[0];
-        if (requireUnlocked().signer !== signer) throw Error("Account changed.");
+        // Another tab can replace or clear the shared account while these relays answer.
+        // The worker's unlocked signer alone does not establish who is still signed in.
+        const active = parsePublicSession(await store.get(PUBLIC_SESSION_KEY));
+        if (active?.pubkey !== me || requireUnlocked().signer !== signer) throw Error("Account changed.");
         if (action === "publicProfileRead") return publicFields(me,current);
         const event = signer.signEvent(editedProfile(me,current,payload as ProfileDraft,Math.floor(Date.now()/1000)));
         const accepted = countAcknowledgements(await pool.publishAll(event,6000));
-        return { accepted };
+        const profile = accepted ? profileFromMetadata(event, me) : null;
+        if (profile && session.signer === signer) {
+          const kept = await loadKept(store).catch(() => null);
+          const who = parsePublicSession(await store.get(PUBLIC_SESSION_KEY));
+          if (session.signer !== signer || who?.pubkey !== me) throw Error("Account changed.");
+          session.profile = profile;
+          if (kept) await saveKept(store, describeKept(kept, me, profile));
+        }
+        return { accepted, ...(profile ? { profile } : {}) };
       } finally { pool.closeAll(); }
     }
 

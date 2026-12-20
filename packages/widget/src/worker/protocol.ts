@@ -764,7 +764,7 @@ export type WorkerActionMap = {
   loadProfile: [LoadProfilePayload, { profile?: Profile; relays?: string[] }];
   /** The words of the account's newest profile note, as relays hold them: to show what a new one would change (§SW20). Null where none was found. */
   publicProfileRead: [Record<string, never>, import("./profileEdit.js").ProfileDraft];
-  publicProfileSave: [import("./profileEdit.js").ProfileDraft, { accepted: number }];
+  publicProfileSave: [import("./profileEdit.js").ProfileDraft, { accepted: number; profile?: import("../embedded/profile.js").Profile }];
   profileContent: [Record<string, never>, { content: string | null; answered: boolean }];
   carryReady: [{ site: string }, { to: string }];
   /** BitLogin's own window: a one-time key for a world's frame to seal its guest to, and that guest opened here. */

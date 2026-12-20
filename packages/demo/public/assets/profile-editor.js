@@ -19,6 +19,9 @@ export function editProfile({ root, worker, account, current, close, published }
     heading();
     root.append(make("p",text,"connect-warning"),button("Back to account",back));
   }
+  // A text input drops line breaks and the headset trims its reply. Show a readable
+  // single line, but keep the exact source value until that field actually changes.
+  const singleLine = value => value.replace(/[\r\n]+/gu, " ").trim();
   function form(original, values) {
     heading();
     const fields = {};
@@ -28,7 +31,7 @@ export function editProfile({ root, worker, account, current, close, published }
       input.type = "text";
       input.autocomplete = "off";
       input.maxLength = key === "about" ? 280 : 48;
-      input.value = values[key];
+      input.value = singleLine(values[key]);
       input.required = key === "name";
       label.append(input);
       fields[key] = input;
@@ -40,8 +43,8 @@ export function editProfile({ root, worker, account, current, close, published }
       const next = {};
       for (const [key,input] of Object.entries(fields)) {
         if (!input.reportValidity()) return;
-        if (input.value === original.fields[key]) {
-          next[key] = input.value;
+        if (input.value === singleLine(original.fields[key])) {
+          next[key] = original.fields[key];
           continue;
         }
         next[key] = input.value.normalize("NFC").replace(/\s+/gu," ").trim();
@@ -66,7 +69,7 @@ export function editProfile({ root, worker, account, current, close, published }
           const result = await worker.publicProfileSave({...original,fields:next});
           if (!await valid()) throw Error();
           if (!result.accepted) return fail("No relay confirmed this change. Reopen the editor to check your profile.");
-          published(next);
+          published(next, result.profile);
           heading();
           root.append(make("p",result.accepted === 1 ? "One relay accepted your change. Other copies may still be out of date."
             : "Published to " + result.accepted + " relays."),button("Done",back,true));

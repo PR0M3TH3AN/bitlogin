@@ -1368,7 +1368,7 @@ async function showProfile() {
   closeEditor = editProfile({
     root: $("public-profile"), worker: signer, account, close: showAccount,
     current: async () => who === account && (await readWho())?.pubkey === account.pubkey,
-    published: fields => tellBrowser(account.pubkey,{name:fields.name})
+    published: (fields, profile) => tellBrowser(account.pubkey,profile ?? {name:fields.display_name || fields.name})
   });
 }
 
