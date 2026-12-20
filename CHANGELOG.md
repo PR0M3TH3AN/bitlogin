@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Agents backlog review
+
+- BitPortal can call `client.reviewBacklog(request, { show })` for one roster replacement, one batch of new owner-signed proposals or one private Drive export. Each operation requires review on BitLogin's own page. See [the integration contract](docs/agents-backlog.md).
+- Kinds 30441, 30442 and 4442 are unavailable to generic application signing. A stored grant containing them will no longer load. Update the hosted signer and review page together and re-vendor the client before enabling the feature.
+
 ## 2026-12-18 (public site privacy)
 
 - Moved the public page counter preference into Privacy in the footer. Existing opt-outs are preserved. The hosted widget and signer are unchanged.

@@ -22,6 +22,8 @@
  * frame this made, at the address it was made for, and that a signed event
  * really is signed, by the same person, and says what was asked.
  */
+import { readBacklog, checkedBacklogResult, type BacklogRequest, type BacklogResult } from "./backlog.js";
+export type { BacklogRequest, BacklogResult } from "./backlog.js";
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
@@ -197,6 +199,8 @@ export interface BitLoginClient {
    * no, nobody answered, or the application isn't signed in.
    */
   propose(event: UnsignedEvent, options?: AskOptions): Promise<NostrEvent | null>;
+  /** From a press, BitPortal only. No publishing and no continuing permission. */
+  reviewBacklog(request: BacklogRequest, options?: AskOptions): Promise<BacklogResult | null>;
   /**
    * Put a look to the user (docs/look-signed-once.md): NSWP-05's parts only,
    * each from its list, and a model of their own if any. BitLogin builds the
@@ -629,6 +633,18 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
           finish(false);
         }
       };
+    },
+    async reviewBacklog(input, options) {
+      let request: BacklogRequest | null;
+      try {
+        request = readBacklog(structuredClone(input));
+      } catch {
+        return null;
+      }
+      if (!request || !current.signedIn || current.pubkey !== request.owner) return null;
+      const answer = await askThePerson({ t: "backlog", request }, options);
+      if (answer?.t !== "backlog-result" || !current.signedIn || current.pubkey !== request.owner) return null;
+      return checkedBacklogResult(request, answer.result);
     },
     async propose(event, options) {
       if (!ASKED_KINDS.includes(event.kind)) return null;

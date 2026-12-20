@@ -1,0 +1,17 @@
+# Agents backlog review
+
+Feature-detect `client.reviewBacklog` after re-vendoring the built widget. Use a signed-in BitPortal application client on a button press with the existing `{show: showAsking}` option. No additional permission kinds. All three methods below use `await client.reviewBacklog(request, options)` and can return null.
+
+- `{op:"roster",owner,event}` accepts the unsigned Portal rosterTemplate (30441). Returns `{events:[signedRoster]}`. Approval sets created_at. Use the runner's roster command and verify relay readback.
+- `{op:"propose",owner,roster,items}` accepts the owner's verified signed roster and 1–100 plain items with title and optional area, priority, body and checks. Returns `{events}` in item order. Only this owner, roster runners and roster agents receive keys. Require a current roster and check it again before publishing. Review duplicates and source labels in Portal. No status, existing IDs, removals, edits or commands. The runner's ordinary import creates new runner signatures, so preserve and publish the exact returned events separately. BitLogin performs no NIP-98 import or relay writes for these two calls.
+- `{op:"export",owner,name,bytes}` takes backlog.json or BACKLOG.md and a Uint8Array (1 byte to 25 MiB). Returns `{saved:{name,size,private:true}}` after private Drive storage. Check completeness of the snapshot in Portal. No server override or paid fallback.
+
+Owner is lowercase hex. Serve matching BitLogin signer, worker and review page before enabling this in Portal. Do not fall back to a raw kind grant.
+
+Supported application origins are https://portal.bitblocks.network, https://bitportal.network and https://www.bitportal.network. The Agents shortcut redirects to Portal in the Portal build configuration. For each operation a frame accepts two review requests per minute and ten per hour with a five-minute response window. A refused prompt counts. No claim, ready, assignment, removal, list permission, background import or scheduled export is included.
+
+Use the standard D348 roster tag order. Put runners first, then agents with names. Include at least one runner, up to nine unique canonical wss relay URLs without credentials, query or fragment and no trailing slash. Use BitRelay as decider where present, otherwise the first relay. Set lease to 5–240 minutes, settle to 1–120 seconds and claims to 1–5. At most 64 distinct readers including the owner. The roster is a full replacement. Portal should show the changes against the current roster first.
+
+The batch accepts titles up to 160 characters, areas up to 40, priority 0–3, body up to 4000 and up to 12 checks of 300 characters each. Use trimmed single lines with single spaces except for the body. Areas must start with an ASCII letter or digit and may also contain spaces and the characters `_ . + -`. Duplicate titles within an area (ignoring title case) reject the batch. Keep the signed roster from the current account. Other owner keys are not included. A signature proves authorship, not freshness.
+
+Exports use the configured servers, with no public fallback or payment. Allow 28 bytes of encryption overhead. For a 2,000,000-byte server limit, split the source at 1,999,972 bytes or below before requesting approval for each part. The receiver sees only a filename, plaintext size and private flag. A missing acknowledgement does not prove the file was never saved. Check the Agents folder before retrying.

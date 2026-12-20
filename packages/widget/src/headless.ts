@@ -90,6 +90,8 @@ export interface HeadlessSigner {
   isUnlocked(): Promise<boolean>;
   /** The signed-in public key (hex). Rejects if no session is unlocked. */
   getPublicKey(): Promise<string>;
+  /** For the sign-in address's review page only. Never available to a signer-only session. */
+  signBacklog(request: import("./embedded/backlog.js").BacklogRequest): Promise<NostrEvent[]>;
   signEvent(event: SignEventPayload): Promise<NostrEvent>;
   nip44Encrypt(peerPublicKey: string, plaintext: string): Promise<string>;
   nip44Decrypt(peerPublicKey: string, payload: string): Promise<string>;
@@ -498,6 +500,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     getPublicKey() {
       return requirePubkey();
+    },
+    async signBacklog(request) {
+      await requirePubkey();
+      return client.signBacklog(request);
     },
     async signEvent(event) {
       await requirePubkey();

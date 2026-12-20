@@ -28,6 +28,7 @@
  * Suffix List: never by the site, and never by the window.
  */
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
+import { backlogSite, checkedBacklogResult } from "./backlog.js";
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
 import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
@@ -178,7 +179,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
   let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const askGates: Record<Asked["what"], SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
+  const backlogGates = { roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
@@ -552,6 +554,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // The first page to speak from outside is the one this is embedded in. Nothing else is listened to after.
     site ||= from;
     if (from !== site) return;
+    if (e.data?.t === "backlog" && !backlogSite(site)) return;
     const ask = readSignerRequest(e.data);
     if (!ask) return;
     // Buying is not yet open at every address BitLogin runs at (permissions.ts). Where it isn't, `buy` is not a
@@ -758,6 +761,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return say(receipt ? { t: "receipt", id: ask.id, receipt: receipt.event } : { t: "none", id: ask.id });
     }
 
+    if (ask.t === "backlog") {
+      if (!app || !wanted || !backlogSite(site) || guest || pubkey !== ask.request.owner || pending ||
+          !backlogGates[ask.request.op].take(Date.now())) return refuse();
+      const id = ask.id;
+      const review = crypto.randomUUID();
+      const question: Asked = { what: "backlog", request: ask.request, review };
+      pending = { id, ask: question, timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
+
     if (ask.t === "look") {
       // A look signed once, known in every world (docs/look-signed-once.md). Parts only: BitLogin builds every tag,
       // and the person presses on BitLogin's own page. Never without that press, and never for a guest, whose look
@@ -802,7 +815,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A note the world proposes is prepared here, as for BitLogin's page: only a careful kind that may be asked,
       // with this site's mark. Anything else is refused, as there.
       const proposed = ask.t === "propose" ? prepareAsked(ask.event, site, Date.now() / 1000) : null;
-      if (!pubkey || (ask.t === "propose" && !proposed) || !askGates[what as Asked["what"]].take(Date.now())) return refuse();
+      if (!pubkey || (ask.t === "propose" && !proposed) || !askGates[what as Exclude<Asked["what"], "backlog">].take(Date.now())) return refuse();
       return vrHandler.handle((proposed ? { t: "propose", id: ask.id, event: proposed } : ask) as unknown as VrAsk);
     }
 
@@ -1091,10 +1104,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Only from the window that said hello, with the word it gave, and for the site this is really in.
       if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
       const was = pending;
-      if (!was || !pubkey) return back({ t: "done", nonce: msg.nonce, ok: false });
+      // A review can outlive its request. Even an old "no" must never answer a later question.
+      if (!was || !pubkey || msg.review !== (was.ask.what === "backlog" ? was.ask.review : undefined)) return back({ t: "done", nonce: msg.nonce, ok: false });
       clearTimeout(was.timer);
       pending = null;
       let reply: SignerReply = { t: "refused", id: was.id };
+      if (was.ask.what === "backlog" && msg.backlog && was.ask.request.owner === pubkey && Date.now()/1000 < until) {
+        const result = checkedBacklogResult(was.ask.request, msg.backlog);
+        if (result) reply = { t: "backlog-result", id: was.id, result };
+      }
       if (was.ask.what === "wallet" && cleanWalletUri(msg.wallet)) reply = { t: "wallet", id: was.id, uri: cleanWalletUri(msg.wallet) };
       // Paid: only where it is the invoice this site asked to have paid. The site learns that, and nothing of the wallet.
       if (was.ask.what === "pay" && msg.paid?.invoice === was.ask.invoice) reply = { t: "paid", id: was.id, ...(msg.paid.preimage ? { preimage: msg.paid.preimage } : {}) };
@@ -1175,7 +1193,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
       }
       say(reply);
-      return back({ t: "done", nonce: msg.nonce, ok: reply.t !== "refused" || (!msg.event && !msg.wallet && !msg.paid && !msg.saved && !msg.file && !msg.tipped && !msg.bought && !msg.listed && !msg.confirmed) });
+      return back({ t: "done", nonce: msg.nonce, ok: reply.t !== "refused" || (!msg.backlog && !msg.event && !msg.wallet && !msg.paid && !msg.saved && !msg.file && !msg.tipped && !msg.bought && !msg.listed && !msg.confirmed) });
     }
     if (msg.t === "held") {
       // From the window or panel that last said hello, for the site this is really in, and only once signed in.

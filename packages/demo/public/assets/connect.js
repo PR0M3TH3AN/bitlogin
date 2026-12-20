@@ -428,7 +428,19 @@ const sameAccount = () => {
   toClient({ t: "size", size: "menu" });
   return false;
 };
+// The Portal panel stays mounted between requests. Release the snapshot, including its text and handlers.
+const clearBacklogReview = () => {
+  if (!$("confirm").classList.contains("backlog-review")) return;
+  $("confirm").classList.remove("backlog-review");
+  $("confirm-lines").replaceChildren();
+  $("confirm-standing").before($("confirm-yes").parentElement);
+  for (const button of [$("confirm-yes"), $("confirm-no")]) {
+    button.disabled = false;
+    button.onclick = null;
+  }
+};
 const answered = async (result, done) => {
+  clearBacklogReview();
   $("confirm").hidden = true;
   $("look").hidden = true;
   $("item").hidden = true;
@@ -436,9 +448,11 @@ const answered = async (result, done) => {
   $("files").hidden = true;
   $("shop").hidden = true;
   $("guests").hidden = true;
-  const ok = await found.answer(result).catch(() => false);
+  const responding = found;
+  const ok = await responding.answer(result).catch(() => false);
+  if (found !== responding) return;
   status(result === null ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
-  setTimeout(() => leave(ok && result !== null), result === null ? 0 : 700);
+  setTimeout(() => { if (found === responding) leave(ok && result !== null); }, result === null ? 0 : 700);
 };
 /**
  * A figure in a look, drawn by BitLogin's own code from the parts, never a picture a world sent (docs/look-signed-once.md):
@@ -701,6 +715,98 @@ const askUnseal = () => {
     void answered({ confirmed: true }, "Done. It was opened for the site.");
   };
 };
+// Review a frozen request on BitLogin's own page. No checkbox or standing grant.
+const askBacklog = async () => {
+  if (!sameAccount()) return;
+  const frame = found;
+  const req = frame.ask.request;
+  const active = () => !finished && frame === found && who?.pubkey === req.owner;
+  const exporting = req.op === "export";
+  const replacing = req.op === "roster";
+  const lines = [];
+  let save;
+  if (exporting) {
+    status("Checking your Drive servers…");
+    try {
+      const { prepareBacklogExport } = await import("../vendor/bitlogin/bitlogin-files.js");
+      const plan = await prepareBacklogExport(await prepare(), frame.site, req);
+      save = plan.save;
+      lines.push(req.name + " · " + req.bytes.length.toLocaleString() + " bytes", "Agents folder inside this site's Drive folder", ...plan.servers);
+    } catch {
+      if (active()) {
+        await answered(null);
+        status("Check your Drive servers and available space. BitRelay accepts up to 1,999,972 bytes per private file.");
+      }
+      return;
+    }
+  } else {
+    const roster = replacing ? req.event : req.roster;
+    if (!replacing) lines.push("Signed roster " + roster.id);
+    const labels = { relay: "Relay", decider: "Deciding relay", lease: "Lease in minutes", settle: "Settlement in seconds", claims: "Claims per agent" };
+    for (const [tag, value, role, name] of roster.tags) {
+      if (tag === "p") lines.push((role === "runner" ? "Runner" : "Agent " + name) + " · " + value);
+      else if (labels[tag]) lines.push(labels[tag] + " · " + value);
+    }
+    if (!replacing)
+      for (const [i, item] of req.items.entries()) {
+        lines.push(
+          [
+            String(i + 1) + ". " + item.title,
+            (item.area ?? "general") + " · P" + (item.priority ?? 2),
+            item.body,
+            ...(item.checks ?? []).map((c) => "Check · " + c)
+          ]
+            .filter(Boolean)
+            .join("\n")
+        );
+      }
+  }
+  if (!active()) return;
+  $("confirm-title").textContent = exporting
+    ? "Save a private backlog copy?"
+    : replacing
+      ? "Replace your backlog roster?"
+      : "Propose " + req.items.length + (req.items.length === 1 ? " item?" : " items?");
+  $("confirm-site").textContent = frame.site;
+  $("confirm-each").textContent = "Your approval applies only to this request.";
+  $("confirm-standing").hidden = true;
+  $("confirm-who").textContent = who.name || "An account with no name";
+  $("confirm-who-key").textContent = who.npub;
+  $("confirm-warning").textContent = exporting
+    ? "Only your account can open this Drive copy. Servers see your identity and the encrypted file size. Their storage policies apply. No payment will be made."
+    : replacing
+      ? "This replaces the whole roster. Runners can act for you. Agents can claim ready work. Both can read new items. Names, keys and relay choices will be public."
+      : "Only you and the listed readers get decryption keys. Relays can see reader keys and item IDs. The site receives signed proposals for publication. Nothing is marked ready.";
+  fill("confirm-lines", lines);
+  const yes = $("confirm-yes"),
+    no = $("confirm-no");
+  yes.disabled = no.disabled = false;
+  $("confirm").classList.add("backlog-review");
+  $("confirm").append(yes.parentElement);
+  yes.textContent = exporting ? "Save privately" : replacing ? "Sign roster" : "Sign proposals";
+  no.textContent = "Cancel";
+  status("Review the details below.");
+  toClient({ t: "size", size: "menu" });
+  $("confirm").hidden = false;
+  askedAt = performance.now();
+  no.onclick = () => void answered(null);
+  yes.onclick = async () => {
+    if (yes.disabled || performance.now() - askedAt < TOO_SOON_MS || document.visibilityState !== "visible" || !active()) return;
+    yes.disabled = no.disabled = true;
+    try {
+      const session = await prepare();
+      if (!(await frame.backlogPending()) || (await session.getPublicKey()) !== req.owner || !active()) throw new Error();
+      const backlog = exporting ? await save() : { events: await session.signBacklog(req) };
+      if (active()) await answered({ backlog }, exporting ? "Saved privately." : "Signed and handed to the site.");
+    } catch {
+      if (active()) {
+        await answered(null);
+        if (exporting) status("Save unconfirmed. Check Files before retrying.");
+      }
+    }
+  };
+};
+
 const askSign = async () => {
   if (!sameAccount()) return;
   const event = found.ask.event;
@@ -950,6 +1056,7 @@ const ask = () => {
   if (!found || !who || finished) return;
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
+  if (found.ask?.what === "backlog") return void askBacklog();
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
   if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
@@ -1791,6 +1898,7 @@ const letWorkerGo = () => {
   held?.destroy();
 };
 const hide = () => {
+  clearBacklogReview();
   document.documentElement.dataset.panelHidden = "1";
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;

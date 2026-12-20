@@ -75,7 +75,8 @@ function grantableAppData(prefix: string): boolean {
  * world keeps for its visitor (a save, kind 37304: written and opened only by
  * the signer itself, for the world whose it is; embedded/saves.ts).
  */
-export const NEVER_FOR_APPS: readonly number[] = [13194, 23194, 23195, 24133, 27301, 37304];
+// Backlog authority and replaceable items require a dedicated review, even for a previously kept set.
+export const NEVER_FOR_APPS: readonly number[] = [4442, 30441, 30442, 13194, 23194, 23195, 24133, 27301, 37304];
 
 /**
  * Applications BitLogin knows by their address (owner's decision,

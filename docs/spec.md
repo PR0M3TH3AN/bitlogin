@@ -2096,3 +2096,32 @@ The static client provides key generation, password derivation, encryption, reco
 No central provider must possess the identity, operate an account database, or send a password-reset email.
 
 BitLogin succeeds when an ordinary user experiences a normal account while retaining the ability to recover, export, and use the underlying identity through independent compatible clients.
+
+### Reviewed Agents backlog requests (optional embedded signer extension)
+
+A signed-in BitPortal application can submit a single `backlog` request through
+the sign-in window's existing review channel. Each request binds the owner
+public key and one operation. The sign-in address displays the roster, all
+proposals or the file name, size and servers, and requires a fresh decision. No background grant covers signing kinds 30441,
+30442 or 4442. No action events, publishing or relay imports are included.
+
+* `roster` reviews a complete replacement of D348 kind 30441 with empty content,
+  exact roster identifier, labels, participants, relays, decider and claim
+  settings. The signer stamps the time at approval. The roster is public.
+* `propose` reviews 1–100 new items and a signed D348 roster from this owner.
+  Recipients are exactly this owner, runners and agents in roster order (64
+  total at most). Each kind 30442 uses a fresh random six-byte lowercase hex
+  address and D348 labels and reader tags. In the full account worker, a fresh
+  random 32-byte content key encrypts the JSON fields using the existing NIP-44
+  v2 implementation. The owner wraps the lowercase hex key for each reader
+  via NIP-44. Content is JSON `{v:1,keys:{[reader]:wrapped},body}`. The
+  caller supplies no address, ciphertext, lifecycle state or action.
+  The signed roster is a snapshot. Clients must check it is current before
+  requesting review and again before publishing. No implicit co-owner access.
+* `export` asks to store one private backlog.json or BACKLOG.md in the site's
+  Agents subfolder. Existing Drive encryption, index and Blossom proofs apply.
+  There is no public option, payment, scheduled access or file enumeration.
+
+The result is `{events}` or `{saved:{name,size,private:true}}` for this request
+only. Failure or refusal returns no result. A failed save may have stored bytes
+or a local index entry. Check Files before retrying.
