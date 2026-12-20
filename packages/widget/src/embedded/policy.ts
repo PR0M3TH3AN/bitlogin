@@ -372,6 +372,7 @@ export type SignerReply =
   | { t: "ready" }
   | {
       t: "state";
+      supportsBacklogImport?: true;
       id?: string;
       unlocked: boolean;
       pubkey?: string;

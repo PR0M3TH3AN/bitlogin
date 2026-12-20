@@ -34,6 +34,9 @@ import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
 import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./worker/sessionsRelay.js";
 
+import { publishBacklogImport } from "./embedded/backlogImport.js";
+import type { ImportRequest, ImportResult, Proposal } from "./embedded/backlog.js";
+
 export interface HeadlessSignerOptions {
   /**
    * False: this signer's worker runs on this frame's own store even where BitLogin's own storage was given to it. Only
@@ -54,6 +57,8 @@ export interface HeadlessSignerOptions {
 }
 
 export interface HeadlessSigner {
+  previewBacklogImport(request: ImportRequest): Promise<Proposal[]>;
+  importBacklog(request: ImportRequest, pending: () => Promise<boolean>): Promise<{ results: ImportResult[] }>;
   /** Restore the cached session for this origin. Returns the identity, or null
    *  if nothing is cached (mount `<bitlogin-auth>` so the user can sign in).
    *  Idempotent. */
@@ -500,6 +505,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     getPublicKey() {
       return requirePubkey();
+    },
+    async previewBacklogImport(request) {
+      await requirePubkey();
+      return client.previewBacklogImport(request);
+    },
+    async importBacklog(request, pending) {
+      await requirePubkey();
+      return publishBacklogImport(request, pending, batch => client.postBacklogImport(batch));
     },
     async signBacklog(request) {
       await requirePubkey();

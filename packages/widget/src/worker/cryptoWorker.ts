@@ -64,6 +64,8 @@ import { describe as describeKept, forget as forgetKept, keep as keepKept, loadK
 import { keepCarriedLock, LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
 import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { signBacklog } from "./backlog.js";
+import { postBacklogImport, previewBacklogImport } from "./backlogImport.js";
+import { importOrigin, type ImportRequest } from "../embedded/backlog.js";
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
@@ -3803,6 +3805,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return { publicKey: signer.getPublicKey() };
     }
 
+    case "previewBacklogImport":
+    case "postBacklogImport": {
+      if (session.signerOnly || session.deviceGrant || session.guest || !importOrigin(selfOrigin())) throw new Error("refused");
+      const { signer } = requireUnlocked();
+      return action === "previewBacklogImport"
+        ? previewBacklogImport(signer, payload as ImportRequest)
+        : await postBacklogImport(signer, payload as ImportRequest);
+    }
     case "signBacklog": {
       if (session.signerOnly || session.deviceGrant || session.guest || !isSignInAddress(selfOrigin())) throw new Error("refused");
       return signBacklog(requireUnlocked().signer, payload);
@@ -4631,7 +4641,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 const KNOWN_ACTIONS = new Set<string>([
   "configure", "register", "previewImportKey", "login", "recover", "previewPhraseRebuild",
   "rebuildFromPhrase", "completeRecovery",
-  "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog",
+  "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",

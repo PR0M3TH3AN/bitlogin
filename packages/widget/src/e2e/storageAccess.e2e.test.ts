@@ -478,16 +478,44 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       // A third immediate roster review is throttled. Proposals and exports have their own review budgets.
       expect(await page.evaluate((req) => (window as any).client.reviewBacklog(req), { op: "roster", owner, event })).toBeNull();
       const batch = await review(
-        { op: "propose", owner, roster, items: [{ title: "First" }, { title: "Second", body: "Private text" }] },
+        { op: "propose", owner, roster, items: Array.from({ length: 100 }, (_, i) => ({ title: "Request " + i, body: "Private text" })) },
         "Private text",
         true
       );
-      expect(batch.events).toHaveLength(2);
+      expect(batch.events).toHaveLength(100);
       for (const item of batch.events) {
         expect(verifyNostrEvent(item)).toBe(true);
         expect(item).toMatchObject({ kind: 30442, pubkey: owner });
         expect(item.content).not.toContain("Private text");
       }
+      expect(await page.evaluate(() => (window as any).client.supportsBacklogImport)).toBe(true);
+      const endpoint = "https://relay.bitblocks.network/v1/me/import";
+      const posted: { body: string; authorization: string }[] = [];
+      const stored = ({ id }: { id: string }) => ({ id, status: "stored" });
+      await context.route(endpoint, async (route) => {
+        const request = route.request();
+        const headers = {
+          "Access-Control-Allow-Origin": signIn,
+          "Access-Control-Allow-Headers": "Authorization,Content-Type",
+          "Access-Control-Allow-Methods": "POST"
+        };
+        if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        posted.push({ body: request.postData()!, authorization: request.headers()["authorization"]! });
+        return route.fulfill({ headers, json: { results: request.postDataJSON().events.map(stored) } });
+      });
+      const publication = { op: "import", owner, roster, events: batch.events };
+      expect(await review(publication, "Private text", false)).toBeNull();
+      expect(posted).toHaveLength(0);
+      const receipt = await review(publication, endpoint, true);
+      expect(posted).toHaveLength(5);
+      for (const [i, { body, authorization }] of posted.entries()) {
+        expect(JSON.parse(body)).toEqual({ events: batch.events.slice(i * 20, (i + 1) * 20) });
+        const proof = JSON.parse(Buffer.from(authorization.slice(6), "base64").toString());
+        expect(verifyNostrEvent(proof)).toBe(true);
+        expect(proof).toMatchObject({ kind: 27235, pubkey: owner, content: "" });
+        expect(proof.tags).toContainEqual(["payload", createHash("sha256").update(body).digest("hex")]);
+      }
+      expect(receipt).toEqual({ results: batch.events.map(stored) });
       const blossom = await startMockBlossom();
       try {
         blossom.answersAs = "blossom.bitblocks.network";

@@ -10,11 +10,16 @@ export interface Proposal {
   checks?: string[];
 }
 type Template = Pick<NostrEvent, "kind" | "created_at" | "tags" | "content">;
+export type ImportRequest = { op: "import"; owner: string; roster: NostrEvent; events: NostrEvent[] };
+export const IMPORT_STATUSES = ["stored", "duplicate", "superseded", "rejected", "not-tried", "unknown"] as const;
+export type ImportResult = { id: string; status: (typeof IMPORT_STATUSES)[number] };
 export type BacklogRequest =
+  | ImportRequest
   | { op: "roster"; owner: string; event: Template }
   | { op: "propose"; owner: string; roster: NostrEvent; items: Proposal[] }
   | { op: "export"; owner: string; name: "backlog.json" | "BACKLOG.md"; bytes: Uint8Array };
-export type BacklogResult = { events: NostrEvent[] } | { saved: { name: string; size: number; private: true } };
+export type BacklogResult =
+  { results: ImportResult[] } | { events: NostrEvent[] } | { saved: { name: string; size: number; private: true } };
 export const BACKLOG_LABEL = "bitblocks.backlog";
 const bitRelay = "wss://relay.bitblocks.network";
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -24,12 +29,23 @@ const line = (s: unknown, max: number): s is string =>
   typeof s === "string" && s.length > 0 && s.length <= max && s === s.trim().replace(/\s+/gu, " ") && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(s);
 const list = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.length === Object.keys(v).length;
 
+/** BitRelay permits the production BitLogin addresses. Loopback is for the isolated test harness. */
+export const importOrigin = (origin: string) =>
+  origin === "https://bitlogin.network" || origin === "https://login.bitportal.network" || /^http:\/\/localhost:\d+$/u.test(origin);
+
 export function backlogSite(site: string): boolean {
   return ["https://bitportal.network", "https://www.bitportal.network", "https://portal.bitblocks.network"].includes(site);
 }
 
 function validRoster(e: unknown, owner: string): e is Template {
-  if (!record(e) || e.kind !== 30441 || e.content !== "" || !Number.isSafeInteger(e.created_at) || !Array.isArray(e.tags) || !list(e.tags, 79))
+  if (
+    !record(e) ||
+    e.kind !== 30441 ||
+    e.content !== "" ||
+    !Number.isSafeInteger(e.created_at) ||
+    !Array.isArray(e.tags) ||
+    !list(e.tags, 79)
+  )
     return false;
   const tags = e.tags;
   for (const t of tags) {
@@ -124,11 +140,7 @@ export function readBacklog(v: unknown): BacklogRequest | null {
   )
     return { op: v.op, owner, event: v.event };
   if (
-    v.op !== "propose" ||
-    !only(v, ["op", "owner", "roster", "items"]) ||
-    !Array.isArray(v.items) ||
-    !list(v.items, 100) ||
-    !v.items.length ||
+    (v.op !== "propose" && v.op !== "import") ||
     !validRoster(v.roster, owner) ||
     !only(v.roster, ["kind", "created_at", "tags", "content", "sig", "id", "pubkey"]) ||
     !verifyNostrEvent(v.roster) ||
@@ -136,6 +148,35 @@ export function readBacklog(v: unknown): BacklogRequest | null {
     v.roster.created_at > Date.now() / 1000 + 60
   )
     return null;
+  if (v.op === "import") {
+    if (
+      !only(v, ["op", "owner", "roster", "events"]) ||
+      !Array.isArray(v.events) ||
+      !list(v.events, 100) ||
+      !v.events.length ||
+      !v.roster.tags.some((t) => t[0] === "decider" && t[1] === bitRelay)
+    )
+      return null;
+    const ids = new Set<string>();
+    for (const e of v.events) {
+      if (
+        !record(e) ||
+        !only(e, ["kind", "created_at", "tags", "content", "sig", "id", "pubkey"]) ||
+        typeof e.content !== "string" ||
+        e.content.length > 100_000 ||
+        !Array.isArray(e.tags) ||
+        e.tags.length > 67 ||
+        !verifyNostrEvent(e) ||
+        e.pubkey !== owner ||
+        e.created_at < v.roster.created_at ||
+        e.created_at > Date.now() / 1000 + 60 ||
+        !checkedProposal(v.roster, e, ids)
+      )
+        return null;
+    }
+    return { op: v.op, owner, roster: v.roster, events: v.events };
+  }
+  if (!only(v, ["op", "owner", "roster", "items"]) || !Array.isArray(v.items) || !list(v.items, 100) || !v.items.length) return null;
   const seen = new Set<string>();
   for (const item of v.items) {
     if (!validItem(item)) return null;
@@ -154,9 +195,46 @@ export const proposalTags = (id: string, readers: string[]) => [
   ["l", "item", BACKLOG_LABEL]
 ];
 
+function checkedProposal(roster: NostrEvent, e: NostrEvent, ids: Set<string>) {
+  const id = e.tags[0]?.[1];
+  const readers = readersOf(roster);
+  if (e.kind !== 30442 || !id || !/^[0-9a-f]{12}$/u.test(id) || ids.has(id) || !same(e.tags, proposalTags(id, readers))) return false;
+  ids.add(id);
+  try {
+    const c = JSON.parse(e.content);
+    return (
+      c.v === 1 &&
+      typeof c.body === "string" &&
+      !!c.body &&
+      record(c.keys) &&
+      same(Object.keys(c.keys), readers) &&
+      readers.every((k) => typeof c.keys[k] === "string" && c.keys[k]) &&
+      JSON.stringify({ v: 1, keys: c.keys, body: c.body }) === e.content
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Discard server messages and never infer success from HTTP status alone. */
+export function importResults(events: NostrEvent[], raw: unknown, fromRelay = false): ImportResult[] | null {
+  if (!Array.isArray(raw) || raw.length !== events.length) return null;
+  const results: ImportResult[] = [];
+  for (const [i, e] of events.entries()) {
+    const r = raw[i];
+    if (!r || r.id !== e.id || !IMPORT_STATUSES.includes(r.status) || (fromRelay && r.status === "unknown")) return null;
+    results.push({ id: e.id, status: r.status });
+  }
+  return results;
+}
+
 /** Exact tags and author. The approved plaintext is sealed inside the account worker. */
 export function checkedBacklogResult(req: BacklogRequest, value: unknown): BacklogResult | null {
   if (!record(value)) return null;
+  if (req.op === "import") {
+    const results = only(value, ["results"]) && importResults(req.events, value.results);
+    return results ? { results } : null;
+  }
   if (req.op === "export") {
     const s = value.saved;
     return only(value, ["saved"]) &&
@@ -175,26 +253,7 @@ export function checkedBacklogResult(req: BacklogRequest, value: unknown): Backl
     if (!verifyNostrEvent(e) || e.pubkey !== req.owner || Math.abs(e.created_at - Date.now() / 1000) > 600) return null;
     if (req.op === "roster") {
       if (e.kind !== 30441 || e.content !== "" || !same(e.tags, req.event.tags)) return null;
-    } else {
-      const id = e.tags[0]?.[1];
-      const readers = readersOf(req.roster);
-      if (e.kind !== 30442 || !id || !/^[0-9a-f]{12}$/u.test(id) || ids.has(id) || !same(e.tags, proposalTags(id, readers))) return null;
-      ids.add(id);
-      try {
-        const c = JSON.parse(e.content);
-        if (
-          c.v !== 1 ||
-          typeof c.body !== "string" ||
-          !c.body ||
-          !record(c.keys) ||
-          !same(Object.keys(c.keys), readers) ||
-          !readers.every((k) => typeof c.keys[k] === "string" && c.keys[k])
-        )
-          return null;
-      } catch {
-        return null;
-      }
-    }
+    } else if (!checkedProposal(req.roster, e, ids)) return null;
   }
   return { events };
 }

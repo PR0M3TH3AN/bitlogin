@@ -28,7 +28,7 @@
  * Suffix List: never by the site, and never by the window.
  */
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
-import { backlogSite, checkedBacklogResult } from "./backlog.js";
+import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
 import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
@@ -177,9 +177,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const backlogGates = { roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
+  const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
@@ -507,6 +507,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       t: "state",
       ...(id ? { id } : {}),
       unlocked: !!pubkey,
+      ...(pubkey && app && !guest && backlogSite(site) && importOrigin(me) ? { supportsBacklogImport: true as const } : {}),
       ...(pubkey ? { pubkey, until, remembered } : {}),
       ...(pubkey && guest ? { guest: true as const } : {}),
       // The name in their own signed profile, where they have one; else the name the sign-in address knew them by.
@@ -762,12 +763,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
 
     if (ask.t === "backlog") {
-      if (!app || !wanted || !backlogSite(site) || guest || pubkey !== ask.request.owner || pending ||
+      if (!app || !wanted || !backlogSite(site) || (ask.request.op === "import" && !importOrigin(me)) || guest || pubkey !== ask.request.owner || pending ||
           !backlogGates[ask.request.op].take(Date.now())) return refuse();
       const id = ask.id;
       const review = crypto.randomUUID();
       const question: Asked = { what: "backlog", request: ask.request, review };
-      pending = { id, ask: question, timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: question, reviewUntil: Math.min(until * 1000, Date.now() + ASK_WAIT_MS), timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -1092,6 +1093,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       await remember();
       try {
         const recipient = await helloKeys.for(msg.nonce, e.source);
+        // A suspended frame can miss its timer. Never reconfirm expired consent to a waiting window.
+        if (pending?.reviewUntil !== undefined && Date.now() >= pending.reviewUntil) dropPending();
         asking = { nonce: msg.nonce, from: e.source };
       lastWindow = asking;
         back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });

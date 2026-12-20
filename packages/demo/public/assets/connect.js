@@ -723,6 +723,8 @@ const askBacklog = async () => {
   const active = () => !finished && frame === found && who?.pubkey === req.owner;
   const exporting = req.op === "export";
   const replacing = req.op === "roster";
+  const importing = req.op === "import";
+  let items = req.items;
   const lines = [];
   let save;
   if (exporting) {
@@ -740,6 +742,16 @@ const askBacklog = async () => {
       return;
     }
   } else {
+    if (importing) {
+      status("Checking the signed proposals…");
+      try {
+        items = await (await prepare()).previewBacklogImport(req);
+        lines.push("Publish to https://relay.bitblocks.network/v1/me/import");
+      } catch {
+        if (active()) await answered(null);
+        return;
+      }
+    }
     const roster = replacing ? req.event : req.roster;
     if (!replacing) lines.push("Signed roster " + roster.id);
     const labels = { relay: "Relay", decider: "Deciding relay", lease: "Lease in minutes", settle: "Settlement in seconds", claims: "Claims per agent" };
@@ -748,10 +760,11 @@ const askBacklog = async () => {
       else if (labels[tag]) lines.push(labels[tag] + " · " + value);
     }
     if (!replacing)
-      for (const [i, item] of req.items.entries()) {
+      for (const [i, item] of items.entries()) {
         lines.push(
           [
             String(i + 1) + ". " + item.title,
+            importing ? "Event " + req.events[i].id + " · Item " + req.events[i].tags[0][1] : "",
             (item.area ?? "general") + " · P" + (item.priority ?? 2),
             item.body,
             ...(item.checks ?? []).map((c) => "Check · " + c)
@@ -766,7 +779,9 @@ const askBacklog = async () => {
     ? "Save a private backlog copy?"
     : replacing
       ? "Replace your backlog roster?"
-      : "Propose " + req.items.length + (req.items.length === 1 ? " item?" : " items?");
+      : importing
+        ? "Publish " + items.length + (items.length === 1 ? " signed proposal" : " signed proposals") + " to BitRelay?"
+        : "Propose " + req.items.length + (req.items.length === 1 ? " item?" : " items?");
   $("confirm-site").textContent = frame.site;
   $("confirm-each").textContent = "Your approval applies only to this request.";
   $("confirm-standing").hidden = true;
@@ -776,14 +791,16 @@ const askBacklog = async () => {
     ? "Only your account can open this Drive copy. Servers see your identity and the encrypted file size. Their storage policies apply. No payment will be made."
     : replacing
       ? "This replaces the whole roster. Runners can act for you. Agents can claim ready work. Both can read new items. Names, keys and relay choices will be public."
-      : "Only you and the listed readers get decryption keys. Relays can see reader keys and item IDs. The site receives signed proposals for publication. Nothing is marked ready.";
+      : importing
+        ? "This publishes the signed records now. Anyone can see reader keys and item IDs. The proposal text stays encrypted. This uses your storage and daily import allowance. Some writes may succeed even if the import stops. No payment will be made."
+        : "Only you and the listed readers get decryption keys. Relays can see reader keys and item IDs. The site receives signed proposals for publication. Nothing is marked ready.";
   fill("confirm-lines", lines);
   const yes = $("confirm-yes"),
     no = $("confirm-no");
   yes.disabled = no.disabled = false;
   $("confirm").classList.add("backlog-review");
   $("confirm").append(yes.parentElement);
-  yes.textContent = exporting ? "Save privately" : replacing ? "Sign roster" : "Sign proposals";
+  yes.textContent = exporting ? "Save privately" : replacing ? "Sign roster" : importing ? "Publish to BitRelay" : "Sign proposals";
   no.textContent = "Cancel";
   status("Review the details below.");
   toClient({ t: "size", size: "menu" });
@@ -795,7 +812,15 @@ const askBacklog = async () => {
     yes.disabled = no.disabled = true;
     try {
       const session = await prepare();
-      if (!(await frame.backlogPending()) || (await session.getPublicKey()) !== req.owner || !active()) throw new Error();
+      const pending = async () => active() && await frame.backlogPending() && (await session.getPublicKey()) === req.owner && active();
+      if (importing) {
+        status("Publishing the reviewed records to BitRelay…");
+        const backlog = await session.importBacklog(req, pending);
+        const count = backlog.results.filter(r => r.status === "stored" || r.status === "duplicate").length;
+        if (active()) await answered({ backlog }, "BitRelay confirmed " + count + " of " + req.events.length + ". Refresh the backlog before retrying.");
+        return;
+      }
+      if (!(await pending())) throw new Error();
       const backlog = exporting ? await save() : { events: await session.signBacklog(req) };
       if (active()) await answered({ backlog }, exporting ? "Saved privately." : "Signed and handed to the site.");
     } catch {

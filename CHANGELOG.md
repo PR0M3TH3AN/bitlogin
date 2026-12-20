@@ -9,6 +9,7 @@ would plausibly want. Newest first.
 
 ## Unreleased · Agents backlog review
 
+- Check `client.supportsBacklogImport === true` after sign-in. After signing, a separate `reviewBacklog({op: "import", owner, roster, events}, {show})` review can publish the exact proposals to BitRelay. Check each returned status and refresh relay history. No new permission is required.
 - BitPortal can call `client.reviewBacklog(request, { show })` for one roster replacement, one batch of new owner-signed proposals or one private Drive export. Each operation requires review on BitLogin's own page. See [the integration contract](docs/agents-backlog.md).
 - Kinds 30441, 30442 and 4442 are unavailable to generic application signing. A stored grant containing them will no longer load. Update the hosted signer and review page together and re-vendor the client before enabling the feature.
 

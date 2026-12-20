@@ -675,6 +675,8 @@ export type WorkerActionMap = {
   changePassword: [ChangePasswordPayload, ChangePasswordResult];
   publishProfileAndRelayLists: [PublishProfilePayload, PublishProfileResult];
   getPublicKey: [Record<string, never>, { publicKey: string }];
+  previewBacklogImport: [import("../embedded/backlog.js").ImportRequest, import("../embedded/backlog.js").Proposal[]];
+  postBacklogImport: [import("../embedded/backlog.js").ImportRequest, import("../embedded/backlog.js").ImportResult[]];
   signBacklog: [import("../embedded/backlog.js").BacklogRequest, NostrEvent[]];
   signEvent: [SignEventPayload, NostrEvent];
   nip44Encrypt: [Nip44EncryptPayload, { ciphertext: string }];

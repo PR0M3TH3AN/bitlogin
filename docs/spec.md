@@ -2103,7 +2103,7 @@ A signed-in BitPortal application can submit a single `backlog` request through
 the sign-in window's existing review channel. Each request binds the owner
 public key and one operation. The sign-in address displays the roster, all
 proposals or the file name, size and servers, and requires a fresh decision. No background grant covers signing kinds 30441,
-30442 or 4442. No action events, publishing or relay imports are included.
+30442 or 4442. No action events are included. Publication requires the separate import review below.
 
 * `roster` reviews a complete replacement of D348 kind 30441 with empty content,
   exact roster identifier, labels, participants, relays, decider and claim
@@ -2122,6 +2122,29 @@ proposals or the file name, size and servers, and requires a fresh decision. No 
   Agents subfolder. Existing Drive encryption, index and Blossom proofs apply.
   There is no public option, payment, scheduled access or file enumeration.
 
-The result is `{events}` or `{saved:{name,size,private:true}}` for this request
+The signing or export result is `{events}` or `{saved:{name,size,private:true}}` for this request
 only. Failure or refusal returns no result. A failed save may have stored bytes
 or a local index entry. Check Files before retrying.
+
+#### Optional BitRelay import after signing
+
+Signing proposals has no publication side effect. A separate `import` request
+carries the owner, the signed roster with BitRelay as decider and 1–100
+already signed owner proposals. The account worker checks the signatures,
+reader list, unique addresses and opened proposal fields. The BitLogin window
+shows the proposals, readers, public metadata, quota implications and exact
+destination. Publication requires a separate affirmative press.
+
+Each HTTPS POST goes only to `https://relay.bitblocks.network/v1/me/import`.
+The exact UTF-8 JSON body `{events:[...]}` holds at most 20 original signed
+records and at most 1 MiB. The account worker signs a fresh kind 27235 proof
+with empty content, URL (u), POST method, SHA-256 payload hash and random nonce
+tags. It sends the proof directly as Nostr authorization. The caller cannot
+supply a URL, headers, authorization or alternate body. No reusable session,
+standing permission, payment, enrollment or automatic retry is created.
+
+The ordered result is `{results:[{id,status},...]}`. Only stored and duplicate
+are acknowledgements. Stop after a batch with any superseded, rejected,
+not-tried or unknown outcome. An uncertain response may follow a write.
+Reconcile by original event IDs before retrying. Import uses storage and the
+daily import budget and has no live fan-out. Refresh history to see the result.
