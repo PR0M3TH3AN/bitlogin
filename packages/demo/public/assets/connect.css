@@ -155,3 +155,24 @@ html.headset .connect-card { padding-left: 1rem; padding-right: 1rem; }
 html.headset .connect-card .btn, html.headset .connect-link, html.headset .connect-account-row, html.headset .connect-remember { min-height: 48px; }
 html.headset .connect-remember input { width: 24px; height: 24px; flex: none; }
 html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { font-size: 18px; min-height: 48px; box-sizing: border-box; }
+
+#public-profile { background:#101e34; color:#f7faff; border:1px solid #38516d; border-radius:1.4rem; padding:clamp(1.1rem,3vw,2rem); overflow-wrap:anywhere; }
+#public-profile[hidden] { display:none; }
+#public-profile label, #public-profile strong { display:block; margin:1rem 0 .4rem; font-weight:650; }
+#public-profile .profile-key { font: .93em monospace; color:#65e5ff; }
+#public-profile input { display:block; width:100%; min-height:3.1rem; box-sizing:border-box; margin-top:.35rem; border:1px solid #496884; background:#091425; border-radius:.8rem; color:inherit; font:inherit; padding:.75rem; }
+#public-profile input:focus-visible, #public-profile button:focus-visible { outline:3px solid #65e5ff; outline-offset:3px; }
+#public-profile .profile-before { color:#b2c7df; text-decoration:line-through; margin:.25rem 0; }
+#public-profile .profile-after { background:#143c56; color:#fff; padding:.75rem; border-radius:.8rem; }
+#public-profile .btn { min-height:3rem; margin:.6rem .5rem 0 0; }
+#public-profile .btn.primary { background:#65e5ff; color:#052038; }
+#public-profile h2 { font: 700 1.5rem/1.2 var(--font-body); margin:0 0 .65rem; }
+#public-profile .connect-small { color:#c3d5e8; }
+#public-profile .btn.secondary { background:#233954; border:1px solid #48627f; color:#f7faff; }
+#public-profile .btn.secondary:hover { background:#305170; }
+#public-profile .btn:disabled { opacity:.7; }
+#public-profile .profile-key { padding:.65rem; background:#091425; border-radius:.65rem; }
+#public-profile .profile-before { text-decoration:none; }
+#public-profile .profile-before::before { content:"Before  ·  "; color:#b2c7df; }
+#public-profile .profile-after { margin:.4rem 0 .65rem; padding:.52rem .75rem; }
+#public-profile strong { margin:.6rem 0 .2rem; }

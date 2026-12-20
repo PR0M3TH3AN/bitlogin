@@ -1,3 +1,5 @@
+import { editProfile } from "./profile-editor.js";
+import { pageActions } from "./page-actions.js";
 // BitLogin's sign-in window (docs/sign-in-window.md §SW3). A site that wants something signed opens this page in a
 // window of its own. It finds BitLogin's own embedded signer inside the page that opened it, shows which site that
 // is (the browser's word for it), and waits for Allow. Then the session's key moves to the signer, sealed inside
@@ -13,6 +15,7 @@ import { followReviewDetails, showPermissions } from "./approval.js";
 import {
   ACCOUNT_NAME,
   approvalWindowFeatures,
+  tellBrowser,
   inHeadsetBrowser,
   PANEL_CLIENTS,
   panelClientAllowed,
@@ -80,7 +83,7 @@ const openedByOwnPanel = () => {
   }
 };
 /** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
-const DOORS = { wallet: "wallet", files: "files", purchases: "library" };
+const DOORS = { profile: "profile", wallet: "wallet", files: "files", purchases: "library" };
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
 let client = null;
 /** How tall this page's content is: the bar, and what is under it. Not the frame's own height, which is the client's. */
@@ -915,11 +918,27 @@ const askFile = async () => {
   });
 };
 /** The file browser opened on its own, from the account page. */
+let filesMenu = null;
+const clearFilesMenu = () => {
+  filesMenu?.draw(null);
+  filesMenu = null;
+};
 const showFiles = async () => {
+  clearFilesMenu();
+  const account = who;
   $("account").hidden = true;
   status("");
-  const { openFiles } = await import("./files-ui.js");
-  await openFiles({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
+  const { openFiles, createFilesMenu } = await import("./files-ui.js");
+  const session = await theWorker();
+  if (who !== account) return;
+  if (atOwnAddress && account?.pubkey) {
+    const menu = createFilesMenu(async () => {
+      const [cached, key] = await Promise.all([readWho(), session.getPublicKey()]);
+      return menu === filesMenu && session === worker && who === account && cached?.pubkey === account.pubkey && key === account.pubkey;
+    });
+    filesMenu = menu;
+  }
+  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
@@ -1339,7 +1358,50 @@ const drawSessionsRelay = async () => {
   $("sessions-relay-off").onclick = () => void save({ on: false });
 };
 
+// Only mirror visible navigation buttons from the person's own top-level account view.
+// No request, payment confirmation, file picker, private link or download action belongs here.
+function accountActions() {
+  const account = who;
+  const active = button => !!button && !button.disabled && button.getClientRects().length > 0;
+  function choice(button, title, detail) {
+    if (!active(button)) return [];
+    return [{ title, detail, async open() {
+      if (account && (await readWho().catch(() => null))?.pubkey !== account.pubkey) return;
+      if (who !== account || document.hidden || !active(button)) return;
+      button.click();
+      if (button.isConnected) button.scrollIntoView({block:"center"});
+    }}];
+  }
+  if (!$("files").hidden) return filesMenu ?? [];
+  if (!$("ecash").hidden) {
+    return ["ecash-go-fund","ecash-go-receive","ecash-go-pay","ecash-go-mint"]
+      .flatMap(id => choice($(id),$(id).textContent,"Open in BitLogin"));
+  }
+  if (!$("account").hidden) {
+    return ["open-profile","open-files","open-ecash","open-library"].flatMap(id =>
+      choice($(id),$(id).querySelector(".ecash-door-name").firstChild.textContent,"Open in BitLogin"));
+  }
+  return [];
+}
+let closeEditor = null;
+async function showProfile() {
+  if (!atOwnAddress || !who) return;
+  const account = who;
+  const signer = await theWorker();
+  if (who !== account) return;
+  for (const id of ["account","wallet","ecash","files","library","unlock"]) $(id).hidden = true;
+  status("");
+  closeEditor = editProfile({
+    root: $("public-profile"), worker: signer, account, close: showAccount,
+    current: async () => who === account && (await readWho())?.pubkey === account.pubkey,
+    published: (fields, profile) => tellBrowser(account.pubkey,profile ?? {name:fields.display_name || fields.name})
+  });
+}
+
 const showAccount = () => {
+  clearFilesMenu();
+  closeEditor?.();
+  closeEditor = null;
   void drawSessionsRelay();
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests"]) $(id).hidden = true;
   void offerAcross();
@@ -1424,6 +1486,7 @@ const leaveAccount = async () => {
 
 /** Start again as whoever is signed in now: after a switch, or a sign-in as another account. */
 const startOver = () => {
+  clearFilesMenu();
   preparing = null;
   profile = null;
   profileLoaded = Promise.resolve();
@@ -1586,6 +1649,7 @@ $("deny-2").addEventListener("click", () => leave(false));
 $("advanced").addEventListener("click", showAccount);
 /** What the person's own pages say when nobody is signed in, and when this browser is locked. */
 const OWN_PAGES = {
+  profile: { open: showProfile, signIn: "Sign in first, then edit your public profile.", locked: "your public profile opens" },
   files: { open: () => showFiles(), signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
   wallet: { open: () => showEcash(), signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
   library: { open: () => showLibrary(), signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
@@ -1596,6 +1660,9 @@ const OWN_PAGES = {
  * PIN typed there opens that one alone: this one used to stay locked, and the wallet said "Sign in first".
  */
 const openOwnPage = async (mode) => {
+  closeEditor?.();
+  closeEditor = null;
+  if (mode === "profile" && !atOwnAddress) return;
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
   who = await readWho();
@@ -1714,7 +1781,7 @@ const windowFor = (mode, world) => {
   // A world's question: the window answers that world's signer, found beside this panel (window.ts, `viaPanel`).
   if ((mode === "ask" || mode === "switch") && world) return { url: new URL(`../#${mode === "switch" ? "panel-switch" : "panel"}=${encodeURIComponent(world)}`, location.href).href, own: false };
   // Anything else is the person's own: their account, files, wallet or purchases, at BitLogin's own address.
-  const door = mode === "files" ? "#files" : mode === "wallet" ? "#wallet" : mode === "library" ? "#purchases" : "";
+  const door = mode === "profile" ? "#profile" : mode === "files" ? "#files" : mode === "wallet" ? "#wallet" : mode === "library" ? "#purchases" : "";
   return { url: new URL(`../${door}`, location.href).href, own: true };
 };
 /**
@@ -1993,6 +2060,8 @@ if (inPanel) {
     await first;
   }
 } else if (atOwnAddress) {
+  $("open-profile").onclick = () => void openFromButton("profile");
+  pageActions(accountActions, () => closeEditor?.draft());
   document.title = `BitLogin — ${ACCOUNT_NAME}`;
   for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
   const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);

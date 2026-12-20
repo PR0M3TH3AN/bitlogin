@@ -184,3 +184,25 @@ the one file system everywhere: BitLogin, BitRelay's Files tab, and BitPortal.
   files over 50 MB; sharing a private file with another person.
 - `saveFile` / `pickFile` on the client library, for an application.
 - A real Blossom server has not been tried.
+
+## Standalone Files and the browser menu
+
+On the standalone account page, [page actions v1](page-actions.md) can show
+the current folder and range, a way up or back to the account, and the names
+in the same order as Files. Folder rows show an item count. File rows say
+Private or Public and show the size. Selecting the current folder focuses
+the breadcrumb. Selecting a file shows its controls in BitLogin. Download,
+copy link, send, payment and changes still require interaction on the page.
+
+Up to 22 entries fit beside the two navigation rows. Larger folders show
+20 entries at a time, leaving room for Previous items and Next items. A
+paging press focuses the first row of that group on the page. Reopen the
+menu for the new group. Changing folders resets the range.
+
+BitLogin checks the displayed account, worker and cached public identity
+before offering filenames and again before navigating. On a redraw, account
+change or dismissal, an outstanding menu receives an empty string on its
+original port before closure. A hidden, busy or checking view, a site
+request, a move or copy in progress, and a confirmation have no Files
+choices. Only text labels cross the port. No identity, internal IDs, keys,
+links or file bytes are included.
