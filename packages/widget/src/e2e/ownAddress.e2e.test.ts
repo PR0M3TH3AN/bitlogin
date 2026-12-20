@@ -60,6 +60,47 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
     for (const relay of relays) await relay.close();
   });
 
+  it("the public form only reviews a current menu draft and never publishes from the port", async () => {
+    const browser = await playwright!.chromium.launch();
+    try {
+      const context = await browser.newContext({serviceWorkers:"block"});
+      const page = await context.newPage();
+      await page.goto(site.origin + "/connect/");
+      // Import in the browser so Vite does not rewrite it as a server-side module.
+      await page.evaluate('import("/assets/profile-editor.js").then(m => { window.testEditor=m.editProfile; })');
+      const result = await page.evaluate(async () => {
+        const editProfile = (window as any).testEditor;
+        const root = document.body.appendChild(document.createElement("section"));
+        let saves = 0;
+        let same = true;
+        const cancel = editProfile({
+          root, account:{pubkey:"me",npub:"test"}, current:async()=>same, close:()=>{}, published:()=>{},
+          worker:{
+            publicProfileRead:async()=>({pubkey:"me",revision:"1",fields:{name:"First",display_name:"",about:""}}),
+            publicProfileSave:async()=>{ saves++; return {accepted:2}; }
+          }
+        });
+        await new Promise(done=>setTimeout(done,0));
+        const updated=["Public","Second","About"];
+        const stale=cancel.draft();
+        const input=root.querySelector("input")!;
+        input.value="Local";
+        await stale.review(updated);
+        const local=input.value;
+        same=false;
+        await cancel.draft().review(updated);
+        const changed=input.value;
+        same=true;
+        await cancel.draft().review(updated);
+        const preview=root.querySelector(".profile-after")?.textContent;
+        const done=cancel.draft();
+        cancel();
+        return {local,changed,preview,reviewClosed:!done,saves,empty:!root.childElementCount};
+      });
+      expect(result).toEqual({local:"Local",changed:"Local",preview:"Public",reviewClosed:true,saves:0,empty:true});
+    } finally { await browser.close(); }
+  },30000);
+
   it(
     "is the account page, signed out and signed in, with its doors, the lock and a fresh proof for the key",
     async () => {
@@ -106,6 +147,38 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await demo.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
         const npub = ((await demo.locator(".pubkey").first().textContent({ timeout: 120_000 })) ?? "").trim();
         expect(npub).toMatch(/npub1/u);
+
+        // The public profile uses a separate review and a real user click on the account page.
+        await page.setViewportSize({width:480,height:760});
+        await page.goto(`${site.origin}/connect/#profile`, { waitUntil: "domcontentloaded" });
+        const editor=page.locator("#public-profile");
+        await editor.getByLabel("Public username").waitFor({timeout:15000});
+        await editor.getByLabel("Public username").fill("guest-sample");
+        await editor.getByLabel("Display name").fill("Sample Visitor");
+        await editor.getByLabel("About you").fill("Building a little world.");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        if (process.env.PROFILE_SHOTS) await editor.screenshot({ path:join(process.env.PROFILE_SHOTS,"edit.png") });
+        await editor.getByText("Review changes").click();
+        await editor.getByText("Keep editing").click();
+        expect(await editor.getByLabel("Display name").inputValue()).toBe("Sample Visitor");
+        await editor.getByText("Review changes").click();
+        const published=()=>relays.filter(r=>r.storedEvents().some(e=>e.kind===0 && JSON.parse(e.content).name==="guest-sample"));
+        const publish = editor.getByText("Publish public profile");
+        await publish.evaluate(el => (el as HTMLButtonElement).click());
+        expect(published()).toHaveLength(0);
+        if (process.env.PROFILE_SHOTS) await editor.screenshot({ path:join(process.env.PROFILE_SHOTS,"review.png") });
+        // An existing profile and its replacement must be in distinct seconds.
+        await page.waitForTimeout(1100);
+        await publish.click();
+        await editor.getByText("Done",{exact:true}).waitFor({timeout:15000});
+        expect(published().length).toBeGreaterThanOrEqual(2);
+        await page.reload();
+        await editor.getByLabel("Display name").waitFor({timeout:15000});
+        expect(await editor.getByLabel("Display name").inputValue()).toBe("Sample Visitor");
+        expect(await editor.getByLabel("About you").inputValue()).toBe("Building a little world.");
+        await editor.getByText("Cancel").click();
+        await page.setViewportSize({width:1280,height:720});
+        await page.goto(`${site.origin}/demo.html`, { waitUntil:"domcontentloaded" });
 
         // ---- At its own address: signed in at once, as the same account, with no second sign-in.
         await page.goto(`${site.origin}/connect/`, { waitUntil: "domcontentloaded" });

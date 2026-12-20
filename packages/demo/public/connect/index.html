@@ -567,6 +567,7 @@
     <div id="widget-slot"></div>
     <div class="cta-row"><button id="deny-2" class="btn secondary" type="button">Not now</button></div>
   </section>
+  <section id="public-profile" class="connect-card" aria-live="polite" hidden></section>
   <section id="account" class="connect-card" hidden>
     <h1 data-bitlogin-name="account">My account</h1>
     <div id="guest" class="connect-known" data-panel-only hidden>
@@ -596,6 +597,7 @@
     <!-- The account itself first, before the doors to Files, Purchases and the wallet (the owner and the orchestrator,
          2026-12-16: below them it was missed). -->
     <div id="account-slot"></div>
+    <button id="open-profile" class="ecash-door" type="button" data-own-only hidden><span class="ecash-door-name">Edit public profile</span><span class="ecash-door-what">Review your username, display name and bio before publishing</span></button>
     <button id="open-files" class="ecash-door" type="button"><span class="ecash-door-name">Files <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Your files and folders, public or private, kept on servers you choose</span></button>
     <button id="open-library" class="ecash-door" type="button"><span class="ecash-door-name">Purchases <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Receipts for what you've bought in a world</span></button>
     <button id="open-ecash" class="ecash-door" type="button"><span class="ecash-door-name">Ecash wallet <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Sats you can spend in a world with one press</span></button>

@@ -143,6 +143,7 @@ import {
 } from "../embedded/takeBack.js";
 import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSION_KEY, SIGNER_CHANNEL } from "../publicSession.js";
 import { LaneQueue } from "./serialQueue.js";
+import { publicFields, editedProfile, type ProfileDraft } from "./profileEdit.js";
 import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
@@ -4321,6 +4322,35 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return publishOwn(signer.signEvent(unsigned), signer.getPublicKey());
     }
 
+    case "publicProfileRead":
+    case "publicProfileSave": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly || session.deviceGrant || !session.accountId || onOwnStorage || !isSignInAddress(selfOrigin()))
+        throw Error("Open your full account at BitLogin.");
+      const me = signer.getPublicKey();
+      const base = [...new Set([...session.relays,...discoveryRelayUrls,...vaultRelayUrls])].slice(0,10);
+      const discovery = readPool(base);
+      let mine: string[];
+      try {
+        const lists = await discovery.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 });
+        if (!lists.quorumMet || lists.respondedCount < 2) throw Error("Cannot check your relays.");
+        mine = writeRelaysFrom(lists.outcomes.flatMap(o => o.events),me);
+      } finally { discovery.closeAll(); }
+      const pool = readPool([...new Set([...mine,...base])].slice(0,16));
+      try {
+        const found = await pool.queryQuorum({ kinds: [0], authors: [me], limit: 2 });
+        if (!found.quorumMet || found.respondedCount < 2) throw Error("Cannot check your profile.");
+        const current = found.outcomes.flatMap(o => o.events)
+          .filter(e => e.kind === 0 && e.pubkey === me && verifyNostrEvent(e))
+          .sort((a,b) => b.created_at-a.created_at || a.id.localeCompare(b.id))[0];
+        if (requireUnlocked().signer !== signer) throw Error("Account changed.");
+        if (action === "publicProfileRead") return publicFields(me,current);
+        const event = signer.signEvent(editedProfile(me,current,payload as ProfileDraft,Math.floor(Date.now()/1000)));
+        const accepted = countAcknowledgements(await pool.publishAll(event,6000));
+        return { accepted };
+      } finally { pool.closeAll(); }
+    }
+
     case "profileContent": {
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
@@ -4634,7 +4664,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",

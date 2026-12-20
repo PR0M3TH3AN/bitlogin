@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased
+
+- Added public profile review and publishing to the top-level account page. The headless worker rechecks verified metadata before updating the three editable fields. Signer-only sessions and delegated device grants cannot use these operations.
+- Standalone account views can offer navigation choices to the active browser menu. Opening a choice never publishes a profile or initiates payment.
+
 ## 2026-12-18 (public site privacy)
 
 - Moved the public page counter preference into Privacy in the footer. Existing opt-outs are preserved. The hosted widget and signer are unchanged.

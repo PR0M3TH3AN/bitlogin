@@ -2096,3 +2096,7 @@ The static client provides key generation, password derivation, encryption, reco
 No central provider must possess the identity, operate an account database, or send a password-reset email.
 
 BitLogin succeeds when an ordinary user experiences a normal account while retaining the ability to recover, export, and use the underlying identity through independent compatible clients.
+
+### Reviewing public metadata on the account page
+
+At its own top-level address BitLogin may present an editor for the public name, display name and about text of a kind 0 profile. This does not change the login or any wire format. Read the newest verified kind 0 from the user's write and discovery relays before editing and again before publishing. Require at least two answering relays, a matching account and event revision, and a fresh explicit confirmation of the exact changes. Preserve other fields and tags. Refuse unreadable metadata and conflicting revisions. Only the full unlocked worker may sign. A page action may navigate to the editor but may never submit it. Report relay acknowledgements and distinguish partial publication from failure.
