@@ -44,3 +44,24 @@ it("a public draft can request review only, with three bounded lines",()=>{
   }
   expect(review).toHaveBeenCalledTimes(1);
 });
+it("withdraws a profile on an account change, even if that account returns", () => {
+  let channel;
+  vi.stubGlobal("BroadcastChannel",class {
+    constructor() { channel=this; }
+    close=vi.fn();
+  });
+  try {
+    const p=port();
+    const review=vi.fn(async()=>{});
+    const cancel=offer(p,()=>true,[],{lines:["first","",""],review},true);
+    const stale=p.onmessage;
+    channel.onmessage({data:{account:true}});
+    channel.onmessage({data:{account:true}});
+    stale({data:"public-profile/1\nsecond\n\n"});
+    cancel();
+    expect(p.postMessage.mock.calls).toEqual([["public-profile/1\nfirst\n\n"],[""]]);
+    expect(p.close).toHaveBeenCalledTimes(1);
+    expect(channel.close).toHaveBeenCalledTimes(1);
+    expect(review).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});

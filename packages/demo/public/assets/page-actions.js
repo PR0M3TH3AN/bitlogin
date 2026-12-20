@@ -7,7 +7,7 @@ export function fromBrowser(event) {
 }
 
 function text(s, size) {
-  return s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/gu, " ").trim()
+  return s.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/gu, " ").trim()
     .slice(0, size).replace(/[\uD800-\uDBFF]$/u, "");
 }
 
@@ -15,17 +15,29 @@ export function labels(rows) {
   return rows.slice(0, 24).map(r => (text(r.title, 96) || "Untitled") + "\t" + text(r.detail, 56)).join("\n");
 }
 
-export function offer(port, visible, rows, draft) {
+export function offer(port, visible, rows, draft, watchAccount = false) {
   const duration = draft ? 180000 : 30000;
   const deadline = performance.now() + duration;
   let stopped = false;
-  const stop = () => {
+  let channel;
+  const stop = (withdraw = false) => {
+    if (stopped) return;
     stopped = true;
     clearTimeout(timer);
+    channel?.close();
     port.onmessage = null;
-    port.close();
+    try {
+      if (withdraw) port.postMessage("");
+    } finally { port.close(); }
   };
-  const timer = setTimeout(stop, duration);
+  const cancel = () => stop(true);
+  const timer = setTimeout(cancel, duration);
+  if (watchAccount) {
+    try {
+      channel = new BroadcastChannel("bitlogin-signer:v1");
+      channel.onmessage = ({ data }) => { if (data?.account === true) cancel(); };
+    } catch { /* Recheck the stored account on selection even without a channel. */ }
+  }
   port.onmessage = ({ data }) => {
     if (stopped) return;
     stop();
@@ -40,18 +52,19 @@ export function offer(port, visible, rows, draft) {
   };
   port.postMessage(draft ? ["public-profile/1",...draft.lines].join("\n") : labels(rows));
   if (!draft && !rows.length) stop();
-  return stop;
+  // Files controls its own revocation, including asynchronous folder validation.
+  return watchAccount ? cancel : stop;
 }
 
 export function pageActions(choices, publicDraft) {
   let cancel = () => {};
   const visible = () => window.top === window && !window.opener && !document.hidden;
-  window.addEventListener("pagehide", () => cancel());
+  for (const type of ["pagehide","hashchange","input"]) window.addEventListener(type, () => cancel());
   document.addEventListener("visibilitychange", () => { if (!visible()) cancel(); });
   window.addEventListener("message", event => {
     if (!visible() || !fromBrowser(event)) return;
     cancel();
     const draft = publicDraft?.();
-    cancel = offer(event.ports[0],visible,draft ? [] : choices().slice(0,24),draft);
+    cancel = offer(event.ports[0],visible,draft ? [] : choices().slice(0,24),draft,true);
   });
 }
