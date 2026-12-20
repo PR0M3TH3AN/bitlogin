@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inHeadsetBrowser } from "./headset.js";
+import { approvalWindowFeatures, inHeadsetBrowser } from "./headset.js";
 
 describe("a headset's browser", () => {
   it("is BitBrowser, Wolvic, the Quest's own browser, or Pico's", () => {
@@ -8,6 +8,11 @@ describe("a headset's browser", () => {
     expect(inHeadsetBrowser("Mozilla/5.0 (Linux; Android 10; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/36.0.0 Chrome/132.0 VR Safari/537.36")).toBe(true);
     expect(inHeadsetBrowser("Mozilla/5.0 (X11; Linux x86_64; Quest) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0 Safari/537.36")).toBe(true);
     expect(inHeadsetBrowser("Mozilla/5.0 (Linux; Android 10; Pico 4) AppleWebKit/537.36 (KHTML, like Gecko) PicoBrowser/3.3 Chrome/105.0 VR Safari/537.36")).toBe(true);
+  });
+
+  it("requests a wide approval window only for a headset", () => {
+    expect(approvalWindowFeatures("Wolvic/1.8 BitBrowser/0.4.0")).toBe("popup,width=1140,height=760");
+    expect(approvalWindowFeatures("Mozilla/5.0 Chrome/134.0")).toBe("popup,width=480,height=760");
   });
 
   it("is not a desk's or a phone's", () => {

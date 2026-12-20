@@ -1,0 +1,125 @@
+/** Layout only. Serve the actual review page and styles with synthetic permissions, no signer or account. */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { expect, it } from "vitest";
+import { describePermissions, readPermissions } from "../embedded/permissions.js";
+
+const root = join(import.meta.dirname, "../../../demo/public");
+const site = "https://portal.bitblocks.network";
+const words = describePermissions(readPermissions({
+  sign: [1, 13, 10050, 22242, 27300, 27302, 27303, 30004, 30078, 37300, 37305],
+  read: [13, 30078], appData: ["bitportal/"]
+})!, site);
+
+it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable from a small phone to a wide headset", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ colorScheme: "dark" });
+    await page.route("**/*", (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === "/connect/" || pathname === "/pair/") {
+        const html = readFileSync(join(root, pathname, "index.html"), "utf8");
+        return route.fulfill({ contentType: "text/html", body: html.replace(/<script\b[^>]*><\/script>/gu, "") });
+      }
+      if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(root, pathname) });
+      return route.abort();
+    });
+    const loadRenderer = () => page.evaluate('import("/assets/approval.js").then(({showPermissions, followReviewDetails}) => { window.showPermissions = showPermissions; followReviewDetails(document); })');
+    await page.goto("https://review.test/connect/");
+    await loadRenderer();
+    await page.evaluate(async ({ site, words }) => {
+      const { showPermissions } = window as any;
+      const el = (id: string) => document.getElementById(id)!;
+      el("status").textContent = "";
+      el("ask-app").hidden = el("remember-app-row").hidden = false;
+      el("ask-app").classList.add("is-portal");
+      el("app-title-name").textContent = "BitPortal";
+      el("app-access").textContent = "What BitPortal can do without asking again";
+      el("app-site").textContent = site;
+      el("app-site").classList.add("recognized");
+      el("app-known").hidden = false;
+      el("app-known-name").textContent = "BitPortal";
+      el("app-who").textContent = "Alex Rivera";
+      el("app-who-pic").textContent = "A";
+      el("app-who-full").textContent = el("app-who-key").textContent = "npub1" + "s".repeat(58);
+      el("remember-app-label").textContent = "Remember on this device";
+      showPermissions(el("ask-app"), words);
+      await document.fonts.ready;
+    }, { site, words });
+    const card = page.locator("#ask-app");
+    expect(await card.locator("[data-count]").textContent()).toBe("(13 permissions)");
+    expect(await card.locator("[data-summary=sensitive]").innerText()).toMatch(/private messages.*terminal/u);
+    expect(await card.locator("li:visible").count()).toBe(0);
+    for (const [width, height, headset] of [[480,760,false], [390,844,false], [320,640,false], [480,760,true], [1140,760,true]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate((vr) => document.documentElement.classList.toggle("headset", vr), headset);
+      const switchLines = await page.locator("#switch-app").evaluate((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        return range.getClientRects().length;
+      });
+      expect(switchLines).toBe(1);
+      const siteBox = (await page.locator("#app-site").boundingBox())!;
+      const review = (await page.locator("#app-access").boundingBox())!;
+      const allow = (await page.locator("#allow-app").boundingBox())!;
+      expect(allow.height).toBeGreaterThanOrEqual(headset ? 60 : 44);
+      if (width > 800) expect(review.x).toBeGreaterThan(siteBox.x + siteBox.width);
+      else expect(review.y).toBeGreaterThan(siteBox.y);
+      if (process.env.BITLOGIN_SHOTS) await page.screenshot({
+        fullPage: true, path: join(process.env.BITLOGIN_SHOTS, `review-${headset ? "vr" : "window"}-${width}.png`)
+      });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      if (width >= 390) expect(allow.y + allow.height, `${width}px, headset=${headset}`).toBeLessThanOrEqual(height);
+    }
+    await card.locator("summary").click();
+    await page.waitForFunction(() => document.querySelector("#ask-app .approval-summary")!.scrollTop > 0, null, { timeout: 3000 });
+    expect(await card.locator("#app-ordinary li").allTextContents()).toEqual(words.ordinary);
+    expect(await card.locator("#app-sensitive li").allTextContents()).toEqual(words.sensitive);
+    await card.locator("li").last().scrollIntoViewIfNeeded();
+    await page.locator("#remember-app").uncheck();
+    expect(await page.locator("#remember-app").isChecked()).toBe(false);
+    await page.evaluate(async () => {
+      const { showPermissions } = window as any;
+      showPermissions(document.querySelector("#ask-app"), { ordinary: ["sign unknown kind 999 <img>"], sensitive: [] });
+    });
+    expect(await card.locator("details[open]").count()).toBe(0);
+    expect(await card.locator("[data-sensitive]").isVisible()).toBe(false);
+    expect(await card.locator("[data-summary=ordinary]").innerText()).toContain("999 <img>");
+    expect(await card.locator("li").count()).toBe(1);
+    // Keep the exact origin, decision and any warning readable even in a constrained host.
+    for (const id of ["ask", "confirm", "guests", "item", "look", "wallet", "ecash", "shop", "files"]) {
+      await page.evaluate((id) => {
+        const section = document.getElementById(id)!;
+        for (const other of document.querySelectorAll<HTMLElement>("section.connect-card")) other.hidden = other !== section;
+        const site = section.querySelector(".connect-site")!;
+        site.textContent = "https://" + "long-host.".repeat(12) + "example.test";
+        const asker = document.getElementById(id + "-for");
+        if (asker) asker.hidden = false;
+        for (const view of section.querySelectorAll<HTMLElement>("[data-files], [data-ecash], [data-shop]")) {
+          view.hidden = (view.dataset.files ?? view.dataset.shop ?? view.dataset.ecash) !== (id === "files" ? "browse" : "confirm");
+        }
+        if (id === "files") document.getElementById("files-save")!.hidden = false;
+        if (id === "ask") document.getElementById("remember-row")!.hidden = false;
+        if (id === "confirm") document.getElementById("confirm-warning")!.textContent = "Anyone can see this change.";
+      }, id);
+      for (const width of [320, 1140]) {
+        await page.setViewportSize({ width, height: 760 });
+        await page.evaluate((wide) => document.documentElement.classList.toggle("headset", wide), width === 1140);
+        expect(await page.locator(`#${id} .connect-site`).isVisible(), id).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), id).toBe(width);
+      }
+    }
+    await page.goto("https://review.test/pair/");
+    await loadRenderer();
+    await page.evaluate(async (words) => {
+      const { showPermissions } = window as any;
+      document.getElementById("step-ask")!.hidden = document.getElementById("ask-app")!.hidden = false;
+      showPermissions(document.querySelector("#ask-app"), words);
+    }, words);
+    expect(await page.locator("#ask-app-sensitive-block").isVisible()).toBe(true);
+    expect(await page.locator("#ask-app-sensitive li").allTextContents()).toEqual(words.sensitive);
+  } finally {
+    await browser.close();
+  }
+});

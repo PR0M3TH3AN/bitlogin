@@ -7,3 +7,8 @@
 export function inHeadsetBrowser(userAgent: string): boolean {
   return /\b(?:BitBrowser|Wolvic|OculusBrowser|PicoBrowser)\//u.test(userAgent) || /\bQuest\b/u.test(userAgent);
 }
+
+/** A headset can fit the account and review side by side. Hosts may still constrain the window. */
+export function approvalWindowFeatures(userAgent: string): string {
+  return inHeadsetBrowser(userAgent) ? "popup,width=1140,height=760" : "popup,width=480,height=760";
+}
