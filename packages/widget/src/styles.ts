@@ -348,6 +348,11 @@ button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px;
   font-size: 13px;
   margin: 12px 0;
 }
+.approval-title { text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.wallet-origin { text-align: center; overflow-wrap: anywhere; margin: 0 0 14px; }
+.approval-info summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--bl-accent); cursor: pointer; }
+.approval-title ~ button, .approval-title ~ form button, .approval-info ~ button { min-height: 48px; border-radius: 28px; }
+.approval-title ~ .notice { font-size: 14px; line-height: 1.45; border-radius: 13px; overflow-wrap: anywhere; }
 .notice.warn { background: var(--bl-warn-bg); color: var(--bl-warn); }
 .notice.error { background: var(--bl-danger-bg); color: var(--bl-danger); }
 .notice.info { background: var(--bl-input-bg); color: var(--bl-fg); border: 1px solid var(--bl-border); }

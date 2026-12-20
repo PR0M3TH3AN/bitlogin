@@ -9,8 +9,10 @@
 // (BitPortal's shell), where the world's menu is, so the visitor never leaves the world. Then it finds the signer in
 // the client's frames, not the opener's, and tells the client when it is done instead of closing a window. The client
 // is told nothing else: no key, no name, no account.
+import { followReviewDetails, showPermissions } from "./approval.js";
 import {
   ACCOUNT_NAME,
+  approvalWindowFeatures,
   inHeadsetBrowser,
   PANEL_CLIENTS,
   panelClientAllowed,
@@ -57,6 +59,7 @@ import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 const readWho = async () => readCachedSession({ indexedDB: (await grantedStorageHandle().catch(() => null))?.indexedDB });
 
 const $ = (id) => document.getElementById(id);
+followReviewDetails(document);
 /** Whether this is the panel, by its own address. /connect/ itself may never be framed. */
 const inPanel = location.pathname.includes("/connect/panel/");
 // In a headset's browser (docs/sign-in-window.md SW21): BitBrowser shows this window as a panel over the world, read
@@ -163,7 +166,13 @@ if (inPanel && typeof ResizeObserver === "function") {
 }
 /** What a press that ends the question says to the person: a window they close, or a panel. */
 const here = inPanel ? "panel" : "window";
+// Keep live announcements when switching views without repeating the visible question.
+const announce = (text) => {
+  status(text);
+  $("status").classList.add("approval-announcement");
+};
 const status = (text) => {
+  $("status").classList.remove("approval-announcement");
   $("status").textContent = text;
   // The press that reloads an out-of-date page goes with the line that says so, and with nothing else.
   $("reload-updated").hidden = true;
@@ -248,8 +257,7 @@ const prepare = () =>
     return session;
   })());
 /**
- * Who they are signing in as: the name and picture from their own signed profile, the whole key, and the line
- * about them. Before relays answer, and where there is no profile, the name the sign-in address knows them by.
+ * Show the account name, picture and abbreviated key. More info includes the full key and profile line. Before relays answer, and where there is no profile, the name the sign-in address knows them by.
  * Everything is written as text. The picture is an https address the worker cleaned; where it does not load, the
  * first letter of the name stands in.
  */
@@ -259,6 +267,7 @@ const paintWho = () => {
   for (const pre of ["", "app-"]) {
     $(`${pre}who`).textContent = name || "An account with no name";
     $(`${pre}who-key`).textContent = who.npub;
+    $(`${pre}who-full`).textContent = who.npub;
     $(`${pre}who-about`).textContent = profile?.about || "";
     $(`${pre}who-about`).hidden = !profile?.about;
     const pic = $(`${pre}who-pic`);
@@ -303,6 +312,10 @@ const leave = (allowed = false) => {
  */
 const lasting = (what, row, box, label, line, after) => {
   const say = () => {
+    if (what === "application") {
+      $("app-visit").hidden = !lockOn && $(box).checked;
+      $("app-visit").textContent = (lockOn ? "Your lock is on. " : "") + "Access ends when the app page is closed or reloaded.";
+    }
     $(line).textContent = lockOn
       ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site.`
       : $(box).checked
@@ -310,7 +323,7 @@ const lasting = (what, row, box, label, line, after) => {
         : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again.`;
   };
   $(row).hidden = lockOn;
-  $(label).textContent = `Remember this ${what} on this device`;
+  $(label).textContent = "Remember on this device";
   $(box).checked = !lockOn;
   $(box).onchange = () => {
     say();
@@ -384,6 +397,11 @@ const askApp = () => {
   $("app-site").textContent = found.site;
   // What BitLogin knows comes from the address, never from what the application says of itself.
   const known = knownAppName(found.site);
+  const title = known || "this application";
+  $("app-title-name").textContent = title;
+  $("app-access").textContent = `What ${title} can do without asking again`;
+  $("ask-app").classList.toggle("is-portal", known === "BitPortal");
+  $("app-site").classList.toggle("recognized", !!known);
   $("app-known-name").textContent = known || "";
   $("app-known").hidden = !known;
   $("app-unknown").hidden = !!known;
@@ -409,10 +427,8 @@ const askApp = () => {
     $("app-family-lasts").textContent = "It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed.";
     $("allow-app-family").textContent = `Stay signed in at every ${domain} site`;
   }
-  fill("app-ordinary", words.ordinary);
-  fill("app-sensitive", words.sensitive);
-  $("app-sensitive-block").hidden = words.sensitive.length === 0;
-  status("An application is asking to act as you. Check the address, and read what it asks.");
+  showPermissions($("ask-app"), words);
+  announce("An application is asking to act as you. Check the address, and read what it asks.");
   $("ask-app").hidden = false;
   askedAt = performance.now();
 };
@@ -489,7 +505,7 @@ const askLook = async () => {
   void offerServer("look", found.ask.files);
   $("look-yes").textContent = LOOK_WORDS.yes;
   $("look-no").textContent = LOOK_WORDS.no;
-  status("A site is asking to change how you look in every world. Read it first.");
+  announce("A site is asking to change how you look in every world. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("look").hidden = false;
   askedAt = performance.now();
@@ -586,7 +602,7 @@ const askItem = async () => {
   $("item-replaces").hidden = true;
   void offerServer("item", asked.files);
   $("item-yes").disabled = false;
-  status("A site is asking to publish an item you made. Read it first.");
+  announce("A site is asking to publish an item you made. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("item").hidden = false;
   askedAt = performance.now();
@@ -628,7 +644,7 @@ const askItem = async () => {
 /**
  * Signed in means signed in (docs/no-allow.md, 2026-12-16): a world posting a note, or changing who the person follows,
  * with no grant kept for it. "Are you sure?", once: a yes stands for posting and following in that world from then,
- * kept by the world's signer, and said here under the buttons (the owner, 2026-12-16). A no is for this ask only.
+ * kept by the world's signer, and shown before approval (the owner, 2026-12-16). A no is for this ask only.
  */
 const askPostOrFollow = () => {
   if (!sameAccount()) return;
@@ -644,7 +660,7 @@ const askPostOrFollow = () => {
   $("confirm-standing").hidden = false;
   $("confirm-yes").textContent = asked.what === "post" ? "Post it" : asked.add ? "Follow" : "Stop following";
   $("confirm-no").textContent = "No";
-  status(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
+  announce(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -690,7 +706,7 @@ const askUnseal = () => {
   $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Open it";
   $("confirm-no").textContent = "Don't open";
-  status("A site wants to open a record of your money.");
+  announce("A site wants to open a record of your money.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -714,7 +730,7 @@ const askSign = async () => {
     if (finished) return;
   }
   const words = describeAsked(event, current);
-  $("confirm-each").textContent = "This site is asking. It can't do this without you: you are asked each time.";
+  $("confirm-each").textContent = "You’re asked each time.";
   $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Sign it";
   $("confirm-no").textContent = "Don't sign";
@@ -724,7 +740,7 @@ const askSign = async () => {
   $("confirm-who-key").textContent = who.npub;
   $("confirm-warning").textContent = words.warning;
   fill("confirm-lines", words.lines);
-  status("A site is asking you to sign something that deserves a look. Read it first.");
+  announce("A site is asking you to sign something that deserves a look. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -822,7 +838,7 @@ const askGuests = async () => {
   $("guests-who").textContent = "";
   $("guests-who-key").textContent = key;
   $("guests-what").textContent = "";
-  status("A world you keep is asking to change who may come in.");
+  announce("A world you keep is asking to change who may come in.");
   toClient({ t: "size", size: "menu" });
   $("guests").hidden = false;
   const session = await prepare().catch(() => null);
@@ -917,7 +933,7 @@ const showEcash = async (back) => {
 const askWallet = () => {
   if (!sameAccount()) return;
   $("wallet-site").textContent = found.site;
-  status("A site is asking to use a wallet.");
+  announce("A site is asking to use a wallet.");
   toClient({ t: "size", size: "tall" });
   $("wallet").hidden = false;
   $("wallet-no").onclick = () => void answered(null);
@@ -956,6 +972,7 @@ const ask = () => {
   void prepare().catch(() => {});
   if (found.wants) return askApp();
   $("site").textContent = found.site;
+  $("ask").querySelector("details").open = false;
   // It asked for more than it may have here: said plainly, so the smaller question is not mistaken for all of it.
   $("turned-down").hidden = !found.turnedDown;
   paintWho();
@@ -965,7 +982,7 @@ const ask = () => {
   familyAsked = !lockOn && found.familyAsked === true && !!found.family && !familyDeclined(found.family);
   lasting("site", "remember-row", "remember", "remember-label", "lasts", showFamily);
   showFamily();
-  status("A site is asking to sign notes as you. Check the address.");
+  announce("A site is asking to sign notes as you. Check the address.");
   $("ask").hidden = false;
   // Allow is never given the keys unasked: a key meant for the site, pressed as this window came up, must not land on it.
   askedAt = performance.now();
@@ -1727,7 +1744,7 @@ const noStorage = (mode, world) => {
   });
   $("no-storage-open").onclick = () => {
     const { url, own } = windowFor(mode, world);
-    const opened = window.open(url, "bitlogin", "popup,width=480,height=760");
+    const opened = window.open(url, "bitlogin", approvalWindowFeatures(navigator.userAgent));
     if (!opened) return void ($("no-storage-blocked").hidden = false);
     // At its own address, the window is the person's own page: it is opened by nobody.
     if (own) opened.opener = null;

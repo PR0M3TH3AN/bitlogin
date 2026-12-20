@@ -9,6 +9,7 @@
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="../assets/site.css" />
 <link rel="stylesheet" href="../assets/connect.css" />
+<link rel="stylesheet" href="../assets/approval.css" />
   <script type="module" src="../assets/release.js"></script>
 </head>
 <body class="connect">
@@ -31,12 +32,17 @@
       <div class="cta-row"><a class="btn primary" href="../connect/">Make an account, or sign in</a></div>
     </div>
 
-    <div id="step-holding" hidden>
-      <p><strong id="holding-ask">Is the code on a page whose address bar says bitlogin.network, on a device you are holding?</strong></p>
-      <p class="connect-small">A world can draw anything inside it, a code too. Only BitLogin's own page, outside the world, shows a code you can trust.</p>
-      <div class="cta-row">
-        <button id="holding-yes" class="btn secondary" type="button">Yes</button>
+    <div id="step-holding" class="approval" hidden>
+      <div class="approval-identity">
+        <h1>Check the other device</h1>
+        <p id="holding-ask">Is the code on a page whose address bar says bitlogin.network, on a device you are holding?</p>
+      </div>
+      <div class="approval-summary">
+        <p class="connect-warning">A world can draw a fake code. Only trust a code on BitLogin’s own page, outside the world.</p>
+      </div>
+      <div class="cta-row approval-actions">
         <button id="holding-no" class="btn secondary" type="button">No</button>
+        <button id="holding-yes" class="btn secondary" type="button">Yes</button>
       </div>
     </div>
 
@@ -72,14 +78,19 @@
       <div class="cta-row"><button class="btn primary" type="submit">Continue</button></div>
     </form>
 
-    <div id="step-create" hidden>
-      <p><strong>Create an account for this device?</strong></p>
-      <p id="create-device" class="connect-site"></p>
-      <p id="create-site"></p>
-      <p class="connect-small">It keeps the device's guest account: the same key, and everything it has. You choose a login name here, and save the password and the recovery phrase this phone shows you. This phone is signed in to the new account too.</p>
-      <div class="cta-row">
-        <button id="create-yes" class="btn primary" type="button">Create the account</button>
+    <div id="step-create" class="approval" hidden>
+      <div class="approval-identity">
+        <h1>Create an account for this device?</h1>
+        <p id="create-device" class="connect-site"></p>
+        <p id="create-site"></p>
+      </div>
+      <div class="approval-summary">
+        <p>It keeps the device's guest account: the same key, and everything it has. Choose a login name and save the password and recovery phrase shown here.</p>
+        <p class="connect-warning">This phone will also be signed in to the account.</p>
+      </div>
+      <div class="cta-row approval-actions">
         <button id="create-no" class="btn secondary" type="button">Not this one</button>
+        <button id="create-yes" class="btn primary" type="button">Create the account</button>
       </div>
     </div>
 
@@ -87,60 +98,69 @@
       <div id="widget-slot"></div>
     </div>
 
-    <div id="step-ask" hidden>
-      <p><strong id="ask-title">Sign in this device?</strong></p>
-      <p id="ask-device" class="connect-site"></p>
-      <p id="ask-site"></p>
-      <ul id="ask-account" class="connect-warning" hidden>
-        <li id="ask-account-what">It can do everything you can do here: your wallet, files, and signing in to sites.</li>
-        <li>It stays signed in until you sign out on it.</li>
-      </ul>
-      <p id="ask-code" class="connect-small"></p>
-      <p id="ask-lasts" class="connect-small"></p>
-      <div id="ask-app" hidden>
-        <p id="ask-app-name" class="connect-small" hidden></p>
-        <p class="connect-what">The application there asks to do these <strong>without asking you again</strong>. Read them before you sign the device in:</p>
-        <ul id="ask-app-ordinary"></ul>
-        <div id="ask-app-sensitive-block" class="connect-warning" hidden>
-          <p><strong>And these, which deserve a second look:</strong></p>
-          <ul id="ask-app-sensitive"></ul>
-        </div>
-        <ul>
-          <li>Everything it does as you is marked with its address.</li>
-          <li>It can't take your key or sign in anywhere else as you. Your files and their keys, your receipts and your payment settings are never written or read for it.</li>
-          <li>It lasts on the device until you sign out of that application there, or take it back on Sites you allowed.</li>
+    <div id="step-ask" class="approval" hidden>
+      <div class="approval-identity">
+        <h1 id="ask-title">Sign in this device?</h1>
+        <p id="ask-device" class="connect-site"></p>
+        <p id="ask-site" dir="ltr"></p>
+      </div>
+      <div class="approval-summary">
+        <ul id="ask-account" class="connect-warning" hidden>
+          <li id="ask-account-what">It can do everything you can do here: your wallet, files, and signing in to sites.</li>
+          <li>It stays signed in until you sign out on it.</li>
         </ul>
-        <p id="ask-app-local" class="connect-warning" hidden>This is a local copy of BitLogin, and this application is at a local address. It may ask here for things that BitLogin's real address keeps for one named site. Use an account you made for testing.</p>
-      </div>
-      <div id="ask-vr" hidden>
-        <p><strong>On this device, for these worlds:</strong></p>
-        <div class="cta-row">
-          <button id="vr-inside" class="btn secondary" type="button" aria-pressed="false"></button>
-          <button id="vr-out" class="btn secondary" type="button" aria-pressed="false"></button>
+        <p id="ask-code" class="connect-small"></p>
+        <p id="ask-lasts" class="connect-small"></p>
+        <div id="ask-app" hidden>
+          <p id="ask-app-name" class="connect-small" hidden></p>
+          <h2>What the app can do without asking again</h2>
+          <p data-summary="ordinary"></p>
+          <div id="ask-app-sensitive-block" class="connect-warning" data-sensitive hidden>
+            <strong>Sensitive access</strong>
+            <p data-summary="sensitive"></p>
+          </div>
+          <details>
+            <summary>More info <span data-count></span></summary>
+            <ul id="ask-app-ordinary" data-permissions="ordinary"></ul>
+            <ul id="ask-app-sensitive" data-permissions="sensitive"></ul>
+            <ul>
+              <li>Everything it does as you is marked with its address.</li>
+              <li>It can't take your key or sign in anywhere else as you. Your files and their keys, your receipts and your payment settings are never written or read for it.</li>
+              <li>It lasts on the device until you sign out of that application there, or take it back on Sites you allowed.</li>
+            </ul>
+          </details>
+          <p id="ask-app-local" class="connect-warning" hidden>This is a local copy of BitLogin, and this application is at a local address. It may ask here for things that BitLogin's real address keeps for one named site. Use an account you made for testing.</p>
         </div>
-        <p id="vr-line" class="connect-small" aria-live="polite"></p>
-        <p id="vr-apps" class="connect-warning" aria-live="polite" hidden></p>
+        <div id="ask-vr" hidden>
+          <p><strong>On this device, for these worlds:</strong></p>
+          <div class="cta-row">
+            <button id="vr-inside" class="btn secondary" type="button" aria-pressed="false"></button>
+            <button id="vr-out" class="btn secondary" type="button" aria-pressed="false"></button>
+          </div>
+          <p id="vr-line" class="connect-small" aria-live="polite"></p>
+          <p id="vr-apps" class="connect-warning" aria-live="polite" hidden></p>
+        </div>
+        <p id="ask-only" class="connect-small">Only sign in a device you are holding.</p>
       </div>
-      <div class="cta-row">
-        <button id="ask-family" class="btn primary" type="button" hidden></button>
-        <button id="ask-site-only" class="btn primary" type="button"></button>
+      <div class="cta-row approval-actions">
         <button id="ask-no" class="btn secondary" type="button">Not this one</button>
+        <button id="ask-site-only" class="btn primary" type="button"></button>
+        <button id="ask-family" class="btn primary" type="button" hidden></button>
       </div>
-      <p id="ask-only" class="connect-small">Only sign in a device you are holding.</p>
     </div>
 
     <p id="said" class="connect-status" role="status" hidden></p>
     <div id="again" class="cta-row" hidden><a class="btn secondary" href="./">Start again</a></div>
   </section>
 
-  <section class="connect-card" style="margin-top:1rem">
-    <h1>How this works</h1>
+  <details class="connect-card pairing-help">
+    <summary>How this works</summary>
     <ul>
       <li>Nothing is typed on the device. Your phone sends the device a key that can only sign, sealed so only that device can open it, as pressing Allow does for any site.</li>
       <li>The code lasts five minutes and works once.</li>
       <li>You can sign the device out from <a href="../sites/">Sites you allowed</a> on this phone.</li>
     </ul>
-  </section>
+  </details>
 </main>
 
 <script type="module" src="../vendor/bitlogin/bitlogin.js"></script>

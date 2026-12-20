@@ -3,11 +3,14 @@
 // number to show, and asks the person to tap the same: only then is "Sign in this headset?" put, and the yes sends
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
-import { accountPageOk, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { followReviewDetails, showPermissions } from "./approval.js";
+import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
+if (inHeadsetBrowser(navigator.userAgent)) document.documentElement.classList.add("headset");
 const $ = (id) => document.getElementById(id);
+followReviewDetails(document);
 const STEPS = ["step-out", "step-holding", "step-code", "step-qr", "step-number", "step-type", "step-create", "step-secure", "step-ask"];
 /** The press guard, as on Allow: a button shown less than this long ago does nothing (a tap meant for what was there). */
 const GUARD_MS = 900;
@@ -351,10 +354,7 @@ const ask = () => {
   $("ask-app").hidden = !app;
   if (app) {
     const words = describePermissions(app, offer.site);
-    const fill = (id, lines) => $(id).replaceChildren(...lines.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
-    fill("ask-app-ordinary", words.ordinary);
-    fill("ask-app-sensitive", words.sensitive);
-    $("ask-app-sensitive-block").hidden = words.sensitive.length === 0;
+    showPermissions($("ask-app"), words);
     // Its own name only where BitLogin has none for it, and said as its own word.
     $("ask-app-name").textContent = app.name && !known ? `It calls itself ${app.name}. Anyone can call themselves anything: go by the address.` : "";
     $("ask-app-name").hidden = !app.name || !!known;

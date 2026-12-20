@@ -3163,7 +3163,11 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderScreenHead("Sign in with your extension")}
           <p class="sub">Your Nostr signer extension reports this identity:</p>
           <div class="credential-box">${escapeHtml(this.extensionPreviewNpub)}</div>
-          <p class="small">Check this is the profile you expect — extensions can hold more than one. BitLogin never sees this identity's private key; your extension signs on its behalf. This session lasts until you log out or leave the page, and BitLogin account features (wallet connections, password rotation, recovery) stay with BitLogin accounts.</p>
+          <p>Check the account above. Your extension signs for you until you log out or leave this page.</p>
+          <details class="approval-info">
+            <summary>More info</summary>
+            <p class="small">An extension can hold more than one identity. Your private key stays in your extension. Wallet connections, password changes and recovery require a BitLogin account.</p>
+          </details>
           ${this.renderError()}
           <button class="primary" type="button" data-action="extension-continue">This is me — continue</button>
         `;
@@ -3247,7 +3251,11 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderScreenHead("Remote signer connected")}
           <p class="sub">Your signer reports this identity:</p>
           <div class="credential-box">${escapeHtml(this.pendingBunker?.npub ?? "")}</div>
-          <p class="small">Check this is the profile you expect. Your private key stays in your signer — each signature is requested over relays, and your signer can require approval or be disconnected at any time. This session lasts until you log out or leave the page; BitLogin account features (wallet connections, password rotation, recovery) stay with BitLogin accounts.</p>
+          <p>Check the account above. Your remote signer signs for you until you log out or leave this page.</p>
+          <details class="approval-info">
+            <summary>More info</summary>
+            <p class="small">Your signer keeps your private key and receives requests over relays. It can require approval for each signature. You can disconnect at any time. Wallet connections, password changes and recovery require a BitLogin account.</p>
+          </details>
           ${this.renderError()}
           <button class="primary" type="button" data-action="bunker-continue">This is me — continue</button>
         `;
@@ -3656,14 +3664,15 @@ export class BitLoginAuthElement extends HTMLElement {
         if (!request || !candidate) return `<div class="notice error">No wallet request is in progress.</div>`;
         const connectedOn = new Date(candidate.createdAt * 1000).toLocaleDateString();
         return `
-          <h2>Share a wallet with ${escapeHtml(request.appName)}?</h2>
+          <h2 class="approval-title">Share a wallet with ${escapeHtml(request.appName)}?</h2>
+          <p class="wallet-origin" dir="ltr">${escapeHtml(request.origin)}</p>
           ${request.reason ? `<p class="sub">Reason given: ${escapeHtml(request.reason)}</p>` : ""}
           ${this.renderError()}
           <div class="credential-box">
             <strong>${escapeHtml(candidate.label)}</strong><br />
             Connected ${escapeHtml(connectedOn)} · wallet ${escapeHtml((candidate.walletPubkey ?? "").slice(0, 10))}…
           </div>
-          <div class="notice info">${escapeHtml(request.appName)} will receive this connection and can spend within the budget your wallet enforces, until you revoke it from Wallet connections.</div>
+          <div class="notice warn"><strong>Spending access</strong><br />The app receives this connection and can spend within your wallet’s budget until you revoke it at the wallet.</div>
           <button class="primary" type="button" data-action="vault-approve" ${this.busy ? "disabled" : ""}>
             ${this.busy ? '<span class="spinner"></span>Sharing…' : "Use this wallet"}
           </button>
@@ -3683,10 +3692,12 @@ export class BitLoginAuthElement extends HTMLElement {
             }</div>`
           : "";
         return `
-          <h2>Connect a wallet for ${escapeHtml(request.appName)}</h2>
+          <h2 class="approval-title">Connect a wallet for ${escapeHtml(request.appName)}</h2>
+          <p class="wallet-origin" dir="ltr">${escapeHtml(request.origin)}</p>
           ${request.reason ? `<p class="sub">Reason given: ${escapeHtml(request.reason)}</p>` : ""}
           ${unsavedNotice}
           ${this.renderError()}
+          <div class="notice warn"><strong>Spending access</strong><br />Set a budget at your wallet. Only the wallet can enforce it.</div>
           <button class="primary" type="button" data-action="vault-bc" ${this.busy ? "disabled" : ""}>
             ${this.busy ? '<span class="spinner"></span>Waiting for your wallet…' : "Connect a wallet"}
           </button>
@@ -3700,7 +3711,6 @@ export class BitLoginAuthElement extends HTMLElement {
               ${this.vaultUnsaved ? "Share without saving" : "Save and share"}
             </button>
           </form>
-          <div class="notice info">Set a spending budget on the wallet's own authorization page — the wallet is the only place a budget is actually enforced.</div>
           <button class="link" type="button" data-action="vault-cancel">Cancel</button>
         `;
       }
@@ -3709,8 +3719,8 @@ export class BitLoginAuthElement extends HTMLElement {
         const offer = this.vaultOffer;
         if (!offer) return `<div class="notice error">No wallet offer is in progress.</div>`;
         return `
-          <h2>Save this wallet to your BitLogin?</h2>
-          <p class="sub">${escapeHtml(offer.appName)} just connected a wallet on this device. Saved to your BitLogin, the connection follows you — on a new device it's one tap instead of another paste.</p>
+          <h2 class="approval-title">Save this wallet to BitLogin?</h2>
+          <p class="sub">${escapeHtml(offer.appName)} connected a wallet on this device. Saving the connection makes it available on your other devices.</p>
           ${this.renderError()}
           <label for="vaultOfferLabel">Name this connection</label>
           <input type="text" name="vaultOfferLabel" id="vaultOfferLabel" autocomplete="off" maxlength="120" value="${escapeHtml(offer.label)}" />
@@ -3755,7 +3765,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "rollback-confirm":
         return `
-          <h2>This looks like a stale or revoked credential</h2>
+          <h2 class="approval-title">This looks like a stale or revoked credential</h2>
           <div class="notice warn">${escapeHtml(this.rollbackMessage)}</div>
           <p class="sub">This usually means the password just entered was rotated away in an earlier session on this device, and a relay hasn't caught up with that change. If you rotated your password, use the new one instead. Only continue if you're confident this is relay lag, not a stale credential.</p>
           <button class="primary" type="button" data-action="rollback-retry">Try again</button>

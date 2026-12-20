@@ -162,6 +162,10 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
         await headset.addInitScript(passkeysSay(false));
         await served(headset);
         const { world, popup, widget } = await openWindow(headset);
+        // Chromium honors the client's landscape request. BitBrowser can constrain that
+        // same popup to its narrower panel, so exercise both sizes on the actual page.
+        expect(popup.viewportSize()?.width).toBe(1140);
+        await popup.setViewportSize(PANEL);
         const errors: string[] = [];
         popup.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
         const loginName = widget.locator('form[data-form="login"] input[name="loginName"]');
@@ -216,6 +220,12 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
         await shot(popup, "2-headset-window-allow");
         const allow = await popup.locator("#allow-app").boundingBox();
         expect(allow!.height).toBeGreaterThanOrEqual(44);
+        expect(await popup.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PANEL.width);
+        await popup.setViewportSize({ width: 1140, height: PANEL.height });
+        const originBox = (await popup.locator("#app-site").boundingBox())!;
+        const accessBox = (await popup.locator("#app-access").boundingBox())!;
+        expect(accessBox.x).toBeGreaterThan(originBox.x + originBox.width);
+        await popup.setViewportSize(PANEL);
         await popup.waitForTimeout(1200);
         const closed = popup.waitForEvent("close", { timeout: 60_000 });
         await popup.locator("#allow-app").click();

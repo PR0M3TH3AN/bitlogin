@@ -1,0 +1,244 @@
+/* The window, embedded panel and device review share one reading order.
+   Only approval screens opt in. Keep the panel's own address bar and close button. */
+@font-face {
+  font-family: "Ubuntu Sans";
+  src: url("./fonts/UbuntuSans-var.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+.connect:has(.approval:not([hidden]), .approval-chooser:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
+  --review-link: light-dark(#5c3bb6, #c4b5ff);
+  --review-warn: light-dark(#8c4200, #ffcf93);
+  --review-pad: clamp(16px, 4vw, 26px);
+  --ink-soft: light-dark(#fff, #1b1824);
+  --fg: light-dark(#211c2c, #f6f5fc);
+  --muted: light-dark(#60596d, #c9c5d8);
+  background-image: none;
+  font-family: "Ubuntu Sans", var(--font-body);
+  line-height: 1.43;
+}
+.connect-status:empty { margin: 0; }
+.approval-announcement { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.connect:not(.panel):has(.approval:not([hidden]), .approval-chooser:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  & .nav { width: 100%; justify-content: center; padding: 16px 0; }
+  & .nav .links { display: none; }
+  & .nav .brand::before { content: ""; background: center / contain no-repeat url("./mark.svg"); width: 32px; height: 32px; margin-right: 4px; }
+  & .nav .lockup { content: url("./wordmark.svg"); height: 21px; }
+  & .connect-main { width: 100%; padding: 0 12px 1rem; max-width: 522px; }
+}
+@media (prefers-color-scheme: dark) {
+  .connect .nav .lockup { filter: brightness(0) invert(1); }
+}
+.connect .connect-card:is(.approval, .approval-chooser, :has(.approval:not([hidden]), .approval-transaction:not([hidden]), #files-for:not([hidden]))) {
+  padding: var(--review-pad);
+  border-color: var(--line-strong);
+  border-radius: 23px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 10%);
+  overflow-wrap: anywhere;
+}
+.approval-identity { text-align: center; }
+.approval-identity, .approval-summary, .approval-user, .approval-actions, .approval-transaction { min-width: 0; }
+.connect .approval h1, .connect .approval-transaction h1, .approval-chooser h1 {
+  margin: 0;
+  font: 620 1.56em/1.18 "Ubuntu Sans", var(--font-body);
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+.approval-pair { display: flex; align-items: center; justify-content: center; gap: .6em; margin-bottom: .75em; }
+.approval-pair svg { width: 4.5em; fill: none; stroke: var(--review-link); stroke-width: 1.8; stroke-linecap: round; }
+.approval-pair::before, .approval-pair::after { content: ""; width: 3.5em; height: 3.5em; }
+.approval-pair::before {
+  border-radius: 50%;
+  background: radial-gradient(ellipse 24% 50%, transparent 85%, var(--review-link) 87% 92%, transparent 94%),
+    linear-gradient(transparent 47%, var(--review-link) 48% 52%, transparent 53%), var(--ink-softer);
+  border: 2px solid var(--review-link);
+}
+.approval-pair::after { background: center / contain no-repeat url("./icon.svg"); }
+/* Only BitLogin's own origin list can select the portal mark. No request for a site's favicon. */
+.is-portal .approval-pair::before {
+  width: 3.15em;
+  border: 1px solid #22604d;
+  border-radius: 50% 50% 16% 16%;
+  background: linear-gradient(#edf7fb 0 0) center 79% / 52% 4% no-repeat,
+    radial-gradient(ellipse 21% 19% at 50% 42%, #3ae8a0 2%, #27a378 95%, transparent),
+    linear-gradient(#27a378, #144038) center 63% / 42% 36% no-repeat,
+    radial-gradient(ellipse, #174036, #0a1018 70%);
+}
+.connect .approval .connect-site, .connect :is(#shop-site, #ecash-site, #files-site) {
+  background: var(--ink-soft);
+  padding: 0;
+  border: 0;
+  margin: .42em 0;
+  color: var(--fg);
+  font: 480 .96em/1.4 "Ubuntu Sans", var(--font-body);
+  direction: ltr;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+.approval .recognized::before { content: "✓"; color: light-dark(#117755, #72daba); margin-right: .4em; font-weight: 700; }
+.approval .connect-account {
+  margin: 1em 0 0;
+  padding: .57em 0;
+  border: 0;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
+  text-align: left;
+}
+.approval .connect-account:has(.approval-user) { display: flex; align-items: center; gap: .65em; }
+.approval .connect-avatar { width: 2.3em; height: 2.3em; background: var(--fg); color: var(--ink); }
+.approval-user bdi { font-weight: 620; }
+.approval-user .connect-key { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: min(100%, 20ch); margin-top: .18em; }
+.approval .connect-link { flex: none; margin-left: auto; min-height: 44px; color: var(--review-link); font-size: .96em; text-decoration: none; font-weight: 560; }
+.approval-summary { margin-top: 1.1em; }
+.approval-summary h2, .approval-summary .connect-what { font-family: inherit; font-size: 1.04em; font-weight: 610; line-height: 1.3; margin: 0 0 .42em; }
+.approval p { margin: .42em 0; }
+.approval p:empty, .approval ul:empty { display: none; }
+.connect .approval .connect-warning, .approval-transaction .connect-warning, .connect #files-ask {
+  border-radius: .85em;
+  border: 1px solid light-dark(#dab283, #604735);
+  padding: .78em .94em;
+  margin: 1em 0 .3em;
+  background: light-dark(#fff6e9, #332822);
+  color: light-dark(#422309, #f5e7d9);
+  font-size: 1em;
+}
+.connect .approval .connect-warning p { margin: .35em 0 0; }
+.approval .connect-warning strong, .approval [data-permissions="sensitive"] { color: var(--review-warn); }
+.approval [data-sensitive] strong::before { content: "⚠︎"; margin-right: .5em; }
+.approval ul.connect-warning { padding-inline-start: 2em; }
+.approval details { margin-top: .44em; }
+.approval details[open] { padding-bottom: .65em; }
+.approval details p, .approval details li { font-size: .94em; }
+.approval details .connect-key { font-size: .85em; }
+.approval summary, .pairing-help summary {
+  cursor: pointer; list-style: none; color: var(--review-link, var(--fg)); display: flex;
+  align-items: center; gap: .32em; min-height: 48px; font-size: .97em; font-weight: 560;
+}
+.approval summary::-webkit-details-marker, .pairing-help summary::-webkit-details-marker { display: none; }
+.approval summary::after, .pairing-help summary::after {
+  content: ""; width: .47em; height: .47em; flex: none; margin: -.25em .5em 0 auto;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.approval details[open] summary::after, .pairing-help[open] summary::after { transform: rotate(225deg); margin-top: .25em; }
+.connect .approval .connect-remember {
+  margin: 0; min-height: 50px; font-size: .98em; cursor: pointer;
+  justify-content: space-between; flex-direction: row-reverse;
+}
+.connect .approval .connect-remember input {
+  flex: none; cursor: pointer; appearance: none; width: 2.65em; height: 1.55em; font-size: inherit; margin: 0;
+  padding: .2em; background: #645e73; border: none; border-radius: 2em;
+}
+.approval .connect-remember input::before { content: ""; display: block; width: 1.15em; height: 1.15em; border-radius: 50%; background: white; }
+.connect .approval .connect-remember input:checked { background: #7956eb; }
+.approval .connect-remember input:checked::before { margin-left: auto; }
+@media (forced-colors: active) {
+  .connect .approval .connect-remember input { appearance: auto; }
+  .approval .connect-remember input::before { display: none; }
+}
+.connect .approval .approval-actions {
+  border-top: 1px solid var(--line);
+  padding-top: .45em;
+  margin: .4em calc(-1 * var(--review-pad)) 0;
+  padding-inline: var(--review-pad);
+}
+.connect .approval .cta-row.approval-actions { padding-top: 1em; margin-top: 1.2em; }
+.connect .approval .cta-row, .approval-transaction .cta-row, .files-saving .cta-row { margin-top: .5em; gap: .75em; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser) .btn {
+  min-height: 50px; padding: .75em .8em; justify-content: center; border-radius: 2em; font-size: 1em; line-height: 1.28;
+  white-space: normal; overflow-wrap: anywhere; min-width: 0; transform: none; box-shadow: none;
+}
+.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser) .btn.primary { background: #7050dc; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser) .btn.primary:hover { background: #7959e9; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-pick) .cta-row > .btn { flex: 1 1 7em; }
+.connect .approval .approval-actions .btn:nth-child(n+3) { flex-basis: 100%; }
+.connect .approval .approval-duration { margin: .9em 0 0; font-size: .84em; }
+.pairing-help { margin-top: 1rem; padding-block: .25rem; }
+.connect-card:has(.approval:not([hidden])) > #title { display: none; }
+#step-ask .approval-identity p { margin-top: 0; }
+#step-ask .approval-summary { margin-top: .65em; }
+@media (max-width: 500px), (max-height: 740px) {
+  .connect .approval { font-size: .95rem; }
+  .approval-pair { font-size: .8em; margin-bottom: .6em; }
+  .approval .connect-account { margin-top: .8em; padding-block: .35em; }
+  .approval-summary { margin-top: .8em; }
+  .connect .approval .connect-warning { margin-top: .75em; }
+  .connect .approval .approval-actions, .approval details { margin-top: .18em; }
+}
+@media (max-width: 355px) {
+  .approval-pair { display: none; }
+  .connect .approval h1 { font-size: 1.35em; }
+  .connect .approval .cta-row { gap: 8px; }
+}
+/* A full-width headset popup, or a menu panel with enough horizontal room. A
+   narrow headset still needs large targets, even when the host ignores width. */
+.headset .approval summary, .headset .approval .connect-remember, .headset .approval .connect-link { min-height: 60px; }
+.headset .connect :is(.approval, .approval-transaction, #files-ask, #files-save, #files-pick) .btn { min-height: 64px; }
+@media (min-width: 740px) {
+  html.headset .connect:not(.panel) .connect-main:has(.approval:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
+    max-width: 1064px;
+  }
+  .headset .approval, .panel .approval {
+    display: grid; grid-template-columns: minmax(0, 40fr) minmax(0, 60fr); align-items: center;
+    row-gap: 1.15em;
+  }
+  .headset .approval-identity, .panel .approval-identity { padding-right: 1.55em; }
+  .headset .approval-summary, .panel .approval-summary { margin: 0; padding-left: 1.65em; border-left: 1px solid var(--line-strong); }
+  .headset .approval h1 { font-size: 1.46em; }
+  .headset .approval-summary h2 { font-size: 1.12em; margin-bottom: .7em; }
+  .headset .connect .approval .connect-warning { padding: 1em; }
+  .headset .approval .approval-actions .cta-row { padding-inline-start: 2.5em; }
+  .headset .approval .approval-actions .cta-row > .btn { min-height: 70px; font-size: 1.1em; }
+  .headset .approval-pair { margin-bottom: 1.2em; }
+  .headset .approval .connect-account { margin-top: 1.45em; }
+  .headset .approval .approval-actions, .panel .approval .approval-actions, .approval-duration { grid-column: 1 / -1; }
+  .headset .approval .approval-actions, .panel .approval .approval-actions { margin-top: 0; padding-top: 1em; }
+  :is(.headset, .panel) .approval-actions:has(.connect-remember:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 40fr) minmax(0, 60fr); align-items: center;
+  }
+  :is(.headset, .panel) .approval-actions .connect-remember { margin-right: 1.55em; }
+  :is(.headset, .panel) .approval-actions .cta-row { margin: 0; padding-left: 1.65em; }
+  :is(.headset, .panel) .approval-actions:not(:has(.connect-remember:not([hidden]))) .cta-row { padding-left: 0; }
+  /* Keep the site and decisions in place while the complete list is read. */
+  .headset .approval-summary:has(details[open]) { max-height: max(21rem, 100svh - 15rem); overflow-y: auto; padding-right: .5em; }
+  .headset .approval-summary details[open] summary { position: sticky; top: 0; background: var(--ink-soft); }
+  :is(.headset, .panel) .connect-card:has(.approval-transaction:not([hidden]), #files-for:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 36fr) minmax(0, 64fr); gap: 1rem 2rem; align-content: start;
+  }
+  :is(.headset, .panel) :is(.approval-transaction, #files-for:not([hidden]) ~ [data-files]) { grid-column: 2; grid-row: 1 / span 3; min-width: 0; }
+  :is(.headset, .panel) :is(#files-for, #ecash-for, #shop-for, .exp-note) { grid-column: 1; }
+}
+
+/* BitBrowser's original 480 × 760 window. Keep the text and pointer targets large,
+   trim the decorative row and spacing before asking the visitor to scroll. */
+@media (max-width: 540px) and (max-height: 820px) {
+  html.headset body.connect:not(.panel):has(.approval:not([hidden])) .nav { padding: 4px 0; }
+  .headset .approval-pair { display: none; }
+  .headset .connect .approval .connect-account { margin-top: .52em; padding-block: .22em; }
+  .headset .approval .approval-summary { margin-top: .55em; }
+  .headset .connect .approval .connect-warning { margin-top: .5em; padding: .55em .82em; }
+  .headset .connect .approval .approval-actions { padding-top: 0; }
+  .headset .connect .approval .connect-remember, .headset .approval summary { min-height: 50px; }
+  .headset .connect .approval .cta-row { margin-top: .25em; }
+}
+
+/* Keep the full payment split together, opposite the item and seller. */
+.approval-transaction .shop-title { margin-block: .55em; font: 600 1.2em/1.3 "Ubuntu Sans", var(--font-body); }
+@media (min-width: 740px) {
+  :is(.headset, .panel) #shop:has([data-shop="confirm"]:not([hidden])) {
+    & #shop-for { grid-column: 1; grid-row: 1; }
+    & .exp-note { grid-column: 2; grid-row: 1; }
+    & [data-shop="confirm"] {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-row: 2;
+      grid-template-columns: subgrid;
+      align-items: start;
+    }
+    & .shop-product, & .shop-payment { min-width: 0; }
+    & .shop-payment { border-left: 1px solid var(--line); padding-left: 1.2em; }
+  }
+}
