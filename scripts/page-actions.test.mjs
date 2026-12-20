@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { fromBrowser, offer } from "../packages/demo/public/assets/page-actions.js";
+import { fromBrowser, offer, pageActions } from "../packages/demo/public/assets/page-actions.js";
 
 const port = () => ({postMessage:vi.fn(), close:vi.fn(), onmessage:null});
 it("refuses synthetic, framed and ordinary cross-window messages",()=>{
@@ -63,5 +63,27 @@ it("withdraws a profile on an account change, even if that account returns", () 
     expect(p.close).toHaveBeenCalledTimes(1);
     expect(channel.close).toHaveBeenCalledTimes(1);
     expect(review).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("withdraws the original offer on in-page navigation without waiting for hashchange", () => {
+  const listeners = {};
+  const top = { addEventListener: (name, listener) => { listeners[name] = listener; } };
+  top.top = top;
+  vi.stubGlobal("window", top);
+  vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn() });
+  try {
+    const open = vi.fn();
+    const withdraw = pageActions(() => [{ title: "Files", detail: "", open }]);
+    for (const leave of [withdraw, listeners.click, listeners.hashchange]) {
+      const p = port();
+      listeners.message({ isTrusted: true, source: null, origin: "https://menu.bitbrowser.invalid", data: "page-actions/1", ports: [p] });
+      const stale = p.onmessage;
+      leave();
+      stale({ data: "0" });
+      expect(p.postMessage.mock.calls).toEqual([["Files\t"], [""]]);
+      expect(p.close).toHaveBeenCalledTimes(1);
+    }
+    expect(open).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
 });

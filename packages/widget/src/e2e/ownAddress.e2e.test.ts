@@ -255,6 +255,7 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         }
         await page.reload();
         await editor.getByText("Cancel").click();
+        expect(new URL(page.url()).hash).toBe("");
         await page.setViewportSize({width:1280,height:720});
         await page.goto(`${site.origin}/demo.html`, { waitUntil:"domcontentloaded" });
 
@@ -272,6 +273,31 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await page.goto(`${site.origin}/connect/#wallet`, { waitUntil: "domcontentloaded" });
         await page.locator('[data-ecash="setup"], [data-ecash="home"]').filter({ visible: true }).first().waitFor({ timeout: 60_000 });
         expect(await page.locator("#account").isVisible()).toBe(false);
+
+        // BitBrowser routes by the current address, including after returning from a deep link.
+        const historyLength = await page.evaluate(() => history.length);
+        expect(new URL(page.url()).hash).toBe("#wallet");
+        await page.locator("#ecash-back").click();
+        await page.locator("#account").waitFor();
+        expect(new URL(page.url()).hash).toBe("");
+        for (const [button, section, hash, back] of [
+          ["open-files", "files", "files", "files-back"],
+          ["open-library", "library", "purchases", "library-back"],
+          ["open-ecash", "ecash", "wallet", "ecash-back"]
+        ]) {
+          await page.locator("#" + button).click();
+          await page.locator("#" + section).waitFor();
+          expect(new URL(page.url()).hash).toBe("#" + hash);
+          await page.locator("#" + back).click();
+          await page.locator("#account").waitFor();
+          expect(new URL(page.url()).hash).toBe("");
+        }
+        expect(await page.evaluate(() => history.length)).toBe(historyLength);
+        await page.locator("#open-profile").click();
+        await editor.waitFor();
+        expect(new URL(page.url()).hash).toBe("#profile");
+        await editor.getByText("Cancel").click();
+        expect(new URL(page.url()).hash).toBe("");
 
         // ---- With the lock on, the PIN comes first, then the wallet.
         await page.goto(`${site.origin}/demo.html`, { waitUntil: "domcontentloaded" });
@@ -322,6 +348,9 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await page.goto(`${site.origin}/connect/panel/`, { waitUntil: "domcontentloaded" });
         await page.locator("#status", { hasText: "There is nothing to do here on its own." }).waitFor({ timeout: 60_000 });
         expect(await page.locator("#account").isVisible()).toBe(false);
+        await page.evaluate(() => { location.hash = "files"; });
+        expect(new URL(page.url()).hash).toBe("#files");
+        expect(await page.locator("#files").isVisible()).toBe(false);
         await context.close();
       } finally {
         await browser.close();

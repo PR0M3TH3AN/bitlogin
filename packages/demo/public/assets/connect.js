@@ -84,6 +84,20 @@ const openedByOwnPanel = () => {
 };
 /** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
 const DOORS = { profile: "profile", wallet: "wallet", files: "files", purchases: "library" };
+let withdrawMenu = () => {};
+// BitBrowser routes the active menu by the committed URL. replaceState emits no
+// hashchange, so withdraw the previous choices explicitly, even on the way back.
+function syncOwnDoor(mode) {
+  if (!atOwnAddress) return;
+  withdrawMenu();
+  if (location.hash && !Object.hasOwn(DOORS, location.hash.slice(1))) return;
+  const door = Object.keys(DOORS).find((name) => DOORS[name] === mode);
+  const hash = door ? "#" + door : "";
+  if (location.hash === hash) return;
+  const address = new URL(location.href);
+  address.hash = hash;
+  history.replaceState(history.state, "", address);
+}
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
 let client = null;
 /** How tall this page's content is: the bar, and what is under it. Not the frame's own height, which is the client's. */
@@ -1399,6 +1413,7 @@ async function showProfile() {
 }
 
 const showAccount = () => {
+  syncOwnDoor("account");
   clearFilesMenu();
   closeEditor?.();
   closeEditor = null;
@@ -1486,6 +1501,7 @@ const leaveAccount = async () => {
 
 /** Start again as whoever is signed in now: after a switch, or a sign-in as another account. */
 const startOver = () => {
+  withdrawMenu();
   clearFilesMenu();
   preparing = null;
   profile = null;
@@ -1663,6 +1679,12 @@ const openOwnPage = async (mode) => {
   closeEditor?.();
   closeEditor = null;
   if (mode === "profile" && !atOwnAddress) return;
+  if (atOwnAddress) {
+    syncOwnDoor(mode);
+    clearFilesMenu();
+    // A direct link can also change doors without going through My account.
+    for (const id of ["account", "ecash", "files", "library", "unlock"]) $(id).hidden = true;
+  }
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
   who = await readWho();
@@ -1959,8 +1981,7 @@ const updated = (mode) => {
   $("reload-updated").onclick = () => {
     $("reload-updated").hidden = true;
     // At its own address the door asked for is kept in the address, and opens after the reload.
-    const door = atOwnAddress ? Object.keys(DOORS).find((name) => DOORS[name] === mode) : undefined;
-    if (door) history.replaceState(null, "", `#${door}`);
+    syncOwnDoor(mode);
     if (!inPanel || !bringUpToDate(mode)) location.reload();
   };
 };
@@ -2061,7 +2082,7 @@ if (inPanel) {
   }
 } else if (atOwnAddress) {
   $("open-profile").onclick = () => void openFromButton("profile");
-  pageActions(accountActions, () => closeEditor?.draft());
+  withdrawMenu = pageActions(accountActions, () => closeEditor?.draft());
   document.title = `BitLogin — ${ACCOUNT_NAME}`;
   for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
   const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);
@@ -2069,6 +2090,7 @@ if (inPanel) {
   addEventListener("hashchange", () => {
     const door = doorAsked();
     if (door) void openFromButton(door);
+    else if (!location.hash) showAccount();
   });
   const door = doorAsked();
   if (door) await openFromButton(door);

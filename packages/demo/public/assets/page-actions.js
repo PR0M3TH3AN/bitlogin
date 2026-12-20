@@ -60,6 +60,8 @@ export function pageActions(choices, publicDraft) {
   let cancel = () => {};
   const visible = () => window.top === window && !window.opener && !document.hidden;
   for (const type of ["pagehide","hashchange","input"]) window.addEventListener(type, () => cancel());
+  // A local tap can replace the visible wallet controls without changing the URL.
+  window.addEventListener("click", () => cancel(), true);
   document.addEventListener("visibilitychange", () => { if (!visible()) cancel(); });
   window.addEventListener("message", event => {
     if (!visible() || !fromBrowser(event)) return;
@@ -70,4 +72,5 @@ export function pageActions(choices, publicDraft) {
     cancel = Array.isArray(rows) ? offer(event.ports[0],visible,rows.slice(0,24),draft,true)
       : rows.offer(event.ports[0], visible, offer);
   });
+  return () => cancel();
 }
