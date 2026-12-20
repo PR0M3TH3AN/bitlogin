@@ -902,11 +902,27 @@ const askFile = async () => {
   });
 };
 /** The file browser opened on its own, from the account page. */
+let filesMenu = null;
+const clearFilesMenu = () => {
+  filesMenu?.draw(null);
+  filesMenu = null;
+};
 const showFiles = async () => {
+  clearFilesMenu();
+  const account = who;
   $("account").hidden = true;
   status("");
-  const { openFiles } = await import("./files-ui.js");
-  await openFiles({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
+  const { openFiles, createFilesMenu } = await import("./files-ui.js");
+  const session = await theWorker();
+  if (who !== account) return;
+  if (atOwnAddress && account?.pubkey) {
+    const menu = createFilesMenu(async () => {
+      const [cached, key] = await Promise.all([readWho(), session.getPublicKey()]);
+      return menu === filesMenu && session === worker && who === account && cached?.pubkey === account.pubkey && key === account.pubkey;
+    });
+    filesMenu = menu;
+  }
+  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
@@ -1339,14 +1355,7 @@ function accountActions() {
       if (button.isConnected) button.scrollIntoView({block:"center"});
     }}];
   }
-  if (!$("files").hidden && $("files-ask").hidden && $("files-busy").hidden) {
-    return [...$("files-list").querySelectorAll("button.files-open")].flatMap(button => {
-      const row = button.closest(".files-row");
-      const title = row.querySelector(".files-name").textContent;
-      const detail = (row.querySelector(".files-seal")?.textContent || "Folder") + " · " + row.querySelector(".files-meta").textContent;
-      return choice(button,title,detail);
-    });
-  }
+  if (!$("files").hidden) return filesMenu ?? [];
   if (!$("ecash").hidden) {
     return ["ecash-go-fund","ecash-go-receive","ecash-go-pay","ecash-go-mint"]
       .flatMap(id => choice($(id),$(id).textContent,"Open in BitLogin"));
@@ -1373,6 +1382,7 @@ async function showProfile() {
 }
 
 const showAccount = () => {
+  clearFilesMenu();
   closeEditor?.();
   closeEditor = null;
   void drawSessionsRelay();
@@ -1459,6 +1469,7 @@ const leaveAccount = async () => {
 
 /** Start again as whoever is signed in now: after a switch, or a sign-in as another account. */
 const startOver = () => {
+  clearFilesMenu();
   preparing = null;
   profile = null;
   profileLoaded = Promise.resolve();

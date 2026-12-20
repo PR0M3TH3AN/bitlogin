@@ -3,6 +3,8 @@
 // permission note, for one file at one server.
 //
 // Nothing a file, a folder, a server or a site says is ever put on the page as markup: every word is written as text.
+export { createFilesMenu } from "./files-menu.js";
+
 const $ = (id) => document.getElementById(id);
 const host = (url) => {
   try {
@@ -26,7 +28,12 @@ let lib = null;
  *   request  where a site asked: { site, save: { name, type, bytes, private } } or { site, pick: true }
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false }) {
+export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null }) {
+  // Only a standalone Files view gets a menu. A picker's open button would send the file.
+  if (request || framedBySite) {
+    menu?.draw(null);
+    menu = null;
+  }
   const views = [...document.querySelectorAll("#files [data-files]")];
   let files = null;
   let at = "root";
@@ -41,6 +48,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     $("files-error").hidden = !text;
   };
   const busy = (text) => {
+    menu?.invalidate();
     $("files-busy").textContent = text || "";
     $("files-busy").hidden = !text;
     for (const control of document.querySelectorAll("#files button, #files input")) control.disabled = !!text;
@@ -63,6 +71,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const finish = (result) => {
     if (finished) return;
     finished = true;
+    menu?.draw(null);
     $("files").hidden = true;
     done(result);
   };
@@ -73,6 +82,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   /** The servers people use, asked for once in an opening, where a server is chosen. */
   let rankedOnce = null;
   const show = (name) => {
+    menu?.draw(null);
     view = name;
     for (const section of views) section.hidden = section.dataset.files !== name;
     error("");
@@ -89,6 +99,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const CAREFUL_MS = 1000;
   const ask = (label, value, careful = false) =>
     new Promise((resolve) => {
+      menu?.invalidate();
       const shownAt = performance.now();
       const form = $("files-ask");
       const input = $("files-ask-input");
@@ -170,6 +181,12 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     draw();
   };
 
+  const focus = (index) => {
+    const button = index === undefined ? $("files-path").querySelector('[aria-current="page"]')
+      : $("files-list").children[index]?.querySelector(".files-open");
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "center" });
+  };
   const draw = () => {
     const drive = files.drive();
     try {
@@ -198,6 +215,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     $("files-note").hidden = !$("files-note").textContent;
 
     const rows = [];
+    const entries = [];
     for (const folder of drive.children(at)) {
       const id = `d:${folder.id}`;
       const count = folder.files.length + drive.children(folder.id).length;
@@ -212,6 +230,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       }
       rows.push(el("li", {}, row, ...(opened === id ? [actsFor(folder, true)] : [])));
       rows[rows.length - 1].dataset.folder = folder.name;
+      if (menu) entries.push({ title: folder.name, detail: "Folder · " + (count === 1 ? "1 item" : count + " items"), open: () => goFromMenu(folder.id) });
     }
     for (const file of [...here.files].sort((a, b) => a.name.localeCompare(b.name))) {
       const id = `f:${file.id}`;
@@ -231,10 +250,50 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       else if (!request && !carrying) row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
       const item = el("li", {}, row, ...(opened === id && !picking ? [actsFor(here, false, file)] : []));
       item.dataset.file = file.name;
+      const index = rows.length;
       rows.push(item);
+      if (menu) entries.push({
+        title: file.name,
+        detail: (file.key ? "Private" : "Public") + " file · " + sizeOf(file.size),
+        open() {
+          opened = id;
+          draw();
+          focus(index);
+        }
+      });
     }
     $("files-list").replaceChildren(...rows);
     $("files-empty").hidden = rows.length > 0;
+    if (menu) {
+      const list = $("files-list");
+      const crumb = $("files-path").lastElementChild;
+      const pathLabel = $("files-path").textContent;
+      const labels = rows.map(row => row.querySelector(".files-row").textContent);
+      const parent = path.at(-2);
+      menu.draw({
+        folder: { id: here.id, name: here.name },
+        parent: parent && { id: parent.id, name: parent.name },
+        entries, focus, go: goFromMenu, back: () => finish(),
+        watch(revoke) {
+          const observer = new MutationObserver(revoke);
+          observer.observe($("files"), { attributes: true, attributeFilter: ["hidden", "class"] });
+          for (const node of [list, $("files-path")]) {
+            observer.observe(node, { subtree: true, childList: true, characterData: true, attributes: true,
+              attributeFilter: ["disabled", "hidden", "class"] });
+          }
+          return () => observer.disconnect();
+        },
+        visible: () => !document.hidden && !finished && view === "browse" && !checking && !carrying &&
+          $("files-ask").hidden && $("files-busy").hidden && !$("files").hidden &&
+          crumb === $("files-path").lastElementChild && crumb.getClientRects().length > 0 &&
+          $("files-path").textContent === pathLabel &&
+          list.children.length === rows.length && rows.every((row, i) => {
+            const button = row.querySelector(".files-open");
+            return row === list.children[i] && button && !button.disabled && button.getClientRects().length > 0 &&
+              row.querySelector(".files-row")?.textContent === labels[i];
+          })
+      });
+    }
 
     $("files-carry").hidden = !carrying;
     if (carrying) $("files-carry-what").textContent = `${carrying.how === "copy" ? "Copying" : "Moving"} "${carrying.name}". Go to where it should be, then put it here.`;
@@ -253,6 +312,11 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     at = id;
     opened = "";
     draw();
+  };
+
+  const goFromMenu = (id) => {
+    go(id);
+    focus();
   };
 
   $("files-carry-cancel").onclick = () => carry(null);

@@ -65,6 +65,9 @@ export function pageActions(choices, publicDraft) {
     if (!visible() || !fromBrowser(event)) return;
     cancel();
     const draft = publicDraft?.();
-    cancel = offer(event.ports[0],visible,draft ? [] : choices().slice(0,24),draft,true);
+    const rows = draft ? [] : choices();
+    // Files checks the account before offering names and can revoke the open list.
+    cancel = Array.isArray(rows) ? offer(event.ports[0],visible,rows.slice(0,24),draft,true)
+      : rows.offer(event.ports[0], visible, offer);
   });
 }
