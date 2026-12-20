@@ -490,6 +490,12 @@ Sensitive ones apart:
 > - change your profile
 > - delete your posts
 
+The approval summary groups related actions within each category. It shows the exact
+origin and uses a known name and mark only when BitLogin recognizes that origin.
+An unfamiliar app’s own name is labeled as its claim. More info expands the full
+list, account key, and supporting details. Sensitive actions, unusual scopes and
+the choice to remember access stay visible with the summary.
+
 A kind BitLogin has no words for is shown as its number, and says that
 BitLogin does not know what it is.
 
@@ -1519,6 +1525,9 @@ which way to offer; this is BitLogin's half: the window works there.
 
 **What is built.** In a headset's browser (`inHeadsetBrowser`, `embedded/headset.ts`: BitBrowser, Wolvic, the Quest's
 own browser, Pico's, by the browser's own word for itself, which changes only layout and where sign-in opens):
+- **Approval layout.** The client requests 1140 by 760 for a headset popup. At 740 CSS pixels or more,
+  a headset or embedded panel shows the origin and account beside the summary, with the decision below.
+  The host controls the actual size. BitBrowser’s 480 by 760 panel still gets the stacked layout.
 - **Larger.** The page's type is a fifth larger (`html.headset`), and the widget's too (`data-headset`, a `zoom` of
   1.2). Every target is at least 44 px whatever the pointer reports, since a laser pointer may count as a fine one.
 - **The password first.** The widget is given `start="sign-in"`: where nobody is signed in and no account is kept

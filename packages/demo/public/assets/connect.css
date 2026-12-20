@@ -12,7 +12,7 @@
 .connect-key { font: .88em ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--muted); }
 .connect-small { font-size: .9rem; color: var(--muted); }
 .connect .cta-row { margin-top: 1.1rem; }
-/* Who they are signing in as, above the buttons: the name, the whole key, and the line from their own profile. A
+/* Who they are signing in as, above the buttons: a summary, with the whole key and profile line in More info. A
    wrong account has to be something a person can see before Allow (owner, 2026-11-19). */
 .connect-account { margin: .7rem 0; padding: .6rem .9rem; border: 1px solid var(--line-strong); border-radius: 10px; }
 .connect-account p { margin: 0 0 .2rem; overflow-wrap: anywhere; }
@@ -115,14 +115,6 @@ body.panel [data-window-only] { display: none !important; }
      Chrome on a phone zoom into. */
   .connect-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .connect-card select, .connect-card textarea { font-size: 16px; min-height: 44px; box-sizing: border-box; }
   .connect-card .btn { min-height: 44px; }
-}
-/* At the menu's width, the question and what it allows sit side by side, so Allow is on screen without scrolling. */
-@media (min-width: 640px) {
-  body.panel #ask:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: dense; column-gap: 1.2rem; align-items: start; }
-  body.panel #ask > * { grid-column: 1; }
-  body.panel #ask > .connect-what { grid-column: 2; margin-top: 0; }
-  body.panel #ask > ul { grid-column: 2; grid-row: span 9; margin-top: .3rem; font-size: .92rem; }
-  body.panel #ask > p:last-child { grid-column: 1 / -1; margin-bottom: 0; }
 }
 /* Signing in a headset from a phone (/pair): the code typed as the headset shows it, and the numbers to tap. */
 .connect-input { width: 100%; box-sizing: border-box; padding: .7rem .9rem; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--ink-softer); color: var(--fg);

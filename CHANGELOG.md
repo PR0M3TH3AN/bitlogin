@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## 2026-12-20 (approval windows)
+
+- BitLogin now summarizes the requested access before the decision. Sensitive access stays visible. More info shows each permission and the full account key. The same design covers the phone pairing review and the embedded panel.
+- The client requests a 1140 × 760 popup on headsets. A host that fixes the window width still gets the compact layout with large controls. Re-vendor the client for the new popup size and the widget for the updated wallet consent screens. The hosted approval page needs no client update. Grant rules and wire formats are unchanged.
+
 ## 2026-12-18 (public site privacy)
 
 - Moved the public page counter preference into Privacy in the footer. Existing opt-outs are preserved. The hosted widget and signer are unchanged.

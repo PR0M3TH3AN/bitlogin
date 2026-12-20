@@ -707,7 +707,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await popup.locator("#who-about").textContent()).toBe("Line one line two");
         expect(await popup.locator("#who-pic").textContent()).toBe("A");
         // The site, the account and the buttons are all on screen at the size the window opens at, with nothing
-        // to scroll: the list of what it allows comes after them.
+        // to scroll. The summary precedes the controls and the duration is below them.
         await popup.setViewportSize({ width: 460, height: 660 });
         for (const id of ["#site", "#who", "#switch", "#allow", "#deny"]) {
           const box = (await popup.locator(id).boundingBox())!;
@@ -4608,6 +4608,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           "read its own saved data (testapp:)"
         ]);
         expect(await popup.locator("#app-sensitive li").allTextContents()).toEqual(["change your profile", "delete what you have posted, which can include records BitLogin keeps for you on relays"]);
+        // The decision is informed even before opening the full list.
+        const info = popup.locator("#ask-app details");
+        expect(await info.locator("li:visible").count()).toBe(0);
+        expect(await popup.locator("#app-sensitive-block").innerText()).toMatch(/profile.*[Dd]elete what you have posted/u);
+        expect(await popup.locator("#ask-app [data-summary=ordinary]").innerText()).toContain("api.testapp.example");
+        await info.locator("summary").click();
+        expect(await info.locator("li:visible").count()).toBe(7);
+        await info.locator("summary").click();
         // An application is remembered until it is taken back, unless they untick it (2026-12-04).
         expect(await popup.locator("#remember-app").isChecked()).toBe(true);
         expect(await popup.locator("#app-lasts").textContent()).toContain("take it back on Sites you allowed");
