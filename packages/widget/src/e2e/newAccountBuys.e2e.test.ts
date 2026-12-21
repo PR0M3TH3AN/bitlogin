@@ -68,7 +68,9 @@ const shellPage = (signIn: string, world: string) => `<!doctype html><meta chars
 
 describe.skipIf(!playwright)("a new account, made in a world, buys on the same page", () => {
   const servers: Server[] = [];
-  let relay: MockRelay;
+  /** Three, as BitLogin asks more than one relay to keep a new account before it goes on. */
+  let relays: MockRelay[] = [];
+  let relayUrls = "";
   let unlock: MockUnlock;
   let signIn = "";
   let world = "";
@@ -88,14 +90,15 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     });
 
   beforeAll(async () => {
-    relay = await MockRelay.start();
+    relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+    relayUrls = relays.map((r) => r.url).join(",");
     unlock = await startMockUnlock({ invoice: () => "", paid: () => false }, { sandbox: true });
     signIn = await listen("localhost", async (path) => {
       const relative = path.endsWith("/") ? `${path}index.html` : path;
       const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
       if (!existsSync(file)) return null;
       let body: Buffer | string = await readFile(file);
-      if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relay.url}" data-discovery-relays="${relay.url}" data-listing-relays="${relay.url}" data-unlock-service="${unlock.named}">`);
+      if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayUrls}" data-discovery-relays="${relayUrls}" data-listing-relays="${relayUrls}" data-unlock-service="${unlock.named}">`);
       return { type: MIME[extname(file)] ?? "application/octet-stream", body };
     });
     world = await freshWorld();
@@ -105,16 +108,21 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
   afterAll(async () => {
     for (const s of servers) s.close();
     await unlock?.close();
-    await relay?.close();
+    await Promise.all(relays.map((r) => r.close()));
   });
 
   const publish = (event: unknown) =>
-    new Promise<void>((resolve, reject) => {
-      const socket = new WebSocket(relay.url);
-      socket.onerror = () => reject(new Error("the stand-in relay refused a connection"));
-      socket.onopen = () => socket.send(JSON.stringify(["EVENT", event]));
-      socket.onmessage = () => (socket.close(), resolve());
-    });
+    Promise.all(
+      relays.map(
+        ({ url }) =>
+          new Promise<void>((resolve, reject) => {
+            const socket = new WebSocket(url);
+            socket.onerror = () => reject(new Error("the stand-in relay refused a connection"));
+            socket.onopen = () => socket.send(JSON.stringify(["EVENT", event]));
+            socket.onmessage = () => (socket.close(), resolve());
+          })
+      )
+    );
 
   /** A throwaway account, made in the panel's own widget. */
   const signUp = async (page: Page, slot: "#widget-slot" | "#account-slot") => {
@@ -124,7 +132,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     await w.locator('[data-action="goto-create"]').first().click();
     await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`buyer-${crypto.randomUUID().slice(0, 8)}`);
     await w.locator('form[data-form="create-name"] button[type="submit"]').click();
-    await expect.poll(() => w.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
+    // Not expect.poll: this runs in a hook too, where vitest doesn't allow it.
+    for (const until = Date.now() + 30_000; (await w.locator("#generatedPassword").inputValue()) === ""; await page.waitForTimeout(100)) if (Date.now() > until) throw new Error("no password was offered");
     await w.locator("#saved-check").check();
     await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
     await w.locator(".phrase-word").first().waitFor({ timeout: 120_000 });
@@ -166,6 +175,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
 
       // ---- The account, made in the panel.
+      await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "ready"), undefined, { timeout: 60_000 });
       await signUp(page, "#widget-slot");
 
       // ---- The world is allowed, and the client hides the panel.
@@ -221,6 +231,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     // A yes in one world, and the first post in the next: the panel is the shell's, and is the same one in both.
     ["allow", "another world", "post"],
     ["post", "another world", "post"],
+    ["allow", "another world", "allow"],
+    ["look", "look"],
     // Not a world's question: the person opens their own wallet, from the client's menu.
     ["allow", "wallet"],
     ["post", "wallet"]
@@ -238,7 +250,10 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await page.evaluate((to) => (window as any).goTo(to), at);
       await expect.poll(() => page.frames().some((f) => f.url().startsWith(at))).toBe(true);
       // Signed in means signed in: the world knows them without being allowed.
-      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "state" && m.unlocked), undefined, { timeout: 30_000 });
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"), undefined, { timeout: 30_000 });
+      await inWorld().evaluate(() => (window as any).ask("who", { t: "state" }));
+      const state = (await (await inWorld().waitForFunction(() => (window as any).heard.find((m: any) => m.id === "who"), undefined, { timeout: 30_000 })).jsonValue()) as Record<string, unknown>;
+      expect(state, `the world knows them: ${JSON.stringify(state)}`).toMatchObject({ unlocked: true });
     };
     const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
     const show = () => page.evaluate((w) => (window as any).showPanel({ world: w }), at);
@@ -321,6 +336,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     const page = await context.newPage();
     await page.goto(`${shell}/`);
     await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
+    await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "ready"), undefined, { timeout: 60_000 });
     await signUp(page, "#account-slot");
     await page.frameLocator("#panel").locator("#account-slot bitlogin-auth .pubkey").first().waitFor({ timeout: 120_000 });
     await page.evaluate(() => (window as any).hidePanel());
@@ -333,7 +349,9 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     /** The account's newest follow list: a world hands it over with each change. */
     const keptFollows = { list: null as unknown };
     beforeAll(async () => {
-      browser = await playwright!.chromium.launch();
+      // The full Chromium, which gives BitLogin's frames their own storage with no press, as BitBrowser does: there a
+      // world knows who is signed in without an Allow, and asks at the first post (docs/no-allow.md).
+      browser = await playwright!.chromium.launch({ channel: "chromium" });
       kept = await browser.newContext({ serviceWorkers: "block" });
       await (await made(kept)).close();
     }, 180_000);

@@ -1143,8 +1143,12 @@ const handOverReceipts = () => {
     .catch(() => {});
 };
 
+/** The buttons a yes turns off, so it is given once: on again for each question, in a panel kept between them. */
+const YES_BUTTONS = ["allow", "allow-family", "allow-more", "allow-app", "allow-app-family", "confirm-yes", "look-yes"];
+
 const ask = () => {
   if (!found || !who || finished) return;
+  for (const id of YES_BUTTONS) $(id).disabled = false;
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask?.what === "backlog") return void askBacklog();
