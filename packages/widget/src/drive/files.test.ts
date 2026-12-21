@@ -30,7 +30,8 @@ function storeFor(signer: NostrSigner, mine: string[]) {
     save: (changes) => saveDrive(deps, changes),
     auth: async (verb, server, sha256) => blossomAuth(signer, { verb, server, sha256 }),
     servers: async () => ({ mine, ranked: [] }),
-    setServers: async (servers) => (mine = servers)
+    setServers: async (servers) => (mine = servers),
+    pubkey: async () => signer.getPublicKey()
   };
   return store;
 }
@@ -122,6 +123,72 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     const save = store.save;
     store.save = async (c) => ({ ...(await save(c)), unsaved: true });
     await expect((await plan()).save()).rejects.toThrow(/sync incomplete/);
+  });
+
+  it("shows what other apps put on the person's servers, and takes one in, seals a copy, or deletes it (the Drive everywhere)", async () => {
+    const { files, signer } = await open([one.url]);
+    const me = signer.getPublicKey();
+    // One file of the Drive's own, and two another app put there for the same key, and one of someone else's.
+    await files.put("root", { name: "mine.txt", type: "text/plain", bytes: text("mine") }, { private: false });
+    const theirs = async (body: string, owner: string, type = "image/png") => {
+      const bytes = Buffer.from(body);
+      const hash = await sha256Hex(new Uint8Array(bytes));
+      one.blobs.set(hash, { bytes, type, owner });
+      return hash;
+    };
+    const a = await theirs("a picture from another app", me);
+    const b = await theirs("a note from another app", me, "text/plain");
+    await theirs("someone else's", "f".repeat(64));
+    const found = await files.others();
+    expect(found.unlisted).toEqual([]);
+    expect(found.files.map((f) => f.sha256).sort()).toEqual([a, b].sort());
+    expect(found.files.every((f) => f.server === one.url)).toBe(true);
+    // Taken in: a public file of the Drive's, under the name given, and no longer "from other apps".
+    const folder = await files.newFolder("root", "Pictures");
+    const adopted = await files.adopt(found.files.find((f) => f.sha256 === a)!, folder.id, "holiday.png");
+    expect(adopted).toMatchObject({ name: "holiday.png", sha256: a, servers: [one.url] });
+    expect(adopted.key).toBeUndefined();
+    expect((await files.others()).files.map((f) => f.sha256)).toEqual([b]);
+    // A private copy: sealed, so a new blob; the other app's stays where it was.
+    const note = (await files.others()).files[0]!;
+    const sealed = await files.sealCopy(note, "root", "note.txt");
+    expect(sealed.key).toBeTruthy();
+    expect(read((await files.get(sealed.id)).bytes)).toBe("a note from another app");
+    expect(one.blobs.has(b)).toBe(true);
+    // Deleted from its server, with the person's own permission note.
+    expect(await files.removeOther(note)).toBe(true);
+    expect(one.blobs.has(b)).toBe(false);
+  });
+
+  it("reads BitRelay's own list for blossom.bitblocks.network, page by page, and checks every entry's shape", async () => {
+    const signer = new NostrSigner(generatePrivateKey());
+    const store = storeFor(signer, ["https://blossom.bitblocks.network"]);
+    const asked: (string | undefined)[] = [];
+    const h = (c: string) => c.repeat(64);
+    store.relayFiles = async (cursor) => {
+      asked.push(cursor);
+      return cursor
+        ? { status: 200, body: { items: [{ sha256: h("b"), size: 2, type: "image/png", uploadedAt: "2026-12-17T10:00:00Z" }], nextCursor: null } }
+        : { status: 200, body: { items: [{ sha256: h("a"), size: 1, type: "text/plain", uploadedAt: 1_800_000_000 }, { sha256: "not a hash" }], nextCursor: "next-1" } };
+    };
+    const files = createFiles(store);
+    await files.open();
+    const found = await files.others();
+    expect(asked).toEqual([undefined, "next-1"]);
+    // Newest first: "a" was put there in 2027, "b" in 2026.
+    expect(found.files.map((f) => [f.sha256, f.server])).toEqual([
+      [h("a"), "https://blossom.bitblocks.network"],
+      [h("b"), "https://blossom.bitblocks.network"],
+    ]);
+    // An answer that isn't a list is that server not saying.
+    store.relayFiles = async () => ({ status: 401, body: null });
+    expect((await files.others()).unlisted).toEqual(["https://blossom.bitblocks.network"]);
+  });
+
+  it("says which server didn't list its files, and shows the rest", async () => {
+    const { files } = await open([one.url, "http://127.0.0.1:9"]);
+    const found = await files.others();
+    expect(found.unlisted).toEqual(["http://127.0.0.1:9"]);
   });
 
   it("seals a private file so its server holds nothing readable, and opens it again", async () => {

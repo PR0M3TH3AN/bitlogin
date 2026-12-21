@@ -13,7 +13,7 @@ export const LANE: Record<string, string> = {
   ecashLoad: "ecash", ecashSetMints: "ecash", ecashRoll: "ecash", ecashKeepTrial: "ecash",
   // The seed's outputs and this browser's lanes (docs/ecash-seed-counter.md): no relay, no wait behind a wallet read.
   ecashLaneGet: "seed", ecashDraw: "seed", ecashReserve: "seed", ecashForward: "seed", ecashBlinded: "seed", ecashUnblind: "seed", ecashTrialOutput: "seed", ecashRepin: "seed",
-  driveLoad: "drive", driveSave: "drive", blossomServers: "drive", blossomSetServers: "drive", blossomAuth: "drive",
+  driveLoad: "drive", driveSave: "drive", blossomServers: "drive", blossomSetServers: "drive", blossomAuth: "drive", bitrelayFiles: "drive",
   receiptsLoad: "receipts", receiptsKeep: "receipts",
   paySettingsLoad: "paySettings", paySettingsSave: "paySettings",
   // Signing and the key's own sums (2026-12-08): a line of their own, so a world's sign request doesn't wait behind

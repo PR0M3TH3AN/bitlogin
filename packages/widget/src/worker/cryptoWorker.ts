@@ -4017,6 +4017,28 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // addresses, on a page of its own (never a frame's worker on BitLogin's storage, never a handed-over session: that
     // one is refused before here). The claim says how the key came, from the account itself: "new" where the phrase
     // rebuilds it, "imported" otherwise.
+    // BitRelay's list of this key's files, a page at a time (the Drive's "From other apps"): a GET, signed for exactly
+    // that URL, its cursor included, as BitRelay's /v1/me/files asks. Only a read; nothing else is ever signed here.
+    case "bitrelayFiles": {
+      const { signer } = requireUnlocked();
+      if (!isSignInAddress(selfOrigin()) && !isLocalAddress(selfOrigin())) throw new Error("That is done on BitLogin's own pages.");
+      const cursor = (payload as { cursor?: unknown }).cursor;
+      if (cursor !== undefined && (typeof cursor !== "string" || !/^[A-Za-z0-9_.~=-]{1,300}$/u.test(cursor))) throw new Error("Not a BitRelay call BitLogin makes.");
+      const url = `${BITRELAY}/v1/me/files${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const event = signer.signEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["u", url], ["method", "GET"], ["nonce", bytesToHex(randomBytes(16))]] });
+      const json = new TextEncoder().encode(JSON.stringify(event));
+      let binary = "";
+      for (const byte of json) binary += String.fromCharCode(byte);
+      const response = await fetch(url, { method: "GET", headers: { Authorization: `Nostr ${btoa(binary)}` }, credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", redirect: "error", signal: AbortSignal.timeout(20_000) });
+      const text = (await response.text().catch(() => "")).slice(0, 2_000_000);
+      let body: unknown = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+      return { status: response.status, body };
+    }
     case "bitrelayCall": {
       const { signer } = requireUnlocked();
       bitrelayHere();
@@ -4692,7 +4714,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
   "ecashPeek", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
-  "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
+  "driveLoad", "driveSave", "blossomAuth", "bitrelayFiles", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",
   "vaultSetBinding", "vaultDelete", "vaultOfferCheck",
   "nip46Connect", "nip46NostrconnectStart", "nip46NostrconnectAwait", "nip46SignEvent",

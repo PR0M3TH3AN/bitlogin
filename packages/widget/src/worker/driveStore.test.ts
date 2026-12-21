@@ -122,6 +122,10 @@ describe("where a person's file index is kept (docs/files.md)", () => {
     expect(() => blossomAuth(signer, { verb: "upload", server: "https://cdn.example.com" })).toThrow(/one file/u);
     expect(() => blossomAuth(signer, { verb: "delete", server: "http://plain.example", sha256 })).toThrow();
     expect(() => blossomAuth(signer, { verb: "list", server: "https://cdn.example.com", sha256 })).toThrow();
+    // A list (the Drive's "From other apps", docs/files.md F6b) names no file, and is for this one server only.
+    const list = JSON.parse(Buffer.from(blossomAuth(signer, { verb: "list", server: "https://cdn.example.com" }, 10_000), "base64url").toString("utf8"));
+    expect(verifyNostrEvent(list)).toBe(true);
+    expect(list.tags).toEqual([["t", "list"], ["expiration", "10300"], ["server", "cdn.example.com"]]);
   });
 
   it("ranks servers by who uses them, one voice each, the user's follows first", () => {

@@ -828,7 +828,9 @@ export type WorkerActionMap = {
   /** A permission note for one file at one Blossom server (BUD-11), as the `Authorization` header carries it. */
   bitrelayCall: [{ path: string; body?: string }, { status: number; body: unknown; retryAfter: string | null; setup: "new" | "imported" }];
   bitrelayMemory: [{ memory?: { enrolled?: true; offered?: true; pending?: { policyVersion: string; after: number } } }, { enrolled?: true; offered?: true; pending?: { policyVersion: string; after: number } }];
-  blossomAuth: [{ verb: "upload" | "delete" | "get"; server: string; sha256: string }, { token: string }];
+  blossomAuth: [{ verb: "upload" | "delete" | "get" | "list"; server: string; sha256: string }, { token: string }];
+  /** One page of BitRelay's list of this key's files (GET /v1/me/files), signed here for that exact URL. */
+  bitrelayFiles: [{ cursor?: string }, { status: number; body: unknown }];
   /** The account's own server list (BUD-03), and the servers people use, the user's follows first. */
   /** `ranked`: also the servers people use, for the screen where one is chosen. Without it, the account's own list alone. */
   blossomServers: [{ ranked?: boolean }, { mine: string[]; ranked: RankedServer[] }];

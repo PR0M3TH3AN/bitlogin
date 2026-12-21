@@ -152,7 +152,11 @@ export interface HeadlessSigner {
   drive: {
     load(): Promise<DriveState>;
     save(changes: DriveSave): Promise<DriveState>;
-    auth(verb: "upload" | "delete" | "get", server: string, sha256: string): Promise<string>;
+    auth(verb: "upload" | "delete" | "get" | "list", server: string, sha256: string): Promise<string>;
+    /** The account's key, for a server's list of what it holds for it (BUD-02). */
+    pubkey(): Promise<string>;
+    /** One page of BitRelay's list of this key's files (GET /v1/me/files), signed in the worker. */
+    relayFiles(cursor?: string): Promise<{ status: number; body: unknown }>;
     /** The account's own server list; with `ranked`, also the servers people use (asked only where one is chosen). */
     servers(ranked?: boolean): Promise<{ mine: string[]; ranked: RankedServer[] }>;
     /** The browser's own copy of the folders, asking no relay: to show at once, marked as being checked. */
@@ -662,6 +666,13 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       async servers(ranked) {
         await requirePubkey();
         return client.blossomServers(ranked === true);
+      },
+      async pubkey() {
+        return requirePubkey();
+      },
+      async relayFiles(cursor) {
+        await requirePubkey();
+        return client.bitrelayFiles(cursor === undefined ? {} : { cursor });
       },
       async peek() {
         await requirePubkey();

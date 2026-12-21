@@ -187,7 +187,71 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: "center" });
   };
+
+  // "From other apps" (the Drive everywhere, 2026-12-17): files on the person's servers that the Drive doesn't name,
+  // put there by other apps. Not a folder of the index: a view of what the servers say, read when it is opened.
+  const OTHERS = "@others";
+  const otherAct = (label, run, danger = false) => el("button", { type: "button", className: danger ? "danger" : "", onclick: run }, label);
+  let others = null;
+  const otherName = (o) => {
+    const ext = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/pdf": ".pdf", "text/plain": ".txt", "application/json": ".json" }[o.type] ?? "";
+    return `${o.sha256.slice(0, 8)}${ext}`;
+  };
+  const drawOthers = () => {
+    $("files-path").replaceChildren(
+      el("button", { type: "button", ariaCurrent: "false", onclick: () => go("root") }, "Files"),
+      el("span", { className: "sep", ariaHidden: "true" }, "›"),
+      el("button", { type: "button", ariaCurrent: "page" }, "From other apps")
+    );
+    $("files-note").textContent = !others
+      ? "Asking your servers what they hold for you."
+      : others.unlisted.length
+        ? `${others.unlisted.map(host).join(" and ")} didn't say what ${others.unlisted.length === 1 ? "it holds" : "they hold"} for you, so ${others.unlisted.length === 1 ? "its" : "their"} files from other apps aren't shown.`
+        : "Files other apps put on your servers. Move one into your Drive to keep it with your own, make a private copy, or delete it.";
+    $("files-note").hidden = false;
+    const rows = (others?.files ?? []).map((o) => {
+      const id = `o:${o.sha256}:${o.server}`;
+      const row = el(
+        "div",
+        { className: "files-row" },
+        el("button", { type: "button", className: "files-open", onclick: () => ((opened = opened === id ? "" : id), draw()) }, el("span", { className: "files-icon file", ariaHidden: "true" }), el("span", { className: "files-name" }, otherName(o))),
+        el("span", { className: "files-seal" }, "Public"),
+        el("span", { className: "files-meta" }, `${sizeOf(o.size)} on ${host(o.server)}`)
+      );
+      if (!carrying) row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
+      const acts = el(
+        "div",
+        { className: "files-acts" },
+        otherAct("Move into my Drive", () => carry({ how: "adopt", other: o, name: otherName(o) })),
+        otherAct("Make a private copy", () => carry({ how: "seal", other: o, name: otherName(o) })),
+        otherAct(
+          "Delete",
+          async () => {
+            if (await ask(`Delete ${otherName(o)} from ${host(o.server)}? Another app put it there, and may still use it. This can't be undone.`, undefined, true)) {
+              await doing("Deleting.", async () => {
+                if (!(await files.removeOther(o))) throw new Error(`${host(o.server)} didn't delete it.`);
+                others = { ...others, files: others.files.filter((f) => f !== o) };
+              });
+            }
+          },
+          true
+        )
+      );
+      const item = el("li", {}, row, ...(opened === id ? [acts] : []));
+      item.dataset.other = o.sha256;
+      return item;
+    });
+    $("files-list").replaceChildren(...rows);
+    $("files-empty").hidden = !others || rows.length > 0;
+    $("files-carry").hidden = !carrying;
+    $("files-tools").hidden = true;
+    $("files-save").hidden = true;
+    $("files-pick").hidden = true;
+    resize("tall");
+  };
+
   const draw = () => {
+    if (at === OTHERS) return drawOthers();
     const drive = files.drive();
     try {
       drive.folder(at);
@@ -262,6 +326,13 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         }
       });
     }
+    // At the top, where nothing is being sent or picked: the files other apps put on the person's servers.
+    if (at === "root" && !request) {
+      const row = el("div", { className: "files-row" }, el("button", { type: "button", className: "files-open", onclick: () => go(OTHERS) }, el("span", { className: "files-icon folder", ariaHidden: "true" }), el("span", { className: "files-name" }, "From other apps")));
+      const item = el("li", {}, row);
+      item.dataset.folder = "From other apps";
+      rows.push(item);
+    }
     $("files-list").replaceChildren(...rows);
     $("files-empty").hidden = rows.length > 0;
     if (menu) {
@@ -296,7 +367,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     }
 
     $("files-carry").hidden = !carrying;
-    if (carrying) $("files-carry-what").textContent = `${carrying.how === "copy" ? "Copying" : "Moving"} "${carrying.name}". Go to where it should be, then put it here.`;
+    if (carrying) $("files-carry-what").textContent = `${carrying.how === "copy" ? "Copying" : carrying.how === "seal" ? "Making a private copy of" : "Moving"} "${carrying.name}". Go to where it should be, then put it here.`;
     $("files-tools").hidden = !!carrying || !!request?.pick;
     $("files-upload").hidden = !!request;
     $("files-private").closest("label").hidden = !!request;
@@ -311,6 +382,13 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const go = (id) => {
     at = id;
     opened = "";
+    if (id === OTHERS) {
+      others = null;
+      void files.others().then(
+        (found) => ((others = found), at === OTHERS && draw()),
+        (err) => ((others = { files: [], unlisted: [] }), fail(err))
+      );
+    }
     draw();
   };
 
@@ -321,7 +399,15 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
 
   $("files-carry-cancel").onclick = () => carry(null);
   $("files-carry-here").onclick = async () => {
+    if (at === OTHERS) return;
     const what = carrying;
+    // A file from another app: named here, then taken into the Drive as it is, or as a sealed copy.
+    if (what.how === "adopt" || what.how === "seal") {
+      const name = await ask("Name it", what.name);
+      if (!name) return;
+      carrying = null;
+      return void (await doing(what.how === "seal" ? "Making a private copy." : "Moving it into your Drive.", () => (what.how === "seal" ? files.sealCopy(what.other, at, name) : files.adopt(what.other, at, name))));
+    }
     carrying = null;
     await doing(what.how === "copy" ? "Copying." : "Moving.", () => (what.how === "copy" ? files.copy(what.file, at) : files.move(what.folder ? { folder: what.folder } : { file: what.file }, at)));
   };
