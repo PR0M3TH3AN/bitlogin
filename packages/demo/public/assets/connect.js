@@ -688,10 +688,11 @@ const askBatch = async () => {
   $("batch-site").textContent = `Asked by ${new URL(found.site).host}.`;
   $("batch-who").textContent = who.name || "An account with no name";
   $("batch-who-key").textContent = who.npub;
-  const lines = [`${files.length} ${files.length === 1 ? "file" : "files"}, ${megabytes(total)} in all, saved to your files in this site's folder.`];
+  const lines = [`${files.length} ${files.length === 1 ? "file" : "files"}, ${megabytes(total)} in all, saved to your files in a folder for it.`];
   lines.push("In public: anyone with a link can open them.");
   if (asked.post) lines.push("Then one post from this site, in your name, without asking again (for the next 10 minutes).");
   fill("batch-lines", lines);
+  $("batch-server").hidden = true;
   $("batch-progress").hidden = true;
   $("batch-bar").hidden = true;
   $("batch-yes").disabled = false;
@@ -726,7 +727,7 @@ const askBatch = async () => {
       session = await prepare();
       const { saveBatch } = await import("./press-files.js");
       let already = 0;
-      const result = await saveBatch(session, found.site, files, askToPay("batch"), shownAtPress, (saved, done) => {
+      const result = await saveBatch(session, found.site, asked.title, files, askToPay("batch"), shownAtPress, (saved, done) => {
         if (saved.already) already++;
         $("batch-bar").value = done;
         $("batch-progress").textContent = `Saved ${done} of ${files.length}${already ? ` (${already} already saved)` : ""}.`;

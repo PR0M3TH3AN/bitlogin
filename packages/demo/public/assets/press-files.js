@@ -83,13 +83,15 @@ const batchReason = (err) => {
   const code = err?.code;
   return code === "too-large" ? "too-big" : code === "quota" ? "full" : code === "payment" ? "payment-needed" : "server-refused";
 };
+/** The person's index is written once for this many files, not once for each: a big save is 175 of them. */
+const KEEP_EVERY = 25;
 
 /**
- * Saves a batch's files in order, in public, in the world's folder. A file the Drive holds already in public, by its
- * hash, is answered as it is, with nothing uploaded. `onSaved(saved, done)` after each. Stops at the
+ * Saves a batch's files in order, in public, in a folder of their own under the world's. A file the Drive holds already
+ * in public, by its hash, is answered as it is, with nothing uploaded. `onSaved(saved, done)` after each. Stops at the
  * first that can't be saved, and says why: what was saved before it stays saved.
  */
-export async function saveBatch(session, site, files, confirmPay, useOffered, onSaved) {
+export async function saveBatch(session, site, title, files, confirmPay, useOffered, onSaved) {
   lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
   const store = await openStore(session, confirmPay);
   if (useOffered && store.serversRead() && store.servers().length === 0) {
@@ -100,8 +102,11 @@ export async function saveBatch(session, site, files, confirmPay, useOffered, on
     }
   }
   if (!store.serversRead() || store.servers().length === 0) return { files: [], partial: true, reason: "no-server" };
-  const folder = (await store.worldFolder(site)).id;
+  let folder = null;
+  let room = 0;
+  let unkept = 0;
   const out = [];
+  let stopped = null;
   for (const file of files) {
     let saved = null;
     try {
@@ -110,14 +115,25 @@ export async function saveBatch(session, site, files, confirmPay, useOffered, on
       const url = held && !held.file.key ? store.link(held.file.id) : null;
       if (url) saved = { sha256, url, size: file.bytes.length, already: true };
       else {
-        const put = await store.put(folder, { name: file.name, type: file.type, bytes: file.bytes }, { private: false });
+        if (room === 0) {
+          folder = await store.batchFolder(site, title);
+          room = lib.DRIVE_LIMITS.filesPerFolder - folder.files.length;
+        }
+        const put = await store.put(folder.id, { name: file.name, type: file.type, bytes: file.bytes }, { private: false, keepLater: true });
+        room--;
+        if (++unkept >= KEEP_EVERY) {
+          await store.keep();
+          unkept = 0;
+        }
         saved = { sha256: put.sha256, url: store.link(put.id), size: put.size };
       }
     } catch (err) {
-      return { files: out, partial: true, reason: batchReason(err) };
+      stopped = batchReason(err);
+      break;
     }
     out.push(saved);
     onSaved(saved, out.length);
   }
-  return { files: out };
+  await store.keep();
+  return stopped ? { files: out, partial: true, reason: stopped } : { files: out };
 }

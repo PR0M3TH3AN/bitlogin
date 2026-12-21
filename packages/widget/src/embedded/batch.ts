@@ -102,3 +102,21 @@ export function readBatchResult(input: unknown, asked: readonly BatchFile[]): Ba
   const reason = (BATCH_REASONS as readonly unknown[]).includes(r.reason) ? (r.reason as BatchReason) : null;
   return r.partial === true && reason ? { files, partial: true, reason } : null;
 }
+
+/**
+ * The one note a whole batch's yes covers: signed with no question once, within BATCH_POST_MS, and only for the account
+ * that said yes. Another account signed in here since has given none.
+ */
+export function createBatchPost() {
+  let yes: { pubkey: string; until: number } | null = null;
+  return {
+    allow(pubkey: string, now: number): void {
+      yes = { pubkey, until: now + BATCH_POST_MS };
+    },
+    use(pubkey: string | null, now: number): boolean {
+      const had = yes;
+      yes = null;
+      return !!had && had.pubkey === pubkey && now < had.until;
+    }
+  };
+}

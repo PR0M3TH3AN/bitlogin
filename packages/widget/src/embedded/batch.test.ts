@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BATCH_MOST_BYTES, BATCH_MOST_FILES, BATCH_POST_MS, cleanBatchTitle, readBatchFiles, readBatchResult, type BatchFile } from "./batch.js";
+import { BATCH_MOST_BYTES, BATCH_MOST_FILES, BATCH_POST_MS, cleanBatchTitle, createBatchPost, readBatchFiles, readBatchResult, type BatchFile } from "./batch.js";
 import { readHandoffMessage, readSignerRequest, FILE_LIMIT_BYTES } from "./policy.js";
 
 const file = (n: number, extra: Partial<BatchFile> & { private?: unknown } = {}) => ({ name: `forge-scene-${n}.gz`, type: "application/gzip", bytes: new Uint8Array([n + 1, 2, 3]), ...extra });
@@ -41,6 +41,20 @@ describe("a batch's files (docs/files.md F6d)", () => {
   });
   it("covers one post only, for ten minutes", () => {
     expect(BATCH_POST_MS).toBe(10 * 60_000);
+    const [ada, bob] = ["a".repeat(64), "b".repeat(64)];
+    const post = createBatchPost();
+    expect(post.use(ada, 1000)).toBe(false);
+    post.allow(ada, 1000);
+    expect(post.use(ada, 1000 + BATCH_POST_MS - 1)).toBe(true);
+    expect(post.use(ada, 1001)).toBe(false);
+    post.allow(ada, 1000);
+    expect(post.use(ada, 1000 + BATCH_POST_MS)).toBe(false);
+    // Another account signed in since: not theirs to use, and gone for the first too.
+    post.allow(ada, 1000);
+    expect(post.use(bob, 1001)).toBe(false);
+    expect(post.use(ada, 1002)).toBe(false);
+    post.allow(ada, 1000);
+    expect(post.use(null, 1001)).toBe(false);
   });
 });
 

@@ -207,6 +207,12 @@ Drive (F6b's "files" mode is gone for it), and reads and changes it through `cli
 - **Errors:** a `BitLoginDriveError` with a `code`: too-big, full, server-refused, payment-needed, not-found,
   too-fast, invalid, refused. `invalid` and `not-found` carry BitLogin's own words about the Drive.
 
+**What the hidden frame may reach** (2026-12-21): the signer frame's guard (vr-way.md) refuses every address but
+BitLogin's own. While the Drive is open for a site, it also reaches the person's own file servers: those on their list,
+and those holding files the Drive names. The list is the Drive's, never the site's; it is read at each request, and is
+empty once the session it was opened with is gone. The server list is read from relays again after a minute, or at once
+where none is known, so one chosen in another tab is used without a reload.
+
 ## F6d. One save's files at one press (2026-12-21)
 
 The owner: "in forge, right now to save a world and publish a door i have to approve like 23 bitlogin signs. This is
@@ -219,7 +225,8 @@ not good. It needs to be one approval and signing and pushing every blob." Agree
 - **One press, on BitLogin's own page:** the title the world gave, "N files, X MB in all", that they are in public, the
   person's servers, and "then one post" where `post` is set. With no server chosen, BitBlocks' own is offered on the card,
   as for an item. Nothing is saved before the press.
-- **Saved in order,** in the world's folder. A file the Drive already holds in public, by its hash, is answered from it
+- **Saved in order,** in a folder named for the save, under the world's own. A folder holds 200 files; the next is
+  "Name 2". The index is written once for every 25 files. A file the Drive already holds in public, by its hash, is answered from it
   with nothing uploaded (`already: true`): a republish resends mostly unchanged files.
 - **Answers:** `{t:"files-saving", id, done, total}` after each file, then `{t:"files-saved", id, files:[{sha256, url,
   size, already?}]}` in the order given. Stopped partway, the files saved so far with `partial: true` and `reason`:

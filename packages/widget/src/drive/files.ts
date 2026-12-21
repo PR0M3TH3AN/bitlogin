@@ -4,7 +4,7 @@
  * (worker/driveStore.ts), brought together. Runs on a page of BitLogin's own.
  */
 import { BlossomError, checkUpload, deleteBlob, downloadBlob, listBlobs, openFile, readListed, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type ListedBlob, type UploadCheck } from "./blossom.js";
-import { cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, SUGGESTED_SERVER, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
+import { cleanFileName, cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, SUGGESTED_SERVER, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
 import type { DriveSave, DriveState, RankedServer } from "../worker/driveStore.js";
 
 export interface FilesStore {
@@ -44,6 +44,8 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
   let servers: string[] = [];
   /** Whether the account's own server list was read from a relay that answered. Until it is, it is never replaced. */
   let serversRead = false;
+  /** When the list was last asked for, whether or not a relay answered. */
+  let serversAskedAt = 0;
   let ranked: RankedServer[] = [];
 
   const persist = async (): Promise<void> => {
@@ -77,6 +79,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     },
     /** The account's own server list. Until it is read, nothing is uploaded. */
     async loadServers(): Promise<string[]> {
+      serversAskedAt = Date.now();
       try {
         servers = (await store.servers()).mine;
         serversRead = true;
@@ -85,6 +88,15 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       }
       return servers;
     },
+    /**
+     * The list read again where it may have changed elsewhere: none is known, or it was last asked for longer ago than
+     * `maxAgeMs`. For a Drive held open between requests.
+     */
+    async freshServers(maxAgeMs: number): Promise<void> {
+      if (servers.length === 0 || Date.now() - serversAskedAt > maxAgeMs) await this.loadServers();
+    },
+    /** Every address the Drive has cause to reach: the person's own list, and the servers that hold their files now. */
+    reaches: (): string[] => [...new Set([...servers, ...drive.folders().flatMap((folder) => folder.files.flatMap((file) => file.servers))])],
     /** The account's own server list was read, so it may be changed. */
     serversRead: (): boolean => serversRead,
     /** What the browser holds, shown at once while `open` reads relays. Nothing is written from it. */
@@ -125,7 +137,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     },
 
     /** Save a file into a folder: sealed first if private, uploaded to the first server, and to a second where there is one. */
-    async put(folderId: string, file: { name: string; type: string; bytes: Uint8Array }, how: { private: boolean }): Promise<DriveFile> {
+    async put(folderId: string, file: { name: string; type: string; bytes: Uint8Array }, how: { private: boolean; /** Many at once: the index is written by `keep`, not after each file. */ keepLater?: boolean }): Promise<DriveFile> {
       if (servers.length === 0) throw new DriveError("Choose a file server first.");
       if (file.bytes.length > DRIVE_LIMITS.fileBytes) throw new DriveError("That file is larger than 50 MB, which is the most this can save.");
       drive.folder(folderId);
@@ -149,8 +161,26 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       }
       if (held.length === 0) throw last instanceof Error ? last : new BlossomError("refused", "No server would take the file.");
       const added = drive.addFile(folderId, { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) });
-      await persist();
+      if (!how.keepLater) await persist();
       return added;
+    },
+    /** Writes what `keepLater` left unwritten. */
+    keep: (): Promise<void> => persist(),
+    /**
+     * A folder for one save of many files (docs/files.md F6d): under the site's own, by the name given. A folder holds
+     * so many files and no more (DRIVE_LIMITS), so the next is "Name 2", then on; one with room is used again.
+     */
+    async batchFolder(origin: string, name: string): Promise<DriveFolder> {
+      const under = drive.worldFolder(origin).id;
+      const clean = cleanFileName(name) || "Files";
+      for (let n = 1; ; n++) {
+        const called = n === 1 ? clean : `${[...clean].slice(0, DRIVE_LIMITS.nameChars - 5).join("")} ${n}`;
+        const had = drive.children(under).find((f) => f.name === called);
+        if (had && had.files.length >= DRIVE_LIMITS.filesPerFolder) continue;
+        const folder = had ?? drive.createFolder(under, called);
+        await persist();
+        return folder;
+      }
     },
     /** A file's bytes, as its owner saved them: fetched from whichever of its servers still has it, checked, and opened. */
     async get(fileId: string): Promise<{ name: string; type: string; bytes: Uint8Array }> {

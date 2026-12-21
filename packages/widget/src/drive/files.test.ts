@@ -8,6 +8,7 @@ import { blossomAuth, loadDrive, saveDrive, type DriveRelays } from "../worker/d
 import { BlossomError, openFile, sealFile, sha256Hex } from "./blossom.js";
 import { createFiles, type FilesOptions, type FilesStore } from "./files.js";
 import { startMockBlossom, type MockBlossom } from "./mockBlossom.js";
+import { runDrive } from "../embedded/driveApi.js";
 
 const text = (s: string) => new TextEncoder().encode(s);
 const read = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -403,5 +404,47 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     expect(found.file.id).toBe(file.id);
     expect(found.path.map((f) => f.name)).toEqual(["Files", "Outer", "Inner"]);
     expect(files.find("0".repeat(64))).toBeNull();
+  });
+
+  it("gives one save of many files its own folder under the site's, and the next when it is full (F6d)", async () => {
+    const { files } = await open();
+    const site = "https://forge.example";
+    const first = await files.batchFolder(site, "Lantern Bay");
+    expect(files.drive().path(first.id).map((f) => f.name)).toEqual(["Files", "Worlds", "forge.example", "Lantern Bay"]);
+    // Many at once: nothing written until `keep`, and then all of it.
+    for (let i = 0; i < 200; i++) files.drive().addFile(first.id, { name: `tile-${i}.gz`, sha256: i.toString(16).padStart(64, "0"), size: 1, type: "application/gzip", servers: [one.url] });
+    await files.keep();
+    const second = await files.batchFolder(site, "Lantern Bay");
+    expect(second.name).toBe("Lantern Bay 2");
+    // One with room is used again, never a new one for each save.
+    expect((await files.batchFolder(site, "Lantern Bay")).id).toBe(second.id);
+    const put = await files.put(second.id, { name: "a.gz", type: "application/gzip", bytes: text("a") }, { private: false, keepLater: true });
+    await files.keep();
+    await files.open();
+    expect(files.find(put.sha256)?.path.map((f) => f.name)).toEqual(["Files", "Worlds", "forge.example", "Lantern Bay 2"]);
+    expect(files.drive().folder(first.id).files).toHaveLength(200);
+  });
+
+  it("sees a server list chosen elsewhere while the Drive API holds the Drive open (BitRelay's trial, 2026-12-21)", async () => {
+    // Opened with no server; one is then chosen on BitLogin's own Files page, in another tab: the same account's list,
+    // changed under this open Drive. The site's next upload must use it, with no reload.
+    const signer = new NostrSigner(generatePrivateKey());
+    const store = storeFor(signer, []);
+    const files = createFiles(store, {});
+    await files.open();
+    expect(files.servers()).toEqual([]);
+    await store.setServers([one.url]);
+    const put = (await runDrive(files, { op: "put", folder: "root", name: "a.txt", type: "text/plain", bytes: text("hello"), private: false })) as { sha256: string };
+    expect(one.blobs.has(put.sha256)).toBe(true);
+    expect(files.servers()).toEqual([one.url]);
+    // One server changed for another is seen once the list is over a minute old; until then it is taken as it is.
+    await store.setServers([two.url]);
+    await files.freshServers(60_000);
+    expect(files.servers()).toEqual([one.url]);
+    await new Promise((done) => setTimeout(done, 5));
+    await files.freshServers(1);
+    expect(files.servers()).toEqual([two.url]);
+    // The Drive still has cause to reach the first: a file of theirs is there.
+    expect(files.reaches().sort()).toEqual([one.url, two.url].sort());
   });
 });

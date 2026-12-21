@@ -1867,7 +1867,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await panel.locator("#batch").waitFor({ state: "visible", timeout: 30_000 });
           expect(await panel.locator("#batch-title").textContent()).toBe('Save "Lantern Bay"?');
           const batchShown = await panel.locator("#batch-lines li").allTextContents();
-          expect(batchShown[0]).toMatch(/^3 files, 1 KB in all, saved to your files in this site's folder\.$/u);
+          expect(batchShown[0]).toMatch(/^3 files, 1 KB in all, saved to your files in a folder for it\.$/u);
           expect(batchShown).toContain("In public: anyone with a link can open them.");
           if (process.env.BITLOGIN_SHOTS) await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/files-batch.png` });
           await panel.locator("#batch-yes").click();

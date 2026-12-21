@@ -29,7 +29,7 @@
  */
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
-import { BATCH_POST_MS, readBatchResult, type BatchSaved } from "./batch.js";
+import { createBatchPost, readBatchResult, type BatchSaved } from "./batch.js";
 import { actName, DANGER_OPS, driveApiAllowed, DRIVE_DANGER_LIMITS, driveErrorCode, noteDriveAct, READ_OPS, runDrive } from "./driveApi.js";
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
@@ -40,7 +40,7 @@ import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { allowsInVr, knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
-import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
+import { createVrHandler, isVrAsk, isVrDrawn, openDriveServers, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
@@ -175,8 +175,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const { createFiles } = await import("../drive/files.js");
       if (!headless) throw new Error("locked");
       // No payer: no storage is ever paid for from a site's page. A server that charges is refused, and asks on BitLogin's.
-      const files = createFiles(headless.drive, { confirmPay: async () => false });
+      const holder = headless;
+      const files = createFiles(holder.drive, { confirmPay: async () => false });
       await files.open();
+      // This frame's guard lets the Drive reach the person's own file servers, and shuts of itself: signed out, locked or
+      // changed to another account, the signer this was opened with is no longer the one held, and nothing is named.
+      openDriveServers(() => (headless === holder ? files.reaches() : []));
       return files;
     })().catch((err) => {
       driveOpen = null;
@@ -195,13 +199,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
   let pending: { id: string; ask: Asked; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown; /** A batch: the files its page said were saved so far, checked. */ batchDone?: BatchSaved[] } | null = null;
-  /** After a whole batch said yes with `post`: the one note it covers, signed with no question until then (batch.ts). */
-  let batchPostUntil = 0;
-  const useBatchPost = (now: number): boolean => {
-    if (now >= batchPostUntil) return false;
-    batchPostUntil = 0;
-    return true;
-  };
+  /** The one note a whole batch's yes covers (batch.ts). */
+  const batchPost = createBatchPost();
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS), batch: createSignGate(ASK_LIMITS) };
@@ -1070,7 +1069,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
-    if (visitor && !noAsk && !app && !guest && prepared.kind === 1 && !useBatchPost(now)) {
+    if (visitor && !noAsk && !app && !guest && prepared.kind === 1 && !batchPost.use(pubkey, now)) {
       if (!askGates.post.take(now)) return refuse();
       dropPending();
       const id = ask.id;
@@ -1175,7 +1174,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const result = msg.batch !== undefined ? readBatchResult(msg.batch, was.ask.files) : null;
         if (result) {
           reply = { t: "files-saved", id: was.id, ...result };
-          if (!result.partial && was.ask.post) batchPostUntil = Date.now() + BATCH_POST_MS;
+          if (!result.partial && was.ask.post) batchPost.allow(pubkey, Date.now());
         } else if (was.batchDone?.length) reply = { t: "files-saved", id: was.id, files: was.batchDone, partial: true, reason: "window-closed" };
       }
       if (was.ask.what === "backlog" && msg.backlog && was.ask.request.owner === pubkey && Date.now()/1000 < until) {
