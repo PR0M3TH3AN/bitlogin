@@ -100,6 +100,11 @@ export function createVrFetchGuard(selfOrigin = "") {
   let origins = new Set<string>();
   /** The person's file servers, apart: a blob fetched from one may be sent on to a CDN (BUD-01), and nothing else may. */
   let fileServers = new Set<string>();
+  /**
+   * The Drive API's own opening (docs/files.md F6c), apart from VR way's: the person's file servers, asked for afresh at
+   * each request, so a server chosen or dropped since is seen at once. Null, or an empty list, opens nothing.
+   */
+  let driveServers: (() => readonly string[]) | null = null;
   // Only where BitLogin itself runs at a local address (a test, or a developer's own copy) may a person's own mint be
   // a local one, over http with a port. Never on a live address.
   const local = isLocalAddress(selfOrigin);
@@ -124,7 +129,23 @@ export function createVrFetchGuard(selfOrigin = "") {
     if (worldFile(url)) return true;
     return !!origin && origins.has(origin);
   };
+  /** Where the Drive may go: the exact origin of one of its servers. Any https port, as a person may choose one. */
+  const drives = (url: unknown): boolean => {
+    if (!driveServers) return false;
+    try {
+      const u = new URL(String(url));
+      if (u.username || u.password) return false;
+      if (u.protocol !== "https:" && !(local && u.protocol === "http:" && isLocalAddress(u.origin))) return false;
+      return driveServers().includes(u.origin);
+    } catch {
+      return false;
+    }
+  };
   return {
+    /** Opens the person's file servers to the Drive API, for as long as `servers` names any. */
+    setDrive(servers: (() => readonly string[]) | null) {
+      driveServers = servers;
+    },
     set(next: VrReach | null) {
       reach = next;
       origins = new Set([...(next?.mints ?? []), ...(next?.servers ?? []), ...(next?.services ?? [])].map(originOf).filter(Boolean));
@@ -160,11 +181,12 @@ export function createVrFetchGuard(selfOrigin = "") {
         } catch {
           own = false;
         }
-        if (!own && !allows(raw)) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
+        const drive = !own && drives(raw);
+        if (!own && !drive && !allows(raw)) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
         if (own) return inner(input, init);
         const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
         // The world's own file is only read: a GET, with no credentials and nothing of the person in it.
-        if (worldFile(raw) && !origins.has(originOf(raw))) {
+        if (!drive && worldFile(raw) && !origins.has(originOf(raw))) {
           if (method !== "GET" || init?.body != null) return Promise.reject(new TypeError("That address isn't one of your mints or file servers."));
           return inner(raw, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error" });
         }
@@ -173,7 +195,7 @@ export function createVrFetchGuard(selfOrigin = "") {
         // plain GET of a blob from a file server, which may be served from elsewhere (BUD-01): what comes back is
         // checked against the hash it was asked for by (drive/blossom.ts, downloadBlob). It has no body, and the
         // browser drops its permission note when it is sent on to another address.
-        const mayFollow = method === "GET" && init?.body == null && fileServers.has(originOf(raw));
+        const mayFollow = method === "GET" && init?.body == null && (drive || fileServers.has(originOf(raw)));
         return inner(input, mayFollow ? init : { ...init, redirect: "error" });
       }) as typeof fetch;
     }

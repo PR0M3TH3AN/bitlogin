@@ -78,6 +78,29 @@ describe("the signer frame's guard on what it reaches over https", () => {
     await expect(guarded("https://mint.example/v1/info")).rejects.toThrow();
     expect(asked).toBe(3);
   });
+
+  it("lets the Drive API reach the person's file servers with no VR way, and nothing else (BitRelay's trial, 2026-12-21)", async () => {
+    const asked: { url: string; redirect?: string }[] = [];
+    const g = createVrFetchGuard("https://bitlogin.network");
+    const guarded = g.wrap((async (url: string, init?: RequestInit) => (asked.push({ url: String(url), ...(init?.redirect ? { redirect: init.redirect } : {}) }), new Response("ok"))) as typeof fetch);
+    await expect(guarded("https://files.example/upload", { method: "PUT", body: "x" })).rejects.toThrow(/isn't one of your/u);
+    let servers = ["https://files.example"];
+    g.setDrive(() => servers);
+    await guarded("https://files.example/upload", { method: "PUT", body: "x" });
+    await guarded("https://files.example/abc");
+    // What is sent is never sent on to another address; a plain read of a blob may be (BUD-01).
+    expect(asked).toEqual([{ url: "https://files.example/upload", redirect: "error" }, { url: "https://files.example/abc" }]);
+    for (const other of ["https://evil.example/", "https://files.example.evil.example/", "https://files.example:8443/", "http://files.example/", "https://me@files.example/", "http://localhost:8787/"]) await expect(guarded(other), other).rejects.toThrow(/isn't one of your/u);
+    // Read at each request: one chosen since is reached, one dropped since is not, and signed out there is none.
+    servers = ["https://other.example:8443"];
+    await guarded("https://other.example:8443/upload", { method: "PUT", body: "x" });
+    await expect(guarded("https://files.example/abc")).rejects.toThrow();
+    servers = [];
+    await expect(guarded("https://other.example:8443/upload")).rejects.toThrow();
+    // It opens nothing of VR way's.
+    expect(g.allows("https://other.example:8443/")).toBe(false);
+    expect(asked).toHaveLength(3);
+  });
 });
 
 describe("a confirm the kit draws", () => {

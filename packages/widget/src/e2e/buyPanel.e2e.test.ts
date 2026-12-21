@@ -14,6 +14,7 @@ import type { BrowserContext, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { verifyNostrEvent } from "../../../core/src/nostr/event.js";
 import { createHash } from "node:crypto";
+import { startMockBlossom, type MockBlossom } from "../drive/mockBlossom.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -75,6 +76,7 @@ const shellPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><tit
 describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", () => {
   let relaySet: MockRelay[];
   let relays = "";
+  let blossom: MockBlossom;
   const servers: Server[] = [];
   let signIn = "";
   let world = "";
@@ -123,6 +125,7 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
   beforeAll(async () => {
     relaySet = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
     relays = relaySet.map((r) => r.url).join(",");
+    blossom = await startMockBlossom();
     signIn = await listen("localhost");
     world = await listen("127.0.0.1");
     shell = await listen("127.0.0.2");
@@ -133,6 +136,7 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
   afterAll(async () => {
     for (const s of servers) s.close();
     await Promise.all((relaySet ?? []).map((r) => r.close()));
+    await blossom?.close();
   });
 
   /**
@@ -348,6 +352,50 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
       await sites.locator("#drive-acts-list").getByText("Holiday photos").waitFor({ timeout: 30_000 });
       expect(await sites.locator("#drive-acts-list li").count()).toBe(1);
       await sites.close();
+
+      // A file server chosen on BitLogin's own Files page, in another tab, while this site holds the Drive open: used at
+      // once, with no reload. Then files really go there and back (BitRelay's trial, 2026-12-21: every upload was
+      // stopped inside BitLogin's frame, and no test here had ever sent one).
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/#files`);
+      // With no server chosen yet, Files shows the folders for a moment while it reads the list, then Servers by itself.
+      await own.locator('[data-files="servers"]').waitFor({ state: "visible", timeout: 60_000 });
+      await own.locator("#files-server").fill(blossom.url);
+      await own.locator('#files-server-form button[type="submit"]').click();
+      await own.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor({ timeout: 30_000 });
+      await own.close();
+      const sent = await page.evaluate(async () => {
+        const d = (window as any).c.drive;
+        const read = (f: any) => new TextDecoder().decode(f.bytes);
+        const bytes = (t: string) => new TextEncoder().encode(t);
+        const secret = await d.put("root", { name: "diary.txt", type: "text/plain", bytes: bytes("dear diary") }, { private: true });
+        const open = await d.put("root", { name: "notice.txt", type: "text/plain", bytes: bytes("a notice") }, { private: false });
+        const back = [read(await d.get(secret.id)), read(await d.get(open.id))];
+        const noLink = await d.link(secret.id);
+        const link = await d.link(open.id);
+        const shared = await d.share(secret.id);
+        const publicBytes = await fetch(shared).then((r) => r.text());
+        await d.unshare(secret.id);
+        const goneNow = await fetch(shared).then((r) => r.status);
+        const stillReads = read(await d.get(secret.id));
+        return { back, noLink, link, publicBytes, goneNow, stillReads, ids: [secret.id, open.id] };
+      });
+      const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+      expect(sent).toMatchObject({ back: ["dear diary", "a notice"], noLink: null, link: `${blossom.url}/${sha("a notice")}`, publicBytes: "dear diary", goneNow: 404, stillReads: "dear diary" });
+      // Two files held: the public one as it is, and the private one sealed.
+      expect(blossom.blobs.size).toBe(2);
+      for (const held of blossom.blobs.values()) expect(held.bytes.toString("utf8")).not.toContain("dear diary");
+      // The server refuses: the site has BitLogin's own words for it, to show.
+      blossom.closed = true;
+      const refusedPut = await page.evaluate(() => (window as any).c.drive.put("root", { name: "b.txt", type: "text/plain", bytes: new Uint8Array([1]) }, { private: false }).then(() => null, (e: any) => ({ code: e.code, message: e.message })));
+      blossom.closed = false;
+      expect(refusedPut).toEqual({ code: "server-refused", message: "The server would not take the file." });
+      // The frame reaches their file server and still nothing else.
+      const signer = page.frames().find((f) => new URL(f.url()).pathname.startsWith("/signer/"))!;
+      expect(await signer.evaluate(() => fetch("https://stranger.example/").then(() => "reached", (e) => String(e.message)))).toBe("That address isn't one of your mints or file servers.");
+      await page.evaluate(async (ids) => { for (const file of ids) await (window as any).c.drive.remove({ file }); }, sent.ids);
+      expect(blossom.blobs.size).toBe(0);
+
       // Not a site with a file server of its own: no hashes, and nothing else said.
       expect(await page.evaluate(() => (window as any).c.driveHashes())).toEqual([]);
     } finally {

@@ -9,6 +9,11 @@ would plausibly want. Newest first.
 
 ## Unreleased · the Drive API
 
+- **Fix:** a file server chosen on BitLogin's own Files page while a site had the Drive open is now seen at the site's
+  next upload, without reloading the site (found in BitRelay's trial).
+- **Fix:** `client.drive` can reach the person's file servers. BitLogin's hidden frame refused every upload, download and
+  delete before it left the browser. It now reaches the servers on the person's list and those holding their files, while
+  the Drive is open, and nothing else. A `BitLoginDriveError` from a file server carries BitLogin's words for it.
 - **`client.drive`** (docs/files.md F6c): the person's Drive for relay.bitblocks.network's own Files page, in its own
   UI. It covers list, folders, put/get, share/unshare, remove, find, the files other apps left, and onChange.
   Failures are a `BitLoginDriveError` with a `code`. Servers and payments stay in BitLogin.

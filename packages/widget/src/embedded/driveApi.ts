@@ -160,7 +160,8 @@ export function fileOut(file: DriveFile) {
 export function driveErrorCode(err: unknown): { code: DriveErrorCode; message?: string } {
   if (err instanceof BlossomError) {
     const code = ({ "too-large": "too-big", quota: "full", payment: "payment-needed", "not-found": "not-found" } as const)[err.code as "too-large"];
-    return { code: code ?? "server-refused" };
+    // BitLogin's own words for what went wrong, never the server's (`reason`): a site shows them to the person.
+    return { code: code ?? "server-refused", message: err.message };
   }
   if (err instanceof DriveError) return { code: /no longer there/u.test(err.message) ? "not-found" : "invalid", message: err.message };
   return { code: "refused" };
@@ -172,6 +173,9 @@ export function driveErrorCode(err: unknown): { code: DriveErrorCode; message?: 
  */
 export async function runDrive(files: Files, ask: DriveAsk): Promise<unknown> {
   const tree = () => files.drive();
+  // The Drive stays open between requests, so a server list chosen elsewhere since (on BitLogin's own Files page, say,
+  // from the site's "Open your Files in BitLogin" link) is read again before anything that needs one: where none is known, or the list is over a minute old.
+  if (SERVER_OPS.includes(ask.op)) await files.freshServers(SERVERS_FRESH_MS);
   const mine = (o: DriveOther): OtherFile => {
     if (!files.servers().includes(o.server)) throw new DriveError("That server is not one of yours.");
     return { sha256: o.sha256, server: o.server, size: 0, type: "", url: `${o.server}/${o.sha256}`, uploaded: 0 };
@@ -229,6 +233,11 @@ export async function runDrive(files: Files, ask: DriveAsk): Promise<unknown> {
       return files.removeOther(mine(ask.other));
   }
 }
+
+/** How long a server list read from relays is taken as it is, before a request that needs one reads it again. */
+export const SERVERS_FRESH_MS = 60_000;
+/** The requests that need the person's own server list. */
+export const SERVER_OPS: readonly DriveAsk["op"][] = ["put", "share", "others", "adopt", "sealCopy", "removeOther"];
 
 /** A file taken in keeps what its server says it is: read from the server's own list, never from the site. */
 async function sizeOf(files: Files, o: DriveOther): Promise<{ size: number; type: string; uploaded: number }> {

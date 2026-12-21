@@ -207,6 +207,12 @@ Drive (F6b's "files" mode is gone for it), and reads and changes it through `cli
 - **Errors:** a `BitLoginDriveError` with a `code`: too-big, full, server-refused, payment-needed, not-found,
   too-fast, invalid, refused. `invalid` and `not-found` carry BitLogin's own words about the Drive.
 
+**What the hidden frame may reach** (2026-12-21): the signer frame's guard (vr-way.md) refuses every address but
+BitLogin's own. While the Drive is open for a site, it also reaches the person's own file servers: those on their list,
+and those holding files the Drive names. The list is the Drive's, never the site's; it is read at each request, and is
+empty once the session it was opened with is gone. The server list is read from relays again after a minute, or at once
+where none is known, so one chosen in another tab is used without a reload.
+
 ## F7. Not built
 
 - A site keeping files in its own folder **without a press**, or listing

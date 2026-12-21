@@ -44,6 +44,8 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
   let servers: string[] = [];
   /** Whether the account's own server list was read from a relay that answered. Until it is, it is never replaced. */
   let serversRead = false;
+  /** When the list was last asked for, whether or not a relay answered. */
+  let serversAskedAt = 0;
   let ranked: RankedServer[] = [];
 
   const persist = async (): Promise<void> => {
@@ -77,6 +79,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     },
     /** The account's own server list. Until it is read, nothing is uploaded. */
     async loadServers(): Promise<string[]> {
+      serversAskedAt = Date.now();
       try {
         servers = (await store.servers()).mine;
         serversRead = true;
@@ -85,6 +88,15 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       }
       return servers;
     },
+    /**
+     * The list read again where it may have changed elsewhere: none is known, or it was last asked for longer ago than
+     * `maxAgeMs`. For a Drive held open between requests.
+     */
+    async freshServers(maxAgeMs: number): Promise<void> {
+      if (servers.length === 0 || Date.now() - serversAskedAt > maxAgeMs) await this.loadServers();
+    },
+    /** Every address the Drive has cause to reach: the person's own list, and the servers that hold their files now. */
+    reaches: (): string[] => [...new Set([...servers, ...drive.folders().flatMap((folder) => folder.files.flatMap((file) => file.servers))])],
     /** The account's own server list was read, so it may be changed. */
     serversRead: (): boolean => serversRead,
     /** What the browser holds, shown at once while `open` reads relays. Nothing is written from it. */

@@ -54,10 +54,11 @@ describe("the Drive API (docs/files.md F6c)", () => {
   });
 
   it("says a failure as a code a page can show", () => {
-    expect(driveErrorCode(new BlossomError("too-large", "x"))).toEqual({ code: "too-big" });
-    expect(driveErrorCode(new BlossomError("quota", "x"))).toEqual({ code: "full" });
-    expect(driveErrorCode(new BlossomError("payment", "x"))).toEqual({ code: "payment-needed" });
-    expect(driveErrorCode(new BlossomError("network", "x"))).toEqual({ code: "server-refused" });
+    expect(driveErrorCode(new BlossomError("too-large", "x"))).toEqual({ code: "too-big", message: "x" });
+    expect(driveErrorCode(new BlossomError("quota", "x"))).toEqual({ code: "full", message: "x" });
+    expect(driveErrorCode(new BlossomError("payment", "x"))).toEqual({ code: "payment-needed", message: "x" });
+    // BitLogin's own words go with it (BitRelay's trial: "server-refused" alone hid what was wrong); the server's don't.
+    expect(driveErrorCode(new BlossomError("network", "The file server couldn't be reached.", "server words"))).toEqual({ code: "server-refused", message: "The file server couldn't be reached." });
     expect(driveErrorCode(new DriveError("That file is no longer there."))).toEqual({ code: "not-found", message: "That file is no longer there." });
     expect(driveErrorCode(new DriveError("Choose a file server first."))).toEqual({ code: "invalid", message: "Choose a file server first." });
     expect(driveErrorCode(new Error("a secret"))).toEqual({ code: "refused" });
