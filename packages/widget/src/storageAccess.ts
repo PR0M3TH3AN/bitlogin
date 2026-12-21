@@ -52,6 +52,15 @@ function readHandle(handle: unknown): StorageHandle | null {
   return h && typeof h.SharedWorker === "function" ? (h as StorageHandle) : null;
 }
 
+/** Its localStorage, where the handle has one that can be read. */
+function readOwn(handle: StorageHandle | null): Storage | null {
+  try {
+    return handle?.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether the browser says this frame may have BitLogin's own storage now, without a press. */
 async function granted(): Promise<boolean> {
   const doc = document as AccessDocument;
@@ -69,6 +78,22 @@ async function granted(): Promise<boolean> {
 }
 
 let taken: Promise<StorageHandle | null> | null = null;
+/** BitLogin's own localStorage, once this frame was given the handle. */
+let own: Storage | null = null;
+
+/**
+ * The localStorage BitLogin's own pages read. In a frame the browser gave a handle to, that is the handle's: the frame's
+ * plain one is kept apart for each world, so a list written there (sites allowed, refusals, what was done in the Drive)
+ * never reached the Sites page (2026-12-21). Anywhere else, the page's own. Null where there is none.
+ */
+export function ownLocalStorage(): Storage | null {
+  if (own) return own;
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
 
 
 /**
@@ -80,7 +105,9 @@ export function grantedStorageHandle(): Promise<StorageHandle | null> {
     if (!storageAccessOffered()) return null;
     if (!(await granted())) return null;
     try {
-      return readHandle(await (document as AccessDocument).requestStorageAccess!({ all: true }));
+      const handle = readHandle(await (document as AccessDocument).requestStorageAccess!({ all: true }));
+      own = readOwn(handle);
+      return handle;
     } catch {
       return null;
     }

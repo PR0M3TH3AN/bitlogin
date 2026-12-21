@@ -6,7 +6,7 @@
  */
 import { DebugLog, readKept, describe, type Device } from "../debug/log.js";
 import { bitlogin } from "../debug/bitlogin.js";
-import { grantedStorageHandle } from "../storageAccess.js";
+import { grantedStorageHandle, ownLocalStorage } from "../storageAccess.js";
 import type { SignerReply } from "./policy.js";
 
 type Events = (typeof bitlogin)["events"];
@@ -53,31 +53,10 @@ const KEEP_EVERY_MS = 1000;
 
 export type SignerLog = ReturnType<typeof createSignerLog>;
 
-/** This browser's storage for this page, or none where it gives none (reading the name alone can throw). */
-function ownStore(): Storage | undefined {
-  try {
-    return localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Where the log is kept: BitLogin's own storage where the browser gave this frame a handle to it, since that is what
- * the Sites page reads; otherwise the frame's own, as before.
- */
-async function bestStore(): Promise<Pick<Storage, "setItem"> | undefined> {
-  try {
-    return (await grantedStorageHandle())?.localStorage ?? ownStore();
-  } catch {
-    return ownStore();
-  }
-}
-
 /** The signer frame's log, kept where the Sites page can read it. */
 export function startSignerLog(): SignerLog {
   let store: Pick<Storage, "setItem"> | undefined;
-  const ready = bestStore().then((found) => void (store = found));
+  const ready = grantedStorageHandle().then(() => void (store = ownLocalStorage() ?? undefined));
   // Written at once where the storage is known already: a closing page may not wait for a promise.
   const log = createSignerLog({ setItem: (key, value) => (store ? store.setItem(key, value) : void ready.then(() => store?.setItem(key, value)).catch(() => {})) }, navigator.userAgent);
   window.addEventListener("pagehide", () => log.closing());

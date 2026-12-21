@@ -7,6 +7,7 @@
  * a server that charges is refused). Deleting and making public are held to DRIVE_DANGER_LIMITS, and each is noted in
  * BitLogin's own storage for the person's /sites/ page, so a page gone wrong can't empty a Drive unseen.
  */
+import { ownLocalStorage } from "../storageAccess.js";
 import { BlossomError } from "../drive/blossom.js";
 import { cleanFileName, cleanServer, DRIVE_LIMITS, DriveError, ROOT, type DriveFile } from "../drive/tree.js";
 import type { createFiles, OtherFile } from "../drive/files.js";
@@ -262,9 +263,9 @@ const ACTS_KEY = "bitlogin:drive-acts";
 export const DRIVE_ACTS_KEPT = 50;
 export const DRIVE_ACTS_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 
-function readActs(store: Pick<Storage, "getItem">, now: number): DriveAct[] {
+function readActs(store: Pick<Storage, "getItem"> | null, now: number): DriveAct[] {
   try {
-    const list: unknown = JSON.parse(store.getItem(ACTS_KEY) ?? "[]");
+    const list: unknown = JSON.parse(store?.getItem(ACTS_KEY) ?? "[]");
     if (!Array.isArray(list)) return [];
     return list
       .filter((a): a is DriveAct => !!a && typeof a === "object" && typeof a.site === "string" && (DANGER_OPS as readonly string[]).includes(a.what) && typeof a.name === "string" && a.name.length <= 200 && (a.files === undefined || Number.isSafeInteger(a.files)) && typeof a.at === "number" && now - a.at >= 0 && now - a.at < DRIVE_ACTS_FOR_MS)
@@ -274,21 +275,21 @@ function readActs(store: Pick<Storage, "getItem">, now: number): DriveAct[] {
   }
 }
 
-export function loadDriveActs(store: Pick<Storage, "getItem"> = localStorage, now = Date.now()): DriveAct[] {
+export function loadDriveActs(store: Pick<Storage, "getItem"> | null = ownLocalStorage(), now = Date.now()): DriveAct[] {
   return readActs(store, now);
 }
 
-export function noteDriveAct(act: Omit<DriveAct, "at">, store: Pick<Storage, "getItem" | "setItem"> = localStorage, now = Date.now()): void {
+export function noteDriveAct(act: Omit<DriveAct, "at">, store: Pick<Storage, "getItem" | "setItem"> | null = ownLocalStorage(), now = Date.now()): void {
   try {
-    store.setItem(ACTS_KEY, JSON.stringify([{ ...act, at: now }, ...readActs(store, now)].slice(0, DRIVE_ACTS_KEPT)));
+    store?.setItem(ACTS_KEY, JSON.stringify([{ ...act, at: now }, ...readActs(store, now)].slice(0, DRIVE_ACTS_KEPT)));
   } catch {
     /* no storage here */
   }
 }
 
-export function forgetDriveActs(store: Pick<Storage, "removeItem"> = localStorage): void {
+export function forgetDriveActs(store: Pick<Storage, "removeItem"> | null = ownLocalStorage()): void {
   try {
-    store.removeItem(ACTS_KEY);
+    store?.removeItem(ACTS_KEY);
   } catch {
     /* no storage here */
   }

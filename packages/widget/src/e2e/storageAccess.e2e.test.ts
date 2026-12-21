@@ -333,6 +333,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const sites = await context.newPage();
       await sites.goto(`${signIn}/sites/`);
       await sites.locator("#signer-log").waitFor({ state: "visible", timeout: 30_000 });
+      // And in plain words, in the list of refusals: written from the world's frame, read here (2026-12-21).
+      expect(await sites.locator("#refused-list").innerText()).toContain(new URL(world).host);
       await sites.locator("#signer-log summary").click();
       const log = await sites.locator("#signer-log-text").innerText();
       expect(log).toContain("ask sign · result refused · why not-allowed");
@@ -871,6 +873,28 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       }
     }, 600_000);
   }
+
+  it("a site allowed from the panel, inside another site, is on BitLogin's Sites page (2026-12-21)", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const panel = await showPanel(page, "account");
+      await panel.locator('#account-slot bitlogin-auth [data-action="goto-create"]').waitFor({ timeout: 60_000 });
+      const frame = page.frames().find((f) => f.url().startsWith(`${signIn}/connect/`))!;
+      // Written down as the panel's Allow writes it (connect.js), by the same module its page runs.
+      // As text: the test runner rewrites an import() it can see, and the page couldn't run it.
+      const at = Math.floor(Date.now() / 1000);
+      const entry = { site: "https://allowed.example", pubkey: "ab".repeat(32), at, until: at + 3600, remembered: false };
+      const kept = await frame.evaluate(`import(location.origin + "/vendor/bitlogin/bitlogin-window.js").then((m) => m.recordAllowed(${JSON.stringify(entry)}))`);
+      expect(kept).toBe(true);
+      const sites = await context.newPage();
+      await sites.goto(`${signIn}/sites/`);
+      await sites.locator('#sites li[data-site="https://allowed.example"]').waitFor({ timeout: 15_000 });
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
 
   it("where the browser blocks it, the panel's button is the one press, and nothing is told or done before it", async () => {
     const browser = await launch();

@@ -15,6 +15,7 @@
  * site of the family that signs in later by the family's grant never comes
  * back to this page, so it is not listed: the list cannot see it.
  */
+import { ownLocalStorage } from "../storageAccess.js";
 import { familyDomain, inFamily, knownFamily, readFamily } from "./family.js";
 import { knownAppName, mayHold, readPermissions, type AppPermissions } from "./permissions.js";
 import { cleanName, cleanOrigin, SIGN_LIMITS } from "./policy.js";
@@ -160,13 +161,7 @@ export function describeAllowed(entry: AllowedSite, nowSeconds: number): { known
 }
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
-const here = (): Storage | null => {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-};
+const here = (): Storage | null => ownLocalStorage();
 
 export function loadAllowed(nowSeconds = Date.now() / 1000, storage: Storage | null = here()): AllowedSite[] {
   try {

@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Lists kept from inside another site reach the Sites page
+
+- **Fix:** a site allowed from the panel, a refusal, and what a site did in your Drive were written to the storage the
+  browser keeps apart for each site, so BitLogin's Sites page didn't list them. They are now written to BitLogin's own
+  storage wherever the browser has let its frame use it. What was written before stays where it was: such a site can be
+  taken back on the Sites page by typing its address.
+
 ## Unreleased · A debug log that stays on the device
 
 - When BitLogin refuses a request, its Sites page now also shows the steps that led there: what kind of request it was,
