@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="../assets/connect.css" />
 <link rel="stylesheet" href="../assets/ecash.css" />
 <link rel="stylesheet" href="../assets/files.css" />
+<link rel="stylesheet" href="../assets/approval.css" />
   <script type="module" src="../assets/release.js"></script>
 </head>
 <body class="connect">
@@ -63,193 +64,237 @@
     <p id="unlock-note" class="connect-small">The PIN opens only what this browser kept. It is not your password, and it is never sent anywhere.</p>
   </section>
 
-  <section id="ask" class="connect-card" hidden>
-    <h1>Let this site sign notes as you?</h1>
-    <p id="site" class="connect-site"></p>
-    <p class="connect-small">Only allow a site you meant to visit. This is its address exactly as your browser reports it.</p>
-    <p id="turned-down" class="connect-warning" hidden>This site asked for more than it may have at this address. If you allow it, it can only do what is listed below: post notes and reactions, and say who you are. Anything else it offers will not work here.</p>
-    <div class="connect-account">
-      <p class="connect-small">Signing in as</p>
-      <p class="connect-who"><span id="who-pic" class="connect-avatar" aria-hidden="true"></span><strong id="who"></strong></p>
-      <p id="who-key" class="connect-key"></p>
-      <p id="who-about" class="connect-small" hidden></p>
-      <button id="switch" class="connect-link" type="button">Use a different account</button>
+  <section id="ask" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <div class="approval-pair" aria-hidden="true"><svg viewBox="0 0 72 24"><path d="M1 12h16m38 0h16M33 8h-3a4 4 0 0 0 0 8h3m6-8h3a4 4 0 0 1 0 8h-3m-7-4h8"/></svg></div>
+      <h1>Let this site act as you?</h1>
+      <p id="site" class="connect-site" dir="ltr"></p>
+      <div class="connect-account">
+        <span id="who-pic" class="connect-avatar" aria-hidden="true"></span>
+        <div class="approval-user">
+          <span>As <bdi id="who"></bdi></span>
+          <span id="who-key" class="connect-key"></span>
+        </div>
+        <button id="switch" class="connect-link" type="button" aria-label="Switch account">Switch</button>
+      </div>
     </div>
-    <label id="remember-row" class="connect-remember" hidden><input id="remember" type="checkbox" checked /> <span id="remember-label">Remember this site on this device</span></label>
-    <div id="family" class="connect-known" hidden>
-      <p id="family-before">You allowed <strong id="family-earlier"></strong> <span id="family-when"></span>.</p>
-      <p>Every site whose address ends in <strong id="family-domain"></strong> can know who you are and ask you to sign notes, without asking you first. Choose this only if one person or team runs all of them.</p>
-      <p id="family-lasts" class="connect-small"></p>
+    <div class="approval-summary">
+      <h2>What this site can do without asking again</h2>
+      <p>Post notes and reactions as you, show your profile to other visitors, share scores and achievements, and read and save its own data.</p>
+      <p id="turned-down" class="connect-warning" hidden>This site asked for more than it may have at this address. Only the access shown here can be granted.</p>
+      <div id="family" class="connect-known" hidden>
+        <p id="family-before">You allowed <strong id="family-earlier"></strong> <span id="family-when"></span>.</p>
+        <p>Allowing every <strong id="family-domain"></strong> site lets all of them identify you and sign notes as you without asking. Choose this only if you trust them all.</p>
+        <p id="family-lasts" class="connect-small"></p>
+      </div>
+      <div id="more-follows" class="connect-warning" hidden>
+        <p><strong>This site also asks to change who you follow.</strong></p>
+        <p>It can follow or unfollow one person at a time without asking again. Changes affect your list across Nostr.</p>
+      </div>
+      <p id="has-line" class="connect-small" hidden></p>
+      <div id="more-messages" class="connect-warning" hidden>
+        <p><strong>This site also asks to send and read your private messages.</strong></p>
+        <p>It can read any private message it finds, share it elsewhere and write to anyone as you. A message it reads can't be unread.</p>
+        <p class="connect-small">You are asked again after 7 days.</p>
+      </div>
+      <div id="more-items" class="connect-warning" hidden>
+        <p><strong>Let this world put things it offers in your bag.</strong></p>
+        <p>It can add up to 20 of its own items per day without asking again. Your bag is public. The world can’t change or remove items.</p>
+      </div>
+      <details>
+        <summary>More info</summary>
+        <p class="connect-key" id="who-full"></p>
+        <p id="who-about" class="connect-small" hidden></p>
+        <ul>
+          <li>It can post notes and reactions as you: three a minute at most, and twenty an hour.</li>
+          <li>Each one is marked with this site's address.</li>
+          <li>It can tell the other people there who you are: your name, picture and the line about you from your Nostr profile. That is good at this site only, for four hours at a time.</li>
+          <li>It can post your scores on its own boards, and show which of its achievements you hold: a number, or the achievement's name. Each is marked with this site's address.</li>
+          <li>It can keep its own saves with your account, so they are there on your next device. Only you can read them, and it can open only its own.</li>
+          <li id="cant">It can't read your messages, change your profile or who you follow, or touch your account or anything in it.</li>
+        </ul>
+        <p class="connect-small">Your private key stays with BitLogin.</p>
+      </details>
     </div>
-    <div id="more-follows" class="connect-warning" hidden>
-      <p><strong>This site also asks to change who you follow.</strong></p>
-      <p>If you let it, it can follow and unfollow people for you, one at a time, without asking each time, as any Nostr app you use can. It can't sign a list of its own making. Let it only if you trust this site: who you follow is one list, and a wrong change to it is yours to put right.</p>
+    <div class="approval-actions">
+      <label id="remember-row" class="connect-remember" hidden><input id="remember" type="checkbox" checked /> <span id="remember-label">Remember on this device</span></label>
+      <div class="cta-row">
+        <button id="deny" class="btn secondary" type="button">Don't allow</button>
+        <button id="allow" class="btn primary" type="button">Allow</button>
+        <button id="allow-family" class="btn primary" type="button" hidden>Allow every site</button>
+        <button id="allow-more" class="btn primary" type="button" hidden>Allow, and let it change who I follow</button>
+      </div>
     </div>
-    <p id="has-line" class="connect-small" hidden></p>
-    <div id="more-messages" class="connect-warning" hidden>
-      <p><strong>This site also asks to send and read your private messages.</strong></p>
-      <p>If you let it, it can read every private message sent to you that it can find, and write to anyone as you, as any Nostr app you use can. It shows them on your screen, but nothing stops a site that means to from sending what it read somewhere else. A message that was read can't be unread. Let it only if you trust whoever runs this site with your private messages.</p>
-      <p class="connect-small">You are asked again after 7 days.</p>
-    </div>
-    <div id="more-items" class="connect-warning" hidden>
-      <p><strong>This site also asks to put things it offers in your bag.</strong></p>
-      <p>Let this world put things it offers in your bag. If you let it, it can add them one at a time, without asking each time: only things its own address says it offers, at most 20 a day. It can't take anything out of your bag or change what is in it. Your bag is public, so what it adds can be seen beside your name; taking a thing out again is done where you keep your bag.</p>
-    </div>
-    <div class="cta-row">
-      <button id="allow-more" class="btn primary" type="button" hidden>Allow, and let it change who I follow</button>
-      <button id="allow-family" class="btn primary" type="button" hidden>Allow every site</button>
-      <button id="allow" class="btn primary" type="button">Allow</button>
-      <button id="deny" class="btn secondary" type="button">Don't allow</button>
-    </div>
-    <p class="connect-what">What this allows:</p>
-    <ul>
-      <li>It can post notes and reactions as you: three a minute at most, and twenty an hour.</li>
-      <li>Each one is marked with this site's address.</li>
-      <li>It can tell the other people there who you are: your name, picture and the line about you from your Nostr profile. That is good at this site only, for four hours at a time.</li>
-      <li>It can post your scores on its own boards, and show which of its achievements you hold: a number, or the achievement's name. Each is marked with this site's address.</li>
-      <li>It can keep its own saves with your account, so they are there on your next device. Only you can read them, and it can open only its own.</li>
-      <li id="cant">It can't read your messages, change your profile or who you follow, or touch your account or anything in it.</li>
-      <li id="lasts">It lasts on this device until you sign out of that site, or take it back on Sites you allowed.</li>
-    </ul>
-    <p class="connect-small">Your key stays with BitLogin. The site never sees it, and nothing is typed there.</p>
+    <p id="lasts" class="approval-duration connect-small" aria-live="polite"></p>
   </section>
 
-  <section id="ask-app" class="connect-card" hidden>
-    <h1>Let this application act as you?</h1>
-    <p id="app-site" class="connect-site"></p>
-    <p class="connect-small">Only allow an application you meant to use. This is its address exactly as your browser reports it.</p>
-    <p id="app-known" class="connect-known" hidden>BitLogin knows this address: it is <strong id="app-known-name"></strong>.</p>
-    <p id="app-unknown" class="connect-small" hidden>BitLogin does not know this application. That is not a warning by itself: most are not on its list. Go by the address.</p>
-    <p id="app-name-line" hidden>It calls itself <strong id="app-name"></strong>. Anyone can call themselves anything: go by the address.</p>
-    <p id="app-vr" class="connect-warning" hidden></p>
-    <p id="app-local" class="connect-warning" hidden>This is a local copy of BitLogin, and this application is at a local address. It may ask here for things that BitLogin's real address keeps for one named site. Use an account you made for testing.</p>
-    <div class="connect-account">
-      <p class="connect-small">Acting as</p>
-      <p class="connect-who"><span id="app-who-pic" class="connect-avatar" aria-hidden="true"></span><strong id="app-who"></strong></p>
-      <p id="app-who-key" class="connect-key"></p>
-      <p id="app-who-about" class="connect-small" hidden></p>
-      <button id="switch-app" class="connect-link" type="button">Use a different account</button>
+  <section id="ask-app" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <div class="approval-pair" aria-hidden="true"><svg viewBox="0 0 72 24"><path d="M1 12h16m38 0h16M33 8h-3a4 4 0 0 0 0 8h3m6-8h3a4 4 0 0 1 0 8h-3m-7-4h8"/></svg></div>
+      <h1>Let <span id="app-title-name">this application</span> act as you?</h1>
+      <p id="app-site" class="connect-site" dir="ltr"></p>
+      <p id="app-unknown" class="connect-small" hidden>BitLogin doesn’t recognize this address. Check it before allowing access.</p>
+      <p id="app-name-line" class="connect-small" hidden>It calls itself <bdi id="app-name"></bdi>. Anyone can use that name.</p>
+      <div class="connect-account">
+        <span id="app-who-pic" class="connect-avatar" aria-hidden="true"></span>
+        <div class="approval-user">
+          <span>As <bdi id="app-who"></bdi></span>
+          <span id="app-who-key" class="connect-key"></span>
+        </div>
+        <button id="switch-app" class="connect-link" type="button" aria-label="Switch account">Switch</button>
+      </div>
     </div>
-    <label id="remember-app-row" class="connect-remember" hidden><input id="remember-app" type="checkbox" checked /> <span id="remember-app-label">Remember this application on this device</span></label>
-    <div id="app-family" class="connect-known" hidden>
-      <p>Every site whose address ends in <strong id="app-family-domain"></strong> can know who you are and ask you to sign notes, without asking you first. Only this application gets what it asks for below. Choose this only if one person or team runs all of them.</p>
-      <p id="app-family-lasts" class="connect-small"></p>
+    <div class="approval-summary">
+      <h2 id="app-access">What this application can do without asking again</h2>
+      <p data-summary="ordinary"></p>
+      <div id="app-sensitive-block" class="connect-warning" data-sensitive hidden>
+        <strong>Sensitive access</strong>
+        <p data-summary="sensitive"></p>
+      </div>
+      <p id="app-vr" class="connect-warning" hidden></p>
+      <p id="app-local" class="connect-warning" hidden>This is a local copy of BitLogin, and this application is at a local address. It may ask here for things that BitLogin's real address keeps for one named site. Use an account you made for testing.</p>
+      <div id="app-family" class="connect-known" hidden>
+        <p>Allowing every <strong id="app-family-domain"></strong> site lets all of them identify you and sign notes as you without asking. Only this app gets the full permissions above.</p>
+        <p id="app-family-lasts" class="connect-small"></p>
+      </div>
+      <details>
+        <summary>More info <span data-count></span></summary>
+        <ul id="app-ordinary" data-permissions="ordinary"></ul>
+        <ul id="app-sensitive" data-permissions="sensitive"></ul>
+        <p id="app-known" hidden>BitLogin recognizes this address as <strong id="app-known-name"></strong>.</p>
+        <p id="app-who-full" class="connect-key"></p>
+        <p id="app-who-about" class="connect-small" hidden></p>
+        <p>Activity is marked with this application’s address. Your private key stays with BitLogin. This grant doesn’t share your files, file keys, receipts or payment settings.</p>
+        <p id="app-lasts"></p>
+      </details>
+      <p id="app-visit" class="connect-small" role="status" hidden></p>
     </div>
-    <div class="cta-row">
-      <button id="allow-app-family" class="btn primary" type="button" hidden>Stay signed in at every site</button>
-      <button id="allow-app" class="btn primary" type="button">Allow</button>
-      <button id="deny-app" class="btn secondary" type="button">Don't allow</button>
+    <div class="approval-actions">
+      <label id="remember-app-row" class="connect-remember" hidden><input id="remember-app" type="checkbox" checked /> <span id="remember-app-label">Remember on this device</span></label>
+      <div class="cta-row">
+        <button id="deny-app" class="btn secondary" type="button">Don't allow</button>
+        <button id="allow-app" class="btn primary" type="button">Allow</button>
+        <button id="allow-app-family" class="btn primary" type="button" hidden>Stay signed in at every site</button>
+      </div>
     </div>
-    <p class="connect-what">It asks to do these <strong>without asking you again</strong>. Read them before you allow it:</p>
-    <ul id="app-ordinary"></ul>
-    <div id="app-sensitive-block" class="connect-warning" hidden>
-      <p><strong>And these, which deserve a second look:</strong></p>
-      <ul id="app-sensitive"></ul>
-    </div>
-    <ul>
-      <li>Everything it does as you is marked with its address.</li>
-      <li>It can't take your key or sign in anywhere else as you. Your files and their keys, your receipts and your payment settings are never written or read for it.</li>
-      <li id="app-lasts">It lasts on this device until you sign out of that application, or take it back on Sites you allowed.</li>
-    </ul>
-    <p class="connect-small">Your key stays with BitLogin. The application never sees it, and nothing is typed there.</p>
   </section>
 
-  <section id="look" class="connect-card" hidden>
-    <h1 id="look-title">Change how you look in every world?</h1>
-    <p id="look-site" class="connect-site"></p>
-    <div class="connect-account">
-      <p class="connect-small">As</p>
-      <p class="connect-who"><strong id="look-who"></strong></p>
-      <p id="look-who-key" class="connect-key"></p>
+  <section id="look" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1 id="look-title">Change how you look in every world?</h1>
+      <p id="look-site" class="connect-site"></p>
+      <div class="connect-account">
+        <p class="connect-small">As</p>
+        <p class="connect-who"><strong id="look-who"></strong></p>
+        <p id="look-who-key" class="connect-key"></p>
+      </div>
     </div>
-    <div class="look-figures">
-      <figure><div id="look-before"></div><figcaption>Now</figcaption></figure>
-      <figure><div id="look-after"></div><figcaption>Asked for</figcaption></figure>
+    <div class="approval-summary">
+      <div class="look-figures">
+        <figure><div id="look-before"></div><figcaption>Now</figcaption></figure>
+        <figure><div id="look-after"></div><figcaption>Asked for</figcaption></figure>
+      </div>
+      <ul id="look-lines"></ul>
+      <p id="look-first" class="connect-warning" hidden></p>
+      <p id="look-server" class="connect-warning" hidden></p>
+      <form id="look-pay" class="connect-warning" hidden>
+        <p id="look-pay-words"></p>
+        <button id="look-pay-no" class="btn secondary" type="button">Don't pay</button>
+        <button id="look-pay-yes" class="btn primary" type="submit">Pay it</button>
+      </form>
     </div>
-    <ul id="look-lines"></ul>
-    <p id="look-first" class="connect-warning" hidden></p>
-    <p id="look-server" class="connect-warning" hidden></p>
-    <form id="look-pay" class="connect-warning" hidden>
-      <p id="look-pay-words"></p>
-      <button id="look-pay-yes" class="btn primary" type="submit">Pay it</button>
-      <button id="look-pay-no" class="btn secondary" type="button">Don't pay</button>
-    </form>
-    <div class="cta-row">
-      <button id="look-yes" class="btn secondary" type="button">Use this look everywhere</button>
+    <div class="cta-row approval-actions">
       <button id="look-no" class="btn secondary" type="button">Not now</button>
+      <button id="look-yes" class="btn secondary" type="button">Use this look everywhere</button>
     </div>
   </section>
   <!-- An item the person makes (the Forge): its description in words, saved and published at one press, each time. -->
-  <section id="item" class="connect-card" hidden>
-    <h1 id="item-title">Publish this item?</h1>
-    <p id="item-site" class="connect-site"></p>
-    <div class="connect-account">
-      <p class="connect-small">As</p>
-      <p class="connect-who"><strong id="item-who"></strong></p>
-      <p id="item-who-key" class="connect-key"></p>
+  <section id="item" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1 id="item-title">Publish this item?</h1>
+      <p id="item-site" class="connect-site"></p>
+      <div class="connect-account">
+        <p class="connect-small">As</p>
+        <p class="connect-who"><strong id="item-who"></strong></p>
+        <p id="item-who-key" class="connect-key"></p>
+      </div>
     </div>
-    <p id="item-name" class="connect-who"></p>
-    <ul id="item-lines"></ul>
-    <p id="item-replaces" class="connect-warning" hidden></p>
-    <p id="item-server" class="connect-warning" hidden></p>
-    <p class="connect-small">It's published in public, under your name: anyone can see it and the files it names.</p>
-    <form id="item-pay" class="connect-warning" hidden>
-      <p id="item-pay-words"></p>
-      <button id="item-pay-yes" class="btn primary" type="submit">Pay it</button>
-      <button id="item-pay-no" class="btn secondary" type="button">Don't pay</button>
-    </form>
-    <div class="cta-row">
-      <button id="item-yes" class="btn primary" type="button">Publish it</button>
+    <div class="approval-summary">
+      <p id="item-name" class="connect-who"></p>
+      <ul id="item-lines"></ul>
+      <p id="item-replaces" class="connect-warning" hidden></p>
+      <p id="item-server" class="connect-warning" hidden></p>
+      <p class="connect-small">It's published in public, under your name: anyone can see it and the files it names.</p>
+      <form id="item-pay" class="connect-warning" hidden>
+        <p id="item-pay-words"></p>
+        <button id="item-pay-no" class="btn secondary" type="button">Don't pay</button>
+        <button id="item-pay-yes" class="btn primary" type="submit">Pay it</button>
+      </form>
+    </div>
+    <div class="cta-row approval-actions">
       <button id="item-no" class="btn secondary" type="button">No</button>
+      <button id="item-yes" class="btn primary" type="button">Publish it</button>
     </div>
   </section>
-  <section id="confirm" class="connect-card" hidden>
-    <h1 id="confirm-title">Sign this?</h1>
-    <p id="confirm-site" class="connect-site"></p>
-    <p id="confirm-each" class="connect-small">This site is asking. It can't do this without you: you are asked each time.</p>
-    <div class="connect-account">
-      <p class="connect-small">Signing as</p>
-      <p class="connect-who"><strong id="confirm-who"></strong></p>
-      <p id="confirm-who-key" class="connect-key"></p>
+  <section id="confirm" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1 id="confirm-title">Sign this?</h1>
+      <p id="confirm-site" class="connect-site"></p>
+      <p id="confirm-each" class="connect-small">You’re asked each time.</p>
+      <div class="connect-account">
+        <p class="connect-small">Signing as</p>
+        <p class="connect-who"><strong id="confirm-who"></strong></p>
+        <p id="confirm-who-key" class="connect-key"></p>
+      </div>
     </div>
-    <p id="confirm-warning" class="connect-warning"></p>
-    <div class="cta-row">
-      <button id="confirm-yes" class="btn primary" type="button">Sign it</button>
+    <div class="approval-summary">
+      <p id="confirm-warning" class="connect-warning"></p>
+      <p id="confirm-standing" class="connect-small" hidden>This world can then post and follow as you without asking again. You can take it back in your sites list.</p>
+      <p class="connect-what">What it says</p>
+      <ul id="confirm-lines"></ul>
+    </div>
+    <div class="cta-row approval-actions">
       <button id="confirm-no" class="btn secondary" type="button">Don't sign</button>
+      <button id="confirm-yes" class="btn primary" type="button">Sign it</button>
     </div>
-    <p id="confirm-standing" class="connect-small" hidden>This world can then post and follow as you without asking again. You can take it back in your sites list.</p>
-    <p class="connect-what">What it says:</p>
-    <ul id="confirm-lines"></ul>
   </section>
 
   <!-- A world's owner changes who may come in (embedded/guests.ts). Asked in words, every time. -->
-  <section id="guests" class="connect-card" hidden>
-    <h1 id="guests-title">Change who may come in?</h1>
-    <p id="guests-site" class="connect-site"></p>
-    <div class="connect-account">
-      <p class="connect-small" id="guests-who-label">The person</p>
-      <p class="connect-who"><strong id="guests-who"></strong></p>
-      <p id="guests-who-key" class="connect-key"></p>
+  <section id="guests" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1 id="guests-title">Change who may come in?</h1>
+      <p id="guests-site" class="connect-site"></p>
+      <div class="connect-account">
+        <p class="connect-small" id="guests-who-label">The person</p>
+        <p class="connect-who"><strong id="guests-who"></strong></p>
+        <p id="guests-who-key" class="connect-key"></p>
+      </div>
     </div>
-    <p id="guests-what" class="connect-small"></p>
-    <p class="connect-warning">Anyone can read this list. It is signed by your account and kept on public relays.</p>
-    <label class="shop-check" id="guests-new-row" hidden><input id="guests-new" type="checkbox" /> <span id="guests-new-words"></span></label>
-    <div class="cta-row">
-      <button id="guests-yes" class="btn primary" type="button">Yes</button>
+    <div class="approval-summary">
+      <p id="guests-what" class="connect-small"></p>
+      <p class="connect-warning">Anyone can read this list. It is signed by your account and kept on public relays.</p>
+      <label class="shop-check" id="guests-new-row" hidden><input id="guests-new" type="checkbox" /> <span id="guests-new-words"></span></label>
+      <p id="guests-error" class="connect-warning" role="alert" hidden></p>
+    </div>
+    <div class="cta-row approval-actions">
       <button id="guests-no" class="btn secondary" type="button">No</button>
+      <button id="guests-yes" class="btn primary" type="button">Yes</button>
     </div>
-    <p id="guests-error" class="connect-warning" role="alert" hidden></p>
   </section>
 
-  <section id="wallet" class="connect-card" hidden>
-    <h1>Let this site use a wallet?</h1>
-    <p id="wallet-site" class="connect-site"></p>
-    <div class="connect-warning">
-      <p><strong>This site will receive a wallet connection.</strong> It can spend from that wallet, within the budget the wallet itself enforces, until you revoke the connection at the wallet.</p>
-      <p>Make a connection for this site alone, with a small budget. Never share one you use anywhere else.</p>
+  <section id="wallet" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1>Let this site use a wallet?</h1>
+      <p id="wallet-site" class="connect-site"></p>
     </div>
-    <div id="wallet-slot"></div>
-    <div class="cta-row"><button id="wallet-no" class="btn secondary" type="button">Don't share a wallet</button></div>
+    <div class="approval-summary">
+      <div class="connect-warning">
+        <p><strong>This site will receive a wallet connection.</strong> It can spend from that wallet, within the budget the wallet itself enforces, until you revoke the connection at the wallet.</p>
+        <p>Make a connection for this site alone, with a small budget. Never share one you use anywhere else.</p>
+      </div>
+      <div id="wallet-slot"></div>
+    </div>
+    <div class="cta-row approval-actions"><button id="wallet-no" class="btn secondary" type="button">Don't share a wallet</button></div>
   </section>
 
   <section id="ecash" class="connect-card ecash" hidden>
@@ -344,7 +389,7 @@
       </form>
     </div>
 
-    <div data-ecash="confirm" hidden>
+    <div data-ecash="confirm" class="approval-transaction" hidden>
       <h1 id="ecash-confirm-title">Pay this?</h1>
       <p id="ecash-pay-what" class="ecash-plain" hidden></p>
       <p id="ecash-pay-to" class="connect-key" hidden></p>
@@ -361,15 +406,15 @@
       </div>
       <p id="ecash-no-receipt" class="ecash-quiet" hidden>No receipt: nothing will be recorded as yours.</p>
       <p id="ecash-short" class="connect-warning" hidden></p>
+      <p class="connect-small">A Lightning payment can't be taken back. What the mint doesn't use for routing comes back to your wallet.</p>
       <div class="cta-row">
-        <button id="ecash-pay-yes" class="btn primary" type="button">Pay</button>
         <button id="ecash-pay-no" class="btn secondary" type="button">Don't pay</button>
+        <button id="ecash-pay-yes" class="btn primary" type="button">Pay</button>
         <button id="ecash-pay-fund" class="btn secondary" type="button" hidden>Add sats first</button>
       </div>
-      <p class="connect-small">A Lightning payment can't be taken back. What the mint doesn't use for routing comes back to your wallet.</p>
     </div>
 
-    <div data-ecash="trial" hidden>
+    <div data-ecash="trial" class="approval-transaction" hidden>
       <h1>Test this mint</h1>
       <p id="ecash-trial-mint" class="connect-key"></p>
       <p class="ecash-plain">Once a mint has passed this, the sats you add there can be brought back from your key alone, even if every relay loses your wallet. It checks that the mint refuses to sign the same thing twice.</p>
@@ -377,7 +422,7 @@
       <div class="cta-row"><button id="ecash-trial-yes" class="btn primary" type="button">Test this mint</button></div>
     </div>
 
-    <div data-ecash="restore" hidden>
+    <div data-ecash="restore" class="approval-transaction" hidden>
       <h1>Restore from your mints</h1>
       <p class="ecash-plain">Each of your mints is asked, with your key, for the sats it still owes you that this wallet doesn't hold. Nothing is spent. It takes a few seconds for each mint.</p>
       <p id="ecash-restore-gap" class="ecash-quiet"></p>
@@ -401,31 +446,35 @@
       <p id="shop-site" class="connect-site"></p>
     </div>
     <div data-shop="loading"><p id="shop-loading" class="ecash-waiting" role="status">Looking up what is for sale.</p></div>
-    <div data-shop="confirm" hidden>
-      <h1>Buy this?</h1>
-      <p id="shop-title" class="shop-title"></p>
-      <p class="connect-small">Sold by</p>
-      <p class="connect-who"><span id="shop-seller-pic" class="connect-avatar" aria-hidden="true"></span><strong id="shop-seller"></strong></p>
-      <p id="shop-seller-key" class="connect-key"></p>
-      <p class="ecash-figure"><span id="shop-price">0</span> <span class="ecash-unit">sats</span></p>
-      <dl id="shop-lines" class="ecash-lines"></dl>
-      <p class="ecash-plain">You get a receipt, signed by <span id="shop-service"></span> and kept with your account. <span id="shop-lasts"></span></p>
-      <p id="shop-short" class="connect-warning" hidden></p>
-      <div class="cta-row">
-        <button id="shop-yes" class="btn primary" type="button">Pay</button>
-        <button id="shop-no" class="btn secondary" type="button">Don't buy</button>
-        <button id="shop-wallet" class="btn secondary" type="button" hidden>Open my wallet</button>
+    <div data-shop="confirm" class="approval-transaction" hidden>
+      <div class="shop-product">
+        <h1>Buy this?</h1>
+        <p id="shop-title" class="shop-title"></p>
+        <p class="connect-small">Sold by</p>
+        <p class="connect-who"><span id="shop-seller-pic" class="connect-avatar" aria-hidden="true"></span><strong id="shop-seller"></strong></p>
+        <p id="shop-seller-key" class="connect-key"></p>
       </div>
-      <p class="connect-small">A Lightning payment can't be taken back. A refund is the seller's to give.</p>
+      <div class="shop-payment">
+        <p class="ecash-figure"><span id="shop-price">0</span> <span class="ecash-unit">sats</span></p>
+        <dl id="shop-lines" class="ecash-lines"></dl>
+        <p class="ecash-plain">You get a receipt, signed by <span id="shop-service"></span> and kept with your account. <span id="shop-lasts"></span></p>
+        <p id="shop-short" class="connect-warning" hidden></p>
+        <p class="connect-small">A Lightning payment can't be taken back. A refund is the seller's to give.</p>
+        <div class="cta-row">
+          <button id="shop-no" class="btn secondary" type="button">Don't buy</button>
+          <button id="shop-yes" class="btn primary" type="button">Pay</button>
+          <button id="shop-wallet" class="btn secondary" type="button" hidden>Open my wallet</button>
+        </div>
+      </div>
     </div>
-    <div data-shop="held" hidden>
+    <div data-shop="held" class="approval-transaction" hidden>
       <h1>You already have this</h1>
       <p id="shop-held-title" class="shop-title"></p>
       <p id="shop-held-lasts" class="ecash-quiet"></p>
       <p class="ecash-plain">Nothing will be charged. Show this site your receipt for it?</p>
       <div class="cta-row">
-        <button id="shop-show" class="btn primary" type="button">Show the receipt</button>
         <button id="shop-hide" class="btn secondary" type="button">Not now</button>
+        <button id="shop-show" class="btn primary" type="button">Show the receipt</button>
       </div>
     </div>
     <div data-shop="working" hidden><p id="shop-working" class="ecash-waiting" role="status"></p></div>
@@ -471,8 +520,8 @@
       <form id="files-ask" class="files-bar" hidden>
         <label id="files-ask-label" for="files-ask-input"></label>
         <input id="files-ask-input" type="text" autocomplete="off" spellcheck="false" />
-        <button id="files-ask-yes" class="btn primary" type="submit">OK</button>
         <button id="files-ask-no" class="btn secondary" type="button">Cancel</button>
+        <button id="files-ask-yes" class="btn primary" type="submit">OK</button>
       </form>
       <ul id="files-list" class="files-list"></ul>
       <p id="files-empty" class="ecash-quiet" hidden>Nothing here yet.</p>
@@ -488,8 +537,8 @@
         <p id="files-save-size" class="ecash-quiet"></p>
         <label class="files-private"><input id="files-save-private" type="checkbox" checked /> Keep it private: sealed so only you can open it</label>
         <div class="cta-row">
-          <button id="files-save-yes" class="btn primary" type="submit">Save here</button>
           <button id="files-save-no" class="btn secondary" type="button">Don't save</button>
+          <button id="files-save-yes" class="btn primary" type="submit">Save here</button>
         </div>
       </form>
       <div id="files-pick" class="cta-row" hidden><button id="files-pick-no" class="btn secondary" type="button">Don't send a file</button></div>
@@ -532,7 +581,7 @@
     <div class="cta-row" id="files-nav"><button id="files-back" class="btn secondary" type="button">Back</button></div>
   </section>
 
-  <section id="choose" class="connect-card" hidden>
+  <section id="choose" class="connect-card approval-chooser" hidden>
     <h1>Which account?</h1>
     <p id="choose-site" class="connect-site"></p>
     <p class="connect-small">These are the accounts kept signed in on this device. The site is told nothing until you allow it as one of them.</p>
@@ -567,6 +616,7 @@
     <div id="widget-slot"></div>
     <div class="cta-row"><button id="deny-2" class="btn secondary" type="button">Not now</button></div>
   </section>
+  <section id="public-profile" class="connect-card" aria-live="polite" hidden></section>
   <section id="account" class="connect-card" hidden>
     <h1 data-bitlogin-name="account">My account</h1>
     <div id="guest" class="connect-known" data-panel-only hidden>
@@ -596,6 +646,7 @@
     <!-- The account itself first, before the doors to Files, Purchases and the wallet (the owner and the orchestrator,
          2026-12-16: below them it was missed). -->
     <div id="account-slot"></div>
+    <button id="open-profile" class="ecash-door" type="button" data-own-only hidden><span class="ecash-door-name">Edit public profile</span><span class="ecash-door-what">Review your username, display name and bio before publishing</span></button>
     <button id="open-files" class="ecash-door" type="button"><span class="ecash-door-name">Files <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Your files and folders, public or private, kept on servers you choose</span></button>
     <button id="open-library" class="ecash-door" type="button"><span class="ecash-door-name">Purchases <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Receipts for what you've bought in a world</span></button>
     <button id="open-ecash" class="ecash-door" type="button"><span class="ecash-door-name">Ecash wallet <span class="exp-tag">Experimental</span></span><span class="ecash-door-what">Sats you can spend in a world with one press</span></button>

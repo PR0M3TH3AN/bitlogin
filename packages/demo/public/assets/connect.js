@@ -1,3 +1,5 @@
+import { editProfile } from "./profile-editor.js";
+import { pageActions } from "./page-actions.js";
 // BitLogin's sign-in window (docs/sign-in-window.md §SW3). A site that wants something signed opens this page in a
 // window of its own. It finds BitLogin's own embedded signer inside the page that opened it, shows which site that
 // is (the browser's word for it), and waits for Allow. Then the session's key moves to the signer, sealed inside
@@ -9,8 +11,11 @@
 // (BitPortal's shell), where the world's menu is, so the visitor never leaves the world. Then it finds the signer in
 // the client's frames, not the opener's, and tells the client when it is done instead of closing a window. The client
 // is told nothing else: no key, no name, no account.
+import { followReviewDetails, showPermissions } from "./approval.js";
 import {
   ACCOUNT_NAME,
+  approvalWindowFeatures,
+  tellBrowser,
   inHeadsetBrowser,
   PANEL_CLIENTS,
   panelClientAllowed,
@@ -57,6 +62,7 @@ import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 const readWho = async () => readCachedSession({ indexedDB: (await grantedStorageHandle().catch(() => null))?.indexedDB });
 
 const $ = (id) => document.getElementById(id);
+followReviewDetails(document);
 /** Whether this is the panel, by its own address. /connect/ itself may never be framed. */
 const inPanel = location.pathname.includes("/connect/panel/");
 // In a headset's browser (docs/sign-in-window.md SW21): BitBrowser shows this window as a panel over the world, read
@@ -77,7 +83,21 @@ const openedByOwnPanel = () => {
   }
 };
 /** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
-const DOORS = { wallet: "wallet", files: "files", purchases: "library" };
+const DOORS = { profile: "profile", wallet: "wallet", files: "files", purchases: "library" };
+let withdrawMenu = () => {};
+// BitBrowser routes the active menu by the committed URL. replaceState emits no
+// hashchange, so withdraw the previous choices explicitly, even on the way back.
+function syncOwnDoor(mode) {
+  if (!atOwnAddress) return;
+  withdrawMenu();
+  if (location.hash && !Object.hasOwn(DOORS, location.hash.slice(1))) return;
+  const door = Object.keys(DOORS).find((name) => DOORS[name] === mode);
+  const hash = door ? "#" + door : "";
+  if (location.hash === hash) return;
+  const address = new URL(location.href);
+  address.hash = hash;
+  history.replaceState(history.state, "", address);
+}
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
 let client = null;
 /** How tall this page's content is: the bar, and what is under it. Not the frame's own height, which is the client's. */
@@ -163,7 +183,13 @@ if (inPanel && typeof ResizeObserver === "function") {
 }
 /** What a press that ends the question says to the person: a window they close, or a panel. */
 const here = inPanel ? "panel" : "window";
+// Keep live announcements when switching views without repeating the visible question.
+const announce = (text) => {
+  status(text);
+  $("status").classList.add("approval-announcement");
+};
 const status = (text) => {
+  $("status").classList.remove("approval-announcement");
   $("status").textContent = text;
   // The press that reloads an out-of-date page goes with the line that says so, and with nothing else.
   $("reload-updated").hidden = true;
@@ -248,8 +274,7 @@ const prepare = () =>
     return session;
   })());
 /**
- * Who they are signing in as: the name and picture from their own signed profile, the whole key, and the line
- * about them. Before relays answer, and where there is no profile, the name the sign-in address knows them by.
+ * Show the account name, picture and abbreviated key. More info includes the full key and profile line. Before relays answer, and where there is no profile, the name the sign-in address knows them by.
  * Everything is written as text. The picture is an https address the worker cleaned; where it does not load, the
  * first letter of the name stands in.
  */
@@ -259,6 +284,7 @@ const paintWho = () => {
   for (const pre of ["", "app-"]) {
     $(`${pre}who`).textContent = name || "An account with no name";
     $(`${pre}who-key`).textContent = who.npub;
+    $(`${pre}who-full`).textContent = who.npub;
     $(`${pre}who-about`).textContent = profile?.about || "";
     $(`${pre}who-about`).hidden = !profile?.about;
     const pic = $(`${pre}who-pic`);
@@ -303,6 +329,10 @@ const leave = (allowed = false) => {
  */
 const lasting = (what, row, box, label, line, after) => {
   const say = () => {
+    if (what === "application") {
+      $("app-visit").hidden = !lockOn && $(box).checked;
+      $("app-visit").textContent = (lockOn ? "Your lock is on. " : "") + "Access ends when the app page is closed or reloaded.";
+    }
     $(line).textContent = lockOn
       ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site.`
       : $(box).checked
@@ -310,7 +340,7 @@ const lasting = (what, row, box, label, line, after) => {
         : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again.`;
   };
   $(row).hidden = lockOn;
-  $(label).textContent = `Remember this ${what} on this device`;
+  $(label).textContent = "Remember on this device";
   $(box).checked = !lockOn;
   $(box).onchange = () => {
     say();
@@ -384,6 +414,11 @@ const askApp = () => {
   $("app-site").textContent = found.site;
   // What BitLogin knows comes from the address, never from what the application says of itself.
   const known = knownAppName(found.site);
+  const title = known || "this application";
+  $("app-title-name").textContent = title;
+  $("app-access").textContent = `What ${title} can do without asking again`;
+  $("ask-app").classList.toggle("is-portal", known === "BitPortal");
+  $("app-site").classList.toggle("recognized", !!known);
   $("app-known-name").textContent = known || "";
   $("app-known").hidden = !known;
   $("app-unknown").hidden = !!known;
@@ -409,10 +444,8 @@ const askApp = () => {
     $("app-family-lasts").textContent = "It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed.";
     $("allow-app-family").textContent = `Stay signed in at every ${domain} site`;
   }
-  fill("app-ordinary", words.ordinary);
-  fill("app-sensitive", words.sensitive);
-  $("app-sensitive-block").hidden = words.sensitive.length === 0;
-  status("An application is asking to act as you. Check the address, and read what it asks.");
+  showPermissions($("ask-app"), words);
+  announce("An application is asking to act as you. Check the address, and read what it asks.");
   $("ask-app").hidden = false;
   askedAt = performance.now();
 };
@@ -433,7 +466,6 @@ const clearBacklogReview = () => {
   if (!$("confirm").classList.contains("backlog-review")) return;
   $("confirm").classList.remove("backlog-review");
   $("confirm-lines").replaceChildren();
-  $("confirm-standing").before($("confirm-yes").parentElement);
   for (const button of [$("confirm-yes"), $("confirm-no")]) {
     button.disabled = false;
     button.onclick = null;
@@ -503,7 +535,7 @@ const askLook = async () => {
   void offerServer("look", found.ask.files);
   $("look-yes").textContent = LOOK_WORDS.yes;
   $("look-no").textContent = LOOK_WORDS.no;
-  status("A site is asking to change how you look in every world. Read it first.");
+  announce("A site is asking to change how you look in every world. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("look").hidden = false;
   askedAt = performance.now();
@@ -600,7 +632,7 @@ const askItem = async () => {
   $("item-replaces").hidden = true;
   void offerServer("item", asked.files);
   $("item-yes").disabled = false;
-  status("A site is asking to publish an item you made. Read it first.");
+  announce("A site is asking to publish an item you made. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("item").hidden = false;
   askedAt = performance.now();
@@ -642,7 +674,7 @@ const askItem = async () => {
 /**
  * Signed in means signed in (docs/no-allow.md, 2026-12-16): a world posting a note, or changing who the person follows,
  * with no grant kept for it. "Are you sure?", once: a yes stands for posting and following in that world from then,
- * kept by the world's signer, and said here under the buttons (the owner, 2026-12-16). A no is for this ask only.
+ * kept by the world's signer, and shown before approval (the owner, 2026-12-16). A no is for this ask only.
  */
 const askPostOrFollow = () => {
   if (!sameAccount()) return;
@@ -658,7 +690,7 @@ const askPostOrFollow = () => {
   $("confirm-standing").hidden = false;
   $("confirm-yes").textContent = asked.what === "post" ? "Post it" : asked.add ? "Follow" : "Stop following";
   $("confirm-no").textContent = "No";
-  status(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
+  announce(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -704,7 +736,7 @@ const askUnseal = () => {
   $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Open it";
   $("confirm-no").textContent = "Don't open";
-  status("A site wants to open a record of your money.");
+  announce("A site wants to open a record of your money.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -799,10 +831,9 @@ const askBacklog = async () => {
     no = $("confirm-no");
   yes.disabled = no.disabled = false;
   $("confirm").classList.add("backlog-review");
-  $("confirm").append(yes.parentElement);
   yes.textContent = exporting ? "Save privately" : replacing ? "Sign roster" : importing ? "Publish to BitRelay" : "Sign proposals";
   no.textContent = "Cancel";
-  status("Review the details below.");
+  announce("Review the details below.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -845,7 +876,7 @@ const askSign = async () => {
     if (finished) return;
   }
   const words = describeAsked(event, current);
-  $("confirm-each").textContent = "This site is asking. It can't do this without you: you are asked each time.";
+  $("confirm-each").textContent = "You’re asked each time.";
   $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Sign it";
   $("confirm-no").textContent = "Don't sign";
@@ -855,7 +886,7 @@ const askSign = async () => {
   $("confirm-who-key").textContent = who.npub;
   $("confirm-warning").textContent = words.warning;
   fill("confirm-lines", words.lines);
-  status("A site is asking you to sign something that deserves a look. Read it first.");
+  announce("A site is asking you to sign something that deserves a look. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -953,7 +984,7 @@ const askGuests = async () => {
   $("guests-who").textContent = "";
   $("guests-who-key").textContent = key;
   $("guests-what").textContent = "";
-  status("A world you keep is asking to change who may come in.");
+  announce("A world you keep is asking to change who may come in.");
   toClient({ t: "size", size: "menu" });
   $("guests").hidden = false;
   const session = await prepare().catch(() => null);
@@ -1030,11 +1061,27 @@ const askFile = async () => {
   });
 };
 /** The file browser opened on its own, from the account page. */
+let filesMenu = null;
+const clearFilesMenu = () => {
+  filesMenu?.draw(null);
+  filesMenu = null;
+};
 const showFiles = async () => {
+  clearFilesMenu();
+  const account = who;
   $("account").hidden = true;
   status("");
-  const { openFiles } = await import("./files-ui.js");
-  await openFiles({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
+  const { openFiles, createFilesMenu } = await import("./files-ui.js");
+  const session = await theWorker();
+  if (who !== account) return;
+  if (atOwnAddress && account?.pubkey) {
+    const menu = createFilesMenu(async () => {
+      const [cached, key] = await Promise.all([readWho(), session.getPublicKey()]);
+      return menu === filesMenu && session === worker && who === account && cached?.pubkey === account.pubkey && key === account.pubkey;
+    });
+    filesMenu = menu;
+  }
+  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
@@ -1048,7 +1095,7 @@ const showEcash = async (back) => {
 const askWallet = () => {
   if (!sameAccount()) return;
   $("wallet-site").textContent = found.site;
-  status("A site is asking to use a wallet.");
+  announce("A site is asking to use a wallet.");
   toClient({ t: "size", size: "tall" });
   $("wallet").hidden = false;
   $("wallet-no").onclick = () => void answered(null);
@@ -1088,6 +1135,7 @@ const ask = () => {
   void prepare().catch(() => {});
   if (found.wants) return askApp();
   $("site").textContent = found.site;
+  $("ask").querySelector("details").open = false;
   // It asked for more than it may have here: said plainly, so the smaller question is not mistaken for all of it.
   $("turned-down").hidden = !found.turnedDown;
   paintWho();
@@ -1097,7 +1145,7 @@ const ask = () => {
   familyAsked = !lockOn && found.familyAsked === true && !!found.family && !familyDeclined(found.family);
   lasting("site", "remember-row", "remember", "remember-label", "lasts", showFamily);
   showFamily();
-  status("A site is asking to sign notes as you. Check the address.");
+  announce("A site is asking to sign notes as you. Check the address.");
   $("ask").hidden = false;
   // Allow is never given the keys unasked: a key meant for the site, pressed as this window came up, must not land on it.
   askedAt = performance.now();
@@ -1454,7 +1502,51 @@ const drawSessionsRelay = async () => {
   $("sessions-relay-off").onclick = () => void save({ on: false });
 };
 
+// Only mirror visible navigation buttons from the person's own top-level account view.
+// No request, payment confirmation, file picker, private link or download action belongs here.
+function accountActions() {
+  const account = who;
+  const active = button => !!button && !button.disabled && button.getClientRects().length > 0;
+  function choice(button, title, detail) {
+    if (!active(button)) return [];
+    return [{ title, detail, async open() {
+      if (account && (await readWho().catch(() => null))?.pubkey !== account.pubkey) return;
+      if (who !== account || document.hidden || !active(button)) return;
+      button.click();
+      if (button.isConnected) button.scrollIntoView({block:"center"});
+    }}];
+  }
+  if (!$("files").hidden) return filesMenu ?? [];
+  if (!$("ecash").hidden) {
+    return ["ecash-go-fund","ecash-go-receive","ecash-go-pay","ecash-go-mint"]
+      .flatMap(id => choice($(id),$(id).textContent,"Open in BitLogin"));
+  }
+  if (!$("account").hidden) {
+    return ["open-profile","open-files","open-ecash","open-library"].flatMap(id =>
+      choice($(id),$(id).querySelector(".ecash-door-name").firstChild.textContent,"Open in BitLogin"));
+  }
+  return [];
+}
+let closeEditor = null;
+async function showProfile() {
+  if (!atOwnAddress || !who) return;
+  const account = who;
+  const signer = await theWorker();
+  if (who !== account) return;
+  for (const id of ["account","wallet","ecash","files","library","unlock"]) $(id).hidden = true;
+  status("");
+  closeEditor = editProfile({
+    root: $("public-profile"), worker: signer, account, close: showAccount,
+    current: async () => who === account && (await readWho())?.pubkey === account.pubkey,
+    published: (fields, profile) => tellBrowser(account.pubkey,profile ?? {name:fields.display_name || fields.name})
+  });
+}
+
 const showAccount = () => {
+  syncOwnDoor("account");
+  clearFilesMenu();
+  closeEditor?.();
+  closeEditor = null;
   void drawSessionsRelay();
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests"]) $(id).hidden = true;
   void offerAcross();
@@ -1539,6 +1631,8 @@ const leaveAccount = async () => {
 
 /** Start again as whoever is signed in now: after a switch, or a sign-in as another account. */
 const startOver = () => {
+  withdrawMenu();
+  clearFilesMenu();
   preparing = null;
   profile = null;
   profileLoaded = Promise.resolve();
@@ -1701,6 +1795,7 @@ $("deny-2").addEventListener("click", () => leave(false));
 $("advanced").addEventListener("click", showAccount);
 /** What the person's own pages say when nobody is signed in, and when this browser is locked. */
 const OWN_PAGES = {
+  profile: { open: showProfile, signIn: "Sign in first, then edit your public profile.", locked: "your public profile opens" },
   files: { open: () => showFiles(), signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
   wallet: { open: () => showEcash(), signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
   library: { open: () => showLibrary(), signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
@@ -1711,6 +1806,15 @@ const OWN_PAGES = {
  * PIN typed there opens that one alone: this one used to stay locked, and the wallet said "Sign in first".
  */
 const openOwnPage = async (mode) => {
+  closeEditor?.();
+  closeEditor = null;
+  if (mode === "profile" && !atOwnAddress) return;
+  if (atOwnAddress) {
+    syncOwnDoor(mode);
+    clearFilesMenu();
+    // A direct link can also change doors without going through My account.
+    for (const id of ["account", "ecash", "files", "library", "unlock"]) $(id).hidden = true;
+  }
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
   who = await readWho();
@@ -1829,7 +1933,7 @@ const windowFor = (mode, world) => {
   // A world's question: the window answers that world's signer, found beside this panel (window.ts, `viaPanel`).
   if ((mode === "ask" || mode === "switch") && world) return { url: new URL(`../#${mode === "switch" ? "panel-switch" : "panel"}=${encodeURIComponent(world)}`, location.href).href, own: false };
   // Anything else is the person's own: their account, files, wallet or purchases, at BitLogin's own address.
-  const door = mode === "files" ? "#files" : mode === "wallet" ? "#wallet" : mode === "library" ? "#purchases" : "";
+  const door = mode === "profile" ? "#profile" : mode === "files" ? "#files" : mode === "wallet" ? "#wallet" : mode === "library" ? "#purchases" : "";
   return { url: new URL(`../${door}`, location.href).href, own: true };
 };
 /**
@@ -1859,7 +1963,7 @@ const noStorage = (mode, world) => {
   });
   $("no-storage-open").onclick = () => {
     const { url, own } = windowFor(mode, world);
-    const opened = window.open(url, "bitlogin", "popup,width=480,height=760");
+    const opened = window.open(url, "bitlogin", approvalWindowFeatures(navigator.userAgent));
     if (!opened) return void ($("no-storage-blocked").hidden = false);
     // At its own address, the window is the person's own page: it is opened by nobody.
     if (own) opened.opener = null;
@@ -2008,8 +2112,7 @@ const updated = (mode) => {
   $("reload-updated").onclick = () => {
     $("reload-updated").hidden = true;
     // At its own address the door asked for is kept in the address, and opens after the reload.
-    const door = atOwnAddress ? Object.keys(DOORS).find((name) => DOORS[name] === mode) : undefined;
-    if (door) history.replaceState(null, "", `#${door}`);
+    syncOwnDoor(mode);
     if (!inPanel || !bringUpToDate(mode)) location.reload();
   };
 };
@@ -2109,6 +2212,8 @@ if (inPanel) {
     await first;
   }
 } else if (atOwnAddress) {
+  $("open-profile").onclick = () => void openFromButton("profile");
+  withdrawMenu = pageActions(accountActions, () => closeEditor?.draft());
   document.title = `BitLogin — ${ACCOUNT_NAME}`;
   for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
   const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);
@@ -2116,6 +2221,7 @@ if (inPanel) {
   addEventListener("hashchange", () => {
     const door = doorAsked();
     if (door) void openFromButton(door);
+    else if (!location.hash) showAccount();
   });
   const door = doorAsked();
   if (door) await openFromButton(door);

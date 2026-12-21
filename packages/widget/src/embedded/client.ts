@@ -24,6 +24,7 @@
  */
 import { readBacklog, checkedBacklogResult, type BacklogRequest, type BacklogResult } from "./backlog.js";
 export type { BacklogRequest, BacklogResult } from "./backlog.js";
+import { approvalWindowFeatures } from "./headset.js";
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
@@ -558,7 +559,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     async signIn() {
       await introduce();
       // Without `noopener`: the window finds this page's frame through its link back to this page.
-      const opened = window.open(`${at}/connect/`, "bitlogin-connect", "popup,width=480,height=760");
+      const opened = window.open(`${at}/connect/`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
       if (!opened) return false;
       return new Promise<boolean>((resolve) => {
         const stop = onChangeOnce((state) => {
@@ -588,7 +589,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     },
     async switchAccount() {
       await introduce();
-      const opened = window.open(`${at}/connect/#switch`, "bitlogin-connect", "popup,width=480,height=760");
+      const opened = window.open(`${at}/connect/#switch`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
       if (!opened) return false;
       return new Promise<boolean>((resolve) => {
         const watch = setInterval(() => {
@@ -819,7 +820,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       shown = false;
     }
     // Without `noopener`, as for signing in: the window finds this page's frame through its link back to this page.
-    if (!shown && !window.open(`${at}/connect/`, "bitlogin-connect", "popup,width=480,height=760")) {
+    if (!shown && !window.open(`${at}/connect/`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent))) {
       const pending = waiting.get(id);
       if (pending) {
         clearTimeout(pending.timer);

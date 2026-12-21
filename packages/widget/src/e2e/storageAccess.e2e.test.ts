@@ -463,6 +463,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         await win.locator("#confirm").waitFor({ timeout: 30000 });
         expect(await win.locator("#confirm-site").innerText()).toBe(app);
         expect(await win.locator("#confirm-lines").innerText()).toContain(detail);
+        expect(await win.locator("#confirm > .approval-summary > #confirm-warning").isVisible()).toBe(true);
+        expect(await win.locator("#confirm > .approval-actions:last-child #confirm-yes").isVisible()).toBe(true);
         expect(await win.locator("#confirm-standing").isVisible()).toBe(false);
         await win.waitForTimeout(1000);
         const closed = win.waitForEvent("close", { timeout: 20000 });

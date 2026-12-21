@@ -160,6 +160,8 @@ export interface HeadlessSigner {
     setServers(servers: string[]): Promise<string[]>;
   };
   /** The words of the account's newest profile note on relays, or null; and whether any relay answered. */
+  publicProfileRead(): Promise<import("./worker/profileEdit.js").ProfileDraft>;
+  publicProfileSave(draft: import("./worker/profileEdit.js").ProfileDraft): Promise<{ accepted: number; profile?: import("./embedded/profile.js").Profile }>;
   profileContent(): Promise<{ content: string | null; answered: boolean }>;
   /** Carrying a guest to BitPortal's new address (embedded/carry.ts): the new side's one-time key, for `site`. */
   carryReady(site: string): Promise<string>;
@@ -548,6 +550,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async loadProfile(options = {}) {
       await requirePubkey();
       return (await client.loadProfile(options)).profile ?? null;
+    },
+    async publicProfileRead() {
+      await requirePubkey();
+      return client.publicProfileRead();
+    },
+    async publicProfileSave(draft) {
+      await requirePubkey();
+      return client.publicProfileSave(draft);
     },
     async profileContent() {
       await requirePubkey();

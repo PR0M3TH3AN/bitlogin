@@ -13,6 +13,18 @@ would plausibly want. Newest first.
 - BitPortal can call `client.reviewBacklog(request, { show })` for one roster replacement, one batch of new owner-signed proposals or one private Drive export. Each operation requires review on BitLogin's own page. See [the integration contract](docs/agents-backlog.md).
 - Kinds 30441, 30442 and 4442 are unavailable to generic application signing. A stored grant containing them will no longer load. Update the hosted signer and review page together and re-vendor the client before enabling the feature.
 
+## 2026-12-20 (account menus)
+
+- Public profile edits preserve existing multiline bios, refresh the display name and picture from the acknowledged profile, and check the shared account again after relay reads.
+- The standalone Files menu shows the current folder, parent navigation, privacy labels and pages of items. BitLogin withdraws stale choices and keeps downloads, sharing and changes on its own page.
+- Added public profile review and publishing to the top-level account page. The headless worker rechecks verified metadata before updating the three editable fields. Signer-only sessions and delegated device grants cannot use these operations.
+- Standalone account views can offer navigation choices to the active browser menu. Opening a choice never publishes a profile or initiates payment.
+
+## 2026-12-20 (approval windows)
+
+- BitLogin now summarizes the requested access before the decision. Sensitive access stays visible. More info shows each permission and the full account key. The same design covers the phone pairing review and the embedded panel.
+- The client requests a 1140 × 760 popup on headsets. A host that fixes the window width still gets the compact layout with large controls. Re-vendor the client for the new popup size and the widget for the updated wallet consent screens. The hosted approval page needs no client update. Grant rules and wire formats are unchanged.
+
 ## 2026-12-18 (public site privacy)
 
 - Moved the public page counter preference into Privacy in the footer. Existing opt-outs are preserved. The hosted widget and signer are unchanged.

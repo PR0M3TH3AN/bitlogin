@@ -810,6 +810,10 @@ export class WorkerClient {
   blossomSetServers(servers: string[]) {
     return this.call("blossomSetServers", { servers });
   }
+  publicProfileRead() { return this.call("publicProfileRead", {}); }
+  publicProfileSave(draft: import("./profileEdit.js").ProfileDraft) {
+    return this.call("publicProfileSave", draft);
+  }
   profileContent() {
     return this.call("profileContent", {});
   }
