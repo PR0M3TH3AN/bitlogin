@@ -22,6 +22,7 @@ import { startMockBlossom } from "../drive/mockBlossom.js";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { verifyNostrEvent } from "../../../core/src/nostr/event.js";
 import { createHash } from "node:crypto";
+import { startMockBlossom } from "../drive/mockBlossom.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -343,6 +344,62 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await browser.close();
     }
   }, 600_000);
+
+  it("one save's files at one press (docs/files.md F6d), for a signed-in visitor: the one post it covers goes with no question, and only that one; not after a save that stopped partway, nor in a page loaded again", async () => {
+    const browser = await launch();
+    const blossom = await startMockBlossom();
+    try {
+      const context = await browser.newContext();
+      const me = await makeAccount(context);
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/#files`);
+      const browsing = own.locator('[data-files="browse"]');
+      await own.locator('[data-files="servers"]').or(browsing).first().waitFor({ state: "visible", timeout: 60_000 });
+      if (await browsing.isVisible()) await own.locator("#files-go-servers").click();
+      await own.locator("#files-server").fill(blossom.url);
+      await own.locator('#files-server-form button[type="submit"]').click();
+      await own.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor({ timeout: 30_000 });
+      await own.close();
+      const page = await context.newPage();
+      expect(await worldState(page)).toMatchObject({ unlocked: true, pubkey: me, supportsFileBatch: true });
+      const save = async (texts: string[]) => {
+        const id = await page.evaluate((all) => (window as any).ask({ t: "file-save-batch", title: "Lantern Bay", post: true, files: all.map((text, i) => ({ name: `tile-${i}.gz`, type: "application/gzip", bytes: new TextEncoder().encode(text) })) }) as string, texts);
+        const popup = context.waitForEvent("page");
+        await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
+        const win = await popup;
+        await win.locator("#batch").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await win.locator("#batch-lines").innerText()).toContain("Then one post from this site, in your name");
+        expect(await win.locator("#batch-yes").innerText()).toBe(`Save ${texts.length} files and post`);
+        await win.waitForTimeout(1000);
+        await win.locator("#batch-yes").click();
+        await page.waitForFunction((i) => (window as any).replies.some((r: { id?: string; t?: string }) => r.id === i && r.t === "files-saved"), id, { timeout: 60_000 });
+        await win.close().catch(() => undefined);
+        return (await page.evaluate((i) => (window as any).replies.find((r: { id?: string; t?: string }) => r.id === i && r.t === "files-saved"), id)) as { files: { sha256: string; already?: true }[]; partial?: true; reason?: string };
+      };
+      // Two files with the very same bytes: an entry each, in the order asked.
+      const whole = await save(["same", "other", "same"]);
+      expect(whole.partial).toBeUndefined();
+      expect(whole.files.map((f) => f.sha256)).toEqual(["same", "other", "same"].map((t) => createHash("sha256").update(t).digest("hex")));
+      expect(blossom.blobs.size).toBe(2);
+      // The one post, with no question; the next asks, as a note's first time in a world does.
+      expect((await askWorld(page, note("the door is open"))).reply).toMatchObject({ t: "signed", event: { kind: 1, content: "the door is open", pubkey: me } });
+      expect((await askWorld(page, note("and another"))).reply.t).toBe("asking");
+      // Stopped partway: what was held already is said, with why, and no post is covered.
+      blossom.closed = true;
+      const part = await save(["same", "never taken"]);
+      expect(part).toMatchObject({ partial: true, reason: "server-refused", files: [{ already: true }] });
+      expect(part.files).toHaveLength(1);
+      expect((await askWorld(page, note("not covered"))).reply.t).toBe("asking");
+      blossom.closed = false;
+      // A whole one, and the page loaded again: the yes went with the frame.
+      expect((await save(["same", "other"])).files.every((f) => f.already)).toBe(true);
+      await worldState(page);
+      expect((await askWorld(page, note("after a reload"))).reply.t).toBe("asking");
+    } finally {
+      await browser.close();
+      await blossom.close();
+    }
+  }, 300_000);
 
   it("signed in anywhere, signed in everywhere (docs/no-allow.md NA8): a sign-in through one world's panel flips another world, open, with no reload; signing out flips it back", async () => {
     // The owner (2026-12-16): "once logged in, any site that is open, refreshed or whatever shuld be logged in now".

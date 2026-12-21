@@ -42,19 +42,28 @@ describe("a batch's files (docs/files.md F6d)", () => {
   it("covers one post only, for ten minutes", () => {
     expect(BATCH_POST_MS).toBe(10 * 60_000);
     const [ada, bob] = ["a".repeat(64), "b".repeat(64)];
+    const [forge, other] = ["https://forge.example", "https://other.example"];
     const post = createBatchPost();
-    expect(post.use(ada, 1000)).toBe(false);
-    post.allow(ada, 1000);
-    expect(post.use(ada, 1000 + BATCH_POST_MS - 1)).toBe(true);
-    expect(post.use(ada, 1001)).toBe(false);
-    post.allow(ada, 1000);
-    expect(post.use(ada, 1000 + BATCH_POST_MS)).toBe(false);
-    // Another account signed in since: not theirs to use, and gone for the first too.
-    post.allow(ada, 1000);
-    expect(post.use(bob, 1001)).toBe(false);
-    expect(post.use(ada, 1002)).toBe(false);
-    post.allow(ada, 1000);
-    expect(post.use(null, 1001)).toBe(false);
+    expect(post.use(ada, forge, 1000)).toBe(false);
+    // Once, and one only.
+    post.allow(ada, forge, 1000);
+    expect(post.use(ada, forge, 1000 + BATCH_POST_MS - 1)).toBe(true);
+    expect(post.use(ada, forge, 1001)).toBe(false);
+    // Ten minutes, and no more.
+    post.allow(ada, forge, 1000);
+    expect(post.use(ada, forge, 1000 + BATCH_POST_MS)).toBe(false);
+    // Another account, or nobody: not theirs to use, and gone for the first too.
+    for (const who of [bob, null]) {
+      post.allow(ada, forge, 1000);
+      expect(post.use(who, forge, 1001)).toBe(false);
+      expect(post.use(ada, forge, 1002)).toBe(false);
+    }
+    // Another site; and a lock, with the same account back a moment later.
+    post.allow(ada, forge, 1000);
+    expect(post.use(ada, other, 1001)).toBe(false);
+    post.allow(ada, forge, 1000);
+    post.clear();
+    expect(post.use(ada, forge, 1001)).toBe(false);
   });
 });
 

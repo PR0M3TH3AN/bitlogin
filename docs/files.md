@@ -233,7 +233,8 @@ not good. It needs to be one approval and signing and pushing every blob." Agree
   `server-refused`, `payment-needed`, `full`, `too-big`, `no-server` or `window-closed`. A retry is a new batch.
 - **Checked in the world's signer:** each entry is held to the file asked (its size, a link to its own hash, http(s)).
   The page's progress is checked the same way as it comes; the wait for the page starts again with each file.
-- **`post`:** after a whole batch, the world's next kind-1 note is signed with no question, once, within 10 minutes.
+- **`post`:** after a whole batch, the world's next kind-1 note is signed with no question, once, within 10 minutes. It is for the site and account that
+  had the yes, and is gone after a lock, a sign-out, a switch of account, or a reload.
   Only the "are you sure?" a note asks the first time in a world (docs/no-allow.md NA2) is passed; every other rule a note
   is held to stands. Nothing else stands after a batch: no grant to save more.
 - **Not for** a guest, a headset's own key (deviceGrant), or VR way yet: there a world saves file by file. Where the

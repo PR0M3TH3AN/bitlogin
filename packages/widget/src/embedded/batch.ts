@@ -105,18 +105,22 @@ export function readBatchResult(input: unknown, asked: readonly BatchFile[]): Ba
 
 /**
  * The one note a whole batch's yes covers: signed with no question once, within BATCH_POST_MS, and only for the account
- * that said yes. Another account signed in here since has given none.
+ * and the site that asked. Another account signed in here since has given none. A lock or a sign-out ends it (`clear`).
  */
 export function createBatchPost() {
-  let yes: { pubkey: string; until: number } | null = null;
+  let yes: { pubkey: string; site: string; until: number } | null = null;
   return {
-    allow(pubkey: string, now: number): void {
-      yes = { pubkey, until: now + BATCH_POST_MS };
+    allow(pubkey: string, site: string, now: number): void {
+      yes = { pubkey, site, until: now + BATCH_POST_MS };
     },
-    use(pubkey: string | null, now: number): boolean {
+    clear(): void {
+      yes = null;
+    },
+    /** For the next note, whatever became of it: asked once, it is spent. */
+    use(pubkey: string | null, site: string, now: number): boolean {
       const had = yes;
       yes = null;
-      return !!had && had.pubkey === pubkey && now < had.until;
+      return !!had && had.pubkey === pubkey && had.site === site && now < had.until;
     }
   };
 }

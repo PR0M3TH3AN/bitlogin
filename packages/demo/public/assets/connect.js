@@ -692,6 +692,9 @@ const askBatch = async () => {
   lines.push("In public: anyone with a link can open them.");
   if (asked.post) lines.push("Then one post from this site, in your name, without asking again (for the next 10 minutes).");
   fill("batch-lines", lines);
+  // The button says all of what it does.
+  const count = `${files.length} ${files.length === 1 ? "file" : "files"}`;
+  $("batch-yes").textContent = asked.post ? `Save ${count} and post` : `Save ${count}`;
   $("batch-server").hidden = true;
   $("batch-progress").hidden = true;
   $("batch-bar").hidden = true;

@@ -306,6 +306,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     dropPending();
     stopWatching();
     pubkey = null;
+    batchPost.clear();
     name = null;
     profile = null;
     until = 0;
@@ -368,6 +369,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     headless = null;
     driveOpen = null;
     pubkey = null;
+    batchPost.clear();
     name = null;
     profile = null;
     until = 0;
@@ -1069,7 +1071,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
-    if (visitor && !noAsk && !app && !guest && prepared.kind === 1 && !batchPost.use(pubkey, now)) {
+    // The one note a whole batch's yes covers (batch.ts): spent by the next note, whether or not it would have asked.
+    const covered = prepared.kind === 1 && batchPost.use(pubkey, site, now);
+    if (visitor && !noAsk && !app && !guest && prepared.kind === 1 && !covered) {
       if (!askGates.post.take(now)) return refuse();
       dropPending();
       const id = ask.id;
@@ -1174,7 +1178,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const result = msg.batch !== undefined ? readBatchResult(msg.batch, was.ask.files) : null;
         if (result) {
           reply = { t: "files-saved", id: was.id, ...result };
-          if (!result.partial && was.ask.post) batchPost.allow(pubkey, Date.now());
+          if (!result.partial && was.ask.post) batchPost.allow(pubkey, site, Date.now());
         } else if (was.batchDone?.length) reply = { t: "files-saved", id: was.id, files: was.batchDone, partial: true, reason: "window-closed" };
       }
       if (was.ask.what === "backlog" && msg.backlog && was.ask.request.owner === pubkey && Date.now()/1000 < until) {

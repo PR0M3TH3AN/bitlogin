@@ -1869,6 +1869,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const batchShown = await panel.locator("#batch-lines li").allTextContents();
           expect(batchShown[0]).toMatch(/^3 files, 1 KB in all, saved to your files in a folder for it\.$/u);
           expect(batchShown).toContain("In public: anyone with a link can open them.");
+          expect(await panel.locator("#batch-yes").textContent()).toBe("Save 3 files");
           if (process.env.BITLOGIN_SHOTS) await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/files-batch.png` });
           await panel.locator("#batch-yes").click();
           const batchSaved = await lastFor("b1", "files-saved");
