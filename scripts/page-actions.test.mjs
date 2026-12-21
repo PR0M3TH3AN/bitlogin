@@ -1,12 +1,42 @@
 import { it, expect, vi } from "vitest";
-import { fromBrowser, offer, pageActions } from "../packages/demo/public/assets/page-actions.js";
+import { offer, pageActions } from "../packages/demo/public/assets/page-actions.js";
 
 const port = () => ({postMessage:vi.fn(), close:vi.fn(), onmessage:null});
-it("refuses synthetic, framed and ordinary cross-window messages",()=>{
-  const e={isTrusted:true,source:null,origin:"https://menu.bitbrowser.invalid",data:"page-actions/1",ports:[port()]};
-  expect(fromBrowser(e)).toBe(true);
-  for(const change of [{source:{}},{isTrusted:false},{origin:"https://example.org"},{ports:[]}])
-    expect(fromBrowser({...e,...change})).toBe(false);
+function listen() {
+  const listeners = {};
+  const top = { addEventListener: (name, listener) => { listeners[name] = listener; } };
+  top.top = top;
+  vi.stubGlobal("window", top);
+  vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn() });
+  return listeners;
+}
+
+it("refuses synthetic, framed and ordinary cross-window messages at the listener", () => {
+  const listeners = listen();
+  try {
+    const p = port();
+    const choices = vi.fn(() => []);
+    pageActions(choices);
+    const event = { isTrusted: true, source: null, origin: "https://menu.bitbrowser.invalid", data: "page-actions/1", ports: [p] };
+    for (const change of [
+      { source: {} }, { isTrusted: false }, { origin: "https://example.org" },
+      { origin: event.origin + ".example.org" }, { data: "page-actions/2" }, { ports: [] }, { ports: [p, port()] }
+    ]) listeners.message({ ...event, ...change });
+    window.top = {};
+    listeners.message(event);
+    window.top = window;
+    window.opener = {};
+    listeners.message(event);
+    window.opener = null;
+    document.hidden = true;
+    listeners.message(event);
+    expect(choices).not.toHaveBeenCalled();
+    expect(p.postMessage).not.toHaveBeenCalled();
+    document.hidden = false;
+    listeners.message(event);
+    expect(choices).toHaveBeenCalledTimes(1);
+    expect(p.postMessage).toHaveBeenCalledWith("");
+  } finally { vi.unstubAllGlobals(); }
 });
 it("sends labels only and consumes at most one index",()=>{
   const p=port();
@@ -67,11 +97,7 @@ it("withdraws a profile on an account change, even if that account returns", () 
 });
 
 it("withdraws the original offer on in-page navigation without waiting for hashchange", () => {
-  const listeners = {};
-  const top = { addEventListener: (name, listener) => { listeners[name] = listener; } };
-  top.top = top;
-  vi.stubGlobal("window", top);
-  vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn() });
+  const listeners = listen();
   try {
     const open = vi.fn();
     const withdraw = pageActions(() => [{ title: "Files", detail: "", open }]);

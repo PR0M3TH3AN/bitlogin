@@ -1,11 +1,6 @@
 // Local UI convention in docs/page-actions.md. A choice can navigate or preview, never approve.
 import { cleanField } from "./profile-editor.js";
 
-export function fromBrowser(event) {
-  return event.isTrusted && event.source === null && event.origin === "https://menu.bitbrowser.invalid" &&
-    event.data === "page-actions/1" && event.ports.length === 1;
-}
-
 function text(s, size) {
   return s.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/gu, " ").trim()
     .slice(0, size).replace(/[\uD800-\uDBFF]$/u, "");
@@ -64,7 +59,8 @@ export function pageActions(choices, publicDraft) {
   window.addEventListener("click", () => cancel(), true);
   document.addEventListener("visibilitychange", () => { if (!visible()) cancel(); });
   window.addEventListener("message", event => {
-    if (!visible() || !fromBrowser(event)) return;
+    if (event.origin !== "https://menu.bitbrowser.invalid" || event.source !== null || !event.isTrusted) return;
+    if (event.data !== "page-actions/1" || event.ports.length !== 1 || !visible()) return;
     cancel();
     const draft = publicDraft?.();
     const rows = draft ? [] : choices();
