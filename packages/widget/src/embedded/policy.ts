@@ -12,6 +12,7 @@
  */
 import { backlogSite, readBacklog, type BacklogRequest, type BacklogResult } from "./backlog.js";
 import { readDriveAsk, type DriveAsk, type DriveErrorCode } from "./driveApi.js";
+import { cleanBatchTitle, readBatchFiles, type BatchFile, type BatchResult } from "./batch.js";
 import { UPLOAD_STANDIN, type FileToSave, type ItemRefusal } from "./itemAsk.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
@@ -286,6 +287,8 @@ export type SignerRequest =
   // Files (docs/files.md). The person's own file browser is shown: the site sees none of it.
   /** Offer a file to be saved in the person's files: in this site's own folder, unless they choose another. */
   | { t: "file-save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
+  /** Many files of one save at one press (batch.ts): a summary, then every file saved; `post` covers one note after. */
+  | { t: "file-save-batch"; id: string; title: string; files: BatchFile[]; post: boolean }
   /** Ask the person for one of their files. They choose it, or say no. */
   | { t: "file-pick"; id: string }
   /** A room pass for this site, naming the given session key (§SW16). Everything else in it is the signer's. */
@@ -376,6 +379,8 @@ export type SignerReply =
   | {
       t: "state";
       supportsBacklogImport?: true;
+      /** `file-save-batch` is answered here (batch.ts). */
+      supportsFileBatch?: true;
       id?: string;
       unlocked: boolean;
       pubkey?: string;
@@ -456,6 +461,10 @@ export type SignerReply =
   | { t: "backlog-result"; id: string; result: BacklogResult }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
   | { t: "file-saved"; id: string; name: string; size: number; private: boolean; url?: string }
+  /** Answers `file-save-batch`: each file saved, in the order given; fewer, with why, where it stopped partway. */
+  | ({ t: "files-saved"; id: string } & BatchResult)
+  /** While a batch is saved: how far it has got. */
+  | { t: "files-saving"; id: string; done: number; total: number }
   /** Answers `file-pick`: the one file the person chose. */
   | { t: "file"; id: string; name: string; type: string; bytes: Uint8Array; url?: string }
   | { t: "text"; id: string; text: string }
@@ -574,6 +583,13 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if ((d.t === "buy" || d.t === "have") && cleanCoordinate(d.listing)) return { t: d.t, id: d.id, listing: cleanCoordinate(d.listing) };
   if (d.t === "driveHashes") return { t: "driveHashes", id: d.id };
   if (d.t === "file-pick") return { t: "file-pick", id: d.id };
+  if (d.t === "file-save-batch") {
+    const files = readBatchFiles(d.files);
+    const title = cleanBatchTitle(d.title);
+    // One that doesn't read is still answered: with no files, which the signer refuses, so a world never waits on it.
+    const whole = files && title && (d.post === undefined || typeof d.post === "boolean");
+    return whole ? { t: "file-save-batch", id: d.id, title, files, post: d.post === true } : { t: "file-save-batch", id: d.id, title: "", files: [], post: false };
+  }
   if (d.t === "file-save") {
     const offered = readOfferedFile(d);
     return offered ? { t: "file-save", id: d.id, ...offered, private: d.private !== false } : null;
@@ -628,9 +644,11 @@ export type HandoffMessage =
    *  what that site said it wants, if it is an application (§SW9). */
   | { t: "frame"; nonce: string; world: string; recipient: string; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
-  | { t: "answer"; nonce: string; world: string; review?: string; backlog?: BacklogResult; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** Money went and there is no receipt yet: the order, and how much was paid. */ unconfirmed?: { order: string; paidSats: number }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
+  | { t: "answer"; nonce: string; world: string; review?: string; backlog?: BacklogResult; /** A batch's files, checked in the signer against what was asked (batch.ts). */ batch?: unknown; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** Money went and there is no receipt yet: the order, and how much was paid. */ unconfirmed?: { order: string; paidSats: number }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
+  /** Window to signer, while a batch is saved: one more file saved (checked in the signer), and how far it has got. */
+  | { t: "progress"; nonce: string; world: string; saved: unknown; done: number; total: number }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
   | { t: "grant"; nonce: string; world: string; sealed: { senderPublicKey: string; payload: string }; name?: string }
   /**
@@ -655,6 +673,7 @@ export type Asked =
    * with "Don't ask again in this world". Signed by BitLogin's page exactly as shown, as `sign` is.
    */
   | { what: "post"; event: UnsignedForSite }
+  | { what: "batch"; title: string; files: BatchFile[]; post: boolean }
   /** Who the visitor follows, changed by one, as above. Done by the world's signer once the person said yes. */
   | { what: "follow"; add?: string; remove?: string }
   /**
@@ -757,6 +776,12 @@ function readAsked(input: unknown, world: string): Asked | null {
   }
   if (a.what === "wallet") return { what: "wallet" };
   if (a.what === "pick") return { what: "pick" };
+  if (a.what === "batch") {
+    const b = a as { title?: unknown; files?: unknown; post?: unknown };
+    const files = readBatchFiles(b.files);
+    const title = cleanBatchTitle(b.title);
+    return files && title && typeof b.post === "boolean" ? { what: "batch", title, files, post: b.post } : null;
+  }
   if (a.what === "save") {
     const offered = readOfferedFile(a);
     return offered ? { what: "save", ...offered, private: (a as { private?: unknown }).private !== false } : null;
@@ -858,8 +883,13 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     if (review !== undefined && (typeof review !== "string" || !ID.test(review))) return null;
     const backlog = d.backlog as BacklogResult | undefined;
     if (backlog !== undefined && (!review || !backlog || typeof backlog !== "object" || d.noAsk !== undefined)) return null;
-    if ([backlog, event, wallet, paid, saved, file, tipped, bought, unconfirmed, listed, d.confirmed === true, d.failed === "host"].filter(Boolean).length > 1) return null;
-    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(review ? { review } : {}), ...(backlog ? { backlog } : {}), ...(d.failed === "host" ? { failed: "host" as const } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}), ...(unconfirmed ? { unconfirmed } : {}) };
+    const batch = d.batch !== undefined && d.batch !== null && typeof d.batch === "object" ? d.batch : undefined;
+    if (d.batch !== undefined && !batch) return null;
+    if ([batch, backlog, event, wallet, paid, saved, file, tipped, bought, unconfirmed, listed, d.confirmed === true, d.failed === "host"].filter(Boolean).length > 1) return null;
+    return { t: "answer", nonce: d.nonce, world: cleanOrigin(d.world), ...(batch ? { batch } : {}), ...(review ? { review } : {}), ...(backlog ? { backlog } : {}), ...(d.failed === "host" ? { failed: "host" as const } : {}), ...(d.confirmed === true ? { confirmed: true as const } : {}), ...(d.noAsk === true ? { noAsk: true as const } : {}), ...(event ? { event } : {}), ...(listed ? { listed } : {}), ...(wallet ? { wallet } : {}), ...(paid ? { paid } : {}), ...(saved ? { saved } : {}), ...(file ? { file } : {}), ...(tipped ? { tipped } : {}), ...(bought ? { bought } : {}), ...(unconfirmed ? { unconfirmed } : {}) };
+  }
+  if (d.t === "progress" && cleanOrigin(d.world) && Number.isSafeInteger(d.done) && Number.isSafeInteger(d.total) && (d.done as number) >= 0 && (d.done as number) <= (d.total as number) && (d.total as number) <= 1000 && d.saved && typeof d.saved === "object") {
+    return { t: "progress", nonce: d.nonce as string, world: cleanOrigin(d.world), saved: d.saved, done: d.done as number, total: d.total as number };
   }
   if (d.t === "held" && cleanOrigin(d.world) && Array.isArray(d.receipts) && d.receipts.length <= HELD_MOST && d.receipts.every((r) => r && typeof r === "object")) {
     return { t: "held", nonce: d.nonce, world: cleanOrigin(d.world), receipts: d.receipts as NostrEvent[] };

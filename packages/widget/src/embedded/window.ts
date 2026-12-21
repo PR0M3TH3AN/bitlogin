@@ -99,7 +99,9 @@ export interface FoundSigner {
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
-  answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  /** A batch (batch.ts): one more file saved, and how far it has got. The signer checks it against what was asked. */
+  progress(saved: import("./batch.js").BatchSaved, done: number, total: number): void;
+  answer(result: { batch: import("./batch.js").BatchResult } | { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
   /**
    * Hand the site's signer the person's receipts for that site's own listings (docs/paying.md), so it can answer
    * `have` with no question. Only once it is signed in. They replace what it held.
@@ -337,6 +339,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
             };
             frame!.postMessage(handoffMessage({ t: "hello", nonce }), me);
           });
+        },
+        progress(saved, done, total) {
+          frame?.postMessage(handoffMessage({ t: "progress", nonce, world, saved, done, total }), me);
         },
         async answer(result) {
           const answered = new Promise<boolean>((done) => {

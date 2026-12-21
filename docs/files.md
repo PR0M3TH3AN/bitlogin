@@ -207,6 +207,31 @@ Drive (F6b's "files" mode is gone for it), and reads and changes it through `cli
 - **Errors:** a `BitLoginDriveError` with a `code`: too-big, full, server-refused, payment-needed, not-found,
   too-fast, invalid, refused. `invalid` and `not-found` carry BitLogin's own words about the Drive.
 
+## F6d. One save's files at one press (2026-12-21)
+
+The owner: "in forge, right now to save a world and publish a door i have to approve like 23 bitlogin signs. This is
+not good. It needs to be one approval and signing and pushing every blob." Agreed with the Forge session the same day.
+
+- **Asked:** `{t:"file-save-batch", id, title, files:[{name, type, bytes}], post?}` on `nswp-signer` v1. At most 200
+  files and 200 MB together, 25 MB a file. One file that doesn't read refuses all of it.
+- **Public files only.** A world is never told the server, hash or key of a private file (F6). A private one in a batch
+  is refused before anything is asked; a world saving one asks for it alone, with `file-save`.
+- **One press, on BitLogin's own page:** the title the world gave, "N files, X MB in all", that they are in public, the
+  person's servers, and "then one post" where `post` is set. With no server chosen, BitBlocks' own is offered on the card,
+  as for an item. Nothing is saved before the press.
+- **Saved in order,** in the world's folder. A file the Drive already holds in public, by its hash, is answered from it
+  with nothing uploaded (`already: true`): a republish resends mostly unchanged files.
+- **Answers:** `{t:"files-saving", id, done, total}` after each file, then `{t:"files-saved", id, files:[{sha256, url,
+  size, already?}]}` in the order given. Stopped partway, the files saved so far with `partial: true` and `reason`:
+  `server-refused`, `payment-needed`, `full`, `too-big`, `no-server` or `window-closed`. A retry is a new batch.
+- **Checked in the world's signer:** each entry is held to the file asked (its size, a link to its own hash, http(s)).
+  The page's progress is checked the same way as it comes; the wait for the page starts again with each file.
+- **`post`:** after a whole batch, the world's next kind-1 note is signed with no question, once, within 10 minutes.
+  Only the "are you sure?" a note asks the first time in a world (docs/no-allow.md NA2) is passed; every other rule a note
+  is held to stands. Nothing else stands after a batch: no grant to save more.
+- **Not for** a guest, a headset's own key (deviceGrant), or VR way yet: there a world saves file by file. Where the
+  signer answers it, `state` says `supportsFileBatch: true`; a world that doesn't see it keeps to `file-save`.
+
 ## F7. Not built
 
 - A site keeping files in its own folder **without a press**, or listing

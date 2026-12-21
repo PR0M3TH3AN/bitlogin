@@ -7,6 +7,14 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · one press for one save's files
+
+- **`file-save-batch`** (docs/files.md F6d): a world hands over every public file of one save at once; BitLogin's page
+  shows one summary and takes one press, saves them in order (files already held are not uploaded again), and answers
+  with each file's hash and link. Progress comes as `files-saving`; a partial save says why. `post: true` lets the
+  world's next note go without its first-time question, once, within 10 minutes. `state.supportsFileBatch` says it is
+  answered. Not for guests, a headset's own key, or VR way yet.
+
 ## Unreleased · the Drive API
 
 - **`client.drive`** (docs/files.md F6c): the person's Drive for relay.bitblocks.network's own Files page, in its own

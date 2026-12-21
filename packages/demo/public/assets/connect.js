@@ -476,6 +476,7 @@ const answered = async (result, done) => {
   $("confirm").hidden = true;
   $("look").hidden = true;
   $("item").hidden = true;
+  $("batch").hidden = true;
   $("wallet").hidden = true;
   $("files").hidden = true;
   $("shop").hidden = true;
@@ -664,6 +665,75 @@ const askItem = async () => {
       status("Publishing it.");
       const saved = await session.itemSave({ kind: asked.event.kind, tags, content: "", created_at: Math.floor(Date.now() / 1000) });
       await answered({ event: saved.event }, "Done. Your item is published.");
+    } catch {
+      await answered(null);
+    } finally {
+      session?.destroy();
+    }
+  };
+};
+/** "1.4 MB", for the batch summary. */
+const megabytes = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+/**
+ * One save's files at one press (docs/files.md F6d; the owner, 2026-12-21). One summary, the title the world gave and
+ * every count, the servers they go to, and the one post it may cover: then saved in order, with a bar. A file already
+ * held, public, is not sent again. The world's signer checks each answer against what was asked.
+ */
+const askBatch = async () => {
+  if (!sameAccount()) return;
+  const asked = found.ask;
+  const files = asked.files;
+  const total = files.reduce((sum, f) => sum + f.bytes.length, 0);
+  $("batch-title").textContent = `Save "${asked.title}"?`;
+  $("batch-site").textContent = `Asked by ${new URL(found.site).host}.`;
+  $("batch-who").textContent = who.name || "An account with no name";
+  $("batch-who-key").textContent = who.npub;
+  const lines = [`${files.length} ${files.length === 1 ? "file" : "files"}, ${megabytes(total)} in all, saved to your files in this site's folder.`];
+  lines.push("In public: anyone with a link can open them.");
+  if (asked.post) lines.push("Then one post from this site, in your name, without asking again (for the next 10 minutes).");
+  fill("batch-lines", lines);
+  $("batch-progress").hidden = true;
+  $("batch-bar").hidden = true;
+  $("batch-yes").disabled = false;
+  $("batch-no").disabled = false;
+  announce(`A site is asking to save ${files.length} files at once. Read it first.`);
+  toClient({ t: "size", size: "menu" });
+  $("batch").hidden = false;
+  askedAt = performance.now();
+  // Where they go: the person's own servers, read here. With none, BitBlocks' server is offered on the card.
+  void prepare()
+    .then(async (session) => (await import("./press-files.js")).batchServers(session))
+    .then(({ servers, offer }) => {
+      if (finished || $("batch").hidden) return;
+      if (offer) {
+        $("batch-server").textContent = `You haven't chosen a file server yet. Saving them also makes ${new URL(offer).host}, BitBlocks' own file server, yours.`;
+        $("batch-server").hidden = false;
+      } else if (servers.length) fill("batch-lines", [...lines, `To ${servers.map((s) => new URL(s).host).join(", ")}.`]);
+    })
+    .catch(() => {});
+  $("batch-no").onclick = () => void answered(null);
+  $("batch-yes").onclick = async () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    const shownAtPress = !$("batch-server").hidden;
+    $("batch-yes").disabled = true;
+    $("batch-no").disabled = true;
+    $("batch-progress").hidden = false;
+    $("batch-bar").hidden = false;
+    $("batch-bar").max = files.length;
+    const responding = found;
+    let session = null;
+    try {
+      session = await prepare();
+      const { saveBatch } = await import("./press-files.js");
+      let already = 0;
+      const result = await saveBatch(session, found.site, files, askToPay("batch"), shownAtPress, (saved, done) => {
+        if (saved.already) already++;
+        $("batch-bar").value = done;
+        $("batch-progress").textContent = `Saved ${done} of ${files.length}${already ? ` (${already} already saved)` : ""}.`;
+        responding.progress(saved, done, files.length);
+      });
+      const done = result.partial ? `Saved ${result.files.length} of ${files.length}. The rest weren't saved: ${result.reason === "no-server" ? "you have no file server" : result.reason === "full" ? "your server is full" : result.reason === "too-big" ? "a file was too big for your server" : result.reason === "payment-needed" ? "your server asks to be paid" : "your server refused one"}.` : `Saved ${files.length} files.`;
+      await answered({ batch: result }, done);
     } catch {
       await answered(null);
     } finally {
@@ -1130,7 +1200,7 @@ const ask = () => {
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask?.what === "backlog") return void askBacklog();
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "batch" ? void askBatch() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

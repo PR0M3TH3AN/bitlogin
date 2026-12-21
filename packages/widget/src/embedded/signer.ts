@@ -29,6 +29,7 @@
  */
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
+import { BATCH_POST_MS, readBatchResult, type BatchSaved } from "./batch.js";
 import { actName, DANGER_OPS, driveApiAllowed, DRIVE_DANGER_LIMITS, driveErrorCode, noteDriveAct, READ_OPS, runDrive } from "./driveApi.js";
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
@@ -193,17 +194,26 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown; /** A batch: the files its page said were saved so far, checked. */ batchDone?: BatchSaved[] } | null = null;
+  /** After a whole batch said yes with `post`: the one note it covers, signed with no question until then (batch.ts). */
+  let batchPostUntil = 0;
+  const useBatchPost = (now: number): boolean => {
+    if (now >= batchPostUntil) return false;
+    batchPostUntil = 0;
+    return true;
+  };
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
-  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS), batch: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
     clearTimeout(pending.timer);
-    const { id } = pending;
+    const { id, batchDone } = pending;
     pending = null;
-    if (site) window.parent.postMessage(signerMessage({ t: "refused", id }), site);
+    // A batch that stopped partway, its page gone: the files already saved are said, so the world can retry the rest.
+    const reply: SignerReply = batchDone?.length ? { t: "files-saved", id, files: batchDone, partial: true, reason: "window-closed" } : { t: "refused", id };
+    if (site) window.parent.postMessage(signerMessage(reply), site);
   };
   /** The hand-off in flight: the window that asked, and the word it gave. */
   let asking: { nonce: string; from: MessageEventSource } | null = null;
@@ -527,6 +537,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       ...(id ? { id } : {}),
       unlocked: !!pubkey,
       ...(pubkey && app && !guest && backlogSite(site) && importOrigin(me) ? { supportsBacklogImport: true as const } : {}),
+      ...(pubkey && !guest && !deviceGrant && !(vr && !app) ? { supportsFileBatch: true as const } : {}),
       ...(pubkey ? { pubkey, until, remembered } : {}),
       ...(pubkey && guest ? { guest: true as const } : {}),
       // The name in their own signed profile, where they have one; else the name the sign-in address knew them by.
@@ -784,6 +795,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       tellBeside();
       return say(state(ask.id));
     }
+    if (ask.t === "file-save-batch") {
+      // One save's files at one press (batch.ts), on BitLogin's own page. Not for a guest, a headset's own key, or VR
+      // way yet: there a world saves file by file, as before.
+      if (ask.files.length === 0 || !pubkey || guest || deviceGrant || (vr && !app) || !askGates.batch.take(Date.now())) return refuse();
+      dropPending();
+      const id = ask.id;
+      const asked: Asked = { what: "batch", title: ask.title, files: ask.files, post: ask.post };
+      pending = { id, ask: asked, batchDone: [], timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      return say({ t: "asking", id });
+    }
+
     // VR way's asks, only where the person chose it at the pairing.
     if (isVrAsk(ask)) {
       if (!vr || app) return say({ t: "refused", id: ask.id, words: VR_REFUSED });
@@ -1048,7 +1070,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
-    if (visitor && !noAsk && !app && !guest && prepared.kind === 1) {
+    if (visitor && !noAsk && !app && !guest && prepared.kind === 1 && !useBatchPost(now)) {
       if (!askGates.post.take(now)) return refuse();
       dropPending();
       const id = ask.id;
@@ -1149,6 +1171,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       clearTimeout(was.timer);
       pending = null;
       let reply: SignerReply = { t: "refused", id: was.id };
+      if (was.ask.what === "batch") {
+        const result = msg.batch !== undefined ? readBatchResult(msg.batch, was.ask.files) : null;
+        if (result) {
+          reply = { t: "files-saved", id: was.id, ...result };
+          if (!result.partial && was.ask.post) batchPostUntil = Date.now() + BATCH_POST_MS;
+        } else if (was.batchDone?.length) reply = { t: "files-saved", id: was.id, files: was.batchDone, partial: true, reason: "window-closed" };
+      }
       if (was.ask.what === "backlog" && msg.backlog && was.ask.request.owner === pubkey && Date.now()/1000 < until) {
         const result = checkedBacklogResult(was.ask.request, msg.backlog);
         if (result) reply = { t: "backlog-result", id: was.id, result };
@@ -1233,7 +1262,22 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         if (sameAsAsked) reply = { t: "signed", id: was.id, event: signed };
       }
       say(reply);
-      return back({ t: "done", nonce: msg.nonce, ok: reply.t !== "refused" || (!msg.backlog && !msg.event && !msg.wallet && !msg.paid && !msg.saved && !msg.file && !msg.tipped && !msg.bought && !msg.listed && !msg.confirmed) });
+      return back({ t: "done", nonce: msg.nonce, ok: reply.t !== "refused" || (!msg.batch && !msg.backlog && !msg.event && !msg.wallet && !msg.paid && !msg.saved && !msg.file && !msg.tipped && !msg.bought && !msg.listed && !msg.confirmed) });
+    }
+    if (msg.t === "progress") {
+      // One more file of a batch saved: from the window that asked, for this site, and checked against what was asked.
+      if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
+      const now = pending;
+      if (!now || now.ask.what !== "batch" || msg.total !== now.ask.files.length) return;
+      const files = [...(now.batchDone ?? []), msg.saved];
+      const so = readBatchResult(files.length < now.ask.files.length ? { files, partial: true, reason: "window-closed" } : { files }, now.ask.files);
+      if (!so || so.files.length !== msg.done) return;
+      now.batchDone = so.files;
+      // Still at work: the wait starts again with each file, so a long save isn't dropped halfway.
+      clearTimeout(now.timer);
+      const id = now.id;
+      now.timer = setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS);
+      return say({ t: "files-saving", id, done: msg.done, total: msg.total });
     }
     if (msg.t === "held") {
       // From the window or panel that last said hello, for the site this is really in, and only once signed in.

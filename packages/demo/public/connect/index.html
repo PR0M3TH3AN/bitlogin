@@ -236,6 +236,32 @@
       <button id="item-yes" class="btn primary" type="button">Publish it</button>
     </div>
   </section>
+  <section id="batch" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1 id="batch-title">Save these files?</h1>
+      <p id="batch-site" class="connect-site"></p>
+      <div class="connect-account">
+        <p class="connect-small">As</p>
+        <p class="connect-who"><strong id="batch-who"></strong></p>
+        <p id="batch-who-key" class="connect-key"></p>
+      </div>
+    </div>
+    <div class="approval-summary">
+      <ul id="batch-lines"></ul>
+      <p id="batch-server" class="connect-warning" hidden></p>
+      <p id="batch-progress" class="connect-small" role="status" hidden></p>
+      <progress id="batch-bar" max="1" value="0" hidden></progress>
+      <form id="batch-pay" class="connect-warning" hidden>
+        <p id="batch-pay-words"></p>
+        <button id="batch-pay-no" class="btn secondary" type="button">Don't pay</button>
+        <button id="batch-pay-yes" class="btn primary" type="submit">Pay it</button>
+      </form>
+    </div>
+    <div class="cta-row approval-actions">
+      <button id="batch-no" class="btn secondary" type="button">No</button>
+      <button id="batch-yes" class="btn primary" type="button">Save them</button>
+    </div>
+  </section>
   <section id="confirm" class="connect-card approval" hidden>
     <div class="approval-identity">
       <h1 id="confirm-title">Sign this?</h1>

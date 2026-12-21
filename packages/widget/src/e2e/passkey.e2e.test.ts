@@ -1847,6 +1847,46 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect(heardFiles).not.toContain(blossom.url);
           expect(heardFiles).not.toMatch(/sha256|"key"|servers/u);
 
+          // One save's files at one press (the owner, 2026-12-21: "It needs to be one approval"). In public only: a
+          // private file in a batch is refused before anything is asked. One summary, one press, then every file saved
+          // in order with how far it has got; a file given twice is answered from the first, with nothing uploaded again.
+          const batchFiles = ["tile-a", "tile-b", "tile-a"].map((text, i) => ({ name: `forge-tile-${i}.gz`, type: "application/gzip", bytes: Array.from(Buffer.from(text)) }));
+          const sendBatch = (files: typeof batchFiles, id: string, extra: Record<string, unknown> = {}) =>
+            worldFrame.evaluate(({ fs, i, to, more }) => (document.getElementById("signer") as HTMLIFrameElement).contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: i, t: "file-save-batch", title: "Lantern Bay", files: fs.map((f: any) => ({ ...f, bytes: new Uint8Array(f.bytes) })), ...more }, to), { fs: files, i: id, to: origin, more: extra });
+          const lastFor = (id: string, t: string) => worldFrame.waitForFunction(({ i, kind }) => (window as any).heard.map((m: any) => m.data).find((d: any) => d?.id === i && d.t === kind), { i: id, kind: t }, { timeout: 60_000 }).then((h) => h.jsonValue() as Promise<Record<string, any>>);
+          await sendBatch([{ ...batchFiles[0]!, private: true } as never], "b0");
+          expect(await lastFor("b0", "refused")).toMatchObject({ t: "refused" });
+          const blobsBeforeBatch = blossom.blobs.size;
+          await sendBatch(batchFiles, "b1");
+          await asking("b1");
+          // Nothing is saved before the press.
+          await page.waitForTimeout(1000);
+          expect(blossom.blobs.size).toBe(blobsBeforeBatch);
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+          await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+          await panel.locator("#batch").waitFor({ state: "visible", timeout: 30_000 });
+          expect(await panel.locator("#batch-title").textContent()).toBe('Save "Lantern Bay"?');
+          const batchShown = await panel.locator("#batch-lines li").allTextContents();
+          expect(batchShown[0]).toMatch(/^3 files, 1 KB in all, saved to your files in this site's folder\.$/u);
+          expect(batchShown).toContain("In public: anyone with a link can open them.");
+          if (process.env.BITLOGIN_SHOTS) await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/files-batch.png` });
+          await panel.locator("#batch-yes").click();
+          const batchSaved = await lastFor("b1", "files-saved");
+          expect(batchSaved.partial).toBeUndefined();
+          expect(batchSaved.files).toHaveLength(3);
+          const { createHash } = await import("node:crypto");
+          batchFiles.forEach((f, i) => {
+            const sha = createHash("sha256").update(Buffer.from(f.bytes)).digest("hex");
+            // The link names the person's first server, as a single file's does; the bytes are on each of theirs.
+            expect(batchSaved.files[i]).toMatchObject({ sha256: sha, url: `https://blossom.bitblocks.network/${sha}`, size: f.bytes.length });
+            expect(blossom.blobs.has(sha)).toBe(true);
+          });
+          expect(batchSaved.files[0].already).toBeUndefined();
+          expect(batchSaved.files[2].already).toBe(true);
+          expect(blossom.blobs.size).toBe(blobsBeforeBatch + 2);
+          const progress = await worldFrame.evaluate(() => (window as any).heard.map((m: any) => m.data).filter((d: any) => d?.id === "b1" && d.t === "files-saving").map((d: any) => `${d.done}/${d.total}`));
+          expect(progress).toEqual(["1/3", "2/3", "3/3"]);
+
           // An item (the Forge, 2026-12-16): the world hands over its description and its model's bytes. Nothing is
           // saved or signed until the person's one press on BitLogin's page; then the model is saved in public to their
           // own server, and the item, as BitLogin built it, names it there. Its script is one more file (the owner,

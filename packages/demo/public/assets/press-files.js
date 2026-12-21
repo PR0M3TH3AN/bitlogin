@@ -66,3 +66,58 @@ export async function saveForPress(session, site, files, confirmPay, useOffered 
   }
   return saved;
 }
+
+/**
+ * One save's files at one press (docs/files.md F6d): the servers they go to, and whether BitBlocks' server is to be
+ * offered (the person has none), for the summary. Read before the press; nothing is saved here.
+ */
+export async function batchServers(session) {
+  lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
+  const store = await openStore(session, async () => false);
+  const servers = store.servers();
+  return { servers, offer: store.serversRead() && servers.length === 0 ? lib.SUGGESTED_SERVER : "" };
+}
+
+/** Why a file of a batch wasn't saved, in the word the world is told (embedded/batch.ts). */
+const batchReason = (err) => {
+  const code = err?.code;
+  return code === "too-large" ? "too-big" : code === "quota" ? "full" : code === "payment" ? "payment-needed" : "server-refused";
+};
+
+/**
+ * Saves a batch's files in order, in public, in the world's folder. A file the Drive holds already in public, by its
+ * hash, is answered as it is, with nothing uploaded. `onSaved(saved, done)` after each. Stops at the
+ * first that can't be saved, and says why: what was saved before it stays saved.
+ */
+export async function saveBatch(session, site, files, confirmPay, useOffered, onSaved) {
+  lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
+  const store = await openStore(session, confirmPay);
+  if (useOffered && store.serversRead() && store.servers().length === 0) {
+    try {
+      await store.setServers([lib.SUGGESTED_SERVER]);
+    } catch {
+      return { files: [], partial: true, reason: "no-server" };
+    }
+  }
+  if (!store.serversRead() || store.servers().length === 0) return { files: [], partial: true, reason: "no-server" };
+  const folder = (await store.worldFolder(site)).id;
+  const out = [];
+  for (const file of files) {
+    let saved = null;
+    try {
+      const sha256 = await lib.sha256Hex(file.bytes);
+      const held = store.find(sha256);
+      const url = held && !held.file.key ? store.link(held.file.id) : null;
+      if (url) saved = { sha256, url, size: file.bytes.length, already: true };
+      else {
+        const put = await store.put(folder, { name: file.name, type: file.type, bytes: file.bytes }, { private: false });
+        saved = { sha256: put.sha256, url: store.link(put.id), size: put.size };
+      }
+    } catch (err) {
+      return { files: out, partial: true, reason: batchReason(err) };
+    }
+    out.push(saved);
+    onSaved(saved, out.length);
+  }
+  return { files: out };
+}
