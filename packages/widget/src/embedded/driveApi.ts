@@ -172,6 +172,9 @@ export function driveErrorCode(err: unknown): { code: DriveErrorCode; message?: 
  */
 export async function runDrive(files: Files, ask: DriveAsk): Promise<unknown> {
   const tree = () => files.drive();
+  // The Drive stays open between requests, so a server list chosen elsewhere since (on BitLogin's own Files page, say,
+  // from the site's "Open your Files in BitLogin" link) is read again before anything that needs one, where none is known.
+  if (SERVER_OPS.includes(ask.op) && files.servers().length === 0) await files.loadServers();
   const mine = (o: DriveOther): OtherFile => {
     if (!files.servers().includes(o.server)) throw new DriveError("That server is not one of yours.");
     return { sha256: o.sha256, server: o.server, size: 0, type: "", url: `${o.server}/${o.sha256}`, uploaded: 0 };
@@ -229,6 +232,9 @@ export async function runDrive(files: Files, ask: DriveAsk): Promise<unknown> {
       return files.removeOther(mine(ask.other));
   }
 }
+
+/** The requests that need the person's own server list. */
+export const SERVER_OPS: readonly DriveAsk["op"][] = ["put", "share", "others", "adopt", "sealCopy", "removeOther"];
 
 /** A file taken in keeps what its server says it is: read from the server's own list, never from the site. */
 async function sizeOf(files: Files, o: DriveOther): Promise<{ size: number; type: string; uploaded: number }> {

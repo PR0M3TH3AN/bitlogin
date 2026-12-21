@@ -8,6 +8,7 @@ import { blossomAuth, loadDrive, saveDrive, type DriveRelays } from "../worker/d
 import { BlossomError, openFile, sealFile, sha256Hex } from "./blossom.js";
 import { createFiles, type FilesOptions, type FilesStore } from "./files.js";
 import { startMockBlossom, type MockBlossom } from "./mockBlossom.js";
+import { runDrive } from "../embedded/driveApi.js";
 
 const text = (s: string) => new TextEncoder().encode(s);
 const read = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -403,5 +404,19 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     expect(found.file.id).toBe(file.id);
     expect(found.path.map((f) => f.name)).toEqual(["Files", "Outer", "Inner"]);
     expect(files.find("0".repeat(64))).toBeNull();
+  });
+
+  it("sees a server list chosen elsewhere while the Drive API holds the Drive open (BitRelay's trial, 2026-12-21)", async () => {
+    // Opened with no server; one is then chosen on BitLogin's own Files page, in another tab: the same account's list,
+    // changed under this open Drive. The site's next upload must use it, with no reload.
+    const signer = new NostrSigner(generatePrivateKey());
+    const store = storeFor(signer, []);
+    const files = createFiles(store, {});
+    await files.open();
+    expect(files.servers()).toEqual([]);
+    await store.setServers([one.url]);
+    const put = (await runDrive(files, { op: "put", folder: "root", name: "a.txt", type: "text/plain", bytes: text("hello"), private: false })) as { sha256: string };
+    expect(one.blobs.has(put.sha256)).toBe(true);
+    expect(files.servers()).toEqual([one.url]);
   });
 });
