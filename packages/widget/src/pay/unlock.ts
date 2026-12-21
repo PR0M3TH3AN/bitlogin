@@ -284,7 +284,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       // Not knowing is never "there is none": a new order made on a failed question could charge a paid part again.
       const unchecked = (err?: unknown): never => {
         if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan")) throw err;
-        throw new PurchaseError("service", "Whether you have already begun paying for this couldn't be checked, so nothing was paid just now. Try again.");
+        throw new PurchaseError("service", "Whether you've already paid part of this couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Try again in a minute.");
       };
       if (kept && ORDER.test(kept)) {
         // One BitLogin kept the id of. Whatever state it is in short of finished, it is the order: asked about again,

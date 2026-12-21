@@ -237,11 +237,20 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
       await expect(client.resume(listing)).rejects.toMatchObject({ code: "service" });
       await expect(client.resume(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
     }
+    // The words say that what was paid still counts, and what to do next.
+    broken = /access-entitlements/u;
+    await expect(client.resume(listing)).rejects.toThrow(/anything you paid before still counts\. Try again in a minute\./u);
+    // The next question works: the same order, whose unpaid part ran out meanwhile and has a new invoice.
     broken = null;
+    service.expire(plan.order);
+    const renewed = (await client.resume(listing))!;
+    expect(renewed.order).toBe(plan.order);
+    expect(renewed.legs.map((leg) => [leg.role, leg.status])).toEqual([["seller", "pending"], ["service", "settled"]]);
+    expect(renewed.legs[0]!.invoice).not.toBe(plan.legs[0]!.invoice);
     // Finished here: the seller's part only, on the same order.
     const payments: string[] = [];
     asked.length = 0;
-    const done = await completePurchase({ client, listing, plan: (await client.resume(listing))!, wait: async () => {}, pay: async (leg) => (payments.push(leg.role), paid.add(leg.invoice), {}) });
+    const done = await completePurchase({ client, listing, plan: renewed, wait: async () => {}, pay: async (leg) => (payments.push(leg.role), paid.add(leg.invoice), {}) });
     expect(payments).toEqual(["seller"]);
     expect(done.receipt.order).toBe(plan.order);
     expect(asked).not.toContain("POST /v1/quotes");
