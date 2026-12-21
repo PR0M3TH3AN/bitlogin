@@ -266,6 +266,8 @@ export function createVrHandler(deps: {
         await h.pay.dropOrder(open.order).catch(() => null);
         open = null;
       }
+      // One begun elsewhere, with money in it, is finished here and never paid for twice.
+      plan ??= await client.resume(listing);
     } catch (err) {
       if ((err as { code?: string })?.code !== "withdrawn") throw err;
       if (open) await h.pay.dropOrder(open.order).catch(() => null);

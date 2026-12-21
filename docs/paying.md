@@ -323,6 +323,11 @@ a half-paid order):
   of finished, and asked about again: what was paid is counted, and a part
   whose invoice ran out unpaid is given a new one. Never a second order
   for a listing that has one open.
+- One begun elsewhere (BitUnlock's own checkout, another device) is found
+  by asking the service (`openOrder`, BitUnlock 2b3a862) and taken up if
+  money went into it. Where the service can't be asked, that is said and
+  nothing is quoted: a failed question is never "there is none"
+  (2026-12-21).
 - Purchases shows it under "Not finished", with one press to finish it.
   Nothing is shown as bought until every part is settled, the order is
   unlocked, and the receipt passes its check.

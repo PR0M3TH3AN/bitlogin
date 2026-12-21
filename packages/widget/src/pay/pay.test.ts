@@ -201,6 +201,63 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(service.auths.every((event) => event.pubkey === buyer.getPublicKey() && event.kind === 27235)).toBe(true);
   });
 
+  it("takes up an order begun elsewhere, and never makes a second one because a question failed", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "begun-elsewhere", priceSats: 100 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    // Which calls fail, and how: a network that drops, or the service answering with an error.
+    let broken: RegExp | null = null;
+    let withError = false;
+    const asked: string[] = [];
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer), {
+      fetch: async (url, init) => {
+        asked.push(`${init?.method} ${new URL(url).pathname}`);
+        if (broken?.test(url)) {
+          if (withError) return new Response(JSON.stringify({ error: { code: "storage_unavailable" } }), { status: 503 });
+          throw new TypeError("network");
+        }
+        return fetch(url, init);
+      }
+    });
+    // Another client's order, unpaid: left alone.
+    const plan = await client.quote(listing);
+    expect(await client.resume(listing)).toBeNull();
+    // Its fee is paid from another wallet, and nobody has told the service yet: found without its id, and counted.
+    paid.add(plan.legs.find((leg) => leg.role === "service")!.invoice);
+    const found = await client.resume(listing);
+    expect(found?.order).toBe(plan.order);
+    expect(found?.legs.map((leg) => [leg.role, leg.status])).toEqual([["seller", "pending"], ["service", "settled"]]);
+    // A question that fails is never "there is none", with its id or without, dropped or refused.
+    for (const mode of [false, true]) {
+      withError = mode;
+      broken = /access-entitlements/u;
+      await expect(client.resume(listing)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+      broken = /\/v1\/orders\//u;
+      await expect(client.resume(listing)).rejects.toMatchObject({ code: "service" });
+      await expect(client.resume(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+    }
+    broken = null;
+    // Finished here: the seller's part only, on the same order.
+    const payments: string[] = [];
+    asked.length = 0;
+    const done = await completePurchase({ client, listing, plan: (await client.resume(listing))!, wait: async () => {}, pay: async (leg) => (payments.push(leg.role), paid.add(leg.invoice), {}) });
+    expect(payments).toEqual(["seller"]);
+    expect(done.receipt.order).toBe(plan.order);
+    expect(asked).not.toContain("POST /v1/quotes");
+    // Finished: nothing is left to take up.
+    expect(await client.resume(listing)).toBeNull();
+    // A service that doesn't say whether one is open is not one that says there is none.
+    const silent = createUnlockClient(services[0]!, buyerKeys(buyer), { fetch: async () => new Response(JSON.stringify({ schemaVersion: 1, entitlements: [] })) });
+    await expect(silent.resume(listing)).rejects.toMatchObject({ code: "service" });
+    // An unpaid one that ran out, and then the price changed: no bar to buying at the new price.
+    const old = service.listing({ d: "price-changed", priceSats: 100, seller: made.seller });
+    const stale = await client.quote(readListing(old.event, old.coordinate, services)!);
+    service.expire(stale.order);
+    const now = readListing(service.listing({ d: "price-changed", priceSats: 200, seller: made.seller }).event, old.coordinate, services)!;
+    expect(await client.resume(now)).toBeNull();
+  });
+
   it("takes up a purchase that stopped half way, and never pays a part twice", async () => {
     const services = [localService(service.named)!];
     const buyer = new NostrSigner(generatePrivateKey());
@@ -437,7 +494,7 @@ describe("a test service with pretend sats, as BitUnlock's sandbox is (docs/payi
       const plan = await client.quote(listing, newOrderKey());
       expect(plan.legs.map((leg) => [leg.role, leg.sats])).toEqual([["seller", 495], ["service", 5]]);
       expect(plan.legs.every((leg) => /^bitunlock-mock:1:[0-9a-f]{64}$/u.test(leg.invoice))).toBe(true);
-      // It has no list of orders: an order is found again only by the id that was kept.
+      // Nothing is paid into it, so it isn't taken up without its id; by its id it is.
       expect(await client.resume(listing)).toBeNull();
       expect((await client.resume(listing, plan.order))?.order).toBe(plan.order);
       const done = await completePurchase({ client, listing, plan, wait: async () => {}, pay: async (leg) => (await client.settle(leg.hash), {}) });

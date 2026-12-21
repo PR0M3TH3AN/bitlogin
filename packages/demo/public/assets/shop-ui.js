@@ -279,6 +279,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         await worker.pay.dropOrder(open.order).catch(() => null);
         open = null;
       }
+      // One begun elsewhere, with money in it, is finished here and never paid for twice.
+      plan ??= await client.resume(listing);
     } catch (err) {
       if (err?.code !== "withdrawn") throw err;
       // It can't be finished. Said plainly, with what went: nothing here pretends otherwise.
