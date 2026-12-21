@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · A part already paid is never asked for again
+
+- An order begun in BitUnlock's own checkout or on another device, with money in it, is found and finished at BitLogin.
+  It was looked for at an address BitUnlock doesn't have, so a new order was made and its first part charged again.
+- An unfinished order BitLogin kept is no longer dropped, and a new one made, because one question about it failed.
+  The page says it couldn't be checked, that nothing was paid just now, and offers "Try again". The headset's own way too.
+
 ## Unreleased · One question after another in a kept panel
 
 - After a yes in BitLogin's panel (Allow, a profile change, a first post, a look, an item), the next question in the same panel is answered by a new worker. Before, a client that keeps the panel between openings, as BitPortal's shell does, had the next purchase, post, profile change or look fail until its page was loaded again. The button that says yes (Allow, "Post it", "Sign it", "Use this look everywhere") is also on again for each question: it stayed greyed out after its first press. The hosted page only: nothing to re-vendor.

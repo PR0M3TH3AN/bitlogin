@@ -192,6 +192,13 @@ export async function startMockUnlock(
     if (order.state !== "fulfilled") order.state = done === order.legs.length ? "paid" : ranOut ? "expired_pending_requote" : done > 0 ? "partially_paid" : "quoted";
   };
 
+  /** As BitUnlock answers it (2b3a862): the one still to finish, with money in it first, then the newest. As last counted: it isn't looked at again here. */
+  const openOrder = (buyer: string, coordinate: string) => {
+    const open = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.productCoordinate === coordinate && o.state !== "fulfilled").reverse();
+    const o = open.find((one) => one.state === "paid" || one.legs.some((leg) => leg.status === "settled")) ?? open[0];
+    return o ? { orderId: o.orderId, productCoordinate: o.productCoordinate, buyerPubkey: o.buyerPubkey, state: o.state, paymentPlan: plan(o) } : null;
+  };
+
   const handle = (method: string, url: URL, authorization: string | undefined, raw: string, sessionOf?: string): unknown => {
     const path = url.pathname;
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -265,16 +272,10 @@ export async function startMockUnlock(
       look(order);
       return { orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: order.buyerPubkey, state: order.state, paymentPlan: plan(order) };
     }
-    // The sandbox has no list of a buyer's orders: an order is found again only by its id.
-    if (method === "GET" && path === "/v1/orders" && sandbox) return fail(404, "not_found");
-    if (method === "GET" && path === "/v1/orders") {
-      const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.productCoordinate === url.searchParams.get("productCoordinate"));
-      for (const order of mine) look(order);
-      return { orders: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, buyerPubkey: o.buyerPubkey, state: o.state, paymentPlan: plan(o) })), nextCursor: null, inventory: null };
-    }
     if (method === "GET" && path === "/v1/access-entitlements") {
+      const asked = url.searchParams.get("productCoordinate");
       const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.receipt);
-      return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) ? "revoked" : "active", event: o.receipt })) };
+      return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) ? "revoked" : "active", event: o.receipt })), ...(asked === null ? {} : { openOrder: openOrder(buyer, asked), renewalEndsAt: null }) };
     }
     const m = /^\/v1\/orders\/(order_[0-9a-f]+)\/(refresh|unlock)$/u.exec(path);
     const order = m ? self.orders.get(m[1]!) : undefined;
