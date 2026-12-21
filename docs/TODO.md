@@ -1,12 +1,43 @@
 # BitLogin — open items
 
-Updated: 2026-12-16
+Updated: 2026-12-21
 
 **Read this first (2026-12-08).** Much of what this file says is "on `beta`" reached `main` in #36 to #64, and is
 live. A remembered site's "thirty days" (and "seven for any other") became no end until it is taken back, in #88. A
 take-back is checked on every load (#85) and an open page hears it within seconds (#103). The item-by-item check of
 2026-12-08 ticked what is done; the sections at the end gather what was only in session notes, branches and the
 design docs' own "later" paragraphs, so that nothing lives anywhere else.
+
+## BitPortal Agents and BitBrowser
+
+The Agents importer reads this checklist. Its default preview includes open items.
+Use `--include-done` for completion history. Editing this file does not change the signed board.
+
+### Remaining work
+
+- [ ] Verify native BitLogin menus on a physical Quest in BitBrowser. Open Wallet, return to the account,
+  then open Files. Check that the old menu closes, stale selections do nothing and changing accounts
+  withdraws the previous labels. Check the profile draft reaches review without publishing.
+- [ ] Check the wide approval window on a physical Quest. Verify the origin, sensitive permissions,
+  More info, pointer alignment and return to BitPortal after the window closes.
+- [ ] Verify the BitPortal Agents client with the production BitLogin signer after rollout. Check the
+  import control appears only on supported origins and that canceling sends nothing. Keep roster
+  publication, proposal signing, import and private export subject to separate owner reviews.
+
+### Completed work
+
+- [x] Finish BitLogin review for the Agents roster, owner proposals, private export and separate BitRelay import.
+  [#256](https://github.com/PR0M3TH3AN/bitlogin/pull/256) covers the [client and signer](agents-backlog.md).
+  The browser tests use disposable accounts and intercepted requests. The beta address cannot import.
+- [x] Summarize approval requests on desktop, mobile and wide headset windows. Keep the origin and sensitive
+  permissions visible and provide the full list under More info. [Production #258](https://github.com/PR0M3TH3AN/bitlogin/pull/258).
+- [x] Offer standalone account, Wallet and Files navigation to BitBrowser. Keep the address in sync and
+  withdraw stale choices on navigation, redraw or account changes. [Production #260](https://github.com/PR0M3TH3AN/bitlogin/pull/260).
+- [x] Review public profile drafts inside BitLogin. Only the user can publish from the account page.
+  [Production #260](https://github.com/PR0M3TH3AN/bitlogin/pull/260) and [menu contract](page-actions.md).
+- [x] Test the BitLogin menus with the BitBrowser Java and JavaScript fixtures. All 18 cases and three
+  menu exchanges passed on build `93d07d4204d440f2` with synthetic data and mock ports.
+  [BitLogin checks](https://github.com/PR0M3TH3AN/bitlogin/actions/runs/50706509784) passed on the production merge.
 
 ## storageAccess e2e red in the full gate on the ThinkPad (found 2026-12-17, in #243's release)
 
@@ -180,10 +211,8 @@ that moved.
 - [ ] **6. Explore fewer presses for a new site (§SW15).** The browser's
   storage-access permission, and its federated sign-in. Neither is tried.
   The one deliberate act stays; the window is what might go.
-- [ ] **7. One place to see and take back the sites allowed.** Not
-  possible as built: a browser does not let the sign-in address see what
-  was kept for it inside other sites (§SW11). Needs a design, perhaps a
-  record on relays every signer checks.
+- [x] **7. One place to see and take back the sites allowed.** The account page at `/sites/` can
+  take back one site or sign out of every site. See [take-back](take-back.md) and §SW18.
 - [x] **8. Names of BitLogin's own.** The messages and the tag are NSWP's
   Done (2026-12-08 check): the names were decided: `bitlogin:site`, with NSWP's envelope kept (`docs/sign-in-window.md` §SW9.10 item 3).
   (`nswp-signer`, `nswp-handoff`, `nswp:world`), kept so that kit worked
@@ -248,9 +277,7 @@ that moved.
     withdrawn. On `beta`.
   - [x] **A room pass is counted apart from notes:** two a minute and ten
     an hour, NSWP's numbers. On `beta`.
-  - [x] **The list of sites allowed (§SW18):** `/sites/` at the sign-in
-    address. On `beta`. It cannot switch a site off or show how often one
-    signed: a browser does not let it.
+  - [x] **The list of sites allowed (§SW18):** `/sites/` at the sign-in address. See item 7.
   - [x] **A real "remove"** (`docs/take-back.md`). "Take it back" and
     "Sign out of every site" at `/sites/` publish a sealed record on the
     user's relays; every embedded signer reads it on its first page load
@@ -367,8 +394,8 @@ that moved.
     press; mirroring; the client library's methods; Cashu payment.
   - [ ] **Owner: try the wallet with a few real sats,** at a mint you
     choose. It has only seen a mock mint and a test mint of pretend sats.
-  - [ ] Ecash still to do: sending a token, nutzaps (NIP-61), a wallet page
-    outside the panel. (Secrets derived from a seed, so nothing is lost in a
+  - [x] Open the standalone wallet at `/connect/#wallet` (see [account navigation](account-at-its-own-address.md)).
+  - [ ] Ecash still to do: sending a token and nutzaps (NIP-61). (Secrets derived from a seed, so nothing is lost in a
     crash, are built: #68, `docs/ecash-seed-counter.md`.)
 
 **In a headset** (read from BitPortal's `AGENTS.md` and the NSWP plans
@@ -1059,9 +1086,8 @@ is now here. Each item names where it came from. Held items say what they wait f
 
 ### Next to build
 
-- [x] **The account page at bitlogin.network's own `/connect/`:** built on `beta` (`docs/account-at-its-own-address.md`). signed in there, a way to your own page, wallet,
-  files and receipts. The plan is `docs/account-at-its-own-address.md` (2026-12-08); its AO7 questions go to the orchestrator before the build. The owner's ask is NSWP's
-  `docs/backlog/bitlogin-account-at-its-own-site.md` (state: asked, briefed).
+- [x] **The account page at bitlogin.network's own `/connect/`.** Sign in there to open your profile,
+  wallet, files and receipts. See [account navigation](account-at-its-own-address.md) and production #260.
 - [ ] **`client.show`,** the application side of `show` (needs the branch above).
 - [ ] **The rule for several platforms** selling one maker's thing: written down on `feat/maker-listing`, not built.
 - [ ] **Locked tokens, sending at one mint and then across mints** (`docs/locked-tokens.md` LT9 steps 3 and 4,
@@ -1071,7 +1097,7 @@ is now here. Each item names where it came from. Held items say what they wait f
 - [ ] **Drop the record-not-found trace from the main checkout.** "Trace v3" is still uncommitted in
   `~/Documents/GitHub/bitlogin` (`pool.ts`, `mockRelay.ts` and four account e2e tests). It is backed up on
   `wip/relay-trace-2026-11-26`; the fault it traced was found and mended (`docs/relays-slow.md`).
-- [ ] **The panel on phones and headsets, BitLogin's part (D1, decided 2026-12-09; `docs/panel-on-phones-and-headsets.md`).**
+- [x] **The panel on phones and headsets, BitLogin's part (D1, decided 2026-12-09; `docs/panel-on-phones-and-headsets.md`).**
   BitPortal's shell already frames it on phones and in the Quest browser flat, so this is live for those visitors:
   a narrow touch layout, the press guard with touch, passkeys and password managers in the frame, and storage per
   browser, measured on Android Chrome, Safari and the Quest browser through a stand-in, with real-device checks on
@@ -1216,7 +1242,7 @@ opt-in passkey reruns:
 - [ ] **Pay a purchase from a wallet connection (NWC)** as well as ecash, and accept the visitor's own trusted issuers (`docs/paying.md:231`).
 - [ ] **Refunds in the interface** (`docs/paying.md:231`).
 - [ ] **A browser test of the price-floor screen's words;** only the rule is tested (`docs/paying.md:233`).
-- [ ] **A purchase with no ecash wallet stops at "Open my wallet";** pick it up again afterwards (`docs/paying.md:235`).
+- [x] **Resume a purchase after opening the ecash wallet.** The shop keeps the request and restores it on return (`edc1a5a`).
 - [ ] **Tips and shared-price listings can't be paid in VR:** the frame can't reach the address naming who gets the shares (`docs/vr-way.md:266`).
 
 **Files** (`docs/files.md`)

@@ -53,7 +53,9 @@ promotion pull request from `beta` that the owner merges. See
 
 ## Backlog
 
-The canonical backlog is `docs/TODO.md`.
+The canonical backlog is `docs/TODO.md`. Update it as tasks finish, with a test
+or release reference. Track remaining device checks separately. BitPortal Agents
+reads top-level Markdown checkboxes for import. Verify the signed board separately.
 
 ## Security
 
