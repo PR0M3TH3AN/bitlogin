@@ -353,9 +353,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const me = await makeAccount(context);
       const own = await context.newPage();
       await own.goto(`${signIn}/connect/#files`);
-      const browsing = own.locator('[data-files="browse"]');
-      await own.locator('[data-files="servers"]').or(browsing).first().waitFor({ state: "visible", timeout: 60_000 });
-      if (await browsing.isVisible()) await own.locator("#files-go-servers").click();
+      // With no server chosen yet, Files shows the folders for a moment while it reads the list, then Servers by itself.
+      await own.locator('[data-files="servers"]').waitFor({ state: "visible", timeout: 60_000 });
       await own.locator("#files-server").fill(blossom.url);
       await own.locator('#files-server-form button[type="submit"]').click();
       await own.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor({ timeout: 30_000 });
