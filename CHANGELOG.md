@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased
+
+- Public profile edits preserve existing multiline bios, refresh the display name and picture from the acknowledged profile, and check the shared account again after relay reads.
+- The standalone Files menu shows the current folder, parent navigation, privacy labels and pages of items. BitLogin withdraws stale choices and keeps downloads, sharing and changes on its own page.
+- Added public profile review and publishing to the top-level account page. The headless worker rechecks verified metadata before updating the three editable fields. Signer-only sessions and delegated device grants cannot use these operations.
+- Standalone account views can offer navigation choices to the active browser menu. Opening a choice never publishes a profile or initiates payment.
+
 ## 2026-12-20 (approval windows)
 
 - BitLogin now summarizes the requested access before the decision. Sensitive access stays visible. More info shows each permission and the full account key. The same design covers the phone pairing review and the embedded panel.
