@@ -330,7 +330,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     if (at === "root" && !request) {
       const row = el("div", { className: "files-row" }, el("button", { type: "button", className: "files-open", onclick: () => go(OTHERS) }, el("span", { className: "files-icon folder", ariaHidden: "true" }), el("span", { className: "files-name" }, "From other apps")));
       const item = el("li", {}, row);
-      item.dataset.folder = "From other apps";
+      item.dataset.others = "";
       rows.push(item);
     }
     $("files-list").replaceChildren(...rows);
