@@ -418,5 +418,14 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     const put = (await runDrive(files, { op: "put", folder: "root", name: "a.txt", type: "text/plain", bytes: text("hello"), private: false })) as { sha256: string };
     expect(one.blobs.has(put.sha256)).toBe(true);
     expect(files.servers()).toEqual([one.url]);
+    // One server changed for another is seen once the list is over a minute old; until then it is taken as it is.
+    await store.setServers([two.url]);
+    await files.freshServers(60_000);
+    expect(files.servers()).toEqual([one.url]);
+    await new Promise((done) => setTimeout(done, 5));
+    await files.freshServers(1);
+    expect(files.servers()).toEqual([two.url]);
+    // The Drive still has cause to reach the first: a file of theirs is there.
+    expect(files.reaches().sort()).toEqual([one.url, two.url].sort());
   });
 });

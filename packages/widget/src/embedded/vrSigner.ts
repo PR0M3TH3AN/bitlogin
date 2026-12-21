@@ -82,6 +82,8 @@ export function readWorldFile(site: string): Promise<unknown> {
 
 /** The fetch guard, installed once over this frame's own `fetch`: every https request goes through it, VR way or not. */
 const guard = createVrFetchGuard(typeof location === "undefined" ? "" : location.origin);
+/** The Drive API's opening in this frame's guard (docs/files.md F6c): the person's own file servers, read at each request. */
+export const openDriveServers = (servers: () => readonly string[]): void => guard.setDrive(servers);
 let installed = false;
 /** The frame's `fetch` as it was before the guard: kept for the one read below, and for nothing else. */
 let plainFetch: typeof fetch | null = null;

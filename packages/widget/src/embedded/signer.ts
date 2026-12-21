@@ -39,7 +39,7 @@ import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { allowsInVr, knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
-import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
+import { createVrHandler, isVrAsk, isVrDrawn, openDriveServers, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
@@ -174,8 +174,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const { createFiles } = await import("../drive/files.js");
       if (!headless) throw new Error("locked");
       // No payer: no storage is ever paid for from a site's page. A server that charges is refused, and asks on BitLogin's.
-      const files = createFiles(headless.drive, { confirmPay: async () => false });
+      const holder = headless;
+      const files = createFiles(holder.drive, { confirmPay: async () => false });
       await files.open();
+      // This frame's guard lets the Drive reach the person's own file servers, and shuts of itself: signed out, locked or
+      // changed to another account, the signer this was opened with is no longer the one held, and nothing is named.
+      openDriveServers(() => (headless === holder ? files.reaches() : []));
       return files;
     })().catch((err) => {
       driveOpen = null;
