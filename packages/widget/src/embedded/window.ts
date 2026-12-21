@@ -92,11 +92,13 @@ export interface FoundSigner {
   readonly ask: Asked | null;
   /** The account the site is signed in as, where it put something to the person: the answer must be that account's. */
   readonly askedAs: string | null;
+  /** Check that the same review is still outstanding before acting on the press. */
+  backlogPending(): Promise<boolean>;
   /**
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
-  answer(result: { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
   /**
    * Hand the site's signer the person's receipts for that site's own listings (docs/paying.md), so it can answer
    * `have` with no question. Only once it is signed in. They replace what it held.
@@ -214,7 +216,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
     let onDone: ((ok: boolean, forVisit: boolean) => void) | null = null;
     let forVisit = false;
     let onSealed: ((sealed: { senderPublicKey: string; payload: string } | null) => void) | null = null;
-    let onFrameAgain: ((source: Window, msg: { world: string; recipient: string; wants?: unknown }) => void) | null = null;
+    let onFrameAgain: ((source: Window, msg: Extract<NonNullable<ReturnType<typeof readHandoffMessage>>, { t: "frame" }>) => void) | null = null;
     /** Say hello to every frame of the opener. Only one of this origin's own can hear it. */
     const call = () => {
       if (frame) return;
@@ -318,12 +320,29 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         local: !!wants && heldAsLocal(world) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)),
         ask: msg.ask ?? null,
         askedAs: msg.ask ? (msg.pubkey ?? null) : null,
+        async backlogPending() {
+          const ask = msg.ask;
+          if (!frame || ask?.what !== "backlog") return false;
+          return new Promise<boolean>((resolve) => {
+            const end = (ok: boolean) => {
+              clearTimeout(timer);
+              onFrameAgain = null;
+              resolve(ok);
+            };
+            const timer = setTimeout(() => end(false), 3000);
+            onFrameAgain = (source, fresh) => {
+              if (source !== frame) return;
+              end(fresh.world === world && fresh.pubkey === msg.pubkey && fresh.ask?.what === "backlog" && fresh.ask.review === ask.review);
+            };
+            frame!.postMessage(handoffMessage({ t: "hello", nonce }), me);
+          });
+        },
         async answer(result) {
           const answered = new Promise<boolean>((done) => {
             onDone = done;
             setTimeout(() => done(false), 8000);
           });
-          frame!.postMessage(handoffMessage({ t: "answer", nonce, world, ...(result ?? {}) }), me);
+          frame!.postMessage(handoffMessage({ t: "answer", nonce, world, ...(msg.ask?.what === "backlog" ? { review: msg.ask.review } : {}), ...(result ?? {}) }), me);
           const ok = await answered;
           window.removeEventListener("message", onMessage);
           return ok;

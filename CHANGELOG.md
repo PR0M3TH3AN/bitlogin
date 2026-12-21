@@ -7,7 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
-## Unreleased
+## Unreleased · Agents backlog review
+
+- Check `client.supportsBacklogImport === true` after sign-in. After signing, a separate `reviewBacklog({op: "import", owner, roster, events}, {show})` review can publish the exact proposals to BitRelay. Check each returned status and refresh relay history. No new permission is required.
+- BitPortal can call `client.reviewBacklog(request, { show })` for one roster replacement, one batch of new owner-signed proposals or one private Drive export. Each operation requires review on BitLogin's own page. See [the integration contract](docs/agents-backlog.md).
+- Kinds 30441, 30442 and 4442 are unavailable to generic application signing. A stored grant containing them will no longer load. Update the hosted signer and review page together and re-vendor the client before enabling the feature.
+
+## 2026-12-20 (account menus)
 
 - Public profile edits preserve existing multiline bios, refresh the display name and picture from the acknowledged profile, and check the shared account again after relay reads.
 - The standalone Files menu shows the current folder, parent navigation, privacy labels and pages of items. BitLogin withdraws stale choices and keeps downloads, sharing and changes on its own page.
