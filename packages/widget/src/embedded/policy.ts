@@ -11,6 +11,7 @@
  * later version.
  */
 import { backlogSite, readBacklog, type BacklogRequest, type BacklogResult } from "./backlog.js";
+import { readDriveAsk, type DriveAsk, type DriveErrorCode } from "./driveApi.js";
 import { UPLOAD_STANDIN, type FileToSave, type ItemRefusal } from "./itemAsk.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
@@ -279,6 +280,8 @@ export type SignerRequest =
    * only for the one server DRIVE_HASH_SERVERS names for it, which already knows who uploaded what there.
    */
   | { t: "driveHashes"; id: string }
+  /** The Drive API (docs/files.md F6c): one request on the person's Drive, for a site in DRIVE_API_SITES only. */
+  | { t: "drive"; id: string; ask: DriveAsk }
   | { t: "backlog"; id: string; request: BacklogRequest }
   // Files (docs/files.md). The person's own file browser is shown: the site sees none of it.
   /** Offer a file to be saved in the person's files: in this site's own folder, unless they choose another. */
@@ -447,6 +450,9 @@ export type SignerReply =
   | { t: "receipts"; id: string; receipts: NostrEvent[] }
   /** Answers `driveHashes`: hashes, nothing else. */
   | { t: "hashes"; id: string; hashes: string[] }
+  /** Answers `drive`: what it gave, or a code a site can show. */
+  | { t: "drive-result"; id: string; value: unknown }
+  | { t: "drive-error"; id: string; code: DriveErrorCode; message?: string }
   | { t: "backlog-result"; id: string; result: BacklogResult }
   /** Answers `file-save`, once saved: the name it was given, and where anyone can fetch it if the person kept it public. Not where it is. */
   | { t: "file-saved"; id: string; name: string; size: number; private: boolean; url?: string }
@@ -495,6 +501,10 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "backlog") {
     const request = readBacklog(d.request);
     return request ? { t: "backlog", id: d.id, request } : null;
+  }
+  if (d.t === "drive") {
+    const ask = readDriveAsk(d.ask);
+    return ask ? { t: "drive", id: d.id, ask } : null;
   }
   if (d.t === "state") return { t: "state", id: d.id };
   if (d.t === "carryReady") return { t: "carryReady", id: d.id };

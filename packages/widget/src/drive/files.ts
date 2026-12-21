@@ -247,6 +247,38 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     async removeOther(other: OtherFile): Promise<boolean> {
       return deleteBlob(other.server, other.sha256, store.auth);
     },
+    /**
+     * Makes a private file public where it is (the Drive API's share): opened, saved again as plain bytes on its first
+     * server, and the sealed bytes deleted. The link anyone can fetch it at. A public file just gives its link.
+     */
+    async share(fileId: string): Promise<string> {
+      const { file } = drive.find(fileId);
+      if (file.key) {
+        const { bytes, type } = await this.get(fileId);
+        const sha256 = await sha256Hex(bytes);
+        const server = file.servers[0]!;
+        await uploadBlob(server, bytes, type || "application/octet-stream", sha256, store.auth, pay(server));
+        const old = drive.replaceBlob(fileId, { sha256, size: bytes.length, servers: [server] });
+        await persist();
+        if (old) await forget([old]);
+      }
+      return this.link(fileId)!;
+    },
+    /** Makes a public file private where it is: sealed, saved on its first server, and the plain bytes deleted. */
+    async unshare(fileId: string): Promise<void> {
+      const { file } = drive.find(fileId);
+      if (file.key) return;
+      const { bytes } = await this.get(fileId);
+      const sealed = await sealFile(bytes);
+      const sha256 = await sha256Hex(sealed.sealed);
+      const server = file.servers[0]!;
+      await uploadBlob(server, sealed.sealed, "application/octet-stream", sha256, store.auth, pay(server));
+      const old = drive.replaceBlob(fileId, { sha256, size: sealed.sealed.length, servers: [server], key: sealed.key });
+      await persist();
+      if (old) await forget([old]);
+    },
+    /** Where a server's bytes are named in the Drive, by their hash: the file and the folders down to it. */
+    find: (sha256: string) => drive.findBlob(sha256),
     usage: () => drive.usage(),
     ROOT
   };

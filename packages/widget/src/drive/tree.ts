@@ -284,6 +284,31 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       touch(f);
       return stillNamed(file.sha256) ? null : file;
     },
+    /**
+     * The same file, now held as other bytes: made public or private where it is (share / unshare). Returns the old
+     * bytes' record where no file names them any more, so they can be deleted from their servers.
+     */
+    replaceBlob(fileId: string, blob: { sha256: string; size: number; servers: string[]; key?: string }): DriveFile | null {
+      const { in: f, file } = find(fileId);
+      const next = cleanFile({ ...file, sha256: blob.sha256, size: blob.size, servers: blob.servers, key: blob.key });
+      if (!next) throw new DriveError("That is not a file this drive can keep.");
+      if (!blob.key) delete next.key;
+      f.files = f.files.map((item) => (item.id === fileId ? next : item));
+      touch(f);
+      return stillNamed(file.sha256) ? null : file;
+    },
+    /** Where the bytes with this hash are named: the first file found, and the folders down to it. */
+    findBlob(sha256: string): { file: DriveFile; path: DriveFolder[] } | null {
+      for (const f of byId.values()) {
+        const file = f.files.find((item) => item.sha256 === sha256);
+        if (file) {
+          const path: DriveFolder[] = [];
+          for (let at = f.id, hops = 0; at && hops < 400; at = byId.get(at)?.parent ?? "", hops++) path.unshift(folder(at));
+          return { file, path };
+        }
+      }
+      return null;
+    },
     /** What each server holds for this drive: every blob counted once, however many names it has. */
     usage(): { server: string; bytes: number; files: number }[] {
       const per = new Map<string, Map<string, number>>();

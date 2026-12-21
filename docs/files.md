@@ -180,6 +180,33 @@ the one file system everywhere: BitLogin, BitRelay's Files tab, and BitPortal.
   views, search and sort, folder sizes, share links and the storage meter; and leaving "Experimental" after a run
   against the real server. Marks from the framing site ("held", "reported") come with the file views.
 
+## F6c. The Drive API: a site's own Files page (2026-12-21)
+
+The owner chose a native Files page in BitRelay over BitLogin's frame: "Yes remove the framed version of drive and make
+it feel native", and, asked whether BitRelay may then see file names and contents, "Yes bitrelay can hold them. Go
+native" (both relayed by the BitPortal Orchestrator, 2026-12-21). So relay.bitblocks.network no longer frames the
+Drive (F6b's "files" mode is gone for it), and reads and changes it through `client.drive` instead.
+
+- **Who:** `DRIVE_API_SITES`, today only https://relay.bitblocks.network. Production only: staging, http and
+  look-alikes are refused. On a local copy of BitLogin, a local page may use it, for testing. The person must be signed
+  in on the full account and have allowed the site as an application. A guest, a headset's own key, or a locked
+  BitLogin gets "refused".
+- **What:** `list`, `usage`, `newFolder`, `rename`, `move`, `copy`, `put`, `get`, `link`, `share`, `unshare`,
+  `remove`, `find`, `others`, `adopt`, `sealCopy`, `removeOther`, and `onChange`.
+  - A private file is sealed in BitLogin before upload, and `get` opens it: the site then holds the contents, as agreed.
+  - Its key never leaves BitLogin, and `sha256` is always of the bytes the server holds.
+  - `share` makes a file public where it is: the same id and name, now plain bytes. The sealed bytes are deleted.
+    `unshare` does the reverse.
+- **What stays BitLogin's:** choosing servers, and every payment for storage. No payer is given, so a server that
+  charges is refused ("payment-needed"), and the person pays on BitLogin's own page.
+- **Limits:**
+  - reads at the read pace, changes at the sensitive pace;
+  - `remove`, `removeOther` and `share`: 20 a minute (`DRIVE_DANGER_LIMITS`), a folder and all in it counting once;
+  - each of those is noted in BitLogin's own storage, and shown on /sites/ under "What sites did in your Drive", for a
+    week, 50 at most.
+- **Errors:** a `BitLoginDriveError` with a `code`: too-big, full, server-refused, payment-needed, not-found,
+  too-fast, invalid, refused. `invalid` and `not-found` carry BitLogin's own words about the Drive.
+
 ## F7. Not built
 
 - A site keeping files in its own folder **without a press**, or listing

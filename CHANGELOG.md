@@ -7,6 +7,15 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · the Drive API
+
+- **`client.drive`** (docs/files.md F6c): the person's Drive for relay.bitblocks.network's own Files page, in its own
+  UI. It covers list, folders, put/get, share/unshare, remove, find, the files other apps left, and onChange.
+  Failures are a `BitLoginDriveError` with a `code`. Servers and payments stay in BitLogin.
+- **Removed:** `client.files({ panel })`, and the "files" panel mode for relay.bitblocks.network (the owner,
+  2026-12-21: "Go native"). The purchase panel there is unchanged.
+- /sites/ shows "What sites did in your Drive": each delete and each file made public, by a site that holds the Drive.
+
 ## Unreleased · the Drive: from other apps
 
 - **"From other apps"**: a folder at the top of the Drive showing what the person's servers hold for them that the

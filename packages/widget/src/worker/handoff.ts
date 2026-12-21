@@ -89,6 +89,13 @@ export function vrNarrow(action: string, payload: unknown, knownService: (pubkey
   return true;
 }
 
+/**
+ * The Drive API (docs/files.md F6c): the Drive's own actions, for a site's signer session only where the site is one
+ * BitLogin lets hold the Drive (driveApiAllowed), on an application's grant that isn't a guest's. Never choosing
+ * servers, and nothing to do with paying: those stay on BitLogin's own page. The worker checks this itself.
+ */
+export const DRIVE_API_ACTIONS: ReadonlySet<string> = new Set(["driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "bitrelayFiles"]);
+
 export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "configure",
   "getPublicKey",

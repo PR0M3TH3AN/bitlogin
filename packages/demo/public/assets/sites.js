@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { describeAllowed, describePermissions, forgetDriveActs, forgetRefusals, inFamily, loadAllowed, loadDriveActs, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -399,6 +399,32 @@ $("refused-clear").onclick = () => {
   showRefused();
 };
 showRefused();
+// What a site that holds the Drive (docs/files.md F6c) deleted or made public: one line each, a folder once.
+const ACTS = { remove: "deleted", removeOther: "deleted another app's file", share: "made public" };
+const showActs = () => {
+  const list = loadDriveActs();
+  $("drive-acts").hidden = list.length === 0;
+  $("drive-acts-list").replaceChildren(
+    ...list.map((a) => {
+      const item = el("li", "", "sites-item");
+      let host = a.site;
+      try {
+        host = new URL(a.site).host;
+      } catch {
+        /* shown as it was kept */
+      }
+      const what = `${ACTS[a.what]} ${a.name ? `"${a.name}"` : "a file"}${a.files ? `, with the ${a.files} file${a.files === 1 ? "" : "s"} in it` : ""}`;
+      item.append(el("strong", host), el("p", what, "connect-small"), el("p", new Date(a.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), "connect-small"));
+      return item;
+    }),
+  );
+};
+$("drive-acts-clear").onclick = () => {
+  forgetDriveActs();
+  showActs();
+};
+showActs();
 addEventListener("storage", (e) => {
   if (e.key === null || e.key === "bitlogin:refused") showRefused();
+  if (e.key === null || e.key === "bitlogin:drive-acts") showActs();
 });
