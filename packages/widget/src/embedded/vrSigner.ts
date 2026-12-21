@@ -247,7 +247,8 @@ export function createVrHandler(deps: {
     const client = clients[at]!.client;
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
-    const theirs = await client.receipts().catch(() => []);
+    // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
+    const theirs = await client.receipts();
     const already = theirs.find((row) => row.status === "active" && receiptGood(row.receipt, { buyer: me, listing: listing.coordinate, now: now() }));
     if (already) {
       await h.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);

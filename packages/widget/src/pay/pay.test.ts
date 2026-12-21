@@ -237,6 +237,9 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
       await expect(client.resume(listing)).rejects.toMatchObject({ code: "service" });
       await expect(client.resume(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
     }
+    // The buyer's receipts are asked for the same way: a failure is never an empty list, which would sell it again.
+    broken = /access-entitlements/u;
+    await expect(client.receipts()).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
     // The words say that what was paid still counts, and what to do next.
     broken = /access-entitlements/u;
     await expect(client.resume(listing)).rejects.toThrow(/anything you paid before still counts\. Try again in a minute\./u);
@@ -254,6 +257,11 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(payments).toEqual(["seller"]);
     expect(done.receipt.order).toBe(plan.order);
     expect(asked).not.toContain("POST /v1/quotes");
+    // Paid, and the receipt can't be fetched: said as a missing receipt, never as "nothing was paid".
+    service.omitReceipt = true;
+    broken = /access-entitlements/u;
+    await expect(client.unlock(listing, plan.order)).rejects.toMatchObject({ code: "receipt", message: expect.not.stringContaining("Nothing was paid") });
+    broken = null;
     // Finished: nothing is left to take up.
     expect(await client.resume(listing)).toBeNull();
     // A service that doesn't say whether one is open is not one that says there is none.

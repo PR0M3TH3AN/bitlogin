@@ -255,7 +255,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     }
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
-    const theirs = await client.receipts().catch(() => []);
+    // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
+    const theirs = await client.receipts();
     const already = lookedAtService ? null : theirs.find((row) => row.status === "active" && lib.receiptGood(row.receipt, { buyer: pubkey, listing: listing.coordinate, now: Date.now() / 1000 }));
     if (already) {
       await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);

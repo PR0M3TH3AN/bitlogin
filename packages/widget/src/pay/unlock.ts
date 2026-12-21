@@ -190,7 +190,7 @@ export interface UnlockClient {
   refresh(listing: Listing, order: string, preimages?: string[]): Promise<Plan>;
   /** Once every part is settled: the receipt, and what the purchase delivers, where it delivers something. */
   unlock(listing: Listing, order: string): Promise<{ receipt: Receipt; delivery: string }>;
-  /** Every receipt the service holds for this buyer, with what it says of each now. */
+  /** Every receipt the service holds for this buyer, with what it says of each now. Throws where it can't be asked: never an empty list. */
   receipts(): Promise<{ receipt: Receipt; status: "active" | "expired" | "revoked" }[]>;
 }
 
@@ -249,6 +249,11 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
     const receipt = readReceipt(event, [service]);
     return receipt && receipt.buyer === keys.pubkey ? receipt : null;
   };
+  // Not knowing is never "there is none": a new order made on a failed question could charge a paid part again.
+  const unchecked = (err?: unknown): never => {
+    if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan")) throw err;
+    throw new PurchaseError("service", "Whether you've already paid for this, or part of it, couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Try again in a minute.");
+  };
   const client: UnlockClient = {
     async policy() {
       const found = (await call("/.well-known/bitunlock.json", "GET", undefined, false)) as { event?: NostrEvent } | null;
@@ -283,11 +288,6 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (!response?.ok) throw new PurchaseError("service", "The test service didn't settle that pretend payment.");
     },
     async resume(listing, kept) {
-      // Not knowing is never "there is none": a new order made on a failed question could charge a paid part again.
-      const unchecked = (err?: unknown): never => {
-        if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan")) throw err;
-        throw new PurchaseError("service", "Whether you've already paid part of this couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Try again in a minute.");
-      };
       if (kept && ORDER.test(kept)) {
         // One BitLogin kept the id of. Whatever state it is in short of finished, it is the order: asked about again,
         // so that what was paid is counted and a part whose invoice ran out is given a new one.
@@ -340,7 +340,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (!f || f.orderId !== order || f.productCoordinate !== listing.coordinate || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
       // The receipt comes with the unlock; where it didn't, it is among the buyer's receipts.
       let receipt = mine(f.fulfillmentEvent);
-      if (!receipt || receipt.order !== order) receipt = (await client.receipts()).map((r) => r.receipt).find((r) => r.order === order) ?? null;
+      if (!receipt || receipt.order !== order) receipt = (await client.receipts().catch(() => [])).map((r) => r.receipt).find((r) => r.order === order) ?? null;
       if (!receipt || receipt.order !== order || !receiptGood(receipt, { buyer: keys.pubkey, listing: listing.coordinate, now: Date.now() / 1000 })) {
         throw new PurchaseError("receipt", "It was paid, but the seller's service gave no receipt. Ask again from the site: you won't be charged twice.");
       }
@@ -357,9 +357,10 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       return { receipt, delivery: delivery.length <= 20_000 ? delivery : "" };
     },
     async receipts() {
-      const found = (await call("/v1/access-entitlements", "GET")) as { entitlements?: unknown } | null;
+      const found = (await call("/v1/access-entitlements", "GET").catch(unchecked)) as { entitlements?: unknown } | null;
+      if (!Array.isArray(found?.entitlements)) return unchecked();
       const out: { receipt: Receipt; status: "active" | "expired" | "revoked" }[] = [];
-      for (const row of Array.isArray(found?.entitlements) ? (found.entitlements as Record<string, unknown>[]).slice(0, 500) : []) {
+      for (const row of (found.entitlements as Record<string, unknown>[]).slice(0, 500)) {
         const receipt = mine(row?.event);
         if (receipt) out.push({ receipt, status: row.status === "revoked" ? "revoked" : row.status === "expired" ? "expired" : "active" });
       }
