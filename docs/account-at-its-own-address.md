@@ -38,11 +38,14 @@ Planned and built on 2026-12-08. AO7's three questions were settled before the b
   - Signed in, it is the account page with Files, Purchases and Ecash wallet.
   - With the lock on, the PIN comes first, as in the panel.
   - It is one more branch of `connect.js` that calls the panel's own `showAccount()`, not a copy of the page.
-- **Straight to a door by its address.** `/connect/#wallet`, `#files` and `#purchases` open that door through
+- **Straight to a door by its address.** `/connect/#wallet`, `#files`, `#profile` and `#purchases` open that door through
   `openFromButton`, as the panel's modes do. A link from anywhere, or the owner's bookmark, lands on the wallet.
   - These words are read only at the page's own address. `#switch` keeps its meaning for a window a site opened.
   - A link to a door from the page already open opens it too: only the address's fragment changes, with no reload,
     so the page listens for that change.
+  - On the standalone page, moving between sections replaces the fragment without adding a history entry.
+    Returning to My account clears the section fragment. The previous browser menu is withdrawn before the
+    address changes because replacing a history entry does not send a hashchange event.
   - Nothing in the address is ever acted on beyond which door opens. There is no question, payment or amount in it.
 - **What the panel has that the page at its own address doesn't:**
   - The guest line. It needs a client's family, and here there is none.
