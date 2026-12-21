@@ -234,6 +234,20 @@ const theWorker = async () => {
   made.onSignedOut(() => clearedHere(made));
   return (worker = made);
 };
+/**
+ * A worker used for one answer is ended, and forgotten. A panel is kept by its client between openings: a worker ended
+ * and still remembered here was handed to the next question, which then failed ("That couldn't be set up") until the
+ * page was reloaded. Someone who had just made their account in a world could not buy there (2026-12-21).
+ */
+const endWorker = (session) => {
+  if (!session) return;
+  if (session === worker) {
+    worker = null;
+    preparing = null;
+    restoredFor = "";
+  }
+  session.destroy();
+};
 /** What this panel says when this browser's BitLogin data was cleared under it (2026-12-03). */
 const CLEARED = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
 /**
@@ -568,7 +582,7 @@ const askLook = async () => {
     } catch {
       await answered(null);
     } finally {
-      session?.destroy();
+      endWorker(session);
     }
   };
 };
@@ -667,7 +681,7 @@ const askItem = async () => {
     } catch {
       await answered(null);
     } finally {
-      session?.destroy();
+      endWorker(session);
     }
   };
 };
@@ -708,7 +722,7 @@ const askPostOrFollow = () => {
     } catch {
       await answered(null);
     } finally {
-      session?.destroy();
+      endWorker(session);
     }
   };
 };
@@ -903,7 +917,7 @@ const askSign = async () => {
     } catch {
       await answered(null);
     } finally {
-      session?.destroy();
+      endWorker(session);
     }
   };
 };
@@ -947,6 +961,11 @@ const askBuy = async () => {
     pubkey: who.pubkey,
     resize: (size) => toClient({ t: "size", size }),
     request: { site: found.site, listing: found.ask.listing },
+    // "Try again" starts from a new worker, so whatever was wrong with this one isn't met again.
+    again: () => {
+      endWorker(session);
+      void askBuy();
+    },
     // The page showing this panel is the client that brought the buyer. In a window of BitLogin's own there is none.
     client: inPanel && client ? client : "",
     // The wallet, to add sats, and then back to this purchase: the site keeps waiting for its answer meanwhile.
@@ -1777,7 +1796,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     $("ask-app").hidden = true;
     status("That didn't work, and nothing was handed over. If you signed in with a browser extension or a phone, this isn't offered for it yet.");
   } finally {
-    session?.destroy();
+    endWorker(session);
   }
 };
 $("allow").addEventListener("click", () => allow($("allow")));
@@ -2019,13 +2038,7 @@ const shown = () => {
 };
 /** The account this panel's worker has taken up, so a showing again needn't take it up anew. */
 let restoredFor = "";
-const letWorkerGo = () => {
-  restoredFor = "";
-  const held = worker;
-  worker = null;
-  preparing = null;
-  held?.destroy();
-};
+const letWorkerGo = () => endWorker(worker);
 const hide = () => {
   clearBacklogReview();
   document.documentElement.dataset.panelHidden = "1";

@@ -1,0 +1,361 @@
+/**
+ * Someone new, in a world: they make their account in the panel, allow the world, and buy, on one page with no reload
+ * (2026-12-21: BitUnlock's session could not buy in the Gallery until the page was reloaded). The panel is kept by its
+ * client between openings, hidden and shown, as BitPortal's shell keeps it: a panel loaded afresh for each question
+ * hides the fault. And each pair of questions a visitor may meet one after the other, in both orders, for a new account
+ * and for one that was already there: a worker ended by one answer must never be handed to the next question.
+ * Stand-in relays, BitUnlock's API stood in with pretend sats, and a throwaway account.
+ */
+import { createServer, type Server } from "node:http";
+import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Browser, BrowserContext, Page } from "playwright";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
+
+const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml" };
+
+let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+
+const worldPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><title>a world</title>
+<iframe id="signer" src="${signIn}/signer/index.html" style="width:1px;height:1px;border:0"></iframe>
+<script type="module">
+  const SIGNIN = "${signIn}";
+  window.heard = [];
+  addEventListener("message", (e) => { if (e.origin === SIGNIN && e.data) window.heard.push(e.data); });
+  window.ask = (id, m) => document.getElementById("signer").contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...m }, SIGNIN);
+</script>`;
+
+/** A client as BitPortal's shell: one panel, loaded once, hidden when it is done with and shown for the next question. */
+const shellPage = (signIn: string, world: string) => `<!doctype html><meta charset="utf-8"><title>a shell</title>
+<iframe id="world" src="${world}/" style="width:600px;height:120px;border:0"></iframe><div id="slot"></div>
+<script type="module">
+  const SIGNIN = "${signIn}";
+  window.said = [];
+  window.loads = 0;
+  const say = (m) => document.getElementById("panel").contentWindow.postMessage({ bitlogin: "bitlogin-panel", v: 1, ...m }, SIGNIN);
+  addEventListener("message", (e) => { if (e.origin === SIGNIN && e.data && e.data.bitlogin === "bitlogin-panel") window.said.push(e.data); });
+  // Through a door: another world in the same frame. The shell's page, and its panel, stay.
+  window.goTo = (at) => { document.getElementById("world").src = at + "/"; };
+  window.hidePanel = () => { say({ t: "hide" }); document.getElementById("panel").style.visibility = "hidden"; };
+  window.showPanel = (hello) => {
+    window.said = [];
+    const kept = document.getElementById("panel");
+    if (kept) { kept.style.visibility = ""; return void say({ t: "show", ...hello }); }
+    const panel = document.createElement("iframe");
+    panel.id = "panel";
+    panel.src = SIGNIN + "/connect/panel/";
+    panel.style.cssText = "width:780px;height:560px;border:0";
+    panel.onload = () => window.loads++;
+    document.getElementById("slot").replaceChildren(panel);
+    const again = setInterval(() => {
+      if (window.said.some((m) => m.t === "ready")) return clearInterval(again);
+      say({ t: "hello", ...hello });
+    }, 100);
+  };
+</script>`;
+
+describe.skipIf(!playwright)("a new account, made in a world, buys on the same page", () => {
+  const servers: Server[] = [];
+  let relay: MockRelay;
+  let unlock: MockUnlock;
+  let signIn = "";
+  let world = "";
+  let shell = "";
+  /** Another world, at an address of its own that nothing was ever allowed at. */
+  const freshWorld = () => listen("127.0.0.1", async () => ({ type: MIME[".html"]!, body: worldPage(signIn) }));
+
+  const listen = (host: string, body: (path: string) => Promise<{ type: string; body: Buffer | string } | null>) =>
+    new Promise<string>((done) => {
+      const server = createServer(async (req, res) => {
+        const found = await body(new URL(req.url ?? "/", "http://x").pathname);
+        if (!found) return void res.writeHead(404).end();
+        res.writeHead(200, { "content-type": found.type, "cache-control": "no-store" }).end(found.body);
+      });
+      servers.push(server);
+      server.listen(0, host === "localhost" ? "127.0.0.1" : host, () => done(`http://${host}:${(server.address() as { port: number }).port}`));
+    });
+
+  beforeAll(async () => {
+    relay = await MockRelay.start();
+    unlock = await startMockUnlock({ invoice: () => "", paid: () => false }, { sandbox: true });
+    signIn = await listen("localhost", async (path) => {
+      const relative = path.endsWith("/") ? `${path}index.html` : path;
+      const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+      if (!existsSync(file)) return null;
+      let body: Buffer | string = await readFile(file);
+      if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relay.url}" data-discovery-relays="${relay.url}" data-listing-relays="${relay.url}" data-unlock-service="${unlock.named}">`);
+      return { type: MIME[extname(file)] ?? "application/octet-stream", body };
+    });
+    world = await freshWorld();
+    shell = await listen("127.0.0.1", async () => ({ type: MIME[".html"]!, body: shellPage(signIn, world) }));
+  }, 60_000);
+
+  afterAll(async () => {
+    for (const s of servers) s.close();
+    await unlock?.close();
+    await relay?.close();
+  });
+
+  const publish = (event: unknown) =>
+    new Promise<void>((resolve, reject) => {
+      const socket = new WebSocket(relay.url);
+      socket.onerror = () => reject(new Error("the stand-in relay refused a connection"));
+      socket.onopen = () => socket.send(JSON.stringify(["EVENT", event]));
+      socket.onmessage = () => (socket.close(), resolve());
+    });
+
+  /** A throwaway account, made in the panel's own widget. */
+  const signUp = async (page: Page, slot: "#widget-slot" | "#account-slot") => {
+    const w = page.frameLocator("#panel").locator(`${slot} bitlogin-auth`);
+    await w.locator('[data-action="goto-create"]').first().waitFor();
+    await page.waitForTimeout(1000);
+    await w.locator('[data-action="goto-create"]').first().click();
+    await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`buyer-${crypto.randomUUID().slice(0, 8)}`);
+    await w.locator('form[data-form="create-name"] button[type="submit"]').click();
+    await expect.poll(() => w.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
+    await w.locator("#saved-check").check();
+    await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
+    await w.locator(".phrase-word").first().waitFor({ timeout: 120_000 });
+    const words = (await w.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+    await w.locator('[data-action="goto-verify-phrase"]').click();
+    const inputs = w.locator('form[data-form="verify-phrase"] input');
+    await inputs.first().waitFor();
+    for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number((await inputs.nth(i).getAttribute("name"))!.replace("confirm-", ""))]!);
+    await w.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+  };
+
+  it("makes the account, allows the world, and buys twice, with no reload; a service that didn't answer is tried again", async () => {
+    const browser = await playwright!.chromium.launch();
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      context.setDefaultTimeout(60_000);
+      const page: Page = await context.newPage();
+      await page.goto(`${shell}/`);
+      const panel = page.frameLocator("#panel");
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(world))!;
+      const heard = async (id: string, settled: boolean) =>
+        (await inWorld().waitForFunction(({ i, s }) => (window as any).heard.find((m: any) => m.id === i && (m.t !== "asking") === s), { i: id, s: settled })).jsonValue() as Promise<Record<string, any>>;
+      const closed = () => page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"));
+      /** A press in the panel's first 0.9 s after it is shown is ignored, and so is one in a question's first moments. */
+      const press = async (id: string) => {
+        await panel.locator(id).waitFor({ state: "visible" });
+        await page.waitForTimeout(1000);
+        await panel.locator(id).click();
+      };
+      const ask = async (id: string, listing: string) => {
+        await inWorld().evaluate(({ i, l }) => (window as any).ask(i, { t: "buy", listing: l }), { i: id, l: listing });
+        await heard(id, false);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+        await panel.locator('[data-shop="confirm"], [data-shop="done"]').filter({ visible: true }).first().waitFor();
+      };
+      const ended = async () => ((await panel.locator('[data-shop="done"]').isVisible()) ? await panel.locator("#shop-done").textContent() : "");
+
+      await inWorld().waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready"));
+      await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+
+      // ---- The account, made in the panel.
+      await signUp(page, "#widget-slot");
+
+      // ---- The world is allowed, and the client hides the panel.
+      await press("#allow");
+      await closed();
+      await page.evaluate(() => (window as any).hidePanel());
+      await inWorld().waitForFunction(() => (window as any).heard.some((m: any) => m.t === "state" && m.unlocked));
+
+      // ---- And they buy, in the same panel.
+      const first = unlock.listing({ d: "a-lamp", priceSats: 500, title: "A lamp" });
+      const second = unlock.listing({ d: "a-chair", priceSats: 700, title: "A chair" });
+      await publish(first.event);
+      await publish(second.event);
+      await ask("b1", first.coordinate);
+      expect(await ended(), "the purchase opens").toBe("");
+      expect(await panel.locator("#shop-title").textContent()).toBe("A lamp");
+      await press("#shop-yes");
+      expect(await heard("b1", true)).toMatchObject({ t: "bought", receipt: { pubkey: unlock.pubkey } });
+      await closed();
+      await page.evaluate(() => (window as any).hidePanel());
+
+      // ---- The next one, while the seller's service doesn't answer: it says so, in the panel's own letters, and is
+      // tried again from there. The world hears nothing until it is over.
+      await context.route(`${unlock.url}/**`, (route) => route.abort("connectionrefused"));
+      await ask("b2", second.coordinate);
+      expect(await ended()).toContain("Nothing was spent.");
+      const font = (id: string) => panel.locator(id).evaluate((el) => getComputedStyle(el).fontFamily);
+      expect(await font("#shop-done")).toBe(await font("#shop"));
+      if (SHOTS) await page.locator("#panel").screenshot({ path: join(SHOTS, "buy-try-again.png") });
+      await context.unroute(`${unlock.url}/**`);
+      await press("#shop-again");
+      await panel.locator('[data-shop="confirm"]').waitFor({ state: "visible" });
+      expect(await inWorld().evaluate(() => (window as any).heard.some((m: any) => m.id === "b2" && m.t !== "asking"))).toBe(false);
+      await press("#shop-yes");
+      expect(await heard("b2", true)).toMatchObject({ t: "bought" });
+
+      expect(await page.evaluate(() => (window as any).loads), "one panel, loaded once").toBe(1);
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
+
+  type Step = "allow" | "post" | "buy" | "profile" | "look" | "follow" | "wallet" | "another world";
+  const PAIRS: Step[][] = [
+    ["allow", "post"],
+    ["post", "allow"],
+    ["allow", "buy"],
+    ["buy", "allow"],
+    ["profile", "post"],
+    ["post", "profile"],
+    ["look", "follow"],
+    ["follow", "look"],
+    // A yes in one world, and the first post in the next: the panel is the shell's, and is the same one in both.
+    ["allow", "another world", "post"],
+    ["post", "another world", "post"],
+    // Not a world's question: the person opens their own wallet, from the client's menu.
+    ["allow", "wallet"],
+    ["post", "wallet"]
+  ];
+
+  /** What each step presses, in BitLogin's own panel. */
+  const YES = { post: "#confirm-yes", buy: "#shop-yes", profile: "#confirm-yes", look: "#look-yes", follow: "#confirm-yes" } as const;
+
+  /** Takes the steps on one page, never loading it again, and says what each came to. */
+  const walk = async (page: Page, steps: Step[], follows: { list: unknown }) => {
+    const panel = page.frameLocator("#panel");
+    let at = "";
+    const enter = async () => {
+      at = await freshWorld();
+      await page.evaluate((to) => (window as any).goTo(to), at);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at))).toBe(true);
+      // Signed in means signed in: the world knows them without being allowed.
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "state" && m.unlocked), undefined, { timeout: 30_000 });
+    };
+    const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+    const show = () => page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+    const press = async (id: string) => {
+      await panel.locator(id).waitFor({ state: "visible", timeout: 30_000 });
+      await page.waitForTimeout(1000);
+      await panel.locator(id).click();
+    };
+    const putAway = async () => {
+      await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"), undefined, { timeout: 30_000 });
+      await page.evaluate(() => (window as any).hidePanel());
+    };
+    const came: string[] = [];
+    await enter();
+    for (const [n, step] of steps.entries()) {
+      if (step === "another world") {
+        await enter();
+        came.push(`${step}: entered`);
+        continue;
+      }
+      if (step === "allow") {
+        await show();
+        await press("#allow");
+        // Closed as allowed, or what the panel said instead.
+        const allowed = await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close" && m.allowed === true), undefined, { timeout: 15_000 }).then(() => true, () => false);
+        came.push(`${step}: ${allowed ? "yes" : `failed (${(await panel.locator("#status").textContent())?.trim()})`}`);
+        await page.evaluate(() => (window as any).hidePanel());
+        continue;
+      }
+      if (step === "wallet") {
+        await page.evaluate(() => (window as any).showPanel({ mode: "wallet" }));
+        const opened = await panel.locator("#ecash").waitFor({ state: "visible", timeout: 30_000 }).then(() => true, () => false);
+        came.push(`${step}: ${opened ? "yes" : `failed (${(await panel.locator("#status").textContent())?.trim()})`}`);
+        await page.evaluate(() => (window as any).hidePanel());
+        continue;
+      }
+      const id = `q${n}`;
+      let message: Record<string, unknown>;
+      if (step === "post") message = { t: "sign", event: { kind: 1, content: `hello ${n}`, tags: [] } };
+      else if (step === "profile") message = { t: "propose", event: { kind: 0, content: JSON.stringify({ name: "Ada", about: crypto.randomUUID() }), tags: [] } };
+      else if (step === "look") message = { t: "look", look: { head: "tall" } };
+      else if (step === "follow") message = { t: "follow", list: follows.list, add: crypto.randomUUID().replaceAll("-", "").repeat(2) };
+      else {
+        const lamp = unlock.listing({ d: `lamp-${crypto.randomUUID()}`, priceSats: 500, title: "A lamp" });
+        await publish(lamp.event);
+        message = { t: "buy", listing: lamp.coordinate };
+      }
+      const said = (settled: boolean) =>
+        inWorld()
+          .waitForFunction(({ i, s }) => (window as any).heard.find((m: any) => m.id === i && (s ? m.t !== "asking" : true)), { i: id, s: settled }, { timeout: 30_000 })
+          .then((h) => h.jsonValue() as Promise<Record<string, any>>);
+      await inWorld().evaluate(({ i, m }) => (window as any).ask(i, m), { i: id, m: message });
+      if ((await said(false)).t === "asking") {
+        await show();
+        if (step === "buy") {
+          // The purchase opens, or the panel says why not.
+          await panel.locator('[data-shop="confirm"], [data-shop="done"]').filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+          if (await panel.locator('[data-shop="done"]').isVisible()) {
+            came.push(`${step}: failed (${(await panel.locator("#shop-done").textContent())?.trim()})`);
+            await press("#shop-close");
+            await page.evaluate(() => (window as any).hidePanel());
+            continue;
+          }
+        }
+        await press(YES[step]);
+        const answer = await said(true);
+        came.push(`${step}: ${answer.t === "signed" || answer.t === "bought" ? "yes" : `failed (${answer.t})`}`);
+        if (step === "follow" && answer.event) follows.list = answer.event;
+        await putAway();
+      } else came.push(`${step}: ${(await said(true)).t === "signed" ? "yes" : "failed (refused with no question)"}`);
+    }
+    expect(await page.evaluate(() => (window as any).loads), "one panel, loaded once").toBe(1);
+    return came;
+  };
+  const wanted = (steps: Step[]) => steps.map((step) => `${step}: ${step === "another world" ? "entered" : "yes"}`);
+
+  /** A page at the shell, with the account made in its panel, and the panel put away. */
+  const made = async (context: BrowserContext) => {
+    context.setDefaultTimeout(60_000);
+    const page = await context.newPage();
+    await page.goto(`${shell}/`);
+    await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
+    await signUp(page, "#account-slot");
+    await page.frameLocator("#panel").locator("#account-slot bitlogin-auth .pubkey").first().waitFor({ timeout: 120_000 });
+    await page.evaluate(() => (window as any).hidePanel());
+    return page;
+  };
+
+  describe("one question after another, on one page", () => {
+    let browser: Browser;
+    let kept: BrowserContext;
+    /** The account's newest follow list: a world hands it over with each change. */
+    const keptFollows = { list: null as unknown };
+    beforeAll(async () => {
+      browser = await playwright!.chromium.launch();
+      kept = await browser.newContext({ serviceWorkers: "block" });
+      await (await made(kept)).close();
+    }, 180_000);
+    afterAll(() => browser?.close());
+
+    it.each(PAIRS.map((steps) => [steps.join(", then "), steps] as const))("an account just made: %s", async (_name, steps) => {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      try {
+        expect(await walk(await made(context), steps, { list: null })).toEqual(wanted(steps));
+      } finally {
+        await context.close();
+      }
+    }, 240_000);
+
+    it.each(PAIRS.map((steps) => [steps.join(", then "), steps] as const))("an account that was already there: %s", async (_name, steps) => {
+      const page = await kept.newPage();
+      try {
+        await page.goto(`${shell}/`);
+        expect(await walk(page, steps, keptFollows)).toEqual(wanted(steps));
+      } finally {
+        await page.close();
+      }
+    }, 120_000);
+  });
+});

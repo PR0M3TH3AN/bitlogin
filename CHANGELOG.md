@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · One question after another in a kept panel
+
+- After a yes in BitLogin's panel (Allow, a profile change, a first post, a look, an item), the next question in the same panel is answered by a new worker. Before, a client that keeps the panel between openings, as BitPortal's shell does, had the next purchase, post, profile change or look fail until its page was loaded again. The hosted page only: nothing to re-vendor.
+- A purchase that couldn't be opened, with nothing spent, offers "Try again" beside "Close".
+
 ## Unreleased · Agents backlog review
 
 - Check `client.supportsBacklogImport === true` after sign-in. After signing, a separate `reviewBacklog({op: "import", owner, roster, events}, {show})` review can publish the exact proposals to BitRelay. Check each returned status and refresh relay history. No new permission is required.
