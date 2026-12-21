@@ -708,9 +708,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // on the full account. Never a guest, a headset's own key, or a page anywhere else.
       if (!app || guest || deviceGrant || !driveApiAllowed(site, me)) return refuse();
       const op = ask.ask.op;
-      const paced = (READ_OPS.includes(op) ? gates.read : gates.sensitive).take(Date.now());
-      const careful = !DANGER_OPS.includes(op) || driveDanger.take(Date.now());
-      if (!paced || !careful) return say({ t: "drive-error", id: ask.id, code: "too-fast" });
+      // Reads at the read pace, changes at the sensitive pace; deleting and publishing also under DRIVE_DANGER_LIMITS.
+      const pace = READ_OPS.includes(op) ? gates.read : gates.sensitive;
+      if (!pace.take(Date.now()) || (DANGER_OPS.includes(op) && !driveDanger.take(Date.now()))) return say({ t: "drive-error", id: ask.id, code: "too-fast" });
       try {
         const files = await openDrive();
         const noted = DANGER_OPS.includes(op) ? actName(files, ask.ask) : null;
