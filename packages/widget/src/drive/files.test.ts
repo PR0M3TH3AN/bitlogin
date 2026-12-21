@@ -1,3 +1,4 @@
+import { prepareBacklogExport } from "./backlog.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
@@ -57,6 +58,71 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     await files.open();
     return { files, store, signer };
   };
+
+  it("stores an Agents export once, privately inside the correct site's folder", async () => {
+    const { store, signer } = await open();
+    const owner = signer.getPublicKey(),
+      site = "https://bitportal.network";
+    const bytes = text("private backlog");
+    const plan = await prepareBacklogExport({ drive: store, getPublicKey: async () => owner }, site, { owner, op: "export", name: "BACKLOG.md", bytes });
+    expect(one.blobs.size).toBe(0);
+    expect(await plan.save()).toEqual({ saved: { name: "BACKLOG.md", size: bytes.length, private: true } });
+    await expect(plan.save()).rejects.toThrow();
+    const fresh = createFiles(store);
+    await fresh.open();
+    const folder = fresh
+      .drive()
+      .children(fresh.drive().worldFolder(site).id)
+      .find((f) => f.name === "Agents")!;
+    const file = folder.files[0]!;
+    expect(file.key).toBeTruthy();
+    expect(one.blobs.get(file.sha256)?.type).toBe("application/octet-stream");
+    expect(read(one.blobs.get(file.sha256)!.bytes)).not.toContain("private backlog");
+    expect((await fresh.get(file.id)).bytes).toEqual(bytes);
+  });
+
+  it("reserves 28 bytes for private encryption at BitRelay's file limit before offering a save", async () => {
+    const { store, signer } = await open(["https://blossom.bitblocks.network"]);
+    const owner = signer.getPublicKey();
+    const prepare = (size: number) =>
+      prepareBacklogExport({ drive: store, getPublicKey: async () => owner }, "https://portal.bitblocks.network", {
+        owner,
+        op: "export",
+        name: "backlog.json",
+        bytes: new Uint8Array(size)
+      });
+    await expect(prepare(1_999_972)).resolves.toMatchObject({ servers: ["https://blossom.bitblocks.network"] });
+    await expect(prepare(1_999_973)).rejects.toThrow(/1,999,972/);
+  });
+
+  it("refuses a changed owner, changed destination, payment and unsynced folder index", async () => {
+    const { store, signer, files } = await open();
+    const owner = signer.getPublicKey();
+    let current = owner;
+    const plan = () =>
+      prepareBacklogExport({ drive: store, getPublicKey: async () => current }, "https://bitportal.network", {
+        owner,
+        op: "export",
+        name: "backlog.json",
+        bytes: text("{}")
+      });
+    const before = await plan();
+    current = "f".repeat(64);
+    await expect(before.save()).rejects.toThrow();
+    current = owner;
+    const changed = await plan();
+    await store.setServers([two.url]);
+    await expect(changed.save()).rejects.toThrow();
+    expect(two.blobs.size).toBe(0);
+    await files.setAutoPay(100);
+    two.price = { invoice: "lnbc210n1mockinvoice", proof: "proof-of-payment" };
+    await expect((await plan()).save()).rejects.toMatchObject({ code: "payment" });
+    expect(two.blobs.size).toBe(0);
+    two.price = null;
+    const save = store.save;
+    store.save = async (c) => ({ ...(await save(c)), unsaved: true });
+    await expect((await plan()).save()).rejects.toThrow(/sync incomplete/);
+  });
 
   it("seals a private file so its server holds nothing readable, and opens it again", async () => {
     const { sealed, key } = await sealFile(text("my diary"));

@@ -156,6 +156,9 @@ html.headset .connect-card .btn, html.headset .connect-link, html.headset .conne
 html.headset .connect-remember input { width: 24px; height: 24px; flex: none; }
 html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) { font-size: 18px; min-height: 48px; box-sizing: border-box; }
 
+.backlog-review #confirm-lines li { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.backlog-review #confirm-lines { grid-template-columns: minmax(0, 1fr); }
+
 #public-profile { background:#101e34; color:#f7faff; border:1px solid #38516d; border-radius:1.4rem; padding:clamp(1.1rem,3vw,2rem); overflow-wrap:anywhere; }
 #public-profile[hidden] { display:none; }
 #public-profile label, #public-profile strong { display:block; margin:1rem 0 .4rem; font-weight:650; }

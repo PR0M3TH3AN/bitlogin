@@ -18,6 +18,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BrowserContext, Page } from "playwright";
+import { startMockBlossom } from "../drive/mockBlossom.js";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { verifyNostrEvent } from "../../../core/src/nostr/event.js";
 import { createHash } from "node:crypto";
@@ -413,6 +414,143 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await browser.close();
     }
   }, 600_000);
+
+  it("reviews the Portal backlog once per operation, including a cancellation and a signed batch", async () => {
+    const app = "https://portal.bitblocks.network";
+    const browser = await launch(true);
+    try {
+      const context = await browser.newContext();
+      await context.route(app + "/**", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (/^\/bitlogin-[\w-]+\.js$/u.test(path))
+          return route.fulfill({ path: join(DIST, "vendor/bitlogin", path), contentType: "application/javascript" });
+        return route.fulfill({
+          contentType: "text/html",
+          body:
+            '<!doctype html><body><script type="module">import {createBitLoginClient} from "/bitlogin-client.js"; window.client = createBitLoginClient({at:' +
+            JSON.stringify(signIn) +
+            ",permissions:{sign:[1]}})</script>"
+        });
+      });
+      const owner = await makeAccount(context);
+      const page = await context.newPage();
+      await page.goto(app + "/agents/");
+      await page.waitForFunction(() => (window as any).client?.state().signedIn, undefined, { timeout: 30000 });
+      const runner = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+      const relay = "wss://relay.bitblocks.network";
+      const event = {
+        kind: 30441,
+        created_at: Math.floor(Date.now() / 1000),
+        content: "",
+        tags: [
+          ["d", "bitblocks.backlog.roster"],
+          ["L", "bitblocks.backlog"],
+          ["l", "roster", "bitblocks.backlog"],
+          ["p", runner, "runner"],
+          ["relay", relay],
+          ["decider", relay],
+          ["lease", "30"],
+          ["settle", "10"],
+          ["claims", "1"]
+        ]
+      };
+      const review = async (request: unknown, detail: string, yes: boolean) => {
+        const popup = context.waitForEvent("page", { timeout: 15000 });
+        await page.evaluate((req) => {
+          (window as any).answer = (window as any).client.reviewBacklog(req);
+        }, request);
+        const win = await popup;
+        await win.locator("#confirm").waitFor({ timeout: 30000 });
+        expect(await win.locator("#confirm-site").innerText()).toBe(app);
+        expect(await win.locator("#confirm-lines").innerText()).toContain(detail);
+        expect(await win.locator("#confirm > .approval-summary > #confirm-warning").isVisible()).toBe(true);
+        expect(await win.locator("#confirm > .approval-actions:last-child #confirm-yes").isVisible()).toBe(true);
+        expect(await win.locator("#confirm-standing").isVisible()).toBe(false);
+        await win.waitForTimeout(1000);
+        const closed = win.waitForEvent("close", { timeout: 20000 });
+        await win.locator(yes ? "#confirm-yes" : "#confirm-no").click();
+        await closed;
+        return page.evaluate(() => (window as any).answer);
+      };
+      expect(await review({ op: "roster", owner, event }, runner, false)).toBeNull();
+      const result = await review({ op: "roster", owner, event }, relay, true);
+      const roster = result?.events[0];
+      expect(verifyNostrEvent(roster)).toBe(true);
+      expect(roster).toMatchObject({ pubkey: owner, kind: 30441, tags: event.tags });
+      // A third immediate roster review is throttled. Proposals and exports have their own review budgets.
+      expect(await page.evaluate((req) => (window as any).client.reviewBacklog(req), { op: "roster", owner, event })).toBeNull();
+      const batch = await review(
+        { op: "propose", owner, roster, items: Array.from({ length: 100 }, (_, i) => ({ title: "Request " + i, body: "Private text" })) },
+        "Private text",
+        true
+      );
+      expect(batch.events).toHaveLength(100);
+      for (const item of batch.events) {
+        expect(verifyNostrEvent(item)).toBe(true);
+        expect(item).toMatchObject({ kind: 30442, pubkey: owner });
+        expect(item.content).not.toContain("Private text");
+      }
+      expect(await page.evaluate(() => (window as any).client.supportsBacklogImport)).toBe(true);
+      const endpoint = "https://relay.bitblocks.network/v1/me/import";
+      const posted: { body: string; authorization: string }[] = [];
+      const stored = ({ id }: { id: string }) => ({ id, status: "stored" });
+      await context.route(endpoint, async (route) => {
+        const request = route.request();
+        const headers = {
+          "Access-Control-Allow-Origin": signIn,
+          "Access-Control-Allow-Headers": "Authorization,Content-Type",
+          "Access-Control-Allow-Methods": "POST"
+        };
+        if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        posted.push({ body: request.postData()!, authorization: request.headers()["authorization"]! });
+        return route.fulfill({ headers, json: { results: request.postDataJSON().events.map(stored) } });
+      });
+      const publication = { op: "import", owner, roster, events: batch.events };
+      expect(await review(publication, "Private text", false)).toBeNull();
+      expect(posted).toHaveLength(0);
+      const receipt = await review(publication, endpoint, true);
+      expect(posted).toHaveLength(5);
+      for (const [i, { body, authorization }] of posted.entries()) {
+        expect(JSON.parse(body)).toEqual({ events: batch.events.slice(i * 20, (i + 1) * 20) });
+        const proof = JSON.parse(Buffer.from(authorization.slice(6), "base64").toString());
+        expect(verifyNostrEvent(proof)).toBe(true);
+        expect(proof).toMatchObject({ kind: 27235, pubkey: owner, content: "" });
+        expect(proof.tags).toContainEqual(["payload", createHash("sha256").update(body).digest("hex")]);
+      }
+      expect(receipt).toEqual({ results: batch.events.map(stored) });
+      const blossom = await startMockBlossom();
+      try {
+        blossom.answersAs = "blossom.bitblocks.network";
+        const host = "https://" + blossom.answersAs;
+        await context.route(host + "/**", async (route) => {
+          const response = await route.fetch({ url: blossom.url + new URL(route.request().url()).pathname });
+          await route.fulfill({ response });
+        });
+        const own = await context.newPage();
+        await own.goto(signIn + "/connect/widget-test.html");
+        await own.evaluate(`(async ({host,relays}) => {
+            const {createHeadlessSigner} = await import("/vendor/bitlogin/bitlogin-headless.js");
+            const urls=relays.split(",");
+            const session=await createHeadlessSigner({vaultRelays:urls,discoveryRelays:urls});
+            try {
+              await session.restore();
+              await session.drive.setServers([host]);
+            } finally { session.destroy(); }
+          })(${JSON.stringify({ host, relays })})`);
+        await own.close();
+        const saved = await review({ op: "export", owner, name: "BACKLOG.md", bytes: new TextEncoder().encode("Private text") }, host, true);
+        expect(saved).toEqual({ saved: { name: "BACKLOG.md", size: 12, private: true } });
+        expect(blossom.blobs.size).toBe(1);
+        const blob = [...blossom.blobs.values()][0]!;
+        expect(blob.owner).toBe(owner);
+        expect(blob.bytes.toString()).not.toContain("Private text");
+      } finally {
+        await blossom.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 240_000);
 
   it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; a client older than NA9 gets the account too, with a wallet record and a deletion refused; an app elsewhere still needs its Allow", async () => {
     const APP = "https://relay.bitblocks.network";

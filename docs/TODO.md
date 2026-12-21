@@ -20,11 +20,15 @@ Use `--include-done` for completion history. Editing this file does not change t
   withdraws the previous labels. Check the profile draft reaches review without publishing.
 - [ ] Check the wide approval window on a physical Quest. Verify the origin, sensitive permissions,
   More info, pointer alignment and return to BitPortal after the window closes.
-- [ ] Finish BitLogin review for the Agents roster, owner proposals, private export and separate BitRelay import.
-  [Draft #256](https://github.com/PR0M3TH3AN/bitlogin/pull/256) has offline tests. Integration and release remain open.
+- [ ] Verify the BitPortal Agents client with the production BitLogin signer after rollout. Check the
+  import control appears only on supported origins and that canceling sends nothing. Keep roster
+  publication, proposal signing, import and private export subject to separate owner reviews.
 
 ### Completed work
 
+- [x] Finish BitLogin review for the Agents roster, owner proposals, private export and separate BitRelay import.
+  [#256](https://github.com/PR0M3TH3AN/bitlogin/pull/256) covers the [client and signer](agents-backlog.md).
+  The browser tests use disposable accounts and intercepted requests. The beta address cannot import.
 - [x] Summarize approval requests on desktop, mobile and wide headset windows. Keep the origin and sensitive
   permissions visible and provide the full list under More info. [Production #258](https://github.com/PR0M3TH3AN/bitlogin/pull/258).
 - [x] Offer standalone account, Wallet and Files navigation to BitBrowser. Keep the address in sync and

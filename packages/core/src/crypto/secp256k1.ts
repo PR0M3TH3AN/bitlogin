@@ -40,3 +40,14 @@ export function verify(signature: Uint8Array, messageHash32: Uint8Array, publicK
     return false;
   }
 }
+
+/** A canonical Nostr key that can receive a NIP-44 message. */
+export function isNostrPublicKey(input: unknown): input is string {
+  if (typeof input !== "string" || !/^[0-9a-f]{64}$/u.test(input)) return false;
+  try {
+    schnorr.utils.lift_x(BigInt("0x" + input));
+    return true;
+  } catch {
+    return false;
+  }
+}

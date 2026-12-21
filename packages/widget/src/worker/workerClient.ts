@@ -461,6 +461,15 @@ export class WorkerClient {
   getPublicKey() {
     return this.call("getPublicKey", {});
   }
+  previewBacklogImport(payload: WorkerActionMap["previewBacklogImport"][0]) {
+    return this.call("previewBacklogImport", payload);
+  }
+  postBacklogImport(payload: WorkerActionMap["postBacklogImport"][0]) {
+    return this.call("postBacklogImport", payload);
+  }
+  signBacklog(payload: WorkerActionMap["signBacklog"][0]) {
+    return this.call("signBacklog", payload);
+  }
   signEvent(payload: SignEventPayload) {
     return this.call("signEvent", payload);
   }

@@ -22,6 +22,8 @@
  * frame this made, at the address it was made for, and that a signed event
  * really is signed, by the same person, and says what was asked.
  */
+import { readBacklog, checkedBacklogResult, type BacklogRequest, type BacklogResult } from "./backlog.js";
+export type { BacklogRequest, BacklogResult } from "./backlog.js";
 import { approvalWindowFeatures } from "./headset.js";
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
@@ -198,6 +200,10 @@ export interface BitLoginClient {
    * no, nobody answered, or the application isn't signed in.
    */
   propose(event: UnsignedEvent, options?: AskOptions): Promise<NostrEvent | null>;
+  /** True only after the signed-in BitLogin frame advertises owner-reviewed import. */
+  readonly supportsBacklogImport: boolean;
+  /** From a press, BitPortal only. Only import publishes. No continuing permission. */
+  reviewBacklog(request: BacklogRequest, options?: AskOptions): Promise<BacklogResult | null>;
   /**
    * Put a look to the user (docs/look-signed-once.md): NSWP-05's parts only,
    * each from its list, and a model of their own if any. BitLogin builds the
@@ -355,6 +361,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   // Out of sight, not `display: none`: some browsers do not load or run a frame that is not laid out.
   frame.style.cssText = "position:absolute;width:1px;height:1px;left:-9999px;top:0;border:0;opacity:0;pointer-events:none";
 
+  let importAvailable = false;
   let current: BitLoginClientState = { signedIn: false };
   const readKnown = (known: unknown): { known?: { pubkey: string; name?: string; picture?: string } } => {
     const k = known as { pubkey?: unknown; name?: unknown; picture?: unknown } | null;
@@ -381,6 +388,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     if (family !== undefined && typeof d.familyTaken === "boolean") familyTaken = d.familyTaken;
     const granted = unlocked ? (readPermissions(d.permissions) ?? undefined) : undefined;
     const enough = unlocked && covers(granted, wanted);
+    importAvailable = enough && d.guest !== true && d.supportsBacklogImport === true;
     raw = { unlocked, ...(unlocked ? { pubkey: d.pubkey as string } : {}) };
     const next: BitLoginClientState = {
       signedIn: enough,
@@ -630,6 +638,19 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
           finish(false);
         }
       };
+    },
+    get supportsBacklogImport() { return !stopped && importAvailable; },
+    async reviewBacklog(input, options) {
+      let request: BacklogRequest | null;
+      try {
+        request = readBacklog(structuredClone(input));
+      } catch {
+        return null;
+      }
+      if (!request || (request.op === "import" && !importAvailable) || !current.signedIn || current.pubkey !== request.owner) return null;
+      const answer = await askThePerson({ t: "backlog", request }, options);
+      if (answer?.t !== "backlog-result" || !current.signedIn || current.pubkey !== request.owner) return null;
+      return checkedBacklogResult(request, answer.result);
     },
     async propose(event, options) {
       if (!ASKED_KINDS.includes(event.kind)) return null;
