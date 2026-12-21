@@ -148,9 +148,10 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   done        ({ receipt, delivery? } | null), once
  *   openWallet  (back) => void: the person asked for their wallet, to add sats. The site isn't answered: `back` brings
  *               them to this purchase again, asked afresh, and `done` is still called once, at its end
+ *   again       () => void: "Try again" was pressed. Without it, the same worker is asked again
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy = "" }, lookedAtService = false) {
+export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, client: shownBy = "" }, lookedAtService = false) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
@@ -164,10 +165,19 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     $("shop").hidden = true;
     done(result);
   };
-  /** It can't go on: say why, and offer only Close. */
-  const stop = (text) => {
+  /** It can't go on: say why, and offer Close, and "Try again" only where nothing was spent and trying may help. */
+  const stop = (text, mayRetry = false) => {
     show("done");
     $("shop-done").textContent = text;
+    $("shop-again").hidden = !mayRetry;
+  };
+  $("shop-again").onclick = () => {
+    if (finished) return;
+    // This view ends without an answer: the site keeps waiting, and hears from the next one.
+    finished = true;
+    $("shop").hidden = true;
+    if (again) again();
+    else void openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy }, lookedAtService);
   };
   const working = (text) => {
     show("working");
@@ -227,14 +237,14 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const policies = await policiesSoon;
     const found = await foundSoon;
     listing = lib.readListing(found.event, request.listing, services);
-    if (!listing) return stop(found.event ? "This site asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This site asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so what is for sale couldn't be looked up. Nothing was spent.");
+    if (!listing) return stop(found.event ? "This site asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This site asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so what is for sale couldn't be looked up. Nothing was spent.", !found.event && !found.answered);
     // Its price is divided between several people, which BitLogin can't yet do: it is not sold with that ignored.
     if (listing.shared && !lib.sharesOpenAt(location.origin)) return stop("This is sold with its price shared between several people, which isn't switched on yet. Nothing was spent.");
     if (listing.shared && !listing.shares) return stop("This is sold with its price shared between several people, and the shares its seller wrote don't add up. Nothing was spent.");
     // Nothing in a world is sold under the floor (owner, 2026-11-21): the service's fee would be too large a part of it.
     if (lib.underFloor(listing)) return stop(`This is listed at ${sats(listing.priceSats)}, under the ${sats(lib.LEAST_PRICE_SATS)} that is the least anything in a world is sold for. Nothing was spent.`);
     const at = clients.findIndex(({ service }) => service.pubkey === listing.service.pubkey);
-    if (!policies[at]) return stop(`${host(listing.service.endpoint)}, which sells this, didn't answer. Nothing was spent.`);
+    if (!policies[at]) return stop(`${host(listing.service.endpoint)}, which sells this, didn't answer. Nothing was spent.`, true);
     client = clients[at].client;
     // A test service, with pretend sats (BitUnlock's sandbox): tried only on a local copy of BitLogin. Its policy
     // says so itself. It is given a session of its own, and what it is owed is settled by a call and by no wallet.
@@ -250,7 +260,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     if (already) {
       await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
       $("shop").hidden = true;
-      return void openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy }, true);
+      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, client: shownBy }, true);
     }
 
     if (!pretend) {
@@ -358,7 +368,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy }, lookedAtService));
+      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, client: shownBy }, lookedAtService));
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -370,7 +380,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         try {
           await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey });
         } catch {
-          return stop("This purchase couldn't be written down first, so nothing was paid. Ask again.");
+          return stop("This purchase couldn't be written down first, so nothing was paid.", true);
         }
         const bought = await lib.completePurchase({
           client,
@@ -404,7 +414,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       }
     };
   } catch (err) {
-    stop(err?.code === "sold" || err?.code === "plan" || err?.code === "service" ? err.message : "That couldn't be set up. Nothing was spent.");
+    const known = err?.code === "sold" || err?.code === "plan" || err?.code === "service";
+    stop(known ? err.message : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
   }
 }
 
