@@ -1178,6 +1178,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const result = msg.batch !== undefined ? readBatchResult(msg.batch, was.ask.files) : null;
         if (result) {
           reply = { t: "files-saved", id: was.id, ...result };
+          // The pace is against questions nobody wanted. This one had the person's press, which no world can give itself,
+          // so the count starts again: a big save is more than one batch, and a retry follows one that stopped partway.
+          if (result.files.length > 0) askGates.batch = createSignGate(ASK_LIMITS);
           if (!result.partial && was.ask.post) batchPost.allow(pubkey, site, Date.now());
         } else if (was.batchDone?.length) reply = { t: "files-saved", id: was.id, files: was.batchDone, partial: true, reason: "window-closed" };
       }

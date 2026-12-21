@@ -395,6 +395,13 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       expect((await save(["same", "other"])).files.every((f) => f.already)).toBe(true);
       await worldState(page);
       expect((await askWorld(page, note("after a reload"))).reply.t).toBe("asking");
+      // Asks with no yes add up: the third in a minute is refused, with nothing put to the person.
+      const nag = () => page.evaluate(() => (window as any).ask({ t: "file-save-batch", title: "Again", files: [{ name: "a.gz", type: "application/gzip", bytes: new Uint8Array([1]) }] }) as string);
+      const said = async (id: string) => {
+        await page.waitForFunction((i) => (window as any).replies.some((r: { id?: string }) => r.id === i), id, { timeout: 30_000 });
+        return page.evaluate((i) => (window as any).replies.find((r: { id?: string }) => r.id === i).t as string, id);
+      };
+      expect([await said(await nag()), await said(await nag()), await said(await nag())]).toEqual(["asking", "asking", "refused"]);
     } finally {
       await browser.close();
       await blossom.close();
