@@ -198,6 +198,8 @@ export interface UnlockClient {
 export const newOrderKey = (): string => newKey();
 /** The states an order can still be finished from. */
 const OPEN: readonly string[] = ["quoted", "partially_paid", "paid", "expired_pending_requote"];
+/** The states an order is over in. Any state in neither list is one BitLogin doesn't know, and is never read as "none". */
+const OVER: readonly string[] = ["fulfilled", "cancelled", "revoked"];
 const ORDER_KEY = /^[A-Za-z0-9_-]{16,128}$/u;
 
 /** Open a session at a test service. Asked of nothing but a test service, and only on a local copy of BitLogin. */
@@ -292,7 +294,8 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         const order = (await call(`/v1/orders/${encodeURIComponent(kept)}`, "GET").catch((err) => (refusedAs(err) === "order_not_found" ? null : unchecked(err)))) as Record<string, unknown> | null;
         if (!order) return null;
         if (order.orderId !== kept || typeof order.state !== "string") return unchecked();
-        if (!OPEN.includes(order.state)) return null;
+        if (OVER.includes(order.state)) return null;
+        if (!OPEN.includes(order.state)) return unchecked();
         try {
           return await client.refresh(listing, kept);
         } catch (err) {
@@ -307,7 +310,8 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (found.openOrder === null) return null;
       const order = found.openOrder as Record<string, unknown>;
       if (typeof order.orderId !== "string" || !ORDER.test(order.orderId) || order.productCoordinate !== listing.coordinate || typeof order.state !== "string") return unchecked();
-      if (!OPEN.includes(order.state)) return null;
+      // Named as one that can still be finished: a state that isn't known here is not knowing, and never "none".
+      if (!OPEN.includes(order.state)) return unchecked();
       const parts = (order.paymentPlan as { legs?: unknown } | null)?.legs;
       const paidInto = order.state === "partially_paid" || order.state === "paid" || (Array.isArray(parts) && parts.some((leg: { status?: unknown } | null) => leg?.status === "settled"));
       if (!paidInto) {

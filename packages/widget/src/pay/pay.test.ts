@@ -259,6 +259,15 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     // A service that doesn't say whether one is open is not one that says there is none.
     const silent = createUnlockClient(services[0]!, buyerKeys(buyer), { fetch: async () => new Response(JSON.stringify({ schemaVersion: 1, entitlements: [] })) });
     await expect(silent.resume(listing)).rejects.toMatchObject({ code: "service" });
+    // A state BitLogin doesn't know is not knowing, for the order the service names and for the one kept. A kept one
+    // that is over, in any of the three ways, is none.
+    const saying = (state: string) => createUnlockClient(services[0]!, buyerKeys(buyer), { fetch: async (url) => {
+      const order = { orderId: plan.order, productCoordinate: made.coordinate, buyerPubkey: buyer.getPublicKey(), state };
+      return new Response(JSON.stringify(url.includes("access-entitlements") ? { schemaVersion: 1, entitlements: [], openOrder: order } : order));
+    } });
+    await expect(saying("on_hold").resume(listing)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+    await expect(saying("on_hold").resume(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+    for (const state of ["fulfilled", "cancelled", "revoked"]) expect(await saying(state).resume(listing, plan.order)).toBeNull();
     // An unpaid one that ran out, and then the price changed: no bar to buying at the new price.
     const old = service.listing({ d: "price-changed", priceSats: 100, seller: made.seller });
     const stale = await client.quote(readListing(old.event, old.coordinate, services)!);

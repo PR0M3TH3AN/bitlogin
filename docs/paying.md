@@ -327,7 +327,9 @@ a half-paid order):
   by asking the service (`openOrder`, BitUnlock 2b3a862) and taken up if
   money went into it. Where the service can't be asked, that is said and
   nothing is quoted: a failed question is never "there is none"
-  (2026-12-21).
+  (2026-12-21). Going back: from this version on, BitLogin sells nothing
+  through a BitUnlock older than 2b3a862, which doesn't send `openOrder`.
+  Roll BitLogin back first, then BitUnlock.
 - Purchases shows it under "Not finished", with one press to finish it.
   Nothing is shown as bought until every part is settled, the order is
   unlocked, and the receipt passes its check.
