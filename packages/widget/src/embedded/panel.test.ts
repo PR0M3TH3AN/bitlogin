@@ -8,10 +8,11 @@ describe("a site that shows the panel in its own page (docs/paying.md PY15; the 
     expect(PANEL_BUY_HOSTS).toEqual(["https://relay.bitblocks.network"]);
     expect(PANEL_FRAMED_BY).toEqual([...PANEL_CLIENTS, "https://relay.bitblocks.network"]);
     const me = "https://bitlogin.network";
-    expect(PANEL_SITE_MODES).toEqual({ "https://relay.bitblocks.network": ["ask", "files"] });
+    // The owner, 2026-12-21: "Yes remove the framed version of drive and make it feel native". BitRelay's Files page
+    // uses client.drive (docs/files.md F6c), so the "files" panel is no longer framed there.
+    expect(PANEL_SITE_MODES).toEqual({ "https://relay.bitblocks.network": ["ask"] });
     expect(panelClientAllowed("https://relay.bitblocks.network", me, "ask")).toBe(true);
-    expect(panelClientAllowed("https://relay.bitblocks.network", me, "files")).toBe(true);
-    for (const mode of ["account", "switch", "wallet", "library", "secure"] as const) expect(panelClientAllowed("https://relay.bitblocks.network", me, mode), mode).toBe(false);
+    for (const mode of ["files", "account", "switch", "wallet", "library", "secure"] as const) expect(panelClientAllowed("https://relay.bitblocks.network", me, mode), mode).toBe(false);
     expect(panelClientAllowed("https://relay.bitblocks.network", me)).toBe(false);
     // BitPortal is let in for every mode, as before.
     expect(panelClientAllowed("https://bitportal.network", me, "account")).toBe(true);

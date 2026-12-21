@@ -125,6 +125,72 @@ export interface UnsignedEvent {
   created_at?: number;
 }
 
+/** What a site is told of a Drive file. A private file's key never leaves BitLogin; its `sha256` is of the sealed bytes. */
+export interface BitLoginDriveFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  sha256: string;
+  private: boolean;
+  servers: string[];
+  added: number;
+  /** Where anyone can fetch it: public files only. */
+  url?: string;
+}
+export type BitLoginDriveTarget = { file: string } | { folder: string };
+export interface BitLoginDriveOther {
+  sha256: string;
+  size: number;
+  type: string;
+  url: string;
+  uploaded: number;
+  server: string;
+}
+/** A Drive call that failed: `code` says why, in a word a page can show; `message` is BitLogin's own, where it has one. */
+export class BitLoginDriveError extends Error {
+  constructor(
+    readonly code: "too-big" | "full" | "server-refused" | "payment-needed" | "not-found" | "too-fast" | "invalid" | "refused",
+    message?: string
+  ) {
+    super(message || code);
+    this.name = "BitLoginDriveError";
+  }
+}
+export interface BitLoginDrive {
+  list(folderId?: string): Promise<{
+    folder: { id: string; name: string; parent: string };
+    path: { id: string; name: string }[];
+    folders: { id: string; name: string; files: number; size: number }[];
+    files: BitLoginDriveFile[];
+  }>;
+  usage(): Promise<{ server: string; bytes: number; files: number }[]>;
+  newFolder(parent: string, name: string): Promise<{ id: string; name: string; parent: string }>;
+  rename(target: BitLoginDriveTarget, name: string): Promise<void>;
+  move(target: BitLoginDriveTarget, to: string): Promise<void>;
+  copy(fileId: string, to: string): Promise<BitLoginDriveFile>;
+  /** Saved on the person's servers; a private file is sealed in BitLogin first. Nothing is paid for from here. */
+  put(folderId: string, file: { name: string; type?: string; bytes: Uint8Array }, how: { private: boolean }): Promise<BitLoginDriveFile>;
+  /** A file's bytes as its owner saved them: opened, for a private file. */
+  get(fileId: string): Promise<{ name: string; type: string; bytes: Uint8Array }>;
+  link(fileId: string): Promise<string | null>;
+  /** Makes a file public where it is, and gives its link. At most 20 removes and shares a minute. */
+  share(fileId: string): Promise<string>;
+  /** Makes a file private where it is. */
+  unshare(fileId: string): Promise<void>;
+  /** Deletes a file, or a folder and all in it (counted once). Noted on the person's BitLogin /sites/ page. */
+  remove(target: BitLoginDriveTarget): Promise<void>;
+  /** Where the bytes with this hash are named in the Drive. */
+  find(sha256: string): Promise<{ fileId: string; path: { id: string; name: string }[] } | null>;
+  /** Files on the person's servers that the Drive doesn't name, and the servers that wouldn't say. */
+  others(): Promise<{ files: BitLoginDriveOther[]; unlisted: string[] }>;
+  adopt(other: BitLoginDriveOther, folderId: string, name: string): Promise<BitLoginDriveFile>;
+  sealCopy(other: BitLoginDriveOther, folderId: string, name: string): Promise<BitLoginDriveFile>;
+  removeOther(other: BitLoginDriveOther): Promise<boolean>;
+  /** Called when the Drive changed, here or elsewhere (checked every 30 s while anyone listens). Returns unsubscribe. */
+  onChange(listener: () => void): () => void;
+}
+
 export interface BitLoginClient {
   /** Resolves once the signer has loaded and said whether this site is already allowed. */
   ready(): Promise<BitLoginClientState>;
@@ -252,11 +318,11 @@ export interface BitLoginClient {
    */
   whyRefused(): boolean;
   /**
-   * The person's Drive, shown inside this page (the Drive everywhere, 2026-12-17): BitLogin's own panel, in `panel`,
-   * where this site is one BitLogin lets show it (`panelHosts`). The page sees none of it. Delete and Make public
-   * wait a moment and name the file there, since a page could cover the panel. Null where it can't be shown here.
+   * The person's Drive, for a site's own Files page (docs/files.md F6c; the owner, 2026-12-21: "Yes bitrelay can hold
+   * them. Go native"). Only a site BitLogin lets hold it (DRIVE_API_SITES) gets anything: elsewhere every call fails
+   * with code "refused". A failure is an Error with a `code` a page can show.
    */
-  files(options: { panel: HTMLElement }): { close(): void } | null;
+  readonly drive: BitLoginDrive;
   /**
    * The hashes of the person's Drive files on this site's own file server, so its own list can leave them out.
    * Only for a site allowed in, and only its own server; empty where refused.
@@ -431,17 +497,74 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
 
   const post = (message: Record<string, unknown>) => frame.contentWindow?.postMessage({ nswp: SIGNER_PROTOCOL, v: PROTOCOL_VERSION, ...message }, at);
 
-  const request = (message: Record<string, unknown>): Promise<Record<string, unknown>> =>
+  const request = (message: Record<string, unknown>, waitMs = timeoutMs): Promise<Record<string, unknown>> =>
     new Promise((resolve, reject) => {
       if (stopped) return reject(new Error("This BitLogin client was destroyed."));
       const id = newId();
       const timer = setTimeout(() => {
         waiting.delete(id);
         reject(new Error("BitLogin's signer did not answer."));
-      }, timeoutMs);
+      }, waitMs);
       waiting.set(id, { resolve, reject, timer });
       void frameUp.then(() => post({ ...message, id }));
     });
+
+  /** One Drive request: its value, or a BitLoginDriveError. Uploads and downloads get two minutes. */
+  const driveCall = async (ask: Record<string, unknown>): Promise<unknown> => {
+    const slow = ["put", "get", "share", "unshare", "sealCopy", "others", "remove"].includes(String(ask.op));
+    const reply = await request({ t: "drive", ask }, slow ? 120_000 : timeoutMs).catch(() => null);
+    if (reply?.t === "drive-result") {
+      driveChanged(ask.op);
+      return reply.value;
+    }
+    const codes = ["too-big", "full", "server-refused", "payment-needed", "not-found", "too-fast", "invalid", "refused"] as const;
+    const code = codes.find((c) => c === reply?.code) ?? "refused";
+    throw new BitLoginDriveError(code, reply?.t === "drive-error" && typeof reply.message === "string" ? reply.message.slice(0, 300) : undefined);
+  };
+  const driveListeners = new Set<() => void>();
+  let driveVersion: unknown = null;
+  let driveTimer: ReturnType<typeof setInterval> | null = null;
+  const driveChanged = (op: unknown) => {
+    if (["list", "usage", "get", "link", "find", "others", "version"].includes(String(op))) return;
+    for (const listener of driveListeners) listener();
+  };
+  const drive: BitLoginDrive = {
+    list: (folderId = "root") => driveCall({ op: "list", folder: folderId }) as ReturnType<BitLoginDrive["list"]>,
+    usage: () => driveCall({ op: "usage" }) as ReturnType<BitLoginDrive["usage"]>,
+    newFolder: (parent, name) => driveCall({ op: "newFolder", parent, name }) as ReturnType<BitLoginDrive["newFolder"]>,
+    rename: async (target, name) => void (await driveCall({ op: "rename", target, name })),
+    move: async (target, to) => void (await driveCall({ op: "move", target, to })),
+    copy: (file, to) => driveCall({ op: "copy", file, to }) as Promise<BitLoginDriveFile>,
+    put: (folder, file, how) => driveCall({ op: "put", folder, name: file.name, type: file.type ?? "", bytes: file.bytes, private: how.private }) as Promise<BitLoginDriveFile>,
+    get: (file) => driveCall({ op: "get", file }) as ReturnType<BitLoginDrive["get"]>,
+    link: (file) => driveCall({ op: "link", file }) as Promise<string | null>,
+    share: (file) => driveCall({ op: "share", file }) as Promise<string>,
+    unshare: async (file) => void (await driveCall({ op: "unshare", file })),
+    remove: async (target) => void (await driveCall({ op: "remove", target })),
+    find: (sha256) => driveCall({ op: "find", sha256 }) as ReturnType<BitLoginDrive["find"]>,
+    others: () => driveCall({ op: "others" }) as ReturnType<BitLoginDrive["others"]>,
+    adopt: (other, folder, name) => driveCall({ op: "adopt", other: { sha256: other.sha256, server: other.server }, folder, name }) as Promise<BitLoginDriveFile>,
+    sealCopy: (other, folder, name) => driveCall({ op: "sealCopy", other: { sha256: other.sha256, server: other.server }, folder, name }) as Promise<BitLoginDriveFile>,
+    removeOther: (other) => driveCall({ op: "removeOther", other: { sha256: other.sha256, server: other.server } }) as Promise<boolean>,
+    onChange(listener) {
+      driveListeners.add(listener);
+      // Changes made elsewhere (BitLogin's own page, another tab): the Drive's version, read every 30 s while anyone listens.
+      driveTimer ??= setInterval(() => {
+        void driveCall({ op: "version" }).then((v) => {
+          if (driveVersion !== null && v !== driveVersion) for (const l of driveListeners) l();
+          driveVersion = v;
+        }, () => {});
+      }, 30_000);
+      return () => {
+        driveListeners.delete(listener);
+        if (!driveListeners.size && driveTimer) {
+          clearInterval(driveTimer);
+          driveTimer = null;
+          driveVersion = null;
+        }
+      };
+    }
+  };
 
   /**
    * Nothing is said to the frame until the signer's own page is in it. Before
@@ -539,12 +662,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   return {
     panelHosts,
     whyRefused: () => !!at && !!window.open(`${at}/sites/`, "bitlogin-sites", "popup,width=480,height=760"),
-    files: ({ panel }) => {
-      if (!(panel instanceof HTMLElement) || !panelHosts.includes(location.origin)) return null;
-      const shown = hostPanel(panel, "files");
-      shown.show();
-      return { close: shown.close };
-    },
+    drive,
     driveHashes: async () => {
       const reply = await request({ t: "driveHashes" }).catch(() => null);
       const sent = reply?.t === "hashes" && Array.isArray(reply.hashes) ? (reply.hashes as unknown[]) : [];
@@ -739,6 +857,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     },
     destroy() {
       stopped = true;
+      if (driveTimer) clearInterval(driveTimer);
+      driveListeners.clear();
       window.removeEventListener("message", onMessage);
       for (const pending of waiting.values()) {
         clearTimeout(pending.timer);

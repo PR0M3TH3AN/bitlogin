@@ -314,18 +314,40 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
       await said.getByText("It didn't ask, when you allowed it, to sign kind 27235 (a proof for a web request).").waitFor({ timeout: 30_000 });
       expect(await said.getByRole("button", { name: "Copy this for the site" }).count()).toBe(1);
 
-      // The person's Drive in the same page (docs/files.md F6b): BitLogin's panel in "files", with no window.
+      // The person's Drive in the site's own page (docs/files.md F6c): client.drive, with no frame and no window. A local
+      // copy of BitLogin lets a local page use it (the rule for relay.bitblocks.network in production).
       const windowsBefore = windows;
-      const handle = await page.evaluate(() => {
-        const shown = (window as any).c.files({ panel: (window as any).slot });
-        (window as any).filesShown = shown;
-        return !!shown;
+      const drove = await page.evaluate(async () => {
+        const d = (window as any).c.drive;
+        const root = await d.list();
+        const made = await d.newFolder("root", "Photos");
+        await d.rename({ folder: made.id }, "Holiday photos");
+        const after = await d.list();
+        const inside = await d.list(made.id);
+        const saved = await d.put(made.id, { name: "a.txt", bytes: new TextEncoder().encode("hi") }, { private: true }).then(() => "saved", (e: any) => `${e.name}:${e.code}`);
+        const found = await d.find("0".repeat(64));
+        const bad = await d.list("not a folder").then(() => "listed", (e: any) => e.code);
+        await d.remove({ folder: made.id });
+        const gone = await d.list();
+        return { root: root.folder, rootFiles: root.files.length, folders: after.folders.map((f: any) => f.name), path: inside.path.map((f: any) => f.name), saved, found, bad, left: gone.folders.length };
       });
-      expect(handle).toBe(true);
-      await panel.locator("#files").waitFor({ state: "visible", timeout: 60_000 });
+      expect(drove.root).toEqual({ id: "root", name: "Files", parent: "" });
+      expect(drove.folders).toContain("Holiday photos");
+      expect(drove.path).toEqual(["Files", "Holiday photos"]);
+      // This throwaway account chose no file server: the save fails with a code, and nothing is paid or sent.
+      expect(drove.saved).toBe("BitLoginDriveError:invalid");
+      expect(drove.found).toBeNull();
+      expect(drove.bad).toBe("refused");
+      expect(drove.left).toBe(drove.folders.length - 1);
       expect(windows, "the Drive opened no window").toBe(windowsBefore);
-      await page.evaluate(() => (window as any).filesShown.close());
-      await page.waitForFunction(() => !(window as any).slot.querySelector("iframe"), undefined, { timeout: 10_000 });
+      expect(await page.evaluate(() => (window as any).slot.querySelector("iframe"))).toBeNull();
+      // The folder's removal is noted once, by name, on the person's own /sites/ page.
+      const openingSites = context.waitForEvent("page");
+      expect(await page.evaluate(() => (window as any).c.whyRefused())).toBe(true);
+      const sites = await openingSites;
+      await sites.locator("#drive-acts-list").getByText("Holiday photos").waitFor({ timeout: 30_000 });
+      expect(await sites.locator("#drive-acts-list li").count()).toBe(1);
+      await sites.close();
       // Not a site with a file server of its own: no hashes, and nothing else said.
       expect(await page.evaluate(() => (window as any).c.driveHashes())).toEqual([]);
     } finally {

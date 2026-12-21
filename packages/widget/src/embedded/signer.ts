@@ -29,6 +29,7 @@
  */
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
+import { actName, DANGER_OPS, driveApiAllowed, DRIVE_DANGER_LIMITS, driveErrorCode, noteDriveAct, READ_OPS, runDrive } from "./driveApi.js";
 import { isListAsked } from "./guests.js";
 import { CARRY_FROM, CARRY_TO, type CarryRefusal } from "./carry.js";
 import { buildLookNote, isLookNote, LOOK_WORDS, readLookAsk } from "./look.js";
@@ -165,6 +166,21 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let familyAsked = false;
   /** An application's counts, apart from a world's (§SW9.6). Only the public and the sensitive are kept across
    *  page loads: they are what a reload could be used to get round. */
+  /** The Drive API's deleting and publishing, per signer (DRIVE_DANGER_LIMITS); and the Drive it opens, once. */
+  const driveDanger = createSignGate(DRIVE_DANGER_LIMITS);
+  let driveOpen: Promise<ReturnType<typeof import("../drive/files.js").createFiles>> | null = null;
+  const openDrive = () =>
+    (driveOpen ??= (async () => {
+      const { createFiles } = await import("../drive/files.js");
+      if (!headless) throw new Error("locked");
+      // No payer: no storage is ever paid for from a site's page. A server that charges is refused, and asks on BitLogin's.
+      const files = createFiles(headless.drive, { confirmPay: async () => false });
+      await files.open();
+      return files;
+    })().catch((err) => {
+      driveOpen = null;
+      throw err;
+    }));
   let gates = { quiet: createSignGate(APP_LIMITS.quiet), public: createSignGate(APP_LIMITS.public), sensitive: createSignGate(APP_LIMITS.sensitive), read: createSignGate(APP_LIMITS.read) };
   const appGates = (signedPublic: number[] = [], signedSensitive: number[] = []) => ({
     quiet: createSignGate(APP_LIMITS.quiet),
@@ -249,6 +265,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       drop();
       say(state());
     });
+    driveOpen = null;
     return (headless = made);
   };
   /** No longer unlocked, with nothing forgotten: the grant is gone already (taken back), or is to be kept (too
@@ -294,6 +311,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     release();
     const was = headless;
     headless = null;
+    driveOpen = null;
     // A key given for a hello lived in that worker: gone with it, and a fresh one given at the next hello.
     helloKeys.forget();
     if (later && was) setTimeout(() => was.destroy(), later);
@@ -339,6 +357,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     const forSite = site;
     const forFamily = familyOf(site) || undefined;
     headless = null;
+    driveOpen = null;
     pubkey = null;
     name = null;
     profile = null;
@@ -683,6 +702,24 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const hashes = new Set<string>();
       for (const folder of drive.folders) for (const file of folder.files) if (file.servers.includes(server)) hashes.add(file.sha256);
       return say({ t: "hashes", id: ask.id, hashes: [...hashes].slice(0, DRIVE_HASHES_MOST) });
+    }
+    if (ask.t === "drive") {
+      // The Drive API (docs/files.md F6c): the one site chosen to hold the Drive, an application the person allowed,
+      // on the full account. Never a guest, a headset's own key, or a page anywhere else.
+      if (!app || guest || deviceGrant || !driveApiAllowed(site, me)) return refuse();
+      const op = ask.ask.op;
+      // Reads at the read pace, changes at the sensitive pace; deleting and publishing also under DRIVE_DANGER_LIMITS.
+      const pace = READ_OPS.includes(op) ? gates.read : gates.sensitive;
+      if (!pace.take(Date.now()) || (DANGER_OPS.includes(op) && !driveDanger.take(Date.now()))) return say({ t: "drive-error", id: ask.id, code: "too-fast" });
+      try {
+        const files = await openDrive();
+        const noted = DANGER_OPS.includes(op) ? actName(files, ask.ask) : null;
+        const value = await runDrive(files, ask.ask);
+        if (noted) noteDriveAct({ site, what: op as "remove" | "removeOther" | "share", ...noted });
+        return say({ t: "drive-result", id: ask.id, value });
+      } catch (err) {
+        return say({ t: "drive-error", id: ask.id, ...driveErrorCode(err) });
+      }
     }
     // Way 2: a headset holding its own key makes passes and nothing else, and says so in words a world can show.
     if (deviceGrant && ask.t !== "pass") return say({ t: "refused", id: ask.id, words: FROM_PHONE });

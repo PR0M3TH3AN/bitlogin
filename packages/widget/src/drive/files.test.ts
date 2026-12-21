@@ -369,4 +369,39 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     expect(files.serversRead()).toBe(true);
     expect(await files.setServers([...files.servers(), two.url])).toEqual([one.url, two.url]);
   });
+
+  it("makes a private file public where it is, and private again, with the old bytes deleted each time (the Drive API)", async () => {
+    const { files } = await open([one.url]);
+    const folder = await files.newFolder("root", "Shared");
+    const file = await files.put(folder.id, { name: "plan.txt", type: "text/plain", bytes: text("the plan") }, { private: true });
+    const sealedHash = file.sha256;
+    expect(files.link(file.id)).toBeNull();
+    const url = await files.share(file.id);
+    const shared = files.drive().find(file.id).file;
+    expect(shared.key).toBeUndefined();
+    expect(url).toBe(`${one.url}/${shared.sha256}`);
+    expect(read(one.blobs.get(shared.sha256)!.bytes)).toBe("the plan");
+    expect(one.blobs.has(sealedHash)).toBe(false);
+    // Already public: just its link, nothing uploaded again.
+    expect(await files.share(file.id)).toBe(url);
+    await files.unshare(file.id);
+    const back = files.drive().find(file.id).file;
+    expect(back.key).toBeTruthy();
+    expect(one.blobs.has(shared.sha256)).toBe(false);
+    expect(read((await files.get(file.id)).bytes)).toBe("the plan");
+    expect(read(one.blobs.get(back.sha256)!.bytes)).not.toContain("the plan");
+    // Same name, same place, same id throughout.
+    expect(back).toMatchObject({ id: file.id, name: "plan.txt" });
+  });
+
+  it("finds where a server's bytes are named in the Drive, by their hash, with the folders down to it", async () => {
+    const { files } = await open([one.url]);
+    const outer = await files.newFolder("root", "Outer");
+    const inner = await files.newFolder(outer.id, "Inner");
+    const file = await files.put(inner.id, { name: "deep.txt", type: "text/plain", bytes: text("deep") }, { private: false });
+    const found = files.find(file.sha256)!;
+    expect(found.file.id).toBe(file.id);
+    expect(found.path.map((f) => f.name)).toEqual(["Files", "Outer", "Inner"]);
+    expect(files.find("0".repeat(64))).toBeNull();
+  });
 });

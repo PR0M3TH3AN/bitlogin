@@ -60,7 +60,8 @@ export const PANEL_BUY_HOSTS: readonly string[] = ["https://relay.bitblocks.netw
  * In "files" a page could cover the panel, so Delete and Make public wait out a press delay and name the file.
  */
 export const PANEL_SITE_MODES: Readonly<Record<string, readonly PanelMode[]>> = {
-  "https://relay.bitblocks.network": ["ask", "files"],
+  // The Drive is its own page now, on client.drive (the owner, 2026-12-21: "Go native"): no frame of it there.
+  "https://relay.bitblocks.network": ["ask"],
 };
 
 /** Whether a site, not one of BitPortal's, is showing the panel in its page: Drive presses then wait and name. */

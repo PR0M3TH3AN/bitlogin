@@ -66,7 +66,8 @@ import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { signBacklog } from "./backlog.js";
 import { postBacklogImport, previewBacklogImport } from "./backlogImport.js";
 import { importOrigin, type ImportRequest } from "../embedded/backlog.js";
-import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
+import { driveApiAllowed } from "../embedded/driveApi.js";
+import { DEVICE_ACTIONS, DRIVE_API_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
 import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayListKeeps, VR_DELETE_MOST, VR_OWN_PAGE } from "../embedded/vrPost.js";
@@ -1305,7 +1306,10 @@ const carryRefused = (why: CarryRefusal): Error => Object.assign(new Error(`carr
 async function handle(action: string, payload: unknown, id = ""): Promise<unknown> {
   // VR way: where the person chose it at the pairing, the wallet's and the files' own actions too, and nothing more.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !(session.vr && VR_ACTIONS.has(action))) {
-    throw new Error("This session can only sign. Sign in at your own BitLogin page for anything else.");
+    // The Drive API (docs/files.md F6c): the Drive's own actions, for the one site chosen to hold it, on an
+    // application's grant, never a guest's.
+    const driveApi = DRIVE_API_ACTIONS.has(action) && !!session.app && !session.guest && !!session.site && driveApiAllowed(session.site, selfOrigin());
+    if (!driveApi) throw new Error("This session can only sign. Sign in at your own BitLogin page for anything else.");
   }
   // And two of those only narrowly: never the pay limit, and nothing opened but what a known selling service sealed.
   if (session.signerOnly && !SIGNER_ONLY_ACTIONS.has(action) && !vrNarrow(action, payload, (key) => UNLOCK_SERVICES.some((service) => service.pubkey === key) || isLocalAddress(selfOrigin()))) {
