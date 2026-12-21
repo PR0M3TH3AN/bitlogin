@@ -1188,6 +1188,7 @@ opt-in passkey reruns:
 - [ ] **On hold: phone approval for revealing high-tier records** (a key split two ways). Waits for `docs/second-factor.md` §SF5 to §SF7 (`docs/vault-ux.md:80`).
 - [ ] **On hold: move the S3C format to its own repository** once a second implementation exists (`docs/connection-vault.md:618`).
 - [ ] **On hold: SeedPass managed accounts:** reconcile the capsule formats; can a BitLogin key be a SeedPass child? Waits for SeedPass PR #989 and `@seedpass/core` being published (`docs/seedpass-interop.md`).
+- [ ] **On hold: buyPanel.e2e flaky under load.** At :299, closing the shop panel didn't reach `result === null` within 30 s, in a full `npm test` run at load 7.5 (2026-12-21, at 11393c0). It passed 3 of 3 times alone, and the next full run passed. If it fails again, fix how it waits (wait on the panel's close message, not on time); don't raise the limit (the orchestrator's call).
 - [ ] **On hold: a flaky passkey test under heavy load.** "Every way in and every way back" timed out at its 90 s wait inside a whole `npm test` run at load 15 to 19 on 8 cores (2026-12-08), and passed straight after. Waits for a failure on a quiet machine before it is looked into (the orchestrator's call).
 
 ### From the design docs: open, not yet planned
