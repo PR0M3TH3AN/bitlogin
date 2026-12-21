@@ -180,7 +180,8 @@ export interface UnlockClient {
   /**
    * An unfinished order for this listing, where there is one: so a purchase begun before is taken up again, and
    * never a second order made beside it. `order` is one BitLogin kept the id of; without it the service is asked
-   * for the buyer's orders. A part whose invoice ran out unpaid comes back with a new one.
+   * for one with money in it, begun anywhere. A part whose invoice ran out unpaid comes back with a new one.
+   * Null only where the service says there is none: where it can't be asked, this throws, and nothing is quoted.
    */
   resume(listing: Listing, order?: string): Promise<Plan | null>;
   /** On a test service only: settle one pretend payment, in place of a wallet paying it. */
@@ -189,12 +190,16 @@ export interface UnlockClient {
   refresh(listing: Listing, order: string, preimages?: string[]): Promise<Plan>;
   /** Once every part is settled: the receipt, and what the purchase delivers, where it delivers something. */
   unlock(listing: Listing, order: string): Promise<{ receipt: Receipt; delivery: string }>;
-  /** Every receipt the service holds for this buyer, with what it says of each now. */
+  /** Every receipt the service holds for this buyer, with what it says of each now. Throws where it can't be asked: never an empty list. */
   receipts(): Promise<{ receipt: Receipt; status: "active" | "expired" | "revoked" }[]>;
 }
 
 /** A name for one attempt to buy: random, and long enough that it is nobody else's. */
 export const newOrderKey = (): string => newKey();
+/** The states an order can still be finished from. */
+const OPEN: readonly string[] = ["quoted", "partially_paid", "paid", "expired_pending_requote"];
+/** The states an order is over in. Any state in neither list is one BitLogin doesn't know, and is never read as "none". */
+const OVER: readonly string[] = ["fulfilled", "cancelled", "revoked"];
 const ORDER_KEY = /^[A-Za-z0-9_-]{16,128}$/u;
 
 /** Open a session at a test service. Asked of nothing but a test service, and only on a local copy of BitLogin. */
@@ -244,6 +249,11 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
     const receipt = readReceipt(event, [service]);
     return receipt && receipt.buyer === keys.pubkey ? receipt : null;
   };
+  // Not knowing is never "there is none": a new order made on a failed question could charge a paid part again.
+  const unchecked = (err?: unknown): never => {
+    if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan")) throw err;
+    throw new PurchaseError("service", "Whether you've already paid for this, or part of it, couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Try again in a minute.");
+  };
   const client: UnlockClient = {
     async policy() {
       const found = (await call("/.well-known/bitunlock.json", "GET", undefined, false)) as { event?: NostrEvent } | null;
@@ -278,12 +288,14 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (!response?.ok) throw new PurchaseError("service", "The test service didn't settle that pretend payment.");
     },
     async resume(listing, kept) {
-      const OPEN = ["quoted", "partially_paid", "paid", "expired_pending_requote"];
       if (kept && ORDER.test(kept)) {
         // One BitLogin kept the id of. Whatever state it is in short of finished, it is the order: asked about again,
         // so that what was paid is counted and a part whose invoice ran out is given a new one.
-        const order = (await call(`/v1/orders/${encodeURIComponent(kept)}`, "GET").catch(() => null)) as Record<string, unknown> | null;
-        if (!order || order.orderId !== kept || !OPEN.includes(String(order.state))) return null;
+        const order = (await call(`/v1/orders/${encodeURIComponent(kept)}`, "GET").catch((err) => (refusedAs(err) === "order_not_found" ? null : unchecked(err)))) as Record<string, unknown> | null;
+        if (!order) return null;
+        if (order.orderId !== kept || typeof order.state !== "string") return unchecked();
+        if (OVER.includes(order.state)) return null;
+        if (!OPEN.includes(order.state)) return unchecked();
         try {
           return await client.refresh(listing, kept);
         } catch (err) {
@@ -291,24 +303,28 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
           return readPlan(order.paymentPlan, want(listing));
         }
       }
-      const found = (await call(`/v1/orders?${new URLSearchParams({ productCoordinate: listing.coordinate })}`, "GET").catch(() => null)) as { orders?: unknown } | null;
-      for (const order of Array.isArray(found?.orders) ? (found.orders as Record<string, unknown>[]).slice(0, 20) : []) {
-        // One the buyer has put money into, or that is paid and was never unlocked: never a second charge for it.
-        if (order?.state !== "partially_paid" && order?.state !== "paid" && order?.state !== "expired_pending_requote") continue;
+      // Begun somewhere else: BitUnlock's own checkout, another device, or here with its id lost. The service names
+      // the one order the buyer can still finish, one with money in it first.
+      const found = (await call(`/v1/access-entitlements?${new URLSearchParams({ productCoordinate: listing.coordinate })}`, "GET").catch(unchecked)) as { openOrder?: unknown } | null;
+      if (!found || found.openOrder === undefined) return unchecked();
+      if (found.openOrder === null) return null;
+      const order = found.openOrder as Record<string, unknown>;
+      if (typeof order.orderId !== "string" || !ORDER.test(order.orderId) || order.productCoordinate !== listing.coordinate || typeof order.state !== "string") return unchecked();
+      // Named as one that can still be finished: a state that isn't known here is not knowing, and never "none".
+      if (!OPEN.includes(order.state)) return unchecked();
+      const parts = (order.paymentPlan as { legs?: unknown } | null)?.legs;
+      const paidInto = order.state === "partially_paid" || order.state === "paid" || (Array.isArray(parts) && parts.some((leg: { status?: unknown } | null) => leg?.status === "settled"));
+      if (!paidInto) {
+        // Nothing seen paid yet. One for another price is left alone, as anything else unpaid is; otherwise it is
+        // looked at again, since a part paid a moment ago may not have been counted.
         try {
-          // Asked to look again before it is taken up: a part whose invoice ran out unpaid is given a new one, and
-          // a part paid while the page was closed is counted.
-          const plan = readPlan(order.paymentPlan, want(listing));
-          return await client.refresh(listing, plan.order).catch((err) => {
-            if (err instanceof PurchaseError && err.code === "withdrawn") throw err;
-            return plan;
-          });
-        } catch (err) {
-          if (err instanceof PurchaseError && err.code === "withdrawn") throw err;
-          continue;
+          readPlan(order.paymentPlan, want(listing));
+        } catch {
+          return null;
         }
       }
-      return null;
+      const plan = await client.refresh(listing, order.orderId).catch(unchecked);
+      return paidInto || plan.legs.some((leg) => leg.status === "settled") ? plan : null;
     },
     async refresh(listing, order, preimages = []) {
       const proofs = preimages.filter((p) => HEX64.test(p));
@@ -324,7 +340,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (!f || f.orderId !== order || f.productCoordinate !== listing.coordinate || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
       // The receipt comes with the unlock; where it didn't, it is among the buyer's receipts.
       let receipt = mine(f.fulfillmentEvent);
-      if (!receipt || receipt.order !== order) receipt = (await client.receipts()).map((r) => r.receipt).find((r) => r.order === order) ?? null;
+      if (!receipt || receipt.order !== order) receipt = (await client.receipts().catch(() => [])).map((r) => r.receipt).find((r) => r.order === order) ?? null;
       if (!receipt || receipt.order !== order || !receiptGood(receipt, { buyer: keys.pubkey, listing: listing.coordinate, now: Date.now() / 1000 })) {
         throw new PurchaseError("receipt", "It was paid, but the seller's service gave no receipt. Ask again from the site: you won't be charged twice.");
       }
@@ -341,9 +357,10 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       return { receipt, delivery: delivery.length <= 20_000 ? delivery : "" };
     },
     async receipts() {
-      const found = (await call("/v1/access-entitlements", "GET")) as { entitlements?: unknown } | null;
+      const found = (await call("/v1/access-entitlements", "GET").catch(unchecked)) as { entitlements?: unknown } | null;
+      if (!Array.isArray(found?.entitlements)) return unchecked();
       const out: { receipt: Receipt; status: "active" | "expired" | "revoked" }[] = [];
-      for (const row of Array.isArray(found?.entitlements) ? (found.entitlements as Record<string, unknown>[]).slice(0, 500) : []) {
+      for (const row of (found.entitlements as Record<string, unknown>[]).slice(0, 500)) {
         const receipt = mine(row?.event);
         if (receipt) out.push({ receipt, status: row.status === "revoked" ? "revoked" : row.status === "expired" ? "expired" : "active" });
       }
