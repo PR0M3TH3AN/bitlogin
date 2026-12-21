@@ -45,6 +45,7 @@ import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
 import { noteRefusal } from "./refusals.js";
+import { startSignerLog, workerWhy, type Dropped, type RefusedWhy } from "./signerLog.js";
 import type { Profile } from "./profile.js";
 import {
   ASK_LIMITS,
@@ -105,12 +106,17 @@ const GUEST_LIMITS = { burst: 10, perMs: 60_000, hourly: 60 } as const;
 /** How long a signer frame keeps its worker after a sign-out by clearing: for sats a VR wallet already holds (2026-12-03). */
 const CLEARED_KEEP_MS = 5 * 60_000;
 
+/** A look's or an item's own reason, in the log's words. */
+const askWhy = (why: string | undefined, inVr: boolean): RefusedWhy => (why === "guest" ? "guest" : why === "slow" ? "too-often" : why ? "bad-request" : inVr ? "not-here" : "signed-out");
+
 export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): EmbeddedSignerHandle {
   if (typeof window === "undefined" || window.parent === window) return { embedded: false, stop() {} };
   const me = location.origin;
   /** The site this page is embedded in: the browser's word for it. */
   let site = cleanOrigin((location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins?.[0] ?? "");
   let headless: HeadlessSigner | null = null;
+  /** Why requests were refused, kept in this browser for the person to read (signerLog.ts). Never said to the site. */
+  const notes = startSignerLog();
   let pubkey: string | null = null;
   /**
    * Way 2: this headset holds a key of its own, D, never the account's. `pubkey` is the account; D signs passes, with
@@ -205,11 +211,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS), batch: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
-  const dropPending = () => {
+  const dropPending = (how: Dropped = "replaced") => {
     if (!pending) return;
     clearTimeout(pending.timer);
     const { id, batchDone } = pending;
     pending = null;
+    notes.dropped(id, how);
     // A batch that stopped partway, its page gone: the files already saved are said, so the world can retry the rest.
     const reply: SignerReply = batchDone?.length ? { t: "files-saved", id, files: batchDone, partial: true, reason: "window-closed" } : { t: "refused", id };
     if (site) window.parent.postMessage(signerMessage(reply), site);
@@ -256,7 +263,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   // Never restore(): this origin's own session is not the asking site's to use.
   const load = async (): Promise<HeadlessSigner> => {
     if (headless) return headless;
-    const made = await createHeadlessSigner(options);
+    const from = performance.now();
+    const made = await createHeadlessSigner(options).catch((err: unknown) => {
+      notes.worker("stopped", from);
+      throw err;
+    });
+    notes.worker("ready", from);
     if (headless) {
       made.destroy();
       return headless;
@@ -265,12 +277,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // as after a take-back. The worker is let go a few minutes later: sats a VR wallet already holds are still kept.
     made.onSignedOut(() => {
       if (headless !== made) return;
+      if (pubkey) notes.ended("data-cleared");
       drop(CLEARED_KEEP_MS);
       say(state());
     });
     // Taken back elsewhere, heard while this page was visible: the worker ended the grant. Locked, as at a check.
     made.onTakenBack(() => {
       if (headless !== made) return;
+      if (pubkey) notes.ended("taken-back");
       drop();
       say(state());
     });
@@ -303,7 +317,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? startWatching() : stopWatching()));
   /** What is held for the account in hand let go, with the worker kept: its hello keys stay good. */
   const release = () => {
-    dropPending();
+    dropPending("gone");
     stopWatching();
     pubkey = null;
     batchPost.clear();
@@ -343,6 +357,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       vrHandler.reset();
       return say(state());
     }
+    notes.ended(found === "stale" ? "unchecked" : "taken-back");
     drop();
     say(state());
   };
@@ -361,7 +376,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** Lock: the site is forgotten, and the key goes with the worker that held it. */
   const lock = (): Promise<void> => {
     stopPairing();
-    dropPending();
+    dropPending("gone");
     stopWatching();
     const was = headless;
     const forSite = site;
@@ -463,15 +478,19 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   const remember = (): Promise<void> =>
     (remembering ??= (async () => {
+      const from = performance.now();
       try {
         await lift().catch(() => {});
         await takeUp();
         known = pubkey ? null : await (await load()).knownVisitor().catch(() => null);
+        notes.found(!pubkey ? (known ? "known" : "nobody") : guest ? "guest" : visitor ? "visitor" : "allowed", from);
       } catch {
+        notes.found("failed", from);
         /* nothing kept, or no storage here: the user is asked, as before */
       }
     })());
   const say = (reply: SignerReply) => {
+    notes.said(reply);
     if (site) window.parent.postMessage(signerMessage(reply), site);
   };
   /**
@@ -495,6 +514,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * BitLogin's own storage (docs/storage-access.md), the handle's channel, so frames sharing that storage hear it.
    */
   let beside: BroadcastChannel | null = null;
+  const changedElsewhere = (was: string | null) => () => {
+    if (was && pubkey !== was) notes.ended("changed-elsewhere");
+    say(state());
+  };
   const tellBeside = () => {
     if (site) beside?.postMessage({ site });
   };
@@ -513,9 +536,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         // up again, and the world told unasked. A grant kept for this site stays what it was.
         // In the same worker (2026-12-16): a panel or window may be mid-conversation with this frame, its Allow sealed to
         // a hello key that lives in the worker. Let go with it, the Allow could never be opened (SW19 hung there).
-        if (news?.account === true) return void again(true).then(() => say(state()));
+        if (news?.account === true) return void again(true).then(changedElsewhere(pubkey));
         if (news?.site !== site) return;
-        void again().then(() => say(state()));
+        void again().then(changedElsewhere(pubkey));
       };
     });
   /**
@@ -532,7 +555,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     await headless?.noAskSet().catch(() => false);
   };
   const state = (id?: string): SignerReply => {
-    if (pubkey && Date.now() / 1000 >= until) void lock();
+    if (pubkey && Date.now() / 1000 >= until) {
+      notes.ended("ran-out");
+      void lock();
+    }
     return {
       t: "state",
       ...(id ? { id } : {}),
@@ -592,9 +618,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Buying is not yet open at every address BitLogin runs at (permissions.ts). Where it isn't, `buy` is not a
     // request this signer knows, and gets no answer.
     if (ask.t === "buy" && !buyingOpenAt(me)) return;
+    notes.began(ask.id, ask.t);
     await remember();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "lock") {
+      if (pubkey) notes.ended("signed-out");
       await lock();
       return say(state(ask.id));
     }
@@ -635,7 +663,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "pair") {
       if (PAIRING_PAUSED) return say({ t: "pairing-expired", id: ask.id, why: "paused" });
       // Only where nobody is signed in here, or it is the guest: an account is never written over from a phone.
-      if ((pubkey && !guest) || !pairGate.take(Date.now())) return say({ t: "refused", id: ask.id });
+      if ((pubkey && !guest) || !pairGate.take(Date.now())) {
+        notes.why(ask.id, pubkey && !guest ? "bad-request" : "too-often");
+        return say({ t: "refused", id: ask.id });
+      }
       stopPairing();
       const id = ask.id;
       try {
@@ -655,9 +686,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           }
           if (now.status === "paired" && now.got) {
             pairing = null;
+            const from = performance.now();
             try {
               await takeHandoff(signer, now.got);
+              notes.allow("phone", keptForVisit ? "this-visit" : "ok", from);
             } catch {
+              notes.allow("phone", "other-site", from);
               // Sealed for another site or family: nothing of it is taken up, and the worker that opened it goes.
               drop();
               say(state());
@@ -668,13 +702,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           }
           if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
             pairing = null;
+            notes.why(id, now.status === "ended" ? "person-said-no" : "person-no-answer");
             return say(now.status === "ended" ? { t: "pairing-expired", id, why: "refused" } : { t: "pairing-expired", id });
           }
           pairing.timer = setTimeout(() => void look(), 700);
         };
         pairing.timer = setTimeout(() => void look(), 700);
-      } catch {
+      } catch (err) {
         pairing = null;
+        notes.why(id, workerWhy(err));
         say({ t: "refused", id });
       }
       return;
@@ -684,7 +720,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // signed in too: the new side is empty by design. Only BitPortal's own pages, at
       // their exact addresses, which the browser vouches for; the worker checks again and holds every other pin.
       const carryNo = (why?: CarryRefusal) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}) });
-      if (!site || !(ask.t === "carrySeal" ? CARRY_FROM : CARRY_TO).includes(site)) return carryNo("address");
+      if (!site || !(ask.t === "carrySeal" ? CARRY_FROM : CARRY_TO).includes(site)) {
+        notes.why(ask.id, "not-here");
+        return carryNo("address");
+      }
       try {
         const h = await load();
         if (ask.t === "carryReady") return say({ t: "carryTo", id: ask.id, to: await h.carryReady(site) });
@@ -693,24 +732,32 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         return say({ t: "carried", id: ask.id, pubkey: carried });
       } catch (err) {
         const code = (err as { code?: unknown }).code;
+        notes.why(ask.id, workerWhy(err));
         return carryNo(typeof code === "string" && code.startsWith("carry-") ? (code.slice(6) as CarryRefusal) : undefined);
       }
     }
 
     // Everything else is asked of an unlocked signer. Every way it can fail says the same thing: refused.
-    const refuse = () => say({ t: "refused", id: ask.id });
-    if (pubkey && Date.now() / 1000 >= until) void lock();
+    const refuse = (why: RefusedWhy = "other") => {
+      notes.why(ask.id, why);
+      say({ t: "refused", id: ask.id });
+    };
+    if (pubkey && Date.now() / 1000 >= until) {
+      notes.ended("ran-out");
+      void lock();
+    }
     // Why, for the person, in BitLogin's own storage: the site still hears only "refused" (refusals.ts).
     if (!headless || !pubkey) {
       noteRefusal(known ? { site, why: "BitLogin is locked on this browser, so it signed nothing for this site.", fix: "unlock" } : { site, why: "Nobody is signed in to BitLogin on this browser, so it signed nothing for this site.", fix: "sign-in" });
-      return refuse();
+      return refuse(known ? "locked" : "signed-out");
     }
     if (ask.t === "driveHashes") {
       // Only an application allowed in, about its own file server only (DRIVE_HASH_SERVERS), at the read pace.
       const server = Object.hasOwn(DRIVE_HASH_SERVERS, site) ? DRIVE_HASH_SERVERS[site] : null;
-      if (!app || !server || !gates.read.take(Date.now())) return refuse();
+      if (!app || !server) return refuse(server ? "not-allowed" : "not-here");
+      if (!gates.read.take(Date.now())) return refuse("too-often");
       const drive = await headless.drive.peek().catch(() => null);
-      if (!drive) return refuse();
+      if (!drive) return refuse("worker-refused");
       const hashes = new Set<string>();
       for (const folder of drive.folders) for (const file of folder.files) if (file.servers.includes(server)) hashes.add(file.sha256);
       return say({ t: "hashes", id: ask.id, hashes: [...hashes].slice(0, DRIVE_HASHES_MOST) });
@@ -718,7 +765,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "drive") {
       // The Drive API (docs/files.md F6c): the one site chosen to hold the Drive, an application the person allowed,
       // on the full account. Never a guest, a headset's own key, or a page anywhere else.
-      if (!app || guest || deviceGrant || !driveApiAllowed(site, me)) return refuse();
+      if (!app || guest || deviceGrant || !driveApiAllowed(site, me)) return refuse(guest ? "guest" : deviceGrant ? "headset-key" : app ? "not-here" : "not-allowed");
       const op = ask.ask.op;
       // Reads at the read pace, changes at the sensitive pace; deleting and publishing also under DRIVE_DANGER_LIMITS.
       const pace = READ_OPS.includes(op) ? gates.read : gates.sensitive;
@@ -730,10 +777,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         if (noted) noteDriveAct({ site, what: op as "remove" | "removeOther" | "share", ...noted });
         return say({ t: "drive-result", id: ask.id, value });
       } catch (err) {
+        notes.why(ask.id, workerWhy(err));
         return say({ t: "drive-error", id: ask.id, ...driveErrorCode(err) });
       }
     }
     // Way 2: a headset holding its own key makes passes and nothing else, and says so in words a world can show.
+    if (deviceGrant) notes.why(ask.id, "headset-key");
     if (deviceGrant && ask.t !== "pass") return say({ t: "refused", id: ask.id, words: FROM_PHONE });
     // VR way: off can be pressed in VR, the safe direction. On again only at a pairing.
     if (ask.t === "vrOff") {
@@ -752,7 +801,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // would show it. Not a guest's, and never a set that touches money (VS3a): that one goes to the window whole.
       const appAsked = wanted && declares && !guest ? wanted : null;
       const asked = appAsked ? [] : wantedMore.filter((name) => !more.includes(name));
-      if (!allowInVrHere() || (appAsked ? touchesMoney(appAsked) || !mayHold(site, appAsked) : !asked.length) || !allowPace.take(Date.now())) return refuse();
+      if (!allowInVrHere() || (appAsked ? touchesMoney(appAsked) || !mayHold(site, appAsked) : !asked.length)) return refuse("not-allowed");
+      if (!allowPace.take(Date.now())) return refuse("too-often");
       const who = profile?.name || name || (guest ? "Guest" : "");
       const npub = encodeNpub(pubkey);
       if (allowShown) allowGate.forget(allowShown);
@@ -776,12 +826,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const yes = ask.yes && ask.answer === "allow" && ask.account === 1;
       const card = allowGate.answer(ask.confirm, yes);
       // Too soon after the card was sent: not taken, and the card stays up for a person's later press.
-      if (!card && allowGate.has(ask.confirm)) return refuse();
+      if (!card && allowGate.has(ask.confirm)) return refuse("too-often");
+      const from = performance.now();
       // Not now, late, or not exactly what was offered: nothing is granted, and the world goes on as it was.
-      if (!card || !allowInVrHere() || card.site !== site) return say(state(ask.id));
+      if (!card || !allowInVrHere() || card.site !== site) {
+        notes.allow("vr", card ? "other-site" : yes ? "late" : "said-no", from);
+        return say(state(ask.id));
+      }
       if (card.app) {
         // Kept as the application's own grant by the worker, then taken up here as the window's Allow is.
         const kept = await headless.vrAllowApp(card.app).catch(() => false);
+        notes.allow("vr", kept ? "ok" : "worker-failed", from);
         if (!kept) return say(state(ask.id));
         await again();
         tellBeside();
@@ -789,7 +844,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
       try {
         more = await headless.vrAllowMore(card.more);
+        notes.allow("vr", "ok", from);
       } catch {
+        notes.allow("vr", "worker-failed", from);
         return say(state(ask.id));
       }
       wantedMore = wantedMore.filter((name) => !more.includes(name));
@@ -799,17 +856,21 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "file-save-batch") {
       // One save's files at one press (batch.ts), on BitLogin's own page. Not for a guest, a headset's own key, or VR
       // way yet: there a world saves file by file, as before.
-      if (ask.files.length === 0 || !pubkey || guest || deviceGrant || (vr && !app) || !askGates.batch.take(Date.now())) return refuse();
+      if (ask.files.length === 0 || !pubkey || guest || deviceGrant || (vr && !app)) return refuse(guest ? "guest" : vr ? "not-here" : "bad-request");
+      if (!askGates.batch.take(Date.now())) return refuse("too-often");
       dropPending();
       const id = ask.id;
       const asked: Asked = { what: "batch", title: ask.title, files: ask.files, post: ask.post };
-      pending = { id, ask: asked, batchDone: [], timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: asked, batchDone: [], timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
     // VR way's asks, only where the person chose it at the pairing.
     if (isVrAsk(ask)) {
-      if (!vr || app) return say({ t: "refused", id: ask.id, words: VR_REFUSED });
+      if (!vr || app) {
+        notes.why(ask.id, "vr-off");
+        return say({ t: "refused", id: ask.id, words: VR_REFUSED });
+      }
       return vrHandler.handle(ask);
     }
 
@@ -823,12 +884,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
 
     if (ask.t === "backlog") {
-      if (!app || !wanted || !backlogSite(site) || (ask.request.op === "import" && !importOrigin(me)) || guest || pubkey !== ask.request.owner || pending ||
-          !backlogGates[ask.request.op].take(Date.now())) return refuse();
+      if (!app || !wanted || !backlogSite(site) || (ask.request.op === "import" && !importOrigin(me)) || guest || pubkey !== ask.request.owner)
+        return refuse(guest ? "guest" : pubkey !== ask.request.owner ? "account-changed" : "not-allowed");
+      if (pending) return refuse("one-at-a-time");
+      if (!backlogGates[ask.request.op].take(Date.now())) return refuse("too-often");
       const id = ask.id;
       const review = crypto.randomUUID();
       const question: Asked = { what: "backlog", request: ask.request, review };
-      pending = { id, ask: question, reviewUntil: Math.min(until * 1000, Date.now() + ASK_WAIT_MS), timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: question, reviewUntil: Math.min(until * 1000, Date.now() + ASK_WAIT_MS), timer: setTimeout(() => pending?.ask === question && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -836,7 +899,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A look signed once, known in every world (docs/look-signed-once.md). Parts only: BitLogin builds every tag,
       // and the person presses on BitLogin's own page. Never without that press, and never for a guest, whose look
       // stays on the device. In VR way, not drawn yet: changed on BitLogin's page for now.
-      const no = (why?: LookRefusal, words?: string) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}), ...(words ? { words } : {}) });
+      const no = (why?: LookRefusal, words?: string) => (notes.why(ask.id, askWhy(why, !!words)), say({ t: "refused", id: ask.id, ...(why ? { why } : {}), ...(words ? { words } : {}) }));
       if (!pubkey) return no();
       if (guest) return no("guest");
       if (vr && !app) return no(undefined, LOOK_WORDS.inVr);
@@ -848,7 +911,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       dropPending();
       const id = ask.id;
       const asked: Asked = "event" in read ? { what: "look", event: read.event, ...(read.files.length ? { files: read.files } : {}) } : { what: "look", event: buildLookNote(read.parts, read.model, Date.now() / 1000) };
-      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -856,7 +919,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // An item the person makes (the Forge, 2026-12-16): its description, built here in NSWP's tags, and its files,
       // saved and signed on BitLogin's own page at one press. Asked each time: never via propose, so a world can't
       // replace one of their own items unseen. Never a script, never a sale (itemAsk.ts). Never for a guest.
-      const no = (why?: ItemRefusal) => say({ t: "refused", id: ask.id, ...(why ? { why } : {}) });
+      const no = (why?: ItemRefusal) => (notes.why(ask.id, askWhy(why, vr && !app)), say({ t: "refused", id: ask.id, ...(why ? { why } : {}) }));
       if (!pubkey) return no();
       if (guest) return no("guest");
       if (vr && !app) return no();
@@ -865,7 +928,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!askGates.item.take(Date.now())) return no("slow");
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "item", event: read.event as ItemNote, files: read.files }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: { what: "item", event: read.event as ItemNote, files: read.files }, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -876,7 +939,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A note the world proposes is prepared here, as for BitLogin's page: only a careful kind that may be asked,
       // with this site's mark. Anything else is refused, as there.
       const proposed = ask.t === "propose" ? prepareAsked(ask.event, site, Date.now() / 1000) : null;
-      if (!pubkey || (ask.t === "propose" && !proposed) || !askGates[what as Exclude<Asked["what"], "backlog">].take(Date.now())) return refuse();
+      if (!pubkey || (ask.t === "propose" && !proposed)) return refuse("bad-request");
+      if (!askGates[what as Exclude<Asked["what"], "backlog">].take(Date.now())) return refuse("too-often");
       return vrHandler.handle((proposed ? { t: "propose", id: ask.id, event: proposed } : ask) as unknown as VrAsk);
     }
 
@@ -886,26 +950,29 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // every answer is a press on BitLogin's page, and what is signed there is signed by BitLogin's own session.
       // Not a wallet: an application asks for one through the widget, at its own address.
       const asked: Asked | null = app && ask.t === "wallet" ? null : ask.t === "wallet" ? { what: "wallet" } : ask.t === "pay" ? { what: "pay", invoice: ask.invoice } : ask.t === "tip" ? { what: "tip", sats: ask.sats, ...(ask.to ? { to: ask.to } : {}) } : ask.t === "buy" ? { what: "buy", listing: ask.listing } : ask.t === "guests" ? (app ? null : { what: "guests", world: ask.world, list: (ask.list as never) ?? null, change: ask.change, key: ask.key, none: ask.none }) : ask.t === "file-pick" ? { what: "pick" } : ask.t === "file-save" ? { what: "save", name: ask.name, type: ask.type, bytes: ask.bytes, private: ask.private } : ((event) => (event ? { what: "sign", event } : null))(prepareAsked(ask.event, site, Date.now() / 1000));
-      if (!asked || !askGates[asked.what].take(Date.now())) return refuse();
+      if (!asked) return refuse(app && ask.t === "wallet" ? "not-allowed" : "bad-request");
+      if (!askGates[asked.what].take(Date.now())) return refuse("too-often");
       // One question at a time: a new one ends the one before it.
       dropPending();
       const id = ask.id;
-      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
     if (ask.t === "encrypt" || ask.t === "decrypt" || ask.t === "read") {
       // Only an application the user approved may ask, and BitLogin's worker holds it to what they approved.
-      if (!app || (ask.t !== "encrypt" && !gates.read.take(Date.now()))) return refuse();
+      if (!app) return refuse("not-allowed");
+      if (ask.t !== "encrypt" && !gates.read.take(Date.now())) return refuse("too-often");
       // A BitBlocks app holding its set with no Allow (docs/no-allow.md NA9): a NIP-60 wallet record is money, so it is
       // opened only once the person says yes on BitLogin's page, each time. The record stays here until then.
       const record = ask.t === "read" && typeof ask.event === "object" && ask.event ? (ask.event as { kind?: unknown; created_at?: unknown }) : null;
       if (visitor && record && typeof record.kind === "number" && MONEY_RECORD_KINDS.includes(record.kind)) {
-        if (!wantedAsks || !pubkey || !askGates.unseal.take(Date.now())) return refuse();
+        if (!wantedAsks || !pubkey) return refuse("not-allowed");
+        if (!askGates.unseal.take(Date.now())) return refuse("too-often");
         dropPending();
         const id = ask.id;
         const created = typeof record.created_at === "number" && Number.isInteger(record.created_at) && record.created_at >= 0 ? record.created_at : 0;
-        pending = { id, ask: { what: "unseal", kind: record.kind, created }, sealed: record, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+        pending = { id, ask: { what: "unseal", kind: record.kind, created }, sealed: record, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
         return say({ t: "asking", id });
       }
       try {
@@ -916,122 +983,122 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
               ? await headless.appEncrypt(ask.peer, ask.text, ask.scheme)
               : await headless.appDecrypt(ask.peer, ask.text, ask.scheme);
         return say({ t: "text", id: ask.id, text });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
     if (ask.t === "save" || ask.t === "find" || ask.t === "open") {
       // What a world keeps for its visitor (NSWP-12). Not for an application. The worker does all of it, for the
       // site the hand-off was sealed for: where a save is kept, what is in it and the count are never the site's.
-      if (app) return refuse();
+      if (app) return refuse("not-allowed");
       try {
         if (ask.t === "find") return say({ t: "found", id: ask.id, d: await headless.worldFind(ask.slot) });
         if (ask.t === "open") return say({ t: "opened", id: ask.id, ...(await headless.worldOpen(ask.event)) });
         const save = await headless.worldSave(ask.slot, ask.data);
-        if (save.pubkey !== pubkey) return refuse();
+        if (save.pubkey !== pubkey) return refuse("account-changed");
         return say({ t: "signed", id: ask.id, event: save });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
     if (ask.t === "follow") {
       // Only a world the user let change who they follow, by name, in the window. The worker checks the list is
       // theirs, looks at their relays itself, makes the one change and counts it.
-      if (app || !more.includes("follows")) return refuse();
+      if (app || !more.includes("follows")) return refuse("not-allowed");
       // A visitor with no grant here: "are you sure?" on BitLogin's page first (docs/no-allow.md NA2).
       if (visitor && !noAsk) {
-        if (!askGates.follow.take(Date.now())) return refuse();
+        if (!askGates.follow.take(Date.now())) return refuse("too-often");
         dropPending();
         const id = ask.id;
-        pending = { id, ask: { what: "follow", ...(ask.add ? { add: ask.add } : { remove: ask.remove! }) }, list: ask.list, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+        pending = { id, ask: { what: "follow", ...(ask.add ? { add: ask.add } : { remove: ask.remove! }) }, list: ask.list, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
         return say({ t: "asking", id });
       }
       try {
         const list = await headless.worldFollow(ask.list, ask.add ? { add: ask.add } : { remove: ask.remove! });
-        if (list.pubkey !== pubkey) return refuse();
+        if (list.pubkey !== pubkey) return refuse("account-changed");
         return say({ t: "signed", id: ask.id, event: list });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
     if (ask.t === "bagAdd") {
       // For a guest, unasked; for an account, only a world it let put things in its bag, by name, in the window.
       // Only an item the world's own file says it offers. The worker finds the bag, checks the item and counts.
-      if (app || !(guest || more.includes("items"))) return refuse();
-      const no = (why: BagRefusal) => say({ t: "refused", id: ask.id, why });
+      if (app || !(guest || more.includes("items"))) return refuse("not-allowed");
+      const no = (why: BagRefusal) => (notes.why(ask.id, "bad-request"), say({ t: "refused", id: ask.id, why }));
       const offered = offeredWith(await readWorldFile(site)).find((one) => one.item === ask.item);
       if (!offered) return no("item");
       try {
         const answer = await headless.worldBagAdd(ask.item, ask.bag, offered.relays);
         if ("why" in answer) return no(answer.why);
-        if (answer.event.pubkey !== pubkey) return refuse();
+        if (answer.event.pubkey !== pubkey) return refuse("account-changed");
         return say({ t: "bagAdded", id: ask.id, event: answer.event, ...(answer.had ? { had: true as const } : {}) });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
     if (ask.t === "score" || ask.t === "achieve") {
       // For any world its visitor allowed, and not for an application. Built whole in the worker, for the site the
       // hand-off was sealed for.
-      if (app) return refuse();
+      if (app) return refuse("not-allowed");
       try {
         const score = ask.t === "score" ? await headless.worldScore(ask.world, ask.board, ask.score, { ...(ask.title ? { title: ask.title } : {}), ...(ask.format ? { format: ask.format } : {}) }) : await headless.worldAchieve(ask.world, ask.achievement, ask.title);
-        if (score.pubkey !== pubkey) return refuse();
+        if (score.pubkey !== pubkey) return refuse("account-changed");
         return say({ t: "signed", id: ask.id, event: score });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
     if (ask.t === "seal" || ask.t === "unwrap" || ask.t === "reach" || ask.t === "messagesAuth") {
       // Only a world the user let send and read their private messages, by name, in the window.
-      if (app || !more.includes("messages")) return refuse();
+      if (app || !more.includes("messages")) return refuse("not-allowed");
       try {
         // A relay that asked Messages to sign in (docs/message-relay-sign-in.md): built whole in the worker.
         if (ask.t === "messagesAuth") {
-          if (guest) return refuse();
+          if (guest) return refuse("guest");
           const auth = await headless.messagesAuth(ask.relay, ask.challenge);
-          if (auth.pubkey !== pubkey || auth.kind !== 22242) return refuse();
+          if (auth.pubkey !== pubkey || auth.kind !== 22242) return refuse("account-changed");
           return say({ t: "signed", id: ask.id, event: auth });
         }
         if (ask.t === "unwrap") return say({ t: "message", id: ask.id, message: await headless.worldUnwrap(ask.event) });
         if (ask.t === "reach") {
           const list = await headless.worldReach(ask.relays);
-          if (list.pubkey !== pubkey) return refuse();
+          if (list.pubkey !== pubkey) return refuse("account-changed");
           return say({ t: "signed", id: ask.id, event: list });
         }
         const sealed = await headless.worldSeal(ask.to, ask.text);
-        if (sealed.message.pubkey !== pubkey || sealed.seals.some((seal) => seal.pubkey !== pubkey)) return refuse();
+        if (sealed.message.pubkey !== pubkey || sealed.seals.some((seal) => seal.pubkey !== pubkey)) return refuse("account-changed");
         return say({ t: "sealed", id: ask.id, message: sealed.message, seals: sealed.seals });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
     if (ask.t === "sessionsAuth" || ask.t === "sessionsSeal" || ask.t === "sessionsOpen") {
       // Your sessions relay (docs/sessions-relay.md): never for an application's set. The worker holds the rest: the
       // relay set with the account, and this site being that relay's own address, read again before each sign-in.
-      if (app) return refuse();
+      if (app) return refuse("not-allowed");
       try {
         if (ask.t === "sessionsAuth") {
           const auth = await headless.sessionsAuth(ask.relay, ask.challenge);
-          if (auth.pubkey !== pubkey || auth.kind !== 22242) return refuse();
+          if (auth.pubkey !== pubkey || auth.kind !== 22242) return refuse("account-changed");
           return say({ t: "signed", id: ask.id, event: auth });
         }
         if (ask.t === "sessionsSeal") {
           const sealed = await headless.sessionsSeal(ask.to, ask.text, ask.replyTo);
-          if (sealed.message.pubkey !== pubkey || sealed.seals.some((seal) => seal.pubkey !== pubkey)) return refuse();
+          if (sealed.message.pubkey !== pubkey || sealed.seals.some((seal) => seal.pubkey !== pubkey)) return refuse("account-changed");
           return say({ t: "sessionsSealed", id: ask.id, message: sealed.message, seals: sealed.seals });
         }
         const opened = await headless.sessionsOpen(ask.event);
-        if ("refused" in opened) return say({ t: "refused", id: ask.id, ...(opened.refused === "not-sessions" ? { why: "not-sessions" as const } : {}) });
+        if ("refused" in opened) return (notes.why(ask.id, "worker-refused"), say({ t: "refused", id: ask.id, ...(opened.refused === "not-sessions" ? { why: "not-sessions" as const } : {}) }));
         return say({ t: "sessionsMessage", id: ask.id, message: opened.message });
-      } catch {
-        return refuse();
+      } catch (err) {
+        return refuse(workerWhy(err));
       }
     }
 
@@ -1039,15 +1106,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Not for an application: it is held to the set the user read. Counted apart from notes, so that signing
       // in does not use up a post. The worker builds all of it, for the site the hand-off was sealed for.
       // For an application only where the set it was approved for signs the pass's kind (passAllowed).
-      if (!passAllowed(app) || ask.session === pubkey || !passGate.take(Date.now())) return refuse();
+      if (!passAllowed(app) || ask.session === pubkey) return refuse(ask.session === pubkey ? "bad-request" : "not-allowed");
+      if (!passGate.take(Date.now())) return refuse("too-often");
       try {
         const pass = await headless.roomPass(ask.session);
         // Signed by the account, or (Way 2) by the headset's own key, with the account's grant for it beside it.
         if (pass.pubkey !== (deviceGrant ? devicePub : pubkey)) return refuse();
         say({ t: "signed", id: ask.id, event: pass, ...(deviceGrant ? { device: deviceGrant } : {}) });
         void headless.touchSignerGrant(site, gate.times(), undefined, passGate.times()).catch(() => {});
-      } catch {
-        refuse();
+      } catch (err) {
+        refuse(workerWhy(err));
       }
       return;
     }
@@ -1057,7 +1125,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     const prepared = app ? prepareForApp(app, ask.event, site, now / 1000) : guest ? prepareForGuest(ask.event, site, now / 1000) : prepareForSite(ask.event, site, now / 1000);
     if (!prepared) {
       noteRefusal({ site, why: app ? whyAppRefuses(app, ask.event, site) : "What it asked to sign isn't something BitLogin signs for a site.", fix: "site" });
-      return refuse();
+      return refuse("not-allowed");
     }
     // A visitor with no grant here: a note asks "are you sure?" on BitLogin's page first; a reaction doesn't
     // (docs/no-allow.md NA2).
@@ -1065,36 +1133,37 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // person on BitLogin's page, each time, as `propose` puts one. Signed there, at the yes.
     if (visitor && app && prepared.kind === 5) {
       const asked = prepareAsked(ask.event, site, now / 1000);
-      if (!wantedAsks || !asked || !askGates.sign.take(now)) return refuse();
+      if (!wantedAsks || !asked) return refuse(asked ? "not-allowed" : "bad-request");
+      if (!askGates.sign.take(now)) return refuse("too-often");
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
     // The one note a whole batch's yes covers (batch.ts): spent by the next note, whether or not it would have asked.
     const covered = prepared.kind === 1 && batchPost.use(pubkey, site, now);
     if (visitor && !noAsk && !app && !guest && prepared.kind === 1 && !covered) {
-      if (!askGates.post.take(now)) return refuse();
+      if (!askGates.post.take(now)) return refuse("too-often");
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "post", event: prepared }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: { what: "post", event: prepared }, timer: setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
     const counted = app ? limitClass(prepared.kind) : null;
     if (!(counted ? gates[counted] : gate).take(now)) {
       noteRefusal({ site, why: "It asked BitLogin to sign more often than BitLogin allows a site, so the rest were refused for a while.", fix: "wait" });
-      return refuse();
+      return refuse("too-often");
     }
     try {
       const signed = await headless.signEvent(prepared);
-      if (signed.pubkey !== pubkey) return refuse();
+      if (signed.pubkey !== pubkey) return refuse("account-changed");
       say({ t: "signed", id: ask.id, event: signed });
       // Counted where loading the page again can't lose the count. What an application signs on timers is not
       // written down each time: that count starts again with the page, and is generous either way.
       if (!counted) void headless.touchSignerGrant(site, gate.times()).catch(() => {});
       else if (counted !== "quiet") void headless.touchSignerGrant(site, gates.public.times(), gates.sensitive.times()).catch(() => {});
-    } catch {
-      refuse();
+    } catch (err) {
+      refuse(workerWhy(err));
     }
   };
 
@@ -1121,7 +1190,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     name = fromName ?? null;
     gate = createSignGate();
     passGate = createSignGate(passLimits);
-    dropPending();
+    dropPending("gone");
     // Another account's receipts are not this one's: what was held is let go until BitLogin's page hands over more.
     forgetHeld();
     // A site the user left "remember" ticked for is kept, so they are not asked again when its page is next
@@ -1156,8 +1225,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       try {
         const recipient = await helloKeys.for(msg.nonce, e.source);
         // A suspended frame can miss its timer. Never reconfirm expired consent to a waiting window.
-        if (pending?.reviewUntil !== undefined && Date.now() >= pending.reviewUntil) dropPending();
+        if (pending?.reviewUntil !== undefined && Date.now() >= pending.reviewUntil) dropPending("time");
         asking = { nonce: msg.nonce, from: e.source };
+        if (pending) notes.shown(pending.id);
       lastWindow = asking;
         back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
       } catch {
@@ -1173,6 +1243,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!was || !pubkey || msg.review !== (was.ask.what === "backlog" ? was.ask.review : undefined)) return back({ t: "done", nonce: msg.nonce, ok: false });
       clearTimeout(was.timer);
       pending = null;
+      const yes = !!(msg.batch || msg.backlog || msg.event || msg.wallet || msg.paid || msg.saved || msg.file || msg.tipped || msg.bought || msg.listed || msg.confirmed || msg.unconfirmed || msg.failed);
+      notes.pressed(was.id, yes);
       let reply: SignerReply = { t: "refused", id: was.id };
       if (was.ask.what === "batch") {
         const result = msg.batch !== undefined ? readBatchResult(msg.batch, was.ask.files) : null;
@@ -1243,7 +1315,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         // Opened here, at the person's yes, by the worker that holds the app to its set: the page never saw it.
         try {
           reply = { t: "text", id: was.id, text: await headless.appDecryptEvent(was.sealed) };
-        } catch {
+        } catch (err) {
+          notes.why(was.id, workerWhy(err));
           /* refused, below */
         }
       }
@@ -1255,7 +1328,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
             // The first yes in a world is its standing yes for posting and following there (the owner, 2026-12-16).
             await keepNoAsk();
           }
-        } catch {
+        } catch (err) {
+          notes.why(was.id, workerWhy(err));
           /* refused, below */
         }
       }
@@ -1282,7 +1356,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Still at work: the wait starts again with each file, so a long save isn't dropped halfway.
       clearTimeout(now.timer);
       const id = now.id;
-      now.timer = setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS);
+      now.timer = setTimeout(() => pending?.id === id && dropPending("time"), ASK_WAIT_MS);
       return say({ t: "files-saving", id, done: msg.done, total: msg.total });
     }
     if (msg.t === "held") {
@@ -1312,11 +1386,15 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
     asking = null;
     const ok = (async () => {
+      const from = performance.now();
       try {
         const signer = await load();
         await takeHandoff(signer, await signer.acceptHandoff(msg.sealed), msg.name);
+        notes.allow("window", keptForVisit ? "this-visit" : "ok", from);
         return { ok: true, forVisit: keptForVisit };
-      } catch {
+      } catch (err) {
+        notes.allow("window", err instanceof Error && err.message.startsWith("for another ") ? "other-site" : "worker-failed", from);
+        if (pubkey) notes.ended("bad-hand-off");
         void lock();
         return { ok: false, forVisit: false };
       }

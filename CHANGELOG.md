@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · A debug log that stays on the device
+
+- When BitLogin refuses a request, its Sites page now also shows the steps that led there: what kind of request it was,
+  why it was refused, and how long it took. It can be read, copied and cleared, and is kept for a day.
+- It holds only fixed words and whole numbers: no site, account, event kind or amount. Nothing sends it, and a site
+  still hears only "refused". See docs/debug-log.md.
+
 ## Unreleased · one press for one save's files
 
 - **`file-save-batch`** (docs/files.md F6d): a world hands over every public file of one save at once; BitLogin's page

@@ -35,6 +35,18 @@
     <ul id="refused-list" class="sites-list"></ul>
     <div class="cta-row"><button id="refused-clear" class="btn secondary" type="button">Clear this list</button></div>
   </section>
+  <section id="signer-log" class="connect-card" style="margin-bottom:1rem" hidden>
+    <h2>Details for finding a fault</h2>
+    <p class="connect-small">What BitLogin was doing when it last refused something, or signed you out of a site. It holds steps and times only: no site, name, message or amount. It stays on this device unless you copy it, and is kept for a day. It can't show a request that never reached BitLogin.</p>
+    <details>
+      <summary>Read it</summary>
+      <pre id="signer-log-text" class="connect-small" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+    </details>
+    <div class="cta-row">
+      <button id="signer-log-copy" class="btn secondary" type="button">Copy</button>
+      <button id="signer-log-clear" class="btn secondary" type="button">Clear</button>
+    </div>
+  </section>
   <section class="connect-card">
     <h1>Sites you allowed to sign as you</h1>
     <p>Every site you pressed Allow for, from this browser, at this address.</p>

@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { describeAllowed, describePermissions, forgetDriveActs, forgetRefusals, inFamily, loadAllowed, loadDriveActs, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { describeAllowed, describePermissions, forgetDriveActs, forgetRefusals, forgetSignerLog, inFamily, loadAllowed, loadDriveActs, loadRefusals, loadSignerLog, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -399,6 +399,23 @@ $("refused-clear").onclick = () => {
   showRefused();
 };
 showRefused();
+// The signer's own steps before its last refusal (signerLog.ts): fixed words and times, to read or copy. Nothing sends it.
+const showSignerLog = () => {
+  const kept = loadSignerLog();
+  $("signer-log").hidden = !kept;
+  $("signer-log-text").textContent = kept ? kept.text : "";
+};
+$("signer-log-copy").onclick = () => {
+  const button = $("signer-log-copy");
+  const said = (words) => (button.textContent = words);
+  if (!navigator.clipboard) return said("Couldn't copy");
+  void navigator.clipboard.writeText($("signer-log-text").textContent).then(() => said("Copied"), () => said("Couldn't copy"));
+};
+$("signer-log-clear").onclick = () => {
+  forgetSignerLog();
+  showSignerLog();
+};
+showSignerLog();
 // What a site that holds the Drive (docs/files.md F6c) deleted or made public: one line each, a folder once.
 const ACTS = { remove: "deleted", removeOther: "deleted another app's file", share: "made public" };
 const showActs = () => {

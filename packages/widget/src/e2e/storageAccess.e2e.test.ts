@@ -328,8 +328,22 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await worldState(page);
       expect((await askWorld(page, note("three"))).reply).toMatchObject({ t: "signed", event: { kind: 1, content: "three" } });
       // BitLogin's /sites/ lists the world, and Ask again puts the question back.
+      // A refusal, first: the world hears only "refused", and the Sites page shows the person why (docs/debug-log.md).
+      expect((await askWorld(page, { t: "sign", event: { kind: 30078, content: "secret words", tags: [["d", "x"]], created_at: Math.floor(Date.now() / 1000) } })).reply).toEqual({ nswp: "nswp-signer", v: 1, t: "refused", id: expect.any(String) });
       const sites = await context.newPage();
       await sites.goto(`${signIn}/sites/`);
+      await sites.locator("#signer-log").waitFor({ state: "visible", timeout: 30_000 });
+      await sites.locator("#signer-log summary").click();
+      const log = await sites.locator("#signer-log-text").innerText();
+      expect(log).toContain("ask sign · result refused · why not-allowed");
+      // This page's own steps only: the world was loaded again since the yes above.
+      expect(log).toContain("found · who visitor");
+      for (const never of [world, new URL(world).host, me, "secret words", "30078"]) expect(log).not.toContain(never);
+      await sites.locator("#signer-log-clear").click();
+      await sites.locator("#signer-log").waitFor({ state: "hidden" });
+      await sites.reload();
+      await sites.locator("#sites").waitFor({ state: "attached" });
+      expect(await sites.locator("#signer-log").isVisible()).toBe(false);
       const row = sites.locator(`#no-ask-list li[data-site="${world}"]`);
       await row.waitFor({ timeout: 60_000 });
       await row.locator("button", { hasText: "Ask again" }).click();

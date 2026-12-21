@@ -36,6 +36,7 @@ export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vr
 export { describeAsked, describeFollow, type AskedWords } from "./careful.js";
 export { encodeNpub } from "@bitlogin/core/nostr";
 export { forgetRefusals, loadRefusals, type Refusal, type RefusalFix } from "./refusals.js";
+export { forgetSignerLog, loadSignerLog } from "./signerLog.js";
 export { forgetDriveActs, loadDriveActs, type DriveAct } from "./driveApi.js";
 export { readTypedAddress } from "./takeBack.js";
 export { LOOK_PARTS, LOOK_WORDS, lookLines, readLookNote, type LookModel, type LookParts } from "./look.js";

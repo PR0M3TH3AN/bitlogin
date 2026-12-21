@@ -22,6 +22,8 @@ export interface StorageHandle {
   /** A method too: a channel to BitLogin's own pages and frames on that storage. */
   BroadcastChannel?(name: string): BroadcastChannel;
   indexedDB?: IDBFactory;
+  /** BitLogin's own, as its pages read it: a framed page's plain one is kept apart for each world. */
+  localStorage?: Storage;
 }
 
 type AccessDocument = Document & {
