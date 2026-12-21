@@ -792,6 +792,9 @@ export class WorkerClient {
   blossomAuth(payload: WorkerActionMap["blossomAuth"][0]) {
     return this.call("blossomAuth", payload);
   }
+  bitrelayFiles(payload: WorkerActionMap["bitrelayFiles"][0]) {
+    return this.call("bitrelayFiles", payload);
+  }
   blossomServers(ranked = false) {
     return this.call("blossomServers", ranked ? { ranked: true } : {});
   }

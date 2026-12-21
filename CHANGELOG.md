@@ -7,6 +7,12 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · the Drive: from other apps
+
+- **"From other apps"**: a folder at the top of the Drive showing what the person's servers hold for them that the
+  Drive doesn't name. Move one into the Drive, make a private copy, or delete it (docs/files.md F6b).
+  BitRelay's own list for blossom.bitblocks.network; BUD-02 list elsewhere.
+
 ## Unreleased · Agents backlog review
 
 - Check `client.supportsBacklogImport === true` after sign-in. After signing, a separate `reviewBacklog({op: "import", owner, roster, events}, {show})` review can publish the exact proposals to BitRelay. Check each returned status and refresh relay history. No new permission is required.
@@ -40,6 +46,7 @@ would plausibly want. Newest first.
 ## 2026-12-17 (optional speed-test report)
 
 - On the official site's `/speed/` page, visitors can send the two median benchmark times to BitPulse after a local test. The account pages, embedded signer, crypto workers and vendored widget are unchanged. No consumer update is required.
+
 
 ## 2026-12-17 (the Drive inside BitRelay's page)
 

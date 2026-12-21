@@ -89,7 +89,7 @@ it.skipIf(!existsSync(chromium.executablePath()))("navigates Files without sendi
     await page.evaluate("select(1)");
     await page.waitForSelector("#files-list [data-folder]");
     await ask();
-    await page.locator(".files-name").evaluate(node => { node.textContent = "Changed"; });
+    await page.locator("#files-list [data-folder] .files-name").evaluate(node => { node.textContent = "Changed"; });
     await page.waitForFunction("sent.at(-1) === ''");
     await page.evaluate("select(2)");
     expect(await page.locator("#files-path").innerText()).toBe("Files");

@@ -52,7 +52,7 @@ export async function startMockBlossom(): Promise<MockBlossom> {
     if (!(Number(tag("expiration")[0]) > now)) return { error: "expired" };
     if (tag("t")[0] !== verb) return { error: "wrong verb" };
     if (tag("server").length && !tag("server").includes(self.answersAs || new URL(self.url).hostname)) return { error: "for another server" };
-    if (!tag("x").includes(sha256)) return { error: "for another blob" };
+    if (verb !== "list" && !tag("x").includes(sha256)) return { error: "for another blob" };
     return { pubkey: event.pubkey };
   };
 
@@ -67,6 +67,15 @@ export async function startMockBlossom(): Promise<MockBlossom> {
       if (req.method === "OPTIONS") return say(204);
       const body = Buffer.concat(chunks);
 
+      // BUD-02: what it holds for a key, to that key's own list permission only.
+      const listed = /^\/list\/([0-9a-f]{64})$/u.exec(path);
+      if (listed && req.method === "GET") {
+        const who = authorised(req, "list", "");
+        if ("error" in who) return say(401, { "x-reason": who.error });
+        if (who.pubkey !== listed[1]) return say(403, { "x-reason": "not yours" });
+        const mine = [...self.blobs].filter(([, b]) => b.owner === listed[1]).map(([hash, b]) => ({ sha256: hash, size: b.bytes.length, type: b.type, url: `${self.url}/${hash}`, uploaded: 1_800_000_000 }));
+        return say(200, { "content-type": "application/json" }, JSON.stringify(mine));
+      }
       if (path === "/upload" && (req.method === "PUT" || req.method === "HEAD")) {
         const head = req.method === "HEAD";
         const sha256 = head ? String(req.headers["x-sha-256"] ?? "") : createHash("sha256").update(body).digest("hex");

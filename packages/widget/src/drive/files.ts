@@ -3,8 +3,8 @@
  * index (tree.ts), the servers (blossom.ts) and where the index is kept
  * (worker/driveStore.ts), brought together. Runs on a page of BitLogin's own.
  */
-import { BlossomError, checkUpload, deleteBlob, downloadBlob, openFile, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type UploadCheck } from "./blossom.js";
-import { cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
+import { BlossomError, checkUpload, deleteBlob, downloadBlob, listBlobs, openFile, readListed, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type ListedBlob, type UploadCheck } from "./blossom.js";
+import { cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, SUGGESTED_SERVER, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
 import type { DriveSave, DriveState, RankedServer } from "../worker/driveStore.js";
 
 export interface FilesStore {
@@ -15,6 +15,15 @@ export interface FilesStore {
   /** The browser's own copy, asking no relay. Optional. */
   peek?(): Promise<DriveState>;
   setServers(servers: string[]): Promise<string[]>;
+  /** The account's key, for a server's list of what it holds (BUD-02). Optional: without it, "From other apps" is empty. */
+  pubkey?(): Promise<string>;
+  /** One page of BitRelay's list of this key's files (GET /v1/me/files), signed by the worker. Optional. */
+  relayFiles?(cursor?: string): Promise<{ status: number; body: unknown }>;
+}
+
+/** A file on one of the person's servers that their Drive doesn't name: put there by another app. */
+export interface OtherFile extends ListedBlob {
+  server: string;
 }
 
 /** Paying a server that asks (BUD-07), from the person's own ecash wallet. */
@@ -190,6 +199,53 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       const blobs = "file" in target ? [drive.deleteFile(target.file)].filter((blob): blob is DriveFile => !!blob) : drive.deleteFolder(target.folder);
       await persist();
       await forget(blobs);
+    },
+    /**
+     * "From other apps" (the Drive everywhere, 2026-12-17): what the person's servers hold for their key that the Drive
+     * doesn't name. BitRelay's own list for blossom.bitblocks.network, BUD-02 elsewhere. A server that won't say is
+     * left out, and named in `unlisted`.
+     */
+    async others(): Promise<{ files: OtherFile[]; unlisted: string[] }> {
+      const named = new Set<string>();
+      for (const folder of drive.folders()) for (const file of folder.files) named.add(file.sha256);
+      const files: OtherFile[] = [];
+      const unlisted: string[] = [];
+      for (const server of servers) {
+        try {
+          let listed: ListedBlob[] = [];
+          if (server === SUGGESTED_SERVER && store.relayFiles) {
+            let cursor: string | undefined;
+            for (let page = 0; page < 50; page++) {
+              const got = await store.relayFiles(cursor);
+              if (got.status !== 200 || !got.body || typeof got.body !== "object") throw new Error("not listed");
+              const body = got.body as { items?: unknown; nextCursor?: unknown };
+              listed.push(...readListed(body.items, server));
+              cursor = typeof body.nextCursor === "string" && body.nextCursor ? body.nextCursor : undefined;
+              if (!cursor) break;
+            }
+          } else if (store.pubkey) listed = await listBlobs(server, await store.pubkey(), store.auth);
+          for (const blob of listed) if (!named.has(blob.sha256) && !files.some((f) => f.sha256 === blob.sha256)) files.push({ ...blob, server });
+        } catch {
+          unlisted.push(server);
+        }
+      }
+      return { files: files.sort((a, b) => b.uploaded - a.uploaded), unlisted };
+    },
+    /** Takes a file from another app into the Drive, in a folder, under a name: public, as it already is. */
+    async adopt(other: OtherFile, folderId: string, name: string): Promise<DriveFile> {
+      drive.folder(folderId);
+      const added = drive.addFile(folderId, { name, sha256: other.sha256, size: other.size, type: other.type || "application/octet-stream", servers: [other.server] });
+      await persist();
+      return added;
+    },
+    /** A private copy of another app's file, sealed and saved in a folder. The original stays where it was. */
+    async sealCopy(other: OtherFile, folderId: string, name: string): Promise<DriveFile> {
+      const bytes = await downloadBlob(other.server, other.sha256, store.auth);
+      return this.put(folderId, { name, type: other.type, bytes }, { private: true });
+    },
+    /** Deletes another app's file from its server (BUD-12). */
+    async removeOther(other: OtherFile): Promise<boolean> {
+      return deleteBlob(other.server, other.sha256, store.auth);
     },
     usage: () => drive.usage(),
     ROOT
