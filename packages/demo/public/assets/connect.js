@@ -1029,6 +1029,8 @@ const askPay = async () => {
       if (on) moneyGoes(question);
       else moneyOver(question);
     },
+    // Nobody knows whether it was paid: its site hears nothing, since "no" may not be true.
+    closed: () => leave(),
     done: (paid) => void answered(!paid ? null : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
   });
 };

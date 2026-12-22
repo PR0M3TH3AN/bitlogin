@@ -13,7 +13,9 @@ would plausibly want. Newest first.
   "unconfirmed", and has the receipt when it next asks.
 - The panel tells the page showing it `busy` while something is under way, and when it is over (docs/sign-in-window.md
   §SW19.8). A client that keeps the panel can wait for that before it lets the frame go.
-- A tip or an invoice that couldn't be paid is answered "no" when the panel was put away meanwhile.
+- A tip or an invoice that couldn't be paid is answered "no" when the panel was put away meanwhile. Where the mint
+  doesn't say whether it was paid, within 90 seconds, the person is told so, and to check their wallet before paying
+  again, and the site isn't told "no".
 
 ## Unreleased · A purchase is kept until its payment is known
 

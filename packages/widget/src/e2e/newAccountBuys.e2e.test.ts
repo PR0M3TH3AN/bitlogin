@@ -573,6 +573,103 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 420_000);
 
+  it("a payment a site asked for: hidden or on screen, a clear failure is a no, and one nobody knows of is not", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await made(context);
+      await fundWallet(context, mint);
+      // The wallet's own code, but each payment waits to be let through, and may be told there isn't enough: the one
+      // way it stops before the mint is asked, which can't be brought about from outside after the press.
+      let go: (what: "pay" | "not-enough") => void = () => {};
+      let waiting = 0;
+      await context.route("**/held-payment", async (route) => {
+        const said = new Promise<string>((done) => (go = done));
+        waiting++;
+        await route.fulfill({ body: await said });
+      });
+      await context.route("**/vendor/bitlogin/bitlogin-ecash.js*", (route) =>
+        route.request().url().includes("real")
+          ? route.continue()
+          : route.fulfill({
+              contentType: "text/javascript",
+              body: `export * from "./bitlogin-ecash.js?real"; import { createEcashWallet as real } from "./bitlogin-ecash.js?real";
+export const createEcashWallet = (...a) => { const w = real(...a); return { ...w, pay: async (q) => {
+  if ((await (await fetch("/held-payment")).text()) === "not-enough") throw Object.assign(new Error("Not enough."), { name: "EcashError", code: "not-enough" });
+  return w.pay(q); } }; };`
+            })
+      );
+      const panel = page.frameLocator("#panel");
+      let at = "";
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      const heard = (id: string) => inWorld().evaluate((i) => (window as any).heard.filter((m: any) => m.id === i).map((m: any) => m.t), id);
+      const busy = () => page.evaluate(() => (window as any).said.filter((m: any) => m.t === "busy").map((m: any) => m.busy));
+      const putAway = () => page.evaluate(() => (window as any).hidePanel());
+      /** A world of its own asks for 40 sats, and Pay is pressed: the payment is then waiting to be let through. */
+      const pressed = async () => {
+        at = await freshWorld();
+        await page.evaluate((to) => (window as any).goTo(to), at);
+        await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+        await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+        const invoice = mint.invoice(40);
+        await inWorld().evaluate((i) => (window as any).ask("p", { t: "pay", invoice: i }), invoice);
+        await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking"]);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+        await panel.locator('[data-ecash="confirm"]').waitFor({ state: "visible", timeout: 60_000 });
+        await page.waitForTimeout(1200);
+        const before = waiting;
+        await panel.locator("#ecash-pay-yes").click();
+        await expect.poll(() => waiting, { timeout: 30_000 }).toBe(before + 1);
+        expect(await busy()).toEqual([true]);
+        return invoice;
+      };
+
+      // ---- Hidden, and the mint was never asked: a plain no, and busy is over.
+      await pressed();
+      await putAway();
+      expect(await heard("p"), "nothing is said while it isn't known").toEqual(["asking"]);
+      go("not-enough");
+      await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "refused"]);
+      await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+      expect(mint.paid).toEqual([]);
+
+      // ---- Hidden, and paid: its site hears so.
+      const invoice = await pressed();
+      await putAway();
+      go("pay");
+      await expect.poll(() => heard("p"), { timeout: 60_000 }).toEqual(["asking", "paid"]);
+      expect(mint.paid).toEqual([invoice]);
+      await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+
+      // ---- Hidden, and nobody knows: nothing is said.
+      await pressed();
+      await putAway();
+      mint.nextMelt = "cut";
+      go("pay");
+      await expect.poll(busy, { timeout: 60_000 }).toEqual([true, false]);
+      expect(await heard("p")).toEqual(["asking"]);
+
+      // ---- On screen, and nobody knows: said so, with Close alone, and Close says nothing to the site.
+      await pressed();
+      mint.nextMelt = "cut";
+      go("pay");
+      await panel.locator("#ecash-error").filter({ hasText: "Check your wallet in a few minutes before you pay again." }).waitFor({ timeout: 60_000 });
+      expect(await panel.locator("#ecash-confirm-title").textContent()).toBe("This may have been paid");
+      expect(await panel.locator("#ecash-pay-yes").isVisible(), "not offered again").toBe(false);
+      expect(await panel.locator("#ecash-pay-no").textContent()).toBe("Close");
+      if (SHOTS) await page.locator("#panel").screenshot({ path: join(SHOTS, "unclear-payment.png") });
+      await panel.locator("#ecash-pay-no").click();
+      await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"));
+      await putAway();
+      await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+      expect(await heard("p")).toEqual(["asking"]);
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   describe("one question after another, on one page", () => {
     let browser: Browser;
     let kept: BrowserContext;
