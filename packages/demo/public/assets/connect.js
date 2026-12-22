@@ -232,8 +232,8 @@ let codeTurn = 0;
 /** When the opening this file is the last part of began: one clock for all of it. 0 where the file is all there is. */
 let openingSince = 0;
 /** What stands on screen where a page doesn't open: the words, and the one press that tries again. */
-const offerAgain = (words, again) => {
-  status(`${words} Check your connection, then try again. Nothing was changed.`);
+const offerAgain = (words, again, advice = "Check your connection, then try again.") => {
+  status(`${words} ${advice} Nothing was changed.`);
   $("code-again").onclick = again;
   $("code-again").hidden = false;
   toClient({ t: "size", size: "tall" });
@@ -2102,6 +2102,8 @@ const OWN_PAGES = {
  * the lock holds it, opened with the PIN first (2026-11-24). The account widget below has a worker of its own, and a
  * PIN typed there opens that one alone: this one used to stay locked, and the wallet said "Sign in first".
  */
+/** Where a new worker didn't help. */
+const AGAIN_ADVICE = "If it stays like this, close your browser completely and open it again.";
 const openOwnPage = async (mode, again = false) => {
   closeEditor?.();
   closeEditor = null;
@@ -2122,7 +2124,10 @@ const openOwnPage = async (mode, again = false) => {
   // with a press that begins again on a new worker, the old one ended first with whatever it holds (2026-12-22). Where
   // that stalls as well, the press loads this page anew. An opening that comes late still opens, unless begun again.
   const began = performance.now();
-  const trouble = (how) =>
+  // What is waited for, by its name alone: said in the console where it doesn't come, and nothing else with it.
+  let waitingFor = "who is signed in";
+  const trouble = (how) => {
+    console.warn(`BitLogin panel: "${page.opening}" stopped waiting. Not answered: ${waitingFor}${again ? ", a second time" : ""}.`);
     offerAgain(`${page.opening.replace(/\.$/u, "")} ${how}`, () => {
       if (over()) return;
       // Never while a payment is under way: a page loaded anew would lose what it still has to keep.
@@ -2135,11 +2140,13 @@ const openOwnPage = async (mode, again = false) => {
       endWorker(worker);
       for (const ends of starting) ends.abort();
       void openOwnPage(mode, true);
-    });
+    }, again ? AGAIN_ADVICE : undefined);
+  };
   const slow = page.opening ? setTimeout(() => over() || trouble("is taking long."), CODE_SLOW_MS) : 0;
   const nowWho = await readWho();
   if (over()) return clearTimeout(slow);
   who = nowWho;
+  waitingFor = "a new worker";
   // A panel shown again, for the account its worker already took up, needn't take it up again: that would wait
   // behind whatever the worker is still reading (§SW19.8).
   let why = "";
@@ -2154,7 +2161,7 @@ const openOwnPage = async (mode, again = false) => {
     : worker && restoredFor === who.pubkey
       ? true
       : await session()
-          .then((worker) => worker.restore())
+          .then((worker) => ((waitingFor = "taking up the session"), worker.restore()))
           .catch((error) => {
             why = failedAs(error);
             return null;
@@ -2176,6 +2183,7 @@ const openOwnPage = async (mode, again = false) => {
     return trouble("didn't work.");
   }
   if (who && !why) why = worker?.whyNotRestored?.() ?? "";
+  waitingFor = "whether this browser is locked";
   const lock = who
     ? await theWorker()
         .then((session) => session.lockStatus())

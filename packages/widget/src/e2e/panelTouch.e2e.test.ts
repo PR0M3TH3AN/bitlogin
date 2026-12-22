@@ -567,6 +567,8 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
           await again.click();
           await line.filter({ hasText: /^Opening your wallet\.$/u }).waitFor({ timeout: 10_000 }).catch(saying);
           await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+          expect(await line.textContent()).toBe("Opening your wallet is taking long. If it stays like this, close your browser completely and open it again. Nothing was changed.");
+          expect(heard.join("\n")).toContain("Not answered: who is signed in, a second time.");
           await frame.evaluate(() => (localStorage.removeItem("trial-stall"), ((window as any).trialSamePage = true)));
           await again.click();
           await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);

@@ -10,6 +10,7 @@
 import { KEEPER_GONE, KEEPER_PORT, LEGACY_KEEPER_NAME, runKeeper } from "./lockKeeper.js";
 import { dropKeeper, takeKeeperPort } from "./keeperLink.js";
 import { LOCK_LIMITS } from "./lock.js";
+import { PAGE_STORE } from "../storage/pageStore.js";
 
 /** The frame a frame's client sends to let the session go and close (workerClient.ts CLOSE_WORKER). */
 export const CLOSE_WORKER = "bitlogin:close-worker";
@@ -31,10 +32,20 @@ export const shared = typeof (globalThis as { SharedWorkerGlobalScope?: unknown 
  */
 export const keeper = shared && (self as unknown as { name?: string }).name === LEGACY_KEEPER_NAME;
 
-/** The frame page handing over the keeper's port: taken, and not passed on as a request. */
-const keeperPortIn = (event: MessageEvent): boolean => {
+/** What to do with the port to the store the page keeps for this worker (storage/pageStore.ts). */
+let onPageStore: ((port: MessagePort) => void) | null = null;
+export function whenPageStore(on: (port: MessagePort) => void): void {
+  onPageStore = on;
+}
+
+/** The frame page handing over a port, the keeper's or its store's: taken, and not passed on as a request. */
+const portIn = (event: MessageEvent): boolean => {
   const data = event.data as { t?: unknown } | null;
   if (!data || typeof data !== "object") return false;
+  if (data.t === PAGE_STORE) {
+    if (event.ports[0]) onPageStore?.(event.ports[0]);
+    return true;
+  }
   if (data.t === KEEPER_GONE) {
     dropKeeper();
     return true;
@@ -69,7 +80,7 @@ if (keeper) {
         (self as unknown as SharedScope).close();
         return;
       }
-      if (keeperPortIn(e)) return;
+      if (portIn(e)) return;
       for (const on of listeners) on(e);
     });
     port.start();
@@ -87,7 +98,7 @@ export function toPage(message: unknown): void {
 /** Listen to the page. */
 export function fromPage(on: Listener): void {
   if (keeper) return;
-  if (!shared) return self.addEventListener("message", ((e: MessageEvent) => keeperPortIn(e) || on(e)) as EventListener);
+  if (!shared) return self.addEventListener("message", ((e: MessageEvent) => portIn(e) || on(e)) as EventListener);
   listeners.push(on);
 }
 

@@ -98,6 +98,7 @@ export { CLOSE_WORKER } from "./workerPort.js";
 import { CLOSE_WORKER } from "./workerPort.js";
 import { KEEPER_FILE, KEEPER_GONE, KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
 import { isSignInAddress } from "../embedded/permissions.js";
+import { PAGE_STORE, servePageStore, storeByPage } from "../storage/pageStore.js";
 
 /**
  * The lock-keeper (lockKeeper.ts), started only by BitLogin's own pages: on a frame's handle, or at one of BitLogin's
@@ -121,6 +122,13 @@ const ownPage = (): boolean => typeof SharedWorker === "function" && typeof loca
 
 function dedicated(url: URL): Channel {
   const worker = new Worker(url, { type: "module" });
+  // Its first word, before any question: where it finds its store, in Safari (storage/pageStore.ts).
+  let endStore: (() => void) | null = null;
+  if (storeByPage()) {
+    const { port1, port2 } = new MessageChannel();
+    endStore = servePageStore(port1);
+    worker.postMessage({ t: PAGE_STORE }, [port2]);
+  }
   const keeper = ownPage() ? keeperPort((u, o) => new SharedWorker(u, o), url, () => worker.postMessage({ t: KEEPER_GONE })) : null;
   if (keeper) worker.postMessage({ t: KEEPER_PORT }, [keeper]);
   return {
@@ -130,7 +138,10 @@ function dedicated(url: URL): Channel {
       worker.addEventListener("error", on);
       worker.addEventListener("messageerror", unreadable);
     },
-    end: () => worker.terminate()
+    end: () => {
+      worker.terminate();
+      endStore?.();
+    }
   };
 }
 

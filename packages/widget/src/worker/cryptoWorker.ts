@@ -61,7 +61,7 @@ import {
   type DecryptedConnectionRecord,
   type NwcCredential
 } from "@bitlogin/core/vault";
-import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
+import { WorkerStore } from "../storage/pageStore.js";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
 import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
@@ -160,7 +160,7 @@ import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
-import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
+import { beforeClose, fromPage, shared as onOwnStorage, toPage, whenPageStore } from "./workerPort.js";
 import { UPLOAD_STANDIN } from "../embedded/itemAsk.js";
 import { BITRELAY, BITRELAY_PATHS, claimBodyOk, memoryKey, parseMemory, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "../bitrelayEnroll.js";
 
@@ -339,7 +339,8 @@ let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers:
 let vaultRelayUrls: string[] = [...BUILTIN_VAULT_RELAYS];
 let discoveryRelayUrls: string[] = [...BUILTIN_DISCOVERY_RELAYS];
 
-const store = new IndexedDbKeyValueStore();
+const store = new WorkerStore();
+whenPageStore((port) => store.takePort(port));
 store.onClosedUnder = () => closedUnder();
 
 let hostVaultRelays = false;

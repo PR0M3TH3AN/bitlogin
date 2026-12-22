@@ -17,6 +17,7 @@ would plausibly want. Newest first.
 
 - The panel's wallet, files and purchases have one limit over the whole opening, and "Try again" begins on a new worker.
 - `createHeadlessSigner` takes `signal`: ended, also while its worker is still starting.
+- In Safari a page carries out its crypto worker's reads and writes. Copy all files of a release together, as always.
 
 ## Unreleased · Your relays
 

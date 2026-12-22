@@ -234,3 +234,10 @@ best for the visitor.
     across worlds; only a 32-byte key), and storageAccess.e2e "the lock's PIN once" (two sites' panels: the PIN once;
     Lock now in B locks A; one count of wrong tries; a world told who the visitor is and still may sign nothing; every
     frame closed and one opened within the five minutes, no PIN; past them, the PIN).
+
+## Safari: the page carries out its worker's reads and writes
+
+In Safari, and in every browser on an iPhone or iPad, a dedicated worker asks its own page for its store, over a port
+the page hands it before anything else (`storage/pageStore.ts`): what is read and written then ends with the page, as the page's own does. The page is of the same address and can open the same
+database anyway. What is stored, and how it is sealed, stays the same, and the keys stay in the worker. A worker that is
+given no port uses the browser's database itself. Other browsers are left as they were.

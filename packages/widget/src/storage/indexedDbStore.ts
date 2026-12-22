@@ -66,6 +66,13 @@ export class IndexedDbKeyValueStore implements KeyValueStore {
     return this.dbPromise;
   }
 
+  /** Not used any more: what is under way is finished first. */
+  close(): void {
+    const opening = this.dbPromise;
+    this.dbPromise = null;
+    void opening?.then((db) => db.close(), () => undefined);
+  }
+
   /** Let this connection go, unless a newer one has already taken its place. */
   private forget(which: Promise<IDBDatabase>): void {
     if (this.dbPromise === which) this.dbPromise = null;
