@@ -128,16 +128,19 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       )
     );
 
+  /** The throwaway account made last: its name and password, made up here and known to these stand-in relays alone. */
+  let lastMade = { name: "", password: "" };
   /** A throwaway account, made in the panel's own widget. */
   const signUp = async (page: Page, slot: "#widget-slot" | "#account-slot") => {
     const w = page.frameLocator("#panel").locator(`${slot} bitlogin-auth`);
     await w.locator('[data-action="goto-create"]').first().waitFor();
     await page.waitForTimeout(1000);
     await w.locator('[data-action="goto-create"]').first().click();
-    await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`buyer-${crypto.randomUUID().slice(0, 8)}`);
+    await w.locator('form[data-form="create-name"] input[name="loginName"]').fill((lastMade = { name: `buyer-${crypto.randomUUID().slice(0, 8)}`, password: "" }).name);
     await w.locator('form[data-form="create-name"] button[type="submit"]').click();
     // Not expect.poll: this runs in a hook too, where vitest doesn't allow it.
     for (const until = Date.now() + 30_000; (await w.locator("#generatedPassword").inputValue()) === ""; await page.waitForTimeout(100)) if (Date.now() > until) throw new Error("no password was offered");
+    lastMade.password = await w.locator("#generatedPassword").inputValue();
     await w.locator("#saved-check").check();
     await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
     await w.locator(".phrase-word").first().waitFor({ timeout: 120_000 });
@@ -720,6 +723,148 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await mint.close();
     }
   }, 420_000);
+
+  const FINISHING = "Finishing your payment, then signing you out.";
+  /** A world asks to buy a new listing, in BitLogin's own window. The mint's answer to the payment waits for `answer`. */
+  const beginsPaying = async (context: BrowserContext, shop: MockUnlock, d: string) => {
+    const listing = shop.listing({ d, priceSats: 500, title: "A lamp" });
+    await publish(listing.event);
+    const at = await freshWorld();
+    const world = await context.newPage();
+    await world.goto(`${at}/`);
+    await world.waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+    await world.evaluate((l) => (window as any).ask("s1", { t: "buy", listing: l }), listing.coordinate);
+    const opened = context.waitForEvent("page");
+    await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
+    const view = await opened;
+    await view.locator("#shop-yes").waitFor({ state: "visible" });
+    let answer = () => {};
+    const gate = new Promise<void>((done) => (answer = done));
+    const asked = new Promise<void>((reached) => {
+      // Its page may be gone by the time it is answered: that is what some of these try.
+      void context.route(/\/melt\/bolt11$/u, async (route) => (reached(), await gate, route.continue().catch(() => undefined)));
+    });
+    return { world, view, answer, asked, listing, pay: async () => (await view.waitForTimeout(1200), await view.locator("#shop-yes").click(), await asked) };
+  };
+  const ownPage = async (context: BrowserContext) => {
+    const page = await context.newPage();
+    await page.goto(`${signIn}/connect/`);
+    const signOut = page.locator('bitlogin-auth [data-action="logout"]').first();
+    await signOut.waitFor({ state: "visible" });
+    return { page, signOut, finishing: page.getByText(FINISHING).first(), out: page.locator('bitlogin-auth [data-action="goto-login"]').first() };
+  };
+
+  it("signing out in another tab while a purchase is being paid: it is finished first, then signed out; the window asks before it is closed, only then", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      await fundWallet(context, mint);
+      const buying = await beginsPaying(context, shop, "a-lamp-signed-out");
+      const own = await ownPage(context);
+      const asksBeforeLeaving = () => buying.view.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+      expect(await asksBeforeLeaving(), "nothing is being paid yet").toBe(false);
+      await buying.pay();
+      expect(await asksBeforeLeaving(), "a payment is going").toBe(true);
+
+      await own.signOut.click();
+      await own.finishing.waitFor();
+      if (SHOTS) await own.page.screenshot({ path: join(SHOTS, "finishing-payment.png") });
+      await own.page.waitForTimeout(3000);
+      expect(await own.finishing.isVisible(), "still signed in while it is paid").toBe(true);
+      expect(mint.paid).toEqual([]);
+
+      // ---- It answers: both parts are paid, the world has the receipt, and then the account is signed out.
+      buying.answer();
+      const told = (await (await buying.world.waitForFunction(() => (window as any).heard.find((m: any) => m.id === "s1" && m.t !== "asking"), undefined, { timeout: 120_000 })).jsonValue()) as Record<string, any>;
+      expect(told.t).toBe("bought");
+      await own.out.waitFor({ timeout: 60_000 });
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === buying.listing.coordinate);
+      expect(orders.map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort()).toEqual(orders[0]!.legs.map((leg) => leg.paymentRequest).sort());
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 420_000);
+
+  it("a tab closed or crashed while paying holds no sign-out; two tabs signing out at once both do; what was left unsent goes to its own account at its next sign-in", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    const SETTINGS = "bitlogin-pay-settings";
+    const kept = () => relays.flatMap((relay) => relay.storedEvents()).filter((event) => event.tags.some((tag) => tag[0] === "d" && tag[1] === SETTINGS));
+    const before = new Set(kept().map((event) => event.id));
+    const fresh = () => kept().filter((event) => !before.has(event.id));
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      const first = lastMade;
+      await fundWallet(context, mint);
+      // No relay takes this account's unfinished purchases for now.
+      for (const relay of relays) relay.refusePublishDTags.add(SETTINGS);
+
+      // ---- Two tabs sign out at once, during a payment. Then the paying window is closed.
+      const buying = await beginsPaying(context, shop, "a-lamp-closed");
+      const tabs = [await ownPage(context), await ownPage(context)];
+      await buying.pay();
+      await Promise.all(tabs.map((tab) => tab.signOut.click()));
+      await Promise.all(tabs.map((tab) => tab.finishing.waitFor()));
+      const closedAt = Date.now();
+      await buying.view.close();
+      await Promise.all(tabs.map((tab) => tab.out.waitFor({ timeout: 40_000 })));
+      expect(Date.now() - closedAt, "not held for the full 90 seconds").toBeLessThan(40_000);
+      buying.answer();
+      expect(fresh()).toEqual([]);
+      const buyer = [...shop.orders.values()].find((o) => o.productCoordinate === buying.listing.coordinate)!.buyerPubkey;
+
+      // ---- Another account signs in here: nothing of the first one's is sent.
+      for (const relay of relays) relay.refusePublishDTags.delete(SETTINGS);
+      await made(context);
+      const second = await ownPage(context);
+      await second.page.waitForTimeout(8000);
+      expect(fresh()).toEqual([]);
+      await second.signOut.click();
+      await second.out.waitFor();
+
+      // ---- The first account again: its unfinished purchase is sent, as its own.
+      await second.out.click();
+      const form = second.page.locator('bitlogin-auth form[data-form="login"]').first();
+      await form.locator('input[name="loginName"]').fill(first.name);
+      await form.locator('input[name="password"]').fill(first.password);
+      await form.locator('button[type="submit"]').click();
+      await second.signOut.waitFor({ state: "visible", timeout: 120_000 });
+      await expect.poll(() => [...new Set(fresh().map((event) => event.pubkey))], { timeout: 30_000 }).toEqual([buyer]);
+
+      // ---- A window that crashes while paying.
+      await context.unroute(/\/melt\/bolt11$/u);
+      const again = await beginsPaying(context, shop, "a-lamp-crashed");
+      const last = await ownPage(context);
+      await again.pay();
+      await last.signOut.click();
+      await last.finishing.waitFor();
+      const crashedAt = Date.now();
+      const crashed = again.view.waitForEvent("crash");
+      const cdp = await context.newCDPSession(again.view);
+      void cdp.send("Page.crash").catch(() => undefined);
+      await crashed;
+      await last.out.waitFor({ timeout: 40_000 });
+      expect(Date.now() - crashedAt, "not held for the full 90 seconds").toBeLessThan(40_000);
+      again.answer();
+    } finally {
+      for (const relay of relays) relay.refusePublishDTags.delete(SETTINGS);
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 480_000);
 
   it("the panel put away before paying, and while paying: the payment goes on", async () => {
     const mint = await startMockMint();

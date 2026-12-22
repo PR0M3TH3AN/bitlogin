@@ -843,7 +843,8 @@ export type WorkerActionMap = {
   /** A buyer's permission note (NIP-98) for one request to a selling service BitLogin knows. */
   unlockAuth: [{ url: string; method: "GET" | "POST"; payload?: string }, { token: string }];
   /** The person's own limit on a payment with no receipt, kept with the account. */
-  paySettingsLoad: [Record<string, never>, PaySettings];
+  /** `unsentOnly`: at a sign-in, only what this browser holds unsent for this account is sent; else nothing is asked. */
+  paySettingsLoad: [{ unsentOnly?: true }, PaySettings];
   paySettingsSave: [{ limitSats: number } | { addOrder: Omit<OpenOrder, "at"> } | { removeOrder: string } | { paidPart: { order: string; part: PaidPart } } | { triedPart: { order: string; part: TriedPart } }, PaySettings];
   /** The newest of this account's own lists for a world on relays, and whether any relay answered. */
   guestListFind: [{ subject: string; scope: "user-allow" | "user-deny" }, { event: NostrEvent | null; answered: boolean }];

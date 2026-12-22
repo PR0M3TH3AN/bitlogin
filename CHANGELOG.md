@@ -7,6 +7,18 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Signing out finishes a payment first
+
+- Signing out while BitLogin is paying, in any of its tabs, windows or panels in this browser, says "Finishing your
+  payment, then signing you out." and does so: after 90 seconds at most, and then up to 10 more to send what is left to
+  finish to the account's relays. No new payment begins meanwhile. With nothing being paid, signing out is as before.
+- In VR a world's own sign-out, and a change of account elsewhere, wait for that frame's payment the same way.
+- BitLogin's own window or tab asks before it is closed while a payment is going, in the browser's own words.
+- An unfinished purchase this browser couldn't send to its account's relays is sent at that account's next sign-in here.
+  Newer settings from another device no longer replace what was noted here as paid, or as asked of a mint: it is added.
+- Of more than 20 unfinished purchases, the oldest with nothing paid is let go first, not simply the oldest.
+- Browser data cleared, and a site taken back on another device, wait for nothing.
+
 ## Unreleased · You can leave while an invoice for adding sats is paid
 
 - An invoice made to add sats is written down, sealed in this browser, before it is shown. Its sats are taken at the next

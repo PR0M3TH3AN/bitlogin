@@ -37,7 +37,7 @@ let wallet = null;
  *   closed   () => void: a request is put away with nothing said, since whether it was paid isn't known
  *   done     ({ invoice, preimage? } | null) for a request; () for the wallet opened on its own, when Back is pressed at home
  */
-export async function openEcash({ worker, name = "", resize, request, done, closed = () => {}, active = () => true, paying = () => {}, settling = (work) => work }) {
+export async function openEcash({ worker, name = "", resize, request, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, settling = (work) => work }) {
   if (request) request = { ...request };
   /** A local copy of BitLogin may ask a lightning address on this machine. The real address never does. */
   const local = /^(?:localhost|127(?:\.[0-9]{1,3}){3}|10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})$/u.test(location.hostname);
@@ -421,6 +421,12 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-pay-no").disabled = true;
     $("ecash-note-name").disabled = true;
     const mine = quoted;
+    // A sign-out waits for a payment, and lets no new one begin.
+    if (!(await hold())) {
+      $("ecash-pay-no").disabled = false;
+      $("ecash-pay-yes").hidden = true;
+      return error("You're signing out, so nothing was paid. Sign in again to pay.");
+    }
     paying(true);
     const work = settling(wallet.pay(mine));
     const answer = (result) => ({ invoice: mine.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) });
