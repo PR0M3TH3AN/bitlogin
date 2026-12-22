@@ -99,6 +99,23 @@ describe("collecting an order that is paid", () => {
     expect([finishing("static", "execution"), finishing("execution", "static"), finishing("", "execution"), finishing("execution", "")]).toEqual(["unknown", "unknown", "execution", "execution"]);
   });
 
+  it("waits where no relay answers, and collects it once on a later page load that finds the listing", async () => {
+    const { client, kept, made, order } = await ordered("all");
+    expect(await collectAlone(client, kept, () => Promise.reject(new Error("no relay")))).toBeNull();
+    expect(await collectAlone(client, kept, async () => null)).toBeNull();
+    expect(order.receipt).toBeUndefined();
+    expect((await collectAlone(client, kept, async () => made.event))?.receipt.order).toBe(kept.order);
+    expect(service.requests.filter((r) => r.endsWith("/unlock"))).toHaveLength(1);
+  });
+
+  it("believes only a listing its own seller signed", async () => {
+    const { client, kept, made } = await ordered("all");
+    const { created_at, content, tags } = made.event;
+    const another = new NostrSigner(generatePrivateKey()).signEvent({ kind: 30078, created_at, content, tags });
+    for (const event of [another, { ...made.event, sig: "00".repeat(64) }]) expect(await collectAlone(client, kept, async () => event)).toBeNull();
+    expect(service.requests.some((r) => r.endsWith("/unlock"))).toBe(false);
+  });
+
   it("asks once where the service won't just now, and the order can be collected later", async () => {
     const { client, kept, made, order } = await ordered("all");
     service.failUnlocks = 1;

@@ -42,6 +42,18 @@ export async function paidOrder(client: CollectClient, kept: KeptOrder, listingE
   return paid ? { sats: paid.sats, finishing: finishing(paid.mode, deliveryModeOf(listingEvent, kept.listing)) } : null;
 }
 
+/** How long a question to the person waits for the listing: it only settles which words are said. */
+export const LISTING_WAIT_MS = 2500;
+/** The listing if it is found soon, else null: slow relays never keep the person from "Finish this purchase?". */
+export async function seenSoon(look: Promise<unknown>, ms = LISTING_WAIT_MS): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([look.catch(() => null), new Promise<null>((late) => (timer = setTimeout(() => late(null), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Collect one by itself, asked once: null where it isn't paid, needs a press, or the service won't just now. The order is kept then. */
 export async function collectAlone(client: CollectClient, kept: KeptOrder, listingEvent: () => Promise<unknown>, still: () => boolean = () => true): Promise<Awaited<ReturnType<UnlockClient["unlock"]>> | null> {
   try {

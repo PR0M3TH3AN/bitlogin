@@ -10,7 +10,7 @@ export { renderQrSvg } from "../qr.js";
 // Paying and buying (docs/paying.md) ride with the wallet: they are loaded where it is, and nowhere else.
 export { cleanLightningAddress, cleanSats, invoiceFromAddress, invoiceSats, cleanPayLimit, overPayLimit, PAY_LIMIT, readWorld, TipError, tipNote, type WorldWord } from "../pay/lightning.js";
 export { belongsTo, bestReceipt, cleanCoordinate, LEAST_PRICE_SATS, localService, readListing, readReceipt, receiptGood, sellerOf, underFloor, UNLOCK_SERVICES, type Listing, type Receipt, type UnlockService } from "../pay/listing.js";
-export { collectAlone, finishing, finishWords, paidOrder, type CollectClient, type Finishing, type KeptOrder } from "../pay/collect.js";
+export { collectAlone, finishing, finishWords, seenSoon, paidOrder, type CollectClient, type Finishing, type KeptOrder } from "../pay/collect.js";
 export { deliveryModeOf } from "../pay/listing.js";
 export { unlockPaid, completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PartPaidError, PurchaseError, readPlan, type BuyerKeys, type Plan, type PlanLeg, type UnlockClient } from "../pay/unlock.js";
 export { triedPart, whatBecame } from "../pay/paidPart.js";

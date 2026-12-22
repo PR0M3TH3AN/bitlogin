@@ -268,7 +268,9 @@ price or an invoice. Purchases collects it by itself, once each time the page
 is loaded, where the order's own `deliveryMode` and the seller's signed
 listing (`br:delivery-mode`) both say `static`. Where a provider would start
 work, or either is missing, or the two differ, it takes a press, and the page
-says first that work starts. Whatever the service answers short of a receipt,
+says first that work starts. Relays that are silent count as no listing: it is
+looked for again on the next page load, and the question to the person waits
+for it 2.5 seconds at most. Whatever the service answers short of a receipt,
 the order is kept.
 
 **`buy` is open at every address BitLogin signs in at** (bitlogin.network,

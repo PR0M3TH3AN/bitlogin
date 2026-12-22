@@ -293,7 +293,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     let notAsked = false;
     if (begunHere) {
       const its = clients.find(({ service }) => service.endpoint === begunHere.service)?.client;
-      const paid = its ? await foundSoon.catch(() => null).then((seen) => lib.paidOrder(its, begunHere, seen?.event)).catch(() => ((notAsked = true), null)) : null;
+      const paid = its ? await lib.seenSoon(foundSoon.then((seen) => seen?.event)).then((event) => lib.paidOrder(its, begunHere, event)).catch(() => ((notAsked = true), null)) : null;
       if (paid) return askToCollect(its, begunHere, paid);
     }
 
