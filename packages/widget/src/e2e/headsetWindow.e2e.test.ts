@@ -315,6 +315,38 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
   );
 
   it(
+    "a guest is known, and has a pass, at each of ten loads in a row; then the count holds across loads (2026-12-22)",
+    async () => {
+      const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+      try {
+        const context = await browser.newContext();
+        await serve(relays.map((r) => r.url).join(","), "guest")(context);
+        const page = await context.newPage();
+        const load = async () => {
+          await page.goto(`${WORLD}/`);
+          await page.waitForFunction(() => (window as any).bl.state().guest === true, null, { timeout: 60_000 });
+          return page.evaluate(() => (window as any).bl.state().pubkey as string);
+        };
+        const pass = () => page.evaluate(() => (window as any).bl.roomPass("ab".repeat(32)).then((e: { pubkey: string }) => e.pubkey, () => "refused") as Promise<string>);
+        const began = Date.now();
+        const guest = await load();
+        expect(await pass()).toBe(guest);
+        for (let n = 2; n <= 10; n++) {
+          expect(await load(), `load ${n}`).toBe(guest);
+          expect(await pass(), `load ${n}`).toBe(guest);
+        }
+        expect(await load()).toBe(guest);
+        const eleventh = await pass();
+        expect(Date.now() - began, "the test itself took over a minute").toBeLessThan(60_000);
+        expect(eleventh).toBe("refused");
+      } finally {
+        await browser.close();
+      }
+    },
+    300_000
+  );
+
+  it(
     "a world can open #secure, but nothing is made until the visitor goes on; closing early or partway leaves the guest as it was; the frame seals only for the window that said hello, for its own site",
     async () => {
       const relayList = relays.map((r) => r.url).join(",");

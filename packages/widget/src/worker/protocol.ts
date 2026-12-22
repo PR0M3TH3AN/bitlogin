@@ -415,14 +415,11 @@ export interface SignerSitePayload {
   visitor?: boolean;
 }
 
-export interface SignerTouchPayload {
+/** What is counted for a site, each apart: its notes and reactions, its room passes, and an application's own two. */
+export type SignedWhat = "note" | "pass" | "public" | "sensitive";
+export interface SignerCountPayload {
   site: string;
-  /** When the last signatures for this site were made, in milliseconds. */
-  signed: number[];
-  /** For an application: its sensitive signatures, counted apart. */
-  signedSensitive?: number[];
-  /** Room passes, counted apart from notes. Left as they were when absent. */
-  signedPass?: number[];
+  what: SignedWhat;
 }
 
 export interface SignerRestoreResult {
@@ -436,8 +433,6 @@ export interface SignerRestoreResult {
   until?: number;
   name?: string;
   profile?: Profile;
-  signed?: number[];
-  signedPass?: number[];
   /** Whether the take-back check is fresh, due behind the answer, or overdue and to be made before answering. */
   check?: "fresh" | "due" | "overdue";
   /** The family whose grant it was, where it was not the site's own. */
@@ -445,7 +440,6 @@ export interface SignerRestoreResult {
   /** The family a site's own grant was made within (Allow in VR, docs/vr-way.md): its family's grant stays beside it. */
   memberOf?: string;
   permissions?: AppPermissions;
-  signedSensitive?: number[];
   /** What this world was let do beyond a note and a reaction, by name. */
   more?: WorldMore[];
   /** A guest account (docs/guest-accounts.md), not yet secured. */
@@ -782,7 +776,7 @@ export type WorkerActionMap = {
   moveReady: [Record<string, never>, { to: string | null }];
   moveSeal: [{ to: string; for: string }, { sealed: { senderPublicKey: string; payload: string } | null; locked?: true }];
   moveOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { accounts: number; guest: boolean; grants: number; locked: boolean }];
-  signerTouch: [SignerTouchPayload, Record<string, never>];
+  signerCount: [SignerCountPayload, { answer: "ok" | "slow" | "unsaved" }];
   signerForget: [SignerSitePayload, Record<string, never>];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */
   signerHold: [{ site: string; receipts: NostrEvent[] }, Record<string, never>];

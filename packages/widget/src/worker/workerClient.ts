@@ -52,7 +52,7 @@ import type {
   SignerSitePayload,
   AppCryptPayload,
   AppDecryptEventPayload,
-  SignerTouchPayload
+  SignerCountPayload
 } from "./protocol.js";
 
 /**
@@ -759,8 +759,8 @@ export class WorkerClient {
     return this.call("pairOutcome", {});
   }
 
-  signerTouch(payload: SignerTouchPayload) {
-    return this.call("signerTouch", payload);
+  signerCount(payload: SignerCountPayload) {
+    return this.call("signerCount", payload);
   }
   signerForget(payload: SignerSitePayload) {
     return this.call("signerForget", payload);

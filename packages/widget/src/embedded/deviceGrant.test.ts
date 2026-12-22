@@ -88,7 +88,7 @@ describe("a headset holding its own key, in the worker", () => {
   it("asks for passes and its grant's own keeping and checks, and nothing else: refused in words, before anything is done", async () => {
     const { readFileSync } = await import("node:fs");
     const { DEVICE_ACTIONS, SIGNER_ONLY_ACTIONS } = await import("../worker/handoff.js");
-    expect([...DEVICE_ACTIONS].sort()).toEqual(["configure", "getPublicKey", "getSessionStatus", "handoffAccept", "handoffBegin", "logout", "roomPass", "signerCheck", "signerForget", "signerKeep", "signerRestore", "signerTouch"]);
+    expect([...DEVICE_ACTIONS].sort()).toEqual(["configure", "getPublicKey", "getSessionStatus", "handoffAccept", "handoffBegin", "logout", "roomPass", "signerCheck", "signerCount", "signerForget", "signerKeep", "signerRestore"]);
     // Never a raw signature, a note, a save, a message, a score, the bag or anything of the wallet.
     for (const never of ["signEvent", "worldSave", "worldFind", "worldOpen", "worldScore", "worldAchieve", "worldFollow", "worldSeal", "worldUnwrap", "worldReach", "appEncrypt", "appDecrypt", "appDecryptEvent", "signerHold", "signerHeld", "pairBegin"]) expect(DEVICE_ACTIONS.has(never), never).toBe(false);
     for (const action of DEVICE_ACTIONS) if (action !== "configure") expect(SIGNER_ONLY_ACTIONS.has(action), action).toBe(true);

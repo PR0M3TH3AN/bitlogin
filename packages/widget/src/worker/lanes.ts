@@ -21,7 +21,9 @@ export const LANE: Record<string, string> = {
   // Signing and the key's own sums (2026-12-08): a line of their own, so a world's sign request doesn't wait behind
   // a wallet, drive or receipts read of relays. They still wait for signing in and out, the lock and switching
   // accounts, which run alone, so nothing is signed with a key that is being put away.
-  getPublicKey: "sign", signEvent: "sign", nip44Encrypt: "sign", nip44Decrypt: "sign", nip04Encrypt: "sign", nip04Decrypt: "sign"
+  getPublicKey: "sign", signEvent: "sign", nip44Encrypt: "sign", nip44Decrypt: "sign", nip04Encrypt: "sign", nip04Decrypt: "sign",
+  // Taken just before a signature, from this browser alone (keptCounts.ts).
+  signerCount: "sign"
 };
 
 /**

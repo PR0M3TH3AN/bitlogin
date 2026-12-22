@@ -38,6 +38,7 @@ import { createHeadlessSigner, type HeadlessSigner } from "../headless.js";
 import { allowsInVr, knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
+import type { SignedWhat } from "../worker/protocol.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
@@ -98,6 +99,8 @@ export interface EmbeddedSignerOptions {
   discoveryRelays?: string[];
 }
 
+/** A count that couldn't be written: said by the world, where it shows words. */
+const UNSAVED_WORDS = "This browser couldn't save. Free some space, or try again.";
 /** A world owner changing who may come in: ten changes a minute and sixty an hour for one world, each asked on BitLogin's page. */
 const GUEST_LIMITS = { burst: 10, perMs: 60_000, hourly: 60 } as const;
 /** How long a signer frame keeps its worker after a sign-out by clearing: for sats a VR wallet already holds (2026-12-03). */
@@ -133,10 +136,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    */
   let visitor = false;
   let noAsk = false;
-  let gate: SignGate = createSignGate();
-  /** Room passes, counted apart from notes (§SW16). */
-  const passLimits = { burst: SIGN_LIMITS.passBurst, perMs: SIGN_LIMITS.perMs, hourly: SIGN_LIMITS.passHourly };
-  let passGate: SignGate = createSignGate(passLimits);
   /** What an application was approved for (§SW9), as BitLogin's worker read it out of the sealed hand-off or the
    *  grant kept from one. Null for a site that declared nothing: a note and a reaction, as §SW5 has it. */
   let app: AppPermissions | null = null;
@@ -163,15 +162,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const allowPace = createSignGate(ASK_LIMITS);
   /** The world asked for its own family, one BitLogin knows (site-family.md SF4a): the window offers it. */
   let familyAsked = false;
-  /** An application's counts, apart from a world's (§SW9.6). Only the public and the sensitive are kept across
-   *  page loads: they are what a reload could be used to get round. */
-  let gates = { quiet: createSignGate(APP_LIMITS.quiet), public: createSignGate(APP_LIMITS.public), sensitive: createSignGate(APP_LIMITS.sensitive), read: createSignGate(APP_LIMITS.read) };
-  const appGates = (signedPublic: number[] = [], signedSensitive: number[] = []) => ({
-    quiet: createSignGate(APP_LIMITS.quiet),
-    public: createSignGate(APP_LIMITS.public, signedPublic),
-    sensitive: createSignGate(APP_LIMITS.sensitive, signedSensitive),
-    read: createSignGate(APP_LIMITS.read)
-  });
+  /** An application's counts that are too busy to write down: they start again with the page. The others, and a
+   *  world's notes and passes, are the worker's to count (`countSigned`). */
+  const appGates = () => ({ quiet: createSignGate(APP_LIMITS.quiet), read: createSignGate(APP_LIMITS.read) });
+  let gates = appGates();
   /**
    * What the site has put to the person, and is waiting on (§SW20): one thing at a time. This page signs none of
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
@@ -394,12 +388,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     remembered = !guest && !visitor;
     app = kept.permissions ?? null;
     more = app ? [] : (kept.more ?? []);
-    if (app) gates = appGates(kept.signed, kept.signedSensitive);
-    else gate = createSignGate(SIGN_LIMITS, kept.signed);
+    if (app) gates = appGates();
     // Too long unchecked: the answer waits for the check. Otherwise the check is made behind the answer.
     if (kept.check === "overdue") await checkTakenBack();
     else if (kept.check === "due") void checkTakenBack();
-    passGate = createSignGate(passLimits, kept.signedPass);
     await takeUpHeld();
     // Visible now: listen for a take-back made elsewhere.
     startWatching();
@@ -671,6 +663,19 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
 
     // Everything else is asked of an unlocked signer. Every way it can fail says the same thing: refused.
     const refuse = () => say({ t: "refused", id: ask.id });
+    const tooOften = (id: string): void => {
+      noteRefusal({ site, why: "It asked BitLogin to sign more often than BitLogin allows a site, so the rest were refused for a while.", fix: "wait" });
+      say({ t: "refused", id, why: "slow" });
+    };
+    /** Counted, and the count kept, before anything is signed; else the site is told why not. */
+    const counted = async (signer: HeadlessSigner, id: string, what: SignedWhat): Promise<boolean> => {
+      const answer = await signer.countSigned(site, what);
+      // Signed out, or in as someone else, while it was being written: nothing is signed for this ask.
+      if (headless !== signer) return refuse(), false;
+      if (answer === "slow") return tooOften(id), false;
+      if (answer !== "ok") return say({ t: "refused", id, why: "unsaved", words: UNSAVED_WORDS }), false;
+      return true;
+    };
     if (pubkey && Date.now() / 1000 >= until) void lock();
     // Why, for the person, in BitLogin's own storage: the site still hears only "refused" (refusals.ts).
     if (!headless || !pubkey) {
@@ -982,13 +987,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Not for an application: it is held to the set the user read. Counted apart from notes, so that signing
       // in does not use up a post. The worker builds all of it, for the site the hand-off was sealed for.
       // For an application only where the set it was approved for signs the pass's kind (passAllowed).
-      if (!passAllowed(app) || ask.session === pubkey || !passGate.take(Date.now())) return refuse();
+      if (!passAllowed(app) || ask.session === pubkey) return refuse();
+      const signer = headless;
       try {
-        const pass = await headless.roomPass(ask.session);
+        if (!(await counted(signer, ask.id, "pass"))) return;
+        const pass = await signer.roomPass(ask.session);
         // Signed by the account, or (Way 2) by the headset's own key, with the account's grant for it beside it.
         if (pass.pubkey !== (deviceGrant ? devicePub : pubkey)) return refuse();
         say({ t: "signed", id: ask.id, event: pass, ...(deviceGrant ? { device: deviceGrant } : {}) });
-        void headless.touchSignerGrant(site, gate.times(), undefined, passGate.times()).catch(() => {});
       } catch {
         refuse();
       }
@@ -1021,19 +1027,17 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       pending = { id, ask: { what: "post", event: prepared }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
-    const counted = app ? limitClass(prepared.kind) : null;
-    if (!(counted ? gates[counted] : gate).take(now)) {
-      noteRefusal({ site, why: "It asked BitLogin to sign more often than BitLogin allows a site, so the rest were refused for a while.", fix: "wait" });
-      return refuse();
-    }
+    const kind = app ? limitClass(prepared.kind) : "note";
+    const signer = headless;
     try {
-      const signed = await headless.signEvent(prepared);
+      // What an application signs on timers is not written down each time: that count starts again with the page, and
+      // is generous either way. The rest is counted, and the count kept, before anything is signed.
+      if (kind === "quiet") {
+        if (!gates.quiet.take(now)) return tooOften(ask.id);
+      } else if (!(await counted(signer, ask.id, kind))) return;
+      const signed = await signer.signEvent(prepared);
       if (signed.pubkey !== pubkey) return refuse();
       say({ t: "signed", id: ask.id, event: signed });
-      // Counted where loading the page again can't lose the count. What an application signs on timers is not
-      // written down each time: that count starts again with the page, and is generous either way.
-      if (!counted) void headless.touchSignerGrant(site, gate.times()).catch(() => {});
-      else if (counted !== "quiet") void headless.touchSignerGrant(site, gates.public.times(), gates.sensitive.times()).catch(() => {});
     } catch {
       refuse();
     }
@@ -1079,8 +1083,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     gates = appGates();
     pubkey = got.pubkey;
     name = fromName ?? null;
-    gate = createSignGate();
-    passGate = createSignGate(passLimits);
     dropPending();
     // Another account's receipts are not this one's: what was held is let go until BitLogin's page hands over more.
     forgetHeld();

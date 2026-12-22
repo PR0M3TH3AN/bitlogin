@@ -344,6 +344,43 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
+  it("what a world has signed as the visitor is counted across page loads, frames and a sign-out of its own; and ten loads in a row each know them (2026-12-22)", async () => {
+    const browser = await launch();
+    try {
+      const context = await browser.newContext();
+      const me = await makeAccount(context);
+      const page = await context.newPage();
+      const react = async () => (await askWorld(page, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } })).reply;
+      const pass = async () => (await askWorld(page, { t: "pass", session: "ab".repeat(32) })).reply;
+      const began = Date.now();
+      // Ten loads, as somebody walking in and out: signed in each time, and a pass each time.
+      for (let load = 1; load <= 10; load++) {
+        expect(await worldState(page), `load ${load}`).toMatchObject({ unlocked: true, pubkey: me });
+        expect(await pass(), `load ${load}`).toMatchObject({ t: "signed", event: { kind: 27300, pubkey: me } });
+      }
+      // Three reactions, each on a page loaded afresh.
+      for (let load = 1; load <= 3; load++) {
+        await worldState(page);
+        expect(await react(), `reaction ${load}`).toMatchObject({ t: "signed", event: { kind: 7, pubkey: me } });
+      }
+      // Then no more, and the world is told it was too often: after a load, and after it signed itself out.
+      const signOut = () => page.evaluate(() => void (window as any).ask({ t: "lock" }));
+      for (const again of ["loaded again", "signed out of by the world, and loaded again"]) {
+        if (again !== "loaded again") {
+          await signOut();
+          await page.waitForTimeout(500);
+        }
+        expect(await worldState(page), again).toMatchObject({ unlocked: true, pubkey: me });
+        const more = [await react(), await pass()];
+        // Counted by the minute: said only where this ran within one.
+        expect(Date.now() - began, "the test itself took over a minute").toBeLessThan(60_000);
+        expect(more, again).toEqual([expect.objectContaining({ t: "refused", why: "slow" }), expect.objectContaining({ t: "refused", why: "slow" })]);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
+
   it("signed in anywhere, signed in everywhere (docs/no-allow.md NA8): a sign-in through one world's panel flips another world, open, with no reload; signing out flips it back", async () => {
     // The owner (2026-12-16): "once logged in, any site that is open, refreshed or whatever shuld be logged in now".
     const browser = await launch();

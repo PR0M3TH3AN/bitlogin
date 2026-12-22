@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · What a site has signed is counted in one place
+
+- The count of a site's notes, reactions and passes is kept before they are signed, for every site.
+- A signed-in person's and a guest's passes: ten a minute and 120 an hour for each site.
+- `sign` and `pass` are refused with `why: "slow"` where a site asks too often, and `why: "unsaved"`, with `words`, where
+  the browser couldn't save.
+
 ## Unreleased · Your relays
 
 - BitRelay (`wss://relay.bitblocks.network`) is first in the built-in relays. It is one more copy, and never one of the

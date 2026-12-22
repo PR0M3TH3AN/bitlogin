@@ -228,7 +228,7 @@ describe("which grant a signer frame takes up at an application's address (the r
   it("is held by the worker where it restores, keeps and forgets, and by the frame where it declares", async () => {
     const { readFileSync } = await import("node:fs");
     const worker = readFileSync(new URL("./cryptoWorker.ts", import.meta.url), "utf8");
-    const restore = worker.slice(worker.indexOf('case "signerRestore"'), worker.indexOf('case "signerTouch"'));
+    const restore = worker.slice(worker.indexOf('case "signerRestore"'), worker.indexOf('case "signerCount"'));
     // Restore: the own grant goes through the rule, and only where none is taken is the family's, or a guest, looked for.
     expect(restore).toContain("const ownGrant = ownGrantFor(await loadSignerGrant(store, p.site, Date.now() / 1000), p.asApplication === true);");
     expect(restore).toContain("const family = !ownGrant && p.family !== undefined");

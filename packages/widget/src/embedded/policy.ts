@@ -63,7 +63,14 @@ export const SIGN_LIMITS = {
   /** Room passes are counted apart from notes (§SW16), so signing in does not use up a post: this many in `perMs`. */
   passBurst: 2,
   /** And this many in an hour. */
-  passHourly: 10
+  passHourly: 10,
+  /**
+   * The same for the account signed in to BitLogin itself, and a family's guest, with nothing allowed for the site
+   * (2026-12-22): more than anyone meets by walking between worlds under one address, as a guest there gets a new pass
+   * at each load. A pass is good for four hours, so another gives a site little that the first didn't.
+   */
+  visitorPassBurst: 10,
+  visitorPassHourly: 120
 } as const;
 
 /** "ordinary": allowed once the user has unlocked the signer for that site. "careful": only with their say each
@@ -465,7 +472,7 @@ export type SignerReply =
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.

@@ -61,7 +61,7 @@ describe("signer hand-off", () => {
 describe("a session that arrived by a hand-off", () => {
   it("can sign and say who it is, and is refused everything else", async () => {
     const { SIGNER_ONLY_ACTIONS } = await import("./handoff.js");
-    for (const allowed of ["getPublicKey", "signEvent", "getSessionStatus", "logout", "signerKeep", "signerRestore", "signerTouch", "signerForget"]) {
+    for (const allowed of ["getPublicKey", "signEvent", "getSessionStatus", "logout", "signerKeep", "signerRestore", "signerCount", "signerForget"]) {
       expect(SIGNER_ONLY_ACTIONS.has(allowed), allowed).toBe(true);
     }
     for (const refused of [
@@ -84,12 +84,12 @@ describe("a session that arrived by a hand-off", () => {
     expect(accept).toContain("session.signerOnly = true");
     expect(accept).not.toMatch(/persistSession|persistPublicSession|saveCachedSession|store\./);
     // A full session is never written as a site's grant: only one that arrived by a hand-off is kept or counted.
-    for (const action of ["signerKeep", "signerTouch"]) {
+    for (const action of ["signerKeep", "signerCount"]) {
       const body = handle.slice(handle.indexOf(`case "${action}"`), handle.indexOf('case "', handle.indexOf(`case "${action}"`) + 10));
       expect(body, action).toContain("if (!session.signerOnly) throw");
     }
     // And taking a grant up makes a signer-only session, never a full one, and writes nothing to the session cache.
-    const restore = handle.slice(handle.indexOf('case "signerRestore"'), handle.indexOf('case "signerTouch"'));
+    const restore = handle.slice(handle.indexOf('case "signerRestore"'), handle.indexOf('case "signerCount"'));
     expect(restore).toContain("session.signerOnly = true");
     expect(restore).not.toMatch(/persistSession|persistPublicSession|saveCachedSession|connectionVaultRoot/u);
     // Ending any session ends being signer-only with it.
@@ -157,7 +157,7 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signerCheck", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerTouch", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
     // "signerCheck" likewise (docs/take-back.md): it asks the user's relays whether the site was taken back.
