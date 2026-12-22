@@ -7,19 +7,34 @@ let lib = null;
 /** A save that couldn't happen: no server listed, or none took the file. */
 export class NoHost extends Error {}
 
+/**
+ * A file server paid from the person's own ecash wallet, waited for as any payment is (ecash-ui.js).
+ *   paying     () => void: money is about to go. The save it is for says when that is over
+ *   settling   (work) => work: the payment, seen through after this stops waiting
+ */
+export const walletPayer = (session, { paying = () => {}, settling = (work) => work } = {}) => ({
+  async quote(invoice) {
+    const ecash = await import("../vendor/bitlogin/bitlogin-ecash.js");
+    const { answersWithin, PAY_WAIT_MS } = await import("./ecash-ui.js");
+    const wallet = ecash.createEcashWallet(session.ecash);
+    await wallet.open();
+    const quoted = await wallet.quote(invoice);
+    return {
+      sats: quoted.amount + quoted.feeReserve,
+      pay: async () => {
+        paying();
+        return (await answersWithin(settling(wallet.pay(quoted)), PAY_WAIT_MS)).preimage;
+      }
+    };
+  }
+});
+/** Whether a save stopped after money went, or may have: what it says is for the person to read. */
+export const moneyInIt = (err) => err?.code === "paid" || err?.code === "unclear";
+
 /** The person's files, opened for a press: their own server list read from relays. */
-const openStore = async (session, confirmPay) => {
+const openStore = async (session, confirmPay, money) => {
   lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
-  const payer = {
-    async quote(invoice) {
-      const ecash = await import("../vendor/bitlogin/bitlogin-ecash.js");
-      const wallet = ecash.createEcashWallet(session.ecash);
-      await wallet.open();
-      const quoted = await wallet.quote(invoice);
-      return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await wallet.pay(quoted)).preimage };
-    }
-  };
-  const store = lib.createFiles(session.drive, { payer, confirmPay });
+  const store = lib.createFiles(session.drive, { payer: walletPayer(session, money), confirmPay });
   await store.open();
   return store;
 };
@@ -36,12 +51,12 @@ export async function serverToOffer(session) {
 
 /**
  * Save each file, once by its hash. Resolves to where each is, by hash; throws NoHost where the person has no server,
- * or no server took one. Nothing is signed here. `useOffered`: the card offered BitBlocks' server and the person pressed,
- * so with no list it is made theirs first (published as their server list, BUD-03).
+ * or no server took one, and the save's own error where money went or may have (`moneyInIt`). Nothing is signed here.
+ * `useOffered`: the card offered BitBlocks' server and the person pressed, so with no list it is made theirs first (published as their server list, BUD-03).
  */
-export async function saveForPress(session, site, files, confirmPay, useOffered = false) {
+export async function saveForPress(session, site, files, confirmPay, useOffered = false, money = {}) {
   lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
-  const store = await openStore(session, confirmPay);
+  const store = await openStore(session, confirmPay, money);
   if (useOffered && store.serversRead() && store.servers().length === 0) {
     try {
       await store.setServers([lib.SUGGESTED_SERVER]);
@@ -57,7 +72,8 @@ export async function saveForPress(session, site, files, confirmPay, useOffered 
     let put;
     try {
       put = await store.put(folder, { name: file.name, type: file.type, bytes: file.bytes }, { private: false });
-    } catch {
+    } catch (err) {
+      if (moneyInIt(err)) throw err;
       throw new NoHost("not taken");
     }
     const url = store.link(put.id);

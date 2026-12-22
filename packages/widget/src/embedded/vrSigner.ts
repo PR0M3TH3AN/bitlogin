@@ -10,6 +10,7 @@ import type { HeadlessSigner } from "../headless.js";
 import type { PayQuote } from "../ecash/wallet.js";
 import type { Listing, UnlockService } from "../pay/listing.js";
 import type { Plan, UnlockClient } from "../pay/unlock.js";
+import { NEVER_ASKED } from "../ecash/neverAsked.js";
 import { overPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { isLocalAddress } from "./permissions.js";
 import type { SignerReply, UnsignedForSite } from "./policy.js";
@@ -326,7 +327,7 @@ export function createVrHandler(deps: {
    * was paid after all. Answered `refused` with words, the one answer today's kit shows the person words from.
    */
   const finishPay = async (h: HeadlessSigner, id: string, quoted: PayQuote) => {
-    const { answersWithin, NEVER_ASKED, PAY_WAIT_MS } = await import("../pay/unlock.js");
+    const { answersWithin, PAY_WAIT_MS } = await import("../pay/unlock.js");
     const w = await openWallet(h);
     const work = w.pay(quoted);
     try {

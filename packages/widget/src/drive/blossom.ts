@@ -16,7 +16,7 @@ export type BlossomSigner = (verb: BlossomVerb, server: string, sha256: string) 
 
 export class BlossomError extends Error {
   constructor(
-    readonly code: "refused" | "too-large" | "payment" | "not-found" | "network" | "mismatch" | "quota" | "kind",
+    readonly code: "refused" | "too-large" | "payment" | "not-found" | "network" | "mismatch" | "quota" | "kind" | /** It was paid, and has no file to show for it. */ "paid" | /** Nobody knows whether it was paid. */ "unclear",
     message: string,
     /** What the server said, where it said anything. For a person to read: never acted on. */
     readonly reason = ""
@@ -115,7 +115,8 @@ function invoiceIn(response: Response): string {
 /**
  * Upload a blob (BUD-02). Where the server wants paying first (BUD-07), `pay`
  * is asked with its Lightning invoice and answers with the proof of payment,
- * or null to stop: then nothing is uploaded.
+ * or null to stop: then nothing is uploaded. Whatever goes wrong after that
+ * proof says that the server was paid.
  */
 export async function uploadBlob(server: string, bytes: Uint8Array, type: string, sha256: string, sign: BlossomSigner, pay?: (invoice: string) => Promise<string | null>): Promise<{ url: string }> {
   const send = async (proof?: string): Promise<Response> =>
@@ -124,14 +125,20 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
       headers: { "Content-Type": type, "X-SHA-256": sha256, ...authHeader(await sign("upload", server, sha256)), ...(proof ? { "X-Lightning": proof } : {}) },
       body: buf(bytes)
     });
-  let response = await send();
-  if (response.status === 402) {
-    const invoice = invoiceIn(response);
-    if (!invoice) throw new BlossomError("payment", "That server wants paying in a way BitLogin can't read here. Choose another server.", reasonOf(response));
-    const proof = pay ? await pay(invoice) : null;
-    if (!proof) throw new BlossomError("payment", "That server wants paying first, and it wasn't paid. Nothing was uploaded.", reasonOf(response));
-    response = await send(proof);
+  const first = await send();
+  if (first.status !== 402) return taken(first, server, sha256);
+  const invoice = invoiceIn(first);
+  if (!invoice) throw new BlossomError("payment", "That server wants paying in a way BitLogin can't read here. Choose another server.", reasonOf(first));
+  const proof = pay ? await pay(invoice) : null;
+  if (!proof) throw new BlossomError("payment", "That server wants paying first, and it wasn't paid. Nothing was uploaded.", reasonOf(first));
+  try {
+    return await taken(await send(proof), server, sha256);
+  } catch (err) {
+    throw new BlossomError("paid", `That server was paid, and the file still wasn't saved there. ${(err as Error)?.message ?? ""}`.trim(), err instanceof BlossomError ? err.reason : "");
   }
+}
+/** Where the server keeps the blob, from its answer to an upload, or why it wouldn't. */
+async function taken(response: Response, server: string, sha256: string): Promise<{ url: string }> {
   if (response.status === 413) throw new BlossomError("too-large", "That file is larger than the server takes.", reasonOf(response));
   if (response.status === 415) throw new BlossomError("kind", "That server takes only some kinds of file, often pictures and video. A private file is sealed, so a server can't see what kind it is: it needs a server that takes any file.", reasonOf(response));
   if (response.status === 429) throw new BlossomError("quota", "That server won't take more from you just now: a limit was reached.", reasonOf(response));

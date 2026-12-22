@@ -28,7 +28,7 @@ let lib = null;
  *   request  where a site asked: { site, save: { name, type, bytes, private } } or { site, pick: true }
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null }) {
+export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, active = () => true, paying = () => {}, settling = (work) => work }) {
   // Only a standalone Files view gets a menu. A picker's open button would send the file.
   if (request || framedBySite) {
     menu?.draw(null);
@@ -61,18 +61,22 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     try {
       return await work();
     } catch (err) {
-      fail(err);
+      if (active()) fail(err);
       return undefined;
     } finally {
-      busy("");
-      if (view === "browse") draw();
+      // A server paid for this: over, saved or not. A site's own question is over once it is answered, below.
+      if (!request) paying(false);
+      if (active()) {
+        busy("");
+        if (view === "browse") draw();
+      }
     }
   };
   const finish = (result) => {
     if (finished) return;
     finished = true;
     menu?.draw(null);
-    $("files").hidden = true;
+    if (active()) $("files").hidden = true;
     done(result);
   };
   /** The browser's copy is on screen while relays are asked: read-only until they answer. */
@@ -107,6 +111,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       input.hidden = value === undefined;
       input.value = value ?? "";
       form.hidden = false;
+      // Asked in the middle of a save (a server's price), everything here is switched off: not this question.
+      for (const control of form.querySelectorAll("button, input")) control.disabled = false;
       if (value !== undefined) {
         input.focus();
         input.select();
@@ -347,7 +353,9 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     const saved = await doing(`Saving ${$("files-save-name").value}${keepPrivate ? ", sealed" : ""}.`, () =>
       files.put(at, { name: $("files-save-name").value, type: request.save.type, bytes: request.save.bytes }, { private: keepPrivate })
     );
-    if (saved) finish({ saved: { name: saved.name, size: request.save.bytes.length, private: keepPrivate, ...(keepPrivate ? {} : { url: files.link(saved.id) }) } });
+    // Put away while a server was being paid for it, and not saved: its site is told so.
+    if (!saved) return active() ? paying(false) : finish(null);
+    finish({ saved: { name: saved.name, size: request.save.bytes.length, private: keepPrivate, ...(keepPrivate ? {} : { url: files.link(saved.id) }) } });
   };
   $("files-save-no").onclick = () => finish(null);
   $("files-pick-no").onclick = () => finish(null);
@@ -461,15 +469,9 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
     // A server that charges is paid from the person's own ecash wallet: without asking up to what they allowed, and
     // otherwise only on a yes, here.
-    const payer = {
-      async quote(invoice) {
-        const ecash = await import("../vendor/bitlogin/bitlogin-ecash.js");
-        const wallet = ecash.createEcashWallet(worker.ecash);
-        await wallet.open();
-        const quoted = await wallet.quote(invoice);
-        return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await wallet.pay(quoted)).preimage };
-      }
-    };
+    const { walletPayer } = await import("./press-files.js");
+    if (finished) return;
+    const payer = walletPayer(worker, { paying: () => paying(true), settling });
     files = lib.createFiles(worker.drive, { payer, confirmPay: (sats, server) => ask(`${host(server)} charges up to ${sats} sats to keep this file. Pay it from your ecash wallet?`).then((yes) => !!yes) });
     // Opened by the person, with folders kept in this browser: those are on screen at once, marked as being checked,
     // and nothing can be changed until the relays have answered (docs/panel-speed-2026-11-23.md).

@@ -11,6 +11,7 @@
  * (NIP-98) that BitLogin's worker signs for that one address, method and
  * body, and for a known service only.
  */
+import { NEVER_ASKED } from "../ecash/neverAsked.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
@@ -370,8 +371,6 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   return client;
 }
 
-/** What the wallet says when the mint was never asked to pay: nothing can have gone. */
-export const NEVER_ASKED: readonly string[] = ["no-wallet", "not-enough", "bad-input"];
 /**
  * The wallet stopped without knowing whether the mint paid (no answer, or "not yet"). That is not "nothing was paid":
  * the payment may still arrive, so the order must be kept, or asking again would make a second one beside it.

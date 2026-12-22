@@ -610,8 +610,9 @@ const lookFigure = (parts) => {
 const askLook = async () => {
   if (!sameAccount()) return;
   const question = found;
+  $("look-pay").hidden = true;
   const answered = (result, done) => answerTo(question, result, done);
-  const event = found.ask.event;
+  const event = question.ask.event;
   const next = readLookNote(event);
   if (!next) return void answered(null);
   status("Reading your look as it is now.");
@@ -621,7 +622,7 @@ const askLook = async () => {
   const current = read?.answered ? (read.event ? readLookNote(read.event) ?? { parts: {} } : { parts: {} }) : null;
   const words = lookLines(current, next);
   $("look-title").textContent = LOOK_WORDS.title;
-  $("look-site").textContent = `Asked by ${new URL(found.site).host}.`;
+  $("look-site").textContent = `Asked by ${new URL(question.site).host}.`;
   $("look-who").textContent = who.name || "An account with no name";
   $("look-who-key").textContent = who.npub;
   $("look-before").innerHTML = lookFigure(current?.parts ?? {});
@@ -629,7 +630,7 @@ const askLook = async () => {
   fill("look-lines", words.lines);
   $("look-first").textContent = LOOK_WORDS.first;
   $("look-first").hidden = !words.first;
-  void offerServer("look", found.ask.files);
+  void offerServer("look", question.ask.files);
   $("look-yes").textContent = LOOK_WORDS.yes;
   $("look-no").textContent = LOOK_WORDS.no;
   announce("A site is asking to change how you look in every world. Read it first.");
@@ -650,10 +651,11 @@ const askLook = async () => {
       const created_at = Math.max(Math.floor(Date.now() / 1000), newestAt + 1);
       // The model's file, where the world gave its bytes: saved first, at this same press, and named in the note.
       let tags = event.tags;
-      if (found.ask.files?.length) {
+      if (question.ask.files?.length) {
         status("Saving the model to your file servers.");
-        const { saveForPress, NoHost } = await import("./press-files.js");
-        const where = await saveForPress(session, found.site, found.ask.files, askToPay("look"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null));
+        const { saveForPress, NoHost, moneyInIt } = await import("./press-files.js");
+        const where = await saveForPress(session, question.site, question.ask.files, askToPay("look", question), shownAtPress, moneyFor(question)).catch((err) => (moneyInIt(err) ? err : err instanceof NoHost ? "host" : null));
+        if (moneyInIt(where)) return void (await saidOfMoney("look", question, where), await answered(null));
         if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take the model, so nothing was changed."));
         tags = where && fillStandins(event.tags, where);
         if (!tags) throw new Error("not saved");
@@ -673,13 +675,17 @@ const askLook = async () => {
  * A file server's own question, before it is paid to keep a file saved at a press (as Files asks it): on this page,
  * in the card that was pressed. Its host as the address says.
  */
-const askToPay = (card) => (sats, server) =>
+const askToPay = (card, question) => (sats, server) =>
   new Promise((resolve) => {
+    // Put away: there is nobody to ask, and the card may be another question's.
+    if (found !== question) return resolve(false);
     const form = $(`${card}-pay`);
     let host = server;
     try {
       host = new URL(server).host;
     } catch {}
+    $(`${card}-pay-yes`).hidden = false;
+    $(`${card}-pay-no`).textContent = "Don't pay";
     $(`${card}-pay-words`).textContent = `${host} charges up to ${sats} sats to keep these files. Pay it from your ecash wallet?`;
     form.hidden = false;
     const end = (yes) => {
@@ -692,6 +698,25 @@ const askToPay = (card) => (sats, server) =>
       end(true);
     };
     $(`${card}-pay-no`).onclick = () => end(false);
+  });
+/** A file server paid for `question`: from then until it is answered, putting the panel away isn't a "no". */
+const moneyFor = (question) => ({ paying: () => moneyGoes(question), settling });
+/** A save stopped after a server was paid, or may have been: said on the card, until Close. Not where it is put away. */
+const saidOfMoney = (card, question, err) =>
+  new Promise((resolve) => {
+    if (found !== question) return resolve();
+    // It is known now that nothing was saved: put away here, its site is told so.
+    moneyOver(question);
+    const form = $(`${card}-pay`);
+    $(`${card}-pay-words`).textContent = err.message;
+    $(`${card}-pay-yes`).hidden = true;
+    $(`${card}-pay-no`).textContent = "Close";
+    form.hidden = false;
+    status("");
+    $(`${card}-pay-no`).onclick = () => {
+      form.hidden = true;
+      resolve();
+    };
   });
 /**
  * A press that saves files, for a person who has chosen no file server: BitBlocks' own is offered on the card, said in
@@ -719,11 +744,12 @@ const offerServer = (card, files) => {
 const askItem = async () => {
   if (!sameAccount()) return;
   const question = found;
+  $("item-pay").hidden = true;
   const answered = (result, done) => answerTo(question, result, done);
-  const asked = found.ask;
+  const asked = question.ask;
   const words = describeItem(asked.event.tags, asked.files);
   const d = asked.event.tags.find((t) => t[0] === "d")?.[1] ?? "";
-  $("item-site").textContent = `Asked by ${new URL(found.site).host}.`;
+  $("item-site").textContent = `Asked by ${new URL(question.site).host}.`;
   $("item-who").textContent = who.name || "An account with no name";
   $("item-who-key").textContent = who.npub;
   $("item-name").textContent = words.title;
@@ -755,8 +781,9 @@ const askItem = async () => {
     try {
       session = await prepare();
       status(asked.files.length ? "Saving its files to your file servers." : "Publishing it.");
-      const { saveForPress, NoHost } = await import("./press-files.js");
-      const where = asked.files.length ? await saveForPress(session, found.site, asked.files, askToPay("item"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null)) : {};
+      const { saveForPress, NoHost, moneyInIt } = await import("./press-files.js");
+      const where = asked.files.length ? await saveForPress(session, question.site, asked.files, askToPay("item", question), shownAtPress, moneyFor(question)).catch((err) => (moneyInIt(err) ? err : err instanceof NoHost ? "host" : null)) : {};
+      if (moneyInIt(where)) return void (await saidOfMoney("item", question, where), await answered(null));
       if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take its files, so nothing was published."));
       const tags = where && fillStandins(asked.event.tags, where);
       if (!tags) throw new Error("not saved");
@@ -1205,15 +1232,19 @@ const askFile = async () => {
   if (!sameAccount()) return;
   const question = found;
   const answered = (result, done) => answerTo(question, result, done);
-  const saving = found.ask.what === "save";
+  const saving = question.ask.what === "save";
   status(saving ? "A site wants to save a file to your files." : "A site is asking you for a file.");
   const { openFiles } = await import("./files-ui.js");
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
+  if (found !== question) return;
   await openFiles({
     worker: session,
     resize: (size) => toClient({ t: "size", size }),
-    request: saving ? { site: found.site, save: { name: found.ask.name, type: found.ask.type, bytes: found.ask.bytes, private: found.ask.private } } : { site: found.site, pick: true },
+    request: saving ? { site: question.site, save: { name: question.ask.name, type: question.ask.type, bytes: question.ask.bytes, private: question.ask.private } } : { site: question.site, pick: true },
+    active: () => found === question,
+    paying: (on) => (on ? moneyGoes(question) : moneyOver(question)),
+    settling,
     done: (result) => void answered(result ?? null, saving ? "Saved." : "Sent.")
   });
 };
@@ -1238,7 +1269,7 @@ const showFiles = async () => {
     });
     filesMenu = menu;
   }
-  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
+  await openFiles({ ...ownPayment(), worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
