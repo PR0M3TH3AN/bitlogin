@@ -58,6 +58,8 @@ export interface HeadlessSignerOptions {
   deviceKeys?: boolean;
   /** VR way's switch, for tests only: taken only where BitLogin runs at a local address. */
   vrWay?: boolean;
+  /** Ends this signer's worker, also while it is still starting: a page that has waited long enough begins on a new one. */
+  signal?: AbortSignal;
 }
 
 export interface HeadlessSigner {
@@ -456,6 +458,9 @@ const NO_SESSION =
  */
 export async function createHeadlessSigner(options: HeadlessSignerOptions = {}): Promise<HeadlessSigner> {
   const client = new WorkerClient(options.storageHandle ? { handle: options.storageHandle } : options.ownStorage === false ? { ownStorage: false } : {});
+  const { signal } = options;
+  if (signal?.aborted) client.terminate();
+  else signal?.addEventListener("abort", () => client.terminate(), { once: true });
   await client.configure({
     vaultRelayUrls: options.vaultRelays ?? [],
     discoveryRelayUrls: options.discoveryRelays ?? [],

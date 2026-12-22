@@ -13,6 +13,11 @@ would plausibly want. Newest first.
 - `sign` and `pass` are refused with `why: "slow"` where a site asks too often, and `why: "unsaved"`, with `words`, where
   the browser couldn't save.
 
+## Unreleased · A page that takes long says so
+
+- The panel's wallet, files and purchases have one limit over the whole opening, and "Try again" begins on a new worker.
+- `createHeadlessSigner` takes `signal`: ended, also while its worker is still starting.
+
 ## Unreleased · Your relays
 
 - BitRelay (`wss://relay.bitblocks.network`) is first in the built-in relays. It is one more copy, and never one of the

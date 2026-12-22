@@ -229,12 +229,22 @@ const codeOf = async (page) => {
   }
 };
 let codeTurn = 0;
+/** When the opening this file is the last part of began: one clock for all of it. 0 where the file is all there is. */
+let openingSince = 0;
+/** What stands on screen where a page doesn't open: the words, and the one press that tries again. */
+const offerAgain = (words, again) => {
+  status(`${words} Check your connection, then try again. Nothing was changed.`);
+  $("code-again").onclick = again;
+  $("code-again").hidden = false;
+  toClient({ t: "size", size: "tall" });
+};
 const pageCode = (page, what, opening, after = "") =>
   new Promise((resolve) => {
     const turn = ++codeTurn;
     // Closed, gone elsewhere, or the site's question given up on: a file that still comes opens nothing.
     const question = found;
     let latest = 0;
+    let waited = openingSince ? performance.now() - openingSince : 0;
     const over = () => turn !== codeTurn || found !== question;
     const go = () => {
       const mine = ++latest;
@@ -242,17 +252,18 @@ const pageCode = (page, what, opening, after = "") =>
       // Only the latest try speaks: an earlier one that fails says nothing, and one that comes after all still opens.
       const trouble = (words) => {
         if (over() || mine !== latest) return;
-        status(`${words} Check your connection, then try again. Nothing was changed.`);
-        $("code-again").onclick = () => {
+        offerAgain(words, () => {
           if (over()) return;
           moveOn(page, asked);
           go();
-        };
-        $("code-again").hidden = false;
-        toClient({ t: "size", size: "tall" });
+        });
       };
-      status(opening);
-      const slow = setTimeout(() => trouble(`Opening ${what} is taking long.`), CODE_SLOW_MS);
+      const long = () => trouble(`Opening ${what} is taking long.`);
+      const left = CODE_SLOW_MS - waited;
+      waited = 0;
+      if (left > 0) status(opening);
+      else long();
+      const slow = left > 0 ? setTimeout(long, left) : 0;
       codeOf(page).then(
         (code) => {
           clearTimeout(slow);
@@ -413,9 +424,13 @@ const putAside = () => {
   over.add(found);
   void found.answer(said).catch(() => false);
 };
+/** The workers still starting: one that never does is ended too, with whatever it holds. */
+const starting = new Set();
 const theWorker = async () => {
   if (worker) return worker;
-  const made = await createHeadlessSigner(relays);
+  const ends = new AbortController();
+  starting.add(ends);
+  const made = await createHeadlessSigner({ ...relays, signal: ends.signal }).finally(() => starting.delete(ends));
   if (worker) {
     made.destroy();
     return worker;
@@ -2087,7 +2102,7 @@ const OWN_PAGES = {
  * the lock holds it, opened with the PIN first (2026-11-24). The account widget below has a worker of its own, and a
  * PIN typed there opens that one alone: this one used to stay locked, and the wallet said "Sign in first".
  */
-const openOwnPage = async (mode) => {
+const openOwnPage = async (mode, again = false) => {
   closeEditor?.();
   closeEditor = null;
   if (mode === "profile" && !atOwnAddress) return;
@@ -2100,41 +2115,82 @@ const openOwnPage = async (mode) => {
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
   // Said before anything is waited for: who is signed in is read next, and the worker takes the session up.
-  codeTurn++;
+  const turn = ++codeTurn;
+  const over = () => turn !== codeTurn;
   if (page.opening) status(page.opening);
-  who = await readWho();
+  // The browser may stall in any of these, with no limit of its own or a minute for each: said once, for all of them,
+  // with a press that begins again on a new worker, the old one ended first with whatever it holds (2026-12-22). Where
+  // that stalls as well, the press loads this page anew. An opening that comes late still opens, unless begun again.
+  const began = performance.now();
+  const trouble = (how) =>
+    offerAgain(`${page.opening.replace(/\.$/u, "")} ${how}`, () => {
+      if (over()) return;
+      // Never while a payment is under way: a page loaded anew would lose what it still has to keep.
+      if (again && !moneyOut.size) {
+        codeTurn++;
+        syncOwnDoor(mode);
+        if (!inPanel || !bringUpToDate(mode)) location.reload();
+        return;
+      }
+      endWorker(worker);
+      for (const ends of starting) ends.abort();
+      void openOwnPage(mode, true);
+    });
+  const slow = page.opening ? setTimeout(() => over() || trouble("is taking long."), CODE_SLOW_MS) : 0;
+  const nowWho = await readWho();
+  if (over()) return clearTimeout(slow);
+  who = nowWho;
   // A panel shown again, for the account its worker already took up, needn't take it up again: that would wait
   // behind whatever the worker is still reading (§SW19.8).
   let why = "";
+  let noWorker = false;
+  const session = () =>
+    theWorker().catch((error) => {
+      noWorker = true;
+      throw error;
+    });
   const restored = !who
     ? null
     : worker && restoredFor === who.pubkey
       ? true
-      : await (await theWorker()).restore().catch((error) => {
-          why = failedAs(error);
-          return null;
-        });
+      : await session()
+          .then((worker) => worker.restore())
+          .catch((error) => {
+            why = failedAs(error);
+            return null;
+          });
+  if (over()) return clearTimeout(slow);
   if (restored && who) {
+    clearTimeout(slow);
     restoredFor = who.pubkey;
-    return void page.open();
+    openingSince = began;
+    void page.open();
+    openingSince = 0;
+    return;
+  }
+  // No answer at all isn't "nobody is signed in": the words above, and their press, stay. Nor is a worker that never
+  // came, or died starting: that is said at once.
+  if (why === "timeout" && page.opening) return;
+  if (noWorker && page.opening) {
+    clearTimeout(slow);
+    return trouble("didn't work.");
   }
   if (who && !why) why = worker?.whyNotRestored?.() ?? "";
-  const lock = who ? await (await theWorker()).lockStatus().catch(() => null) : null;
+  const lock = who
+    ? await theWorker()
+        .then((session) => session.lockStatus())
+        .catch((error) => ((why = failedAs(error)), null))
+    : null;
+  if (over()) return clearTimeout(slow);
+  if (why === "timeout" && page.opening) return;
+  clearTimeout(slow);
   if (lock?.locked) {
     for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
     toClient({ t: "size", size: "tall" });
     return unlock(
       lock,
-      async () => {
-        const opened = await (await theWorker()).restore().catch(() => null);
-        who = await readWho();
-        if (opened && who) {
-          restoredFor = who.pubkey;
-          return void page.open();
-        }
-        showAccount();
-        status(page.signIn);
-      },
+      // Open now: begun again from the top, with the same clock and the same way out.
+      () => openOwnPage(mode),
       { status: "This browser is locked.", why: `This browser is locked. Open it, and ${page.locked} next.` }
     );
   }
