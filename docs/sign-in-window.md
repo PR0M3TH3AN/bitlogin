@@ -605,11 +605,11 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
   that signs as the account signed in to BitLogin, or as a family's guest, has
   no grant and is counted the same way, and signing out by itself doesn't
   begin its counts again.
-  - **Passes** are counted apart: two a minute and ten an hour for a site that
-    was allowed; ten and 120 for the signed-in account and a guest, as walking
-    between worlds under one address asks for one at each load. The two
-    are separate counts: a site that is allowed begins the count of what it was
-    allowed.
+  - **Passes** are counted apart: ten a minute and 120 an hour, as walking
+    between worlds and loading a room again ask for one each time (it was two
+    and ten for a site that was allowed, until 2026-12-22). A site that was
+    allowed has a count of its own, apart from the one for the signed-in
+    account and a guest where nothing was allowed.
   - **A refusal says why**: `why: "slow"` for a note or a pass asked too often,
     and `why: "unsaved"`, with words to show, where the browser couldn't write
     the count of a permission that outlives the page. A site allowed for one

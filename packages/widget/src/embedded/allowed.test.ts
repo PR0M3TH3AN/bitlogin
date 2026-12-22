@@ -115,8 +115,8 @@ describe("remembering a site (§SW11): decided in the worker that seals the hand
     expect(locked("https://bitvid.network")).toBe(false);
   });
 
-  it("holds a world to three notes a minute and twenty an hour, two passes and ten, and a visit to twelve hours", () => {
+  it("holds a world to three notes a minute and twenty an hour, ten passes and 120, and a visit to twelve hours", () => {
     const { burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec } = SIGN_LIMITS;
-    expect({ burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec }).toEqual({ burst: 3, hourly: 20, passBurst: 2, passHourly: 10, visitSec: 12 * 3600, openUntil: 253402300799, messagesSec: 7 * 24 * 3600, grantSec: 30 * 24 * 3600, unknownGrantSec: 7 * 24 * 3600 });
+    expect({ burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec }).toEqual({ burst: 3, hourly: 20, passBurst: 10, passHourly: 120, visitSec: 12 * 3600, openUntil: 253402300799, messagesSec: 7 * 24 * 3600, grantSec: 30 * 24 * 3600, unknownGrantSec: 7 * 24 * 3600 });
   });
 });

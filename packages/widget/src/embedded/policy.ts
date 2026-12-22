@@ -61,9 +61,12 @@ export const SIGN_LIMITS = {
   /** And no more than this many in an hour. */
   hourly: 20,
   /** Room passes are counted apart from notes (§SW16), so signing in does not use up a post: this many in `perMs`. */
-  passBurst: 2,
-  /** And this many in an hour. */
-  passHourly: 10,
+  passBurst: 10,
+  /**
+   * And this many in an hour. As for the visitor's below (the owner, 2026-12-22; it was two and ten): somebody signed in
+   * who goes through doors or loads a room again needs a pass each time, and met the old number.
+   */
+  passHourly: 120,
   /**
    * The same for the account signed in to BitLogin itself, and a family's guest, with nothing allowed for the site
    * (2026-12-22): more than anyone meets by walking between worlds under one address, as a guest there gets a new pass
