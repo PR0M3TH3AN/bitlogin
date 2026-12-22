@@ -33,6 +33,13 @@ would plausibly want. Newest first.
 - Of more than 20 unfinished purchases, the oldest with nothing paid is let go first, not simply the oldest.
 - Browser data cleared, and a site taken back on another device, wait for nothing.
 
+## Unreleased · The backup check and re-send reach every relay
+
+- The check, and the re-send after a sign-in, go a few relays at a time and one record after the other, and ask a relay
+  that refused the connection once more. BitLogin keeps its open connections under the thirty Brave gives a site: past
+  that, relays were shown as not answering, and copies didn't reach them. `RelayPool` takes `atOnce`.
+- "Test this mint" knows a mint that answers "Duplicate outputs", and says what became of the sat when it can't finish.
+
 ## Unreleased · You can leave while an invoice for adding sats is paid
 
 - An invoice made to add sats is written down, sealed in this browser, before it is shown. Its sats are taken at the next
