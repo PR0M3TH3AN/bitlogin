@@ -285,6 +285,36 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(await client.resume(now)).toBeNull();
   });
 
+  it("offers nothing to pay from an order whose check failed: its invoice may have been replaced already", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "check-fails", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    let failing = false;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer), {
+      fetch: async (url, init) => {
+        const answer = await fetch(url, init);
+        // The service did the work, a new invoice included, and its answer was lost or refused at the last step.
+        return failing && url.endsWith("/refresh") ? new Response(JSON.stringify({ error: { code: "storage_unavailable" } }), { status: 503 }) : answer;
+      }
+    });
+    const plan = await client.quote(listing);
+    service.expire(plan.order);
+    failing = true;
+    await expect(client.resume(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+    const now = service.orders.get(plan.order)!.legs.map((leg) => leg.paymentRequest);
+    expect(now).not.toEqual(plan.legs.map((leg) => leg.invoice));
+    // Everything counted as paid already: nothing is left to pay, so it goes on to be unlocked, check or no check.
+    failing = false;
+    for (const invoice of now) paid.add(invoice);
+    await client.refresh(listing, plan.order);
+    failing = true;
+    const whole = (await client.resume(listing, plan.order))!;
+    expect(whole.legs.every((leg) => leg.status === "settled")).toBe(true);
+    const done = await completePurchase({ client, listing, plan: whole, wait: async () => {}, pay: async () => { throw new Error("nothing is owed"); } });
+    expect(done.receipt.order).toBe(plan.order);
+  });
+
   it("takes up a purchase that stopped half way, and never pays a part twice", async () => {
     const services = [localService(service.named)!];
     const buyer = new NostrSigner(generatePrivateKey());

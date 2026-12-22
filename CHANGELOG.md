@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Nothing is offered to be paid until an unfinished order was checked
+
+- Where the selling service can't say how an unfinished purchase stands, BitLogin says it couldn't be checked and to try
+  again, and offers no Pay. Its invoice may have been replaced meanwhile, and the new one could have been paid as well.
+
 ## Unreleased · In VR, a payment nobody knows the end of is said to be that
 
 - An invoice paid inside VR is waited for 90 seconds, as a purchase is. Where the mint doesn't say whether it was paid,

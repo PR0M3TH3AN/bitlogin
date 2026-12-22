@@ -300,7 +300,10 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
           return await client.refresh(listing, kept);
         } catch (err) {
           if (err instanceof PurchaseError && err.code === "withdrawn") throw err;
-          return readPlan(order.paymentPlan, want(listing));
+          // The order's own copy only says what was counted before. A part it shows as unpaid may have been paid, and
+          // its invoice may have been replaced even though the refresh failed: paying from here could charge twice.
+          const last = readPlan(order.paymentPlan, want(listing));
+          return last.legs.every((leg) => leg.status === "settled") ? last : unchecked(err);
         }
       }
       // Begun somewhere else: BitUnlock's own checkout, another device, or here with its id lost. The service names
