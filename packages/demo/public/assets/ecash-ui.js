@@ -29,7 +29,7 @@ let wallet = null;
  *            Then `done` is called once, with the answer.
  *   done     ({ invoice, preimage? } | null) for a request; () for the wallet opened on its own, when Back is pressed at home
  */
-export async function openEcash({ worker, name = "", resize, request, done }) {
+export async function openEcash({ worker, name = "", resize, request, done, active = () => true, paying = () => {} }) {
   if (request) request = { ...request };
   /** A local copy of BitLogin may ask a lightning address on this machine. The real address never does. */
   const local = /^(?:localhost|127(?:\.[0-9]{1,3}){3}|10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})$/u.test(location.hostname);
@@ -85,7 +85,7 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     if (finished) return;
     finished = true;
     stopPolling();
-    $("ecash").hidden = true;
+    if (active()) $("ecash").hidden = true;
     done(result);
   };
 
@@ -352,6 +352,8 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     // the amount the site named: the mint's reading of the invoice has to agree.
     if (request && over(quoted.amount)) return overLimit(quoted.amount);
     if (request?.tip && quoted.amount !== request.tip.sats) return stop("That lightning address answered with an invoice for a different amount. Nothing was spent.");
+    // Put away while it was being looked up.
+    if (!active()) return;
     const need = quoted.amount + quoted.feeReserve;
     const have = wallet.balance(quoted.mint);
     $("ecash-confirm-title").textContent = request?.tip ? "Send this tip?" : request ? "Pay this site?" : "Pay this invoice?";
@@ -388,12 +390,18 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     $("ecash-pay-yes").disabled = true;
     $("ecash-pay-yes").textContent = "Paying…";
     try {
+      paying(true);
       const result = await wallet.pay(quoted);
+      if (!request) paying(false);
+      // Put away meanwhile: its site is told, and nothing is drawn.
+      if (!active()) return void (request && finish({ invoice: quoted.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) }));
       show("done");
       $("ecash-done-text").textContent = `Paid ${sats(result.paid)}${result.fee > 0 ? `, and ${sats(result.fee)} in fees` : ""}. You have ${sats(wallet.balance())} left.`;
       if (request) return setTimeout(() => finish({ invoice: quoted.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) }), 1200);
       $("ecash-nav").hidden = false;
     } catch (err) {
+      paying(false);
+      if (!active()) return;
       $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(quoted.amount)}`;
       $("ecash-pay-yes").disabled = false;
       fail(err);

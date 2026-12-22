@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · A payment goes on when the panel is put away
+
+- A purchase being paid when BitLogin's panel is hidden is finished behind it, and its receipt is kept. The site is told
+  "unconfirmed", and has the receipt when it next asks.
+
 ## Unreleased · A purchase is kept until its payment is known
 
 - Where a mint gives no clear answer to a payment, the purchase stays under Purchases as not finished, in the panel and

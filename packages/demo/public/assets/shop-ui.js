@@ -149,12 +149,16 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   openWallet  (back) => void: the person asked for their wallet, to add sats. The site isn't answered: `back` brings
  *               them to this purchase again, asked afresh, and `done` is still called once, at its end
  *   again       () => void: "Try again" was pressed. Without it, the same worker is asked again
+ *   active      () => boolean: whether this purchase is still the one on screen. Not: it writes nothing there
+ *   paying      (on, order?) => void: money is about to go, for this order; then that it is over, with the order again
+ *               where some of it went or may have
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, client: shownBy = "" }, lookedAtService = false) {
+export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, active = () => true, paying = () => {}, client: shownBy = "" }, lookedAtService = false) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
+    if (!active()) return;
     for (const view of views) view.hidden = view.dataset.shop !== name;
     $("shop-error").hidden = true;
     $("shop-nav").hidden = name !== "done";
@@ -162,11 +166,12 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
   const finish = (result) => {
     if (finished) return;
     finished = true;
-    $("shop").hidden = true;
+    if (active()) $("shop").hidden = true;
     done(result);
   };
   /** It can't go on: say why, and offer Close, and "Try again" only where nothing was spent and trying may help. */
   const stop = (text, mayRetry = false) => {
+    if (!active()) return;
     show("done");
     $("shop-done").textContent = text;
     $("shop-again").hidden = !mayRetry;
@@ -177,9 +182,10 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     finished = true;
     $("shop").hidden = true;
     if (again) again();
-    else void openShop({ worker, pubkey, resize, request, done, openWallet, client: shownBy }, lookedAtService);
+    else void openShop({ worker, pubkey, resize, request, done, openWallet, active, paying, client: shownBy }, lookedAtService);
   };
   const working = (text) => {
+    if (!active()) return;
     show("working");
     $("shop-working").textContent = text;
   };
@@ -223,6 +229,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         $("shop-nav").hidden = true;
         return void setTimeout(() => finish({ receipt: held.event }), 1300);
       }
+      if (!active()) return;
       $("shop-held-title").textContent = item?.title || held.listing.slice(71);
       $("shop-held-lasts").textContent = lasts(held);
       show("held");
@@ -261,8 +268,9 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const already = lookedAtService ? null : theirs.find((row) => row.status === "active" && lib.receiptGood(row.receipt, { buyer: pubkey, listing: listing.coordinate, now: Date.now() / 1000 }));
     if (already) {
       await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
+      if (!active()) return;
       $("shop").hidden = true;
-      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, client: shownBy }, true);
+      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, client: shownBy }, true);
     }
 
     if (!pretend) {
@@ -331,6 +339,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const who = { seller: sellerWord && sellerWord !== "seller" ? `To the seller, for the ${sellerWord}` : "To the seller", service: `To ${host(listing.service.endpoint)}, its fee` };
     /** A share: the seller's word for it, the name in that person's own profile, and their key shortened beside it. */
     const shareLine = (leg) => `To ${shareNames.get(leg.to) || "an account with no name"} (${leg.to.slice(0, 8)}…${leg.to.slice(-4)}), for the ${leg.label}`;
+    // Put away while it was being looked up.
+    if (!active()) return;
     $("shop-title").textContent = listing.title;
     // The seller as every site shows a person (the owner's rule): picture and name, the npub shortened below, and the
     // short npub as the name where they have no profile.
@@ -374,7 +384,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, client: shownBy }, lookedAtService));
+      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, client: shownBy }, lookedAtService));
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -388,6 +398,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         } catch {
           return stop("This purchase couldn't be written down first, so nothing was paid.", true);
         }
+        paying(true, { order: plan.order, paidSats: owed || plan.totalSats });
         const bought = await lib.completePurchase({
           client,
           listing,
@@ -404,25 +415,29 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         const saved = await worker.pay.keep([{ event: bought.receipt.event, title: listing.title, via: request.site || "" }]).catch(() => null);
         await worker.pay.dropOrder(plan.order).catch(() => null);
         stop(`Bought. ${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`);
-        $("shop-nav").hidden = true;
+        if (active()) $("shop-nav").hidden = true;
         setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) }), 1400);
       } catch (err) {
-        // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
-        if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
-        else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
-        if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
-        if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
-        // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
-        if (err?.code === "receipt" || err?.code === "delivery") return stop(`${err.message} It is kept under Purchases as not finished.`);
-        // Not known to be paid, and not known not to be: the order is kept, and the site is told so, never "no".
-        if (err?.code === "unclear") {
-          moneyMoved = { order: plan.order, paidSats: owed };
-          return stop(err.message);
+        try {
+          // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
+          if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
+          else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
+          if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
+          if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
+          // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
+          if (err?.code === "receipt" || err?.code === "delivery") return stop(`${err.message} It is kept under Purchases as not finished.`);
+          // Not known to be paid, and not known not to be: the order is kept, and the site is told so, never "no".
+          if (err?.code === "unclear") {
+            moneyMoved = { order: plan.order, paidSats: owed };
+            return stop(err.message);
+          }
+          // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
+          // is one kept from an earlier try: what became of that payment may still not be known.
+          if (!begunBefore && plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
+          stop(err?.message || "That didn't work, and nothing was paid.");
+        } finally {
+          paying(false, moneyMoved);
         }
-        // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
-        // is one kept from an earlier try: what became of that payment may still not be known.
-        if (!begunBefore && plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
-        stop(err?.message || "That didn't work, and nothing was paid.");
       }
     };
   } catch (err) {
@@ -432,7 +447,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
 }
 
 /** What the person has bought, opened on its own from the account page. */
-export async function openLibrary({ worker, pubkey, resize, done }) {
+export async function openLibrary({ worker, pubkey, resize, done, active, paying }) {
   $("library").hidden = false;
   $("library-list").replaceChildren();
   $("library-open").replaceChildren();
@@ -527,7 +542,11 @@ export async function openLibrary({ worker, pubkey, resize, done }) {
         go.textContent = "Finish";
         go.onclick = () => {
           $("library").hidden = true;
-          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, done: () => void openLibrary({ worker, pubkey, resize, done }) });
+          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, done: () => {
+            paying?.(false);
+            if (active && !active()) return;
+            void openLibrary({ worker, pubkey, resize, done, active, paying });
+          } });
         };
         row.append(what, go);
         return row;
