@@ -79,12 +79,12 @@ export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek"
 
 /**
  * Of those, the two a VR session may ask only narrowly (cryptoWorker.ts holds them to this): the pay settings are
- * written only to remember a purchase begun or let one go, never the limit; and a sealed message is opened only from a
+ * written only to remember a purchase begun, what was paid of it, or let one go, never the limit; and a sealed message is opened only from a
  * selling service BitLogin knows, which is what a purchase delivers.
  */
 export function vrNarrow(action: string, payload: unknown, knownService: (pubkey: string) => boolean): boolean {
   const p = (payload ?? {}) as Record<string, unknown>;
-  if (action === "paySettingsSave") return !("limitSats" in p) && ("addOrder" in p) !== ("removeOrder" in p);
+  if (action === "paySettingsSave") return !("limitSats" in p) && ["addOrder", "removeOrder", "paidPart"].filter((change) => change in p).length === 1;
   if (action === "nip44Decrypt") return typeof p.peerPublicKey === "string" && knownService(p.peerPublicKey);
   return true;
 }

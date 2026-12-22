@@ -364,6 +364,74 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     await own.close();
   };
 
+  it("a part that was paid and not counted, whose invoice was then replaced: it is never offered again, and the rest is paid once it counts", async () => {
+    const mint = await startMockMint();
+    /** The invoices the service sees as paid: at first none, though the mint paid one. */
+    const counted = new Set<string>();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => counted.has(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await made(context);
+      await fundWallet(context, mint);
+      const lamp = shop.listing({ d: "a-lamp-uncounted", priceSats: 500, title: "A lamp" });
+      await publish(lamp.event);
+      const at = await freshWorld();
+      await page.evaluate((to) => (window as any).goTo(to), at);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+      const heard = (id: string) => inWorld().evaluate((i) => (window as any).heard.filter((m: any) => m.id === i).map((m: any) => m.t), id);
+      await inWorld().evaluate((l) => (window as any).ask("p1", { t: "buy", listing: l }), lamp.coordinate);
+      await expect.poll(() => heard("p1"), { timeout: 30_000 }).toEqual(["asking"]);
+      await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+      const panel = page.frameLocator("#panel");
+      await panel.locator("#shop-yes").waitFor({ state: "visible" });
+      await page.waitForTimeout(1200);
+      await panel.locator("#shop-yes").click();
+      await panel.locator("#shop-done").filter({ hasText: "of this was paid" }).waitFor({ timeout: 90_000 });
+      await page.waitForTimeout(1200);
+      await panel.locator("#shop-close").click();
+      await expect.poll(() => heard("p1"), { timeout: 30_000 }).toEqual(["asking", "unconfirmed"]);
+      expect(mint.paid).toHaveLength(1);
+      const order = [...shop.orders.values()].find((o) => o.productCoordinate === lamp.coordinate)!;
+
+      // ---- Its invoices run out and are replaced. Purchases says it was paid already, and offers no Pay.
+      shop.expire(order.orderId);
+      const later = await context.newPage();
+      const finish = async () => {
+        await later.goto("about:blank");
+        await later.goto(`${signIn}/connect/#purchases`);
+        await later.locator("#library-open li").filter({ hasText: "A lamp" }).getByRole("button", { name: "Finish" }).click();
+      };
+      await finish();
+      await later.locator("#shop-done").filter({ hasText: "You've already paid" }).waitFor({ timeout: 60_000 });
+      expect(await later.locator("#shop-yes").isVisible()).toBe(false);
+      const fee = order.legs.find((leg) => leg.role === "bitunlock")!;
+      expect(mint.paid, "the invoice is a new one").not.toContain(fee.paymentRequest);
+      expect(mint.paid, "and nothing more was paid").toHaveLength(1);
+
+      // ---- The service counts it after all: only the rest is asked for, and paid.
+      counted.add(fee.paymentRequest);
+      const rest = order.legs.find((leg) => leg !== fee)!;
+      await finish();
+      await later.locator("#shop-yes").filter({ hasText: "that is left" }).waitFor({ state: "visible", timeout: 60_000 });
+      await later.waitForTimeout(1200);
+      await later.locator("#shop-yes").click();
+      await expect.poll(() => mint.paid.length, { timeout: 60_000 }).toBe(2);
+      expect(mint.paid[1]).toBe(rest.paymentRequest);
+      counted.add(rest.paymentRequest);
+      await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor({ timeout: 60_000 });
+      expect([...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate).map((o) => o.state)).toEqual(["fulfilled"]);
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   it.each(["the panel", "BitLogin's window"] as const)("a mint that doesn't say whether it paid, in %s: the purchase is kept, a second press makes no second order, and a late payment is counted", async (where) => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });

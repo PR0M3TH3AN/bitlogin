@@ -285,7 +285,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     begunBefore = !!open;
     let plan = null;
     try {
-      plan = open ? await client.resume(listing, open.order) : null;
+      plan = open ? await client.resume(listing, open.order, open.paid) : null;
       // The order it kept is finished or gone: it is let go, and the service is asked whether it knows of another.
       if (open && !plan) {
         await worker.pay.dropOrder(open.order).catch(() => null);
@@ -404,6 +404,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
           client,
           listing,
           plan,
+          paid: open?.paid ?? [],
+          notePaid: (part) => worker.pay.notePaid(plan.order, part),
           progress: (step) => working("paying" in step ? `Paying ${sats(step.paying.sats)} ${step.paying.role === "seller" ? "to the seller" : step.paying.role === "service" ? `to ${host(listing.service.endpoint)}` : step.paying.role === "share" ? `for the ${step.paying.label}` : "to another party"}.` : "Paid. Fetching your receipt."),
           pay: async (leg) => {
             if (pretend) return client.settle(leg.hash).then(() => ({}));
@@ -419,6 +421,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         if (active()) $("shop-nav").hidden = true;
         setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) }), 1400);
       } catch (err) {
+        // What was noted as paid goes to the account's relays now, for another device.
+        void worker.pay.settings().catch(() => null);
         try {
           // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
           if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };

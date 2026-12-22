@@ -11,6 +11,8 @@ would plausibly want. Newest first.
 
 - Where the selling service can't say how an unfinished purchase stands, BitLogin says it couldn't be checked and to try
   again, and offers no Pay. Its invoice may have been replaced meanwhile, and the new one could have been paid as well.
+- Each part the wallet says was paid is kept with the order, with its proof of payment. The proof goes with every later
+  check, and a part that isn't counted yet is said to be paid already, and never offered again under a new invoice.
 
 ## Unreleased · In VR, a payment nobody knows the end of is said to be that
 

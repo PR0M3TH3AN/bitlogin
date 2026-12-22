@@ -12,6 +12,7 @@ import { countAcknowledgements, verifyNostrEvent, type NostrEvent, type NostrFil
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { cleanPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { cleanCoordinate } from "../pay/listing.js";
+import { cleanPaidPart, cleanPaidParts, type PaidPart } from "../pay/paidPart.js";
 import { cleanOrigin } from "../embedded/policy.js";
 
 /**
@@ -30,6 +31,8 @@ export interface OpenOrder {
   via: string;
   /** The client the quote was asked with, by key, for a listing that shares its price with one. It is part of what `key` names. */
   client: string;
+  /** The parts the wallet says were paid, with their proofs: sent with every check, and never paid again. */
+  paid?: PaidPart[];
   at: number;
 }
 /** The most unfinished purchases kept. Past it, the oldest goes. */
@@ -42,7 +45,8 @@ function cleanOrder(input: unknown): OpenOrder | null {
   if (!listing || typeof o.order !== "string" || !/^order_[A-Za-z0-9_-]{12,80}$/u.test(o.order) || typeof o.key !== "string" || !/^[A-Za-z0-9_-]{16,128}$/u.test(o.key)) return null;
   const service = cleanOrigin(o.service);
   if (!service) return null;
-  return { listing, order: o.order, key: o.key, service, title: typeof o.title === "string" ? o.title.slice(0, 80) : "", via: cleanOrigin(o.via) || "", client: typeof o.client === "string" && /^[0-9a-f]{64}$/u.test(o.client) ? o.client : "", at: typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0 };
+  const paid = cleanPaidParts(o.paid);
+  return { listing, order: o.order, key: o.key, service, title: typeof o.title === "string" ? o.title.slice(0, 80) : "", via: cleanOrigin(o.via) || "", client: typeof o.client === "string" && /^[0-9a-f]{64}$/u.test(o.client) ? o.client : "", at: typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0, ...(paid.length ? { paid } : {}) };
 }
 const cleanOrders = (input: unknown): OpenOrder[] => (Array.isArray(input) ? input.map(cleanOrder).filter((o): o is OpenOrder => !!o).slice(-OPEN_ORDERS_MOST) : []);
 
@@ -128,7 +132,7 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
  * relays. The browser's copy is written before this returns: a purchase is not paid for until its order is kept.
  */
 export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySettings> {
-  const change = (input ?? {}) as { limitSats?: unknown; addOrder?: unknown; removeOrder?: unknown };
+  const change = (input ?? {}) as { limitSats?: unknown; addOrder?: unknown; removeOrder?: unknown; paidPart?: unknown };
   const was = await readLocal(deps);
   const kept: Kept = { limitSats: was?.limitSats ?? PAY_LIMIT.default, orders: was?.orders ?? [], at: deps.now ?? Date.now() / 1000, saved: false };
   if (change.limitSats !== undefined) {
@@ -137,10 +141,26 @@ export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySe
   } else if (change.addOrder !== undefined) {
     const order = cleanOrder({ ...(change.addOrder as object), at: kept.at });
     if (!order) throw new Error("That is not an order this wallet can keep.");
+    // The same order kept again keeps what was paid of it.
+    const paid = cleanPaidParts([...(kept.orders.find((o) => o.order === order.order)?.paid ?? []), ...(order.paid ?? [])]);
+    if (paid.length) order.paid = paid;
     // One open order for a listing at a service: a newer one takes the older one's place.
     kept.orders = [...kept.orders.filter((o) => !(o.listing === order.listing && o.service === order.service)), order].slice(-OPEN_ORDERS_MOST);
   } else if (typeof change.removeOrder === "string") {
     kept.orders = kept.orders.filter((o) => o.order !== change.removeOrder);
+  } else if (change.paidPart !== undefined) {
+    const { order, part } = (change.paidPart ?? {}) as { order?: unknown; part?: unknown };
+    const paid = cleanPaidPart(part);
+    if (!paid) throw new Error("That is not a payment this wallet can keep.");
+    const held = kept.orders.find((o) => o.order === order);
+    // An order let go meanwhile is finished: a payment that is heard of late doesn't bring it back.
+    if (held) {
+      held.paid = cleanPaidParts([...(held.paid ?? []), paid]);
+      // In this browser only, for now: the purchase is still going, and isn't held up by a slow relay. The next change
+      // sends it, which is a moment away, or else the next time the settings are read.
+      await writeLocal(deps, kept);
+    }
+    return { limitSats: kept.limitSats, orders: kept.orders, unsaved: held ? true : !(was?.saved ?? true) };
   } else throw new Error("That is not a change this wallet keeps.");
   await writeLocal(deps, kept);
   kept.saved = await send(deps, kept).catch(() => false);

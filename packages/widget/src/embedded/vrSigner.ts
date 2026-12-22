@@ -9,6 +9,7 @@ import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import type { HeadlessSigner } from "../headless.js";
 import type { PayQuote } from "../ecash/wallet.js";
 import type { Listing, UnlockService } from "../pay/listing.js";
+import type { PaidPart } from "../pay/paidPart.js";
 import type { Plan, UnlockClient } from "../pay/unlock.js";
 import { overPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { isLocalAddress } from "./permissions.js";
@@ -65,7 +66,7 @@ type Confirming =
   | { what: "pay"; id: string; quoted: PayQuote; sats: number; fee: number }
   | { what: "take"; id: string; token: string; sats: number; mint: string }
   | { what: "save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
-  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true; /** The order was kept from an earlier try. */ begun?: true }
+  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; paid?: PaidPart[]; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true; /** The order was kept from an earlier try. */ begun?: true }
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
   | { what: "delete"; id: string; ids: string[]; reason: string }
@@ -260,11 +261,11 @@ export function createVrHandler(deps: {
     const w = await openWallet(h);
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
-    const settings = await h.pay.settings().catch(() => ({ orders: [] as { listing: string; service: string; order: string; key: string; title: string }[] }));
+    const settings = await h.pay.settings().catch(() => ({ orders: [] as { listing: string; service: string; order: string; key: string; title: string; paid?: PaidPart[] }[] }));
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
     let plan: Plan | null = null;
     try {
-      plan = open ? await client.resume(listing, open.order) : null;
+      plan = open ? await client.resume(listing, open.order, open.paid) : null;
       if (open && !plan) {
         await h.pay.dropOrder(open.order).catch(() => null);
         open = null;
@@ -301,7 +302,7 @@ export function createVrHandler(deps: {
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
     if (w.balance() < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(w.balance())}. Add sats, then ask again.`);
     const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
-    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const } : {}) };
+    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const, paid: open.paid ?? [] } : {}) };
     return deps.say({
       t: "confirm",
       id,
@@ -370,6 +371,8 @@ export function createVrHandler(deps: {
         client,
         listing,
         plan,
+        paid: c.paid ?? [],
+        notePaid: (part) => h.pay.notePaid(plan.order, part),
         pay: async (leg) => {
           const quoted = c.quotes.get(leg.hash) ?? (await w.quote(leg.invoice));
           if (quoted.amount !== leg.sats) throw new Error("A part of the payment plan changed. Nothing more was spent.");
@@ -391,6 +394,8 @@ export function createVrHandler(deps: {
     } catch (err) {
       over = true;
       tellPhone(h, spent);
+      // What was noted as paid goes to the account's relays now, for another device.
+      void h.pay.settings().catch(() => null);
       const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string } };
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
       if (e?.name === "PartPaidError" && e.cause_?.code === "withdrawn") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);

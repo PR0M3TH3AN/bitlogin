@@ -13,6 +13,7 @@ import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { readReceipt, receiptGood, type UnlockService } from "../pay/listing.js";
+import type { PaidPart } from "../pay/paidPart.js";
 import { SIGNER_ONLY_ACTIONS, VR_ACTIONS, VR_BUY_ACTIONS, VR_POST_ACTIONS, vrNarrow } from "../worker/handoff.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { SignerReply } from "./policy.js";
@@ -80,7 +81,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const services = o.services ?? [{ endpoint: unlock.url, pubkey: unlock.pubkey }];
     const listed = new Map<string, NostrEvent>();
     const kept: { event: NostrEvent; title: string; via: string }[] = [];
-    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string }[] = [];
+    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string; paid?: PaidPart[] }[] = [];
     const notices: number[] = [];
     const shownNotices: string[] = [];
     const said: Record<string, any>[] = [];
@@ -116,6 +117,10 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         settings: async () => ({ limitSats: o.limitSats ?? 1000, orders: [...orders] }),
         // As the account keeps them (paySettings.ts): a newer one for the same listing takes the older one's place.
         keepOrder: async (order: (typeof orders)[number]) => void orders.splice(0, orders.length, ...orders.filter((kept) => !(kept.listing === order.listing && kept.service === order.service)), order),
+        notePaid: async (order: string, part: PaidPart) => {
+          const held = orders.find((kept) => kept.order === order);
+          if (held) held.paid = [...(held.paid ?? []), part];
+        },
         dropOrder: async (order: string) => void orders.splice(0, orders.length, ...orders.filter((kept) => kept.order !== order))
       }
     } as unknown as HeadlessSigner;
@@ -495,6 +500,9 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const known = (key: string) => key === "aa".repeat(32);
     expect(vrNarrow("paySettingsSave", { addOrder: { order: "o" } }, known)).toBe(true);
     expect(vrNarrow("paySettingsSave", { removeOrder: "o" }, known)).toBe(true);
+    expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" } }, known)).toBe(true);
+    expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" }, limitSats: 0 }, known)).toBe(false);
+    expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" }, removeOrder: "o" }, known)).toBe(false);
     for (const bad of [{ limitSats: 0 }, { limitSats: 0, addOrder: { order: "o" } }, { addOrder: { order: "o" }, removeOrder: "o" }, {}, null]) expect(vrNarrow("paySettingsSave", bad, known), JSON.stringify(bad)).toBe(false);
     expect(vrNarrow("nip44Decrypt", { peerPublicKey: "aa".repeat(32), payload: "x" }, known)).toBe(true);
     expect(vrNarrow("nip44Decrypt", { peerPublicKey: "bb".repeat(32), payload: "x" }, known)).toBe(false);
