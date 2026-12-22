@@ -103,8 +103,13 @@ export async function askStorageHandle(): Promise<StorageHandle | null> {
   }
 }
 
-/** Whether this frame is on BitLogin's own storage, or the person could be asked for it (the panel's button). */
+/**
+ * Whether this frame is on BitLogin's own storage, or the person could be asked for it (the panel's button). `none`
+ * too where the browser says the frame has access already and yet gave no handle: a press has nothing left to change
+ * there. Brave is so (measured 2026-12-21, version 159): it refuses at a press as well, and asks the person nothing.
+ */
 export async function storageAccessState(): Promise<"none" | "granted" | "ask"> {
   if (!storageAccessOffered()) return "none";
-  return (await grantedStorageHandle()) ? "granted" : "ask";
+  if (await grantedStorageHandle()) return "granted";
+  return (await granted()) ? "none" : "ask";
 }

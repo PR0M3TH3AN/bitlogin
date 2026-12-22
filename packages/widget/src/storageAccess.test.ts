@@ -56,6 +56,13 @@ describe("taking up BitLogin's own storage in a frame", () => {
     expect(await sa.storageAccessState()).toBe("ask");
   });
 
+  it("offers no press where the browser says there is access already and gives no handle (Brave)", async () => {
+    setUp({ has: true, gives: false });
+    const sa = await fresh();
+    expect(await sa.grantedStorageHandle()).toBeNull();
+    expect(await sa.storageAccessState()).toBe("none");
+  });
+
   it("takes up a permission the browser already holds for this frame", async () => {
     setUp({ has: false, permission: "granted", gives: true });
     const sa = await fresh();

@@ -827,6 +827,33 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     }
   }, 600_000);
 
+  /**
+   * Brave itself, where it is installed (2026-12-21). It says a frame has storage access, keeps its storage apart all the
+   * same, and refuses the handle even at a press, with no question shown. So the button there could never work, and isn't
+   * shown. A framed page's storage is refused outright under a bare IP address, so the shell has a name here.
+   */
+  const BRAVE = "/opt/brave.com/brave/brave";
+  it.skipIf(!existsSync(BRAVE))("Brave itself refuses even at a press: the button isn't offered, and the panel keeps its sign-in", async () => {
+    const named = `http://shell.localhost:${new URL(await listen("localhost")).port}`;
+    const off = await launch().then((b) => b.close()).then(() => partitioned!);
+    const browser = await playwright!.chromium.launch({ executablePath: BRAVE, ...off });
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      let panel = await showPanel(page, "account", named);
+      await settled(panel.locator('#account-slot bitlogin-auth [data-action="goto-create"]').first());
+      await create(panel.locator("#account-slot bitlogin-auth"));
+      panel = await showPanel(page, "account", named);
+      await panel.locator("#account-slot bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
+      const frame = page.frames().find((f) => f.url().startsWith(`${signIn}/connect/panel/`))!;
+      expect(await frame.evaluate(() => document.hasStorageAccess())).toBe(true);
+      await sleep(1500);
+      expect(await panel.locator("#across").isVisible()).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }, 600_000);
+
   it("carries a world allowed while blocked into BitLogin's own storage, once", async () => {
     const browser = await launch();
     try {

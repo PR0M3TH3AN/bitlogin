@@ -7,6 +7,12 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · No button for storage a browser won't give
+
+- "Stay signed in across worlds", and "Keep me signed in here", are shown only where a press can still change something.
+  Brave says a framed page has access already, and refuses BitLogin's own storage even at a press: the panel there keeps
+  a sign-in of its own, and says nothing of it.
+
 ## Unreleased · The mint is asked before an unfinished order is checked again
 
 - Before a mint is asked to pay a part of a purchase, which mint and its own id for the payment are kept with the order.
