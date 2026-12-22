@@ -7,6 +7,10 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Purchases finishes an order whose parts are all paid
+
+- "Finish, nothing more to pay" is offered for it, whatever the wallet holds.
+
 ## Unreleased · A payment is written down before the mint is asked
 
 - The ecash a payment is about to have made is sealed in this browser before the mint is asked for it, and let go once
