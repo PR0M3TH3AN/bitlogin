@@ -26,6 +26,12 @@ would plausibly want. Newest first.
   finishing starts a provider's work, or that isn't known, it waits for "Finish", and says so first.
 - `UnlockClient` has `paidUp`, and `unlock` takes a listing's coordinate alone.
 
+## Unreleased · Files: changes made in quick succession
+
+- Files dates each record of a folder, a removal and its settings after the one it replaces, so the last of several
+  quick changes is the one relays keep. A folder removed with no relay answering, and changed on another device since,
+  is kept.
+
 ## Unreleased · Switching accounts finishes a payment first
 
 - Choosing another account, or adding one, while BitLogin is paying in any of its tabs, windows or panels says
