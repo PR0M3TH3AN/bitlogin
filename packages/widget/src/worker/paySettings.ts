@@ -93,7 +93,7 @@ interface Kept {
 const LOCAL = "bitlogin:pay-settings:v1:";
 type Deps = { signer: NostrSigner; store: KeyValueStore; relays: PaySettingsRelays; now?: number };
 
-async function readLocal({ signer, store }: Deps): Promise<Kept | null> {
+async function readLocal({ signer, store }: Pick<Deps, "signer" | "store">): Promise<Kept | null> {
   const me = signer.getPublicKey();
   try {
     const sealed = await store.get(LOCAL + me);
@@ -134,14 +134,22 @@ function withMoneyNotes(newer: Kept, unsent: Kept): Kept | null {
 }
 
 /**
+ * What this browser holds for this account where none of it is unsent; null where some is, or may be: an entry that
+ * can't be read, or doesn't say it was sent, isn't taken for nothing. Asks no relay, and looks at no other account's.
+ */
+export async function nothingUnsent(deps: Pick<Deps, "signer" | "store">): Promise<PaySettings | null> {
+  const entry = await deps.store.get(LOCAL + deps.signer.getPublicKey()).catch(() => "unread");
+  const local = entry ? await readLocal(deps) : null;
+  return entry && !local?.saved ? null : { limitSats: local?.limitSats ?? PAY_LIMIT.default, orders: local?.orders ?? [], unsaved: false };
+}
+
+/**
  * At a sign-in: what this browser kept for this account and never got to its relays is sent now (a sign-out during a
  * payment, or with no connection). Each account's copy is under its own key and sealed to it, so no other account's is
  * ever read or sent. With nothing unsent, no relay is asked anything.
  */
 export async function sendUnsent(deps: Deps): Promise<PaySettings> {
-  const local = await readLocal(deps);
-  if (local && !local.saved) return loadPaySettings(deps);
-  return { limitSats: local?.limitSats ?? PAY_LIMIT.default, orders: local?.orders ?? [], unsaved: false };
+  return (await nothingUnsent(deps)) ?? loadPaySettings(deps);
 }
 
 /** Read the settings: the newer of what this browser holds and what relays hold. Never slower than a few seconds. */
