@@ -1,6 +1,7 @@
 /** Multi-relay coordination: quorum reads and best-effort broadcast publishing (§16.1, §16.2, §17.3, §19.3). */
 import { RelayConnection, RelayRefusedError, type NostrFilter, type PublishResult } from "./relay.js";
 import type { NostrEvent } from "./event.js";
+import { UNCOUNTED_VAULT_RELAYS } from "./bootstrap.js";
 
 export interface RelayQueryOutcome {
   relayUrl: string;
@@ -42,6 +43,12 @@ export interface RelayPoolOptions {
    * one, all are asked anyway, so a pool never asks nobody.
    */
   notWaitedFor?: (url: string) => boolean;
+  /**
+   * Relays that are only an extra copy (UNCOUNTED_VAULT_RELAYS where not given): once every other one has finished they
+   * get EXTRA_WAIT_MS more, and are then reported as not having finished. What was sent to them is on its way all the
+   * same. Not where a few are asked at a time, nor where there is nobody else to ask. Empty: all are waited for alike.
+   */
+  extras?: readonly string[];
   /** Told, for each relay asked or sent to, whether it answered (EOSE, or OK either way) or failed. */
   heard?: (url: string, answered: boolean) => void;
 }
@@ -49,6 +56,9 @@ export interface RelayPoolOptions {
 /** Careful work's `atOnce` (health.ts, repair.ts), and how long after a refusal the one fresh try comes. */
 export const FEW_AT_ONCE = 6;
 const AGAIN_AFTER_MS = 1000;
+/** So one that has stalled costs a moment at each step of a sign-in, and not the whole wait (2026-12-22). */
+export const EXTRA_WAIT_MS = 2000;
+const EXTRA_LATE = "timeout: an extra copy, not waited for longer than the rest";
 
 const NOT_WAITED = "Not waited for: it didn't answer a moment ago.";
 
@@ -57,6 +67,7 @@ export class RelayPool {
   private readonly kept: boolean;
   private readonly atOnce: number;
   private readonly notWaitedFor: (url: string) => boolean;
+  private readonly extras: readonly string[];
   private readonly heard: (url: string, answered: boolean) => void;
 
   constructor(relayUrls: string[], options: RelayPoolOptions = {}) {
@@ -64,14 +75,26 @@ export class RelayPool {
     this.atOnce = this.kept ? 0 : (options.atOnce ?? 0);
     this.notWaitedFor = options.notWaitedFor ?? (() => false);
     this.heard = options.heard ?? (() => {});
+    this.extras = options.extras ?? UNCOUNTED_VAULT_RELAYS;
     for (const url of new Set(relayUrls)) {
       this.connections.set(url, options.connectionFor ? options.connectionFor(url) : new RelayConnection(url, options));
     }
   }
 
   /** `work` for each relay, answers in the order given: all together, or `atOnce` at a time. */
-  private async each<T>(entries: [string, RelayConnection][], work: (entry: [string, RelayConnection]) => Promise<T>): Promise<T[]> {
-    if (!this.atOnce) return Promise.all(entries.map(work));
+  private async each<T>(entries: [string, RelayConnection][], work: (entry: [string, RelayConnection]) => Promise<T>, late: (url: string) => T): Promise<T[]> {
+    if (!this.atOnce) {
+      const going = entries.map((entry) => ({ url: entry[0], extra: this.extras.includes(entry[0]), done: work(entry) }));
+      const others = going.filter((one) => !one.extra);
+      if (others.length === 0 || others.length === going.length) return Promise.all(going.map((one) => one.done));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const enough = Promise.all(others.map((one) => one.done)).then(() => new Promise<void>((resolve) => (timer = setTimeout(resolve, EXTRA_WAIT_MS))));
+      try {
+        return await Promise.all(going.map((one) => (one.extra ? Promise.race([one.done, enough.then(() => late(one.url))]) : one.done)));
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     const out: T[] = [];
     let next = 0;
     const turns = async () => {
@@ -130,7 +153,7 @@ export class RelayPool {
         this.heard(relayUrl, false);
         return { relayUrl, events: [], responded: false, error: (err as Error).message };
       }
-    });
+    }, (relayUrl) => ({ relayUrl, events: [], responded: false, error: EXTRA_LATE }));
     const outcomes = [...asked, ...skipped.map(([relayUrl]): RelayQueryOutcome => ({ relayUrl, events: [], responded: false, error: NOT_WAITED }))];
     const respondedCount = outcomes.filter((o) => o.responded).length;
     const totalCount = outcomes.length;
@@ -155,7 +178,7 @@ export class RelayPool {
         this.heard(relayUrl, false);
         return { relayUrl, result: { ok: false, message: (err as Error).message } };
       }
-    });
+    }, (relayUrl) => ({ relayUrl, result: { ok: false, message: EXTRA_LATE } }));
     return [...sent, ...unwaited];
   }
 

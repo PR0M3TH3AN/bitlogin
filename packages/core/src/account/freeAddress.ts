@@ -6,11 +6,14 @@
  * - at least a quorum of the relays (half, rounded up) to have answered to the end with nothing there;
  * - no relay that connected and didn't finish: such a relay is asked once more, given a few seconds; if it still
  *   hasn't finished, the address couldn't be checked. It may be the one that holds an existing account.
+ * One that is only an extra copy (`uncounted`) stops nothing when it doesn't finish (2026-12-22): it isn't waited for
+ * again, and isn't written to, as it may hold an account all the same. Else one stalled relay would stop everybody.
  * A relay that never connected (refused, unreachable, closed before the question) wasn't asked, and says nothing.
  *
  * The new capsule is then written only to the relays that answered "nothing here": none that might hold an
  * existing account is written over. (Replica repair is held to the same rule: repair.ts.)
  */
+import { UNCOUNTED_VAULT_RELAYS } from "../nostr/bootstrap.js";
 import type { CapsuleReadResult } from "./capsuleReader.js";
 
 /** How long a relay that connected and didn't finish is given when it is asked once more. */
@@ -27,12 +30,15 @@ export async function checkAddressFree<T>(params: {
   read: (urls: string[], timeoutMs?: number) => Promise<CapsuleReadResult<T>>;
   timeoutMs?: number;
   slowWaitMs?: number;
+  /** Relays that are only an extra copy: neither their "nothing here" nor their silence counts. A record one holds is still decisive. */
+  uncounted?: readonly string[];
 }): Promise<FreeCheck<T>> {
   const urls = [...new Set(params.urls)];
   const first = await params.read(urls, params.timeoutMs);
   const answered = first.relays.filter((r) => r.state === "answered").map((r) => r.relayUrl);
   if (first.candidates.length > 0) return { state: "taken", result: first, answeredUrls: answered };
-  const slow = first.relays.filter((r) => r.state === "slow").map((r) => r.relayUrl);
+  const uncounted = params.uncounted ?? UNCOUNTED_VAULT_RELAYS;
+  const slow = first.relays.filter((r) => r.state === "slow" && !uncounted.includes(r.relayUrl)).map((r) => r.relayUrl);
   if (slow.length > 0) {
     const again = await params.read(slow, params.slowWaitMs ?? SLOW_RELAY_WAIT_MS);
     if (again.candidates.length > 0) return { state: "taken", result: again, answeredUrls: [...answered, ...again.relays.filter((r) => r.state === "answered").map((r) => r.relayUrl)] };
@@ -40,7 +46,9 @@ export async function checkAddressFree<T>(params: {
     if (again.relays.some((r) => r.state !== "answered")) return { state: "unchecked", why: "slow", answered: answered.length, of: urls.length };
     answered.push(...slow);
   }
-  if (answered.length < Math.ceil(urls.length / 2)) return { state: "unchecked", why: "too-few", answered: answered.length, of: urls.length };
+  const counted = (list: string[]) => list.filter((url) => !uncounted.includes(url)).length;
+  const of = counted(urls);
+  if (counted(answered) === 0 || counted(answered) < Math.ceil(of / 2)) return { state: "unchecked", why: "too-few", answered: counted(answered), of };
   return { state: "free", writeUrls: answered };
 }
 

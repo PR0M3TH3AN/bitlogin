@@ -4,6 +4,7 @@
  * recovery, and password-change (which must read the capsule it replaces).
  */
 import { RelaysSlowError } from "./errors.js";
+import { RESTING_VAULT_RELAYS } from "../nostr/bootstrap.js";
 import { RelayPool } from "../nostr/pool.js";
 import { verifyNostrEvent, findTagValue, type NostrEvent } from "../nostr/event.js";
 import { KIND_APP_DATA, D_TAG_PASSWORD_CAPSULE, D_TAG_RECOVERY_CAPSULE } from "../nostr/kinds.js";
@@ -172,11 +173,22 @@ export async function readAccountCarefully<T>(
   read: (urls: string[], timeoutMs?: number) => Promise<CapsuleReadResult<T>>,
   urls: readonly string[],
   timeoutMs?: number,
-  slowWaitMs = SLOW_ANSWER_WAIT_MS
+  slowWaitMs = SLOW_ANSWER_WAIT_MS,
+  resting: readonly string[] = RESTING_VAULT_RELAYS
 ): Promise<CapsuleReadResult<T>> {
-  const list = [...new Set(urls)];
-  const first = await read(list, timeoutMs);
+  const every = [...new Set(urls)];
+  const awake = every.filter((url) => !resting.includes(url));
+  const list = awake.length > 0 ? awake : every;
+  let first = await read(list, timeoutMs);
   if (first.best || first.candidates.length > 0) return first;
+  // Found nowhere else: the resting relays are asked now, last. An account may live on one of them alone.
+  const last = every.filter((url) => !list.includes(url));
+  if (last.length > 0) {
+    const rest = await read(last, timeoutMs);
+    const together = { respondedCount: first.respondedCount + rest.respondedCount, totalCount: first.totalCount + rest.totalCount, relays: [...first.relays, ...rest.relays] };
+    if (rest.best || rest.candidates.length > 0) return { ...rest, ...together, quorumMet: true };
+    first = { ...first, ...together };
+  }
   const slow = first.relays.filter((r) => r.state === "slow").map((r) => r.relayUrl);
   let result = first;
   let stillSlow = 0;

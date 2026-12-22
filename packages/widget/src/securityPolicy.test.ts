@@ -163,6 +163,11 @@ describe("widget security policy", () => {
       const body = widgetSource.slice(start, widgetSource.indexOf("\n  }\n", start));
       expect(body).not.toContain("ReplicaHealth");
     }
+    // The one exception, decided 2026-12-22 (docs/relays.md): the worker tops up an account's copies by itself, on
+    // BitLogin's own page only, once for each round, and never where a page names its own relays.
+    const worker = readFileSync(new URL("./worker/cryptoWorker.ts", import.meta.url), "utf8");
+    expect(worker.split("topUpQuietly()").length - 1).toBe(2);
+    expect(worker).toContain("if (!quietCopiesHere && (hostVaultRelays || !isSignInAddress(selfOrigin()) || isLocalAddress(selfOrigin()))) return;");
   });
 
   it("the passkey row lives inside the menu with an honest custody label", () => {

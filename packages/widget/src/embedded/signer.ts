@@ -1048,23 +1048,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if ((got.app && got.app.site !== site) || (got.site && got.site !== site)) throw new Error("for another site");
     // A hand-off for a family is for this site's own family, as this page works it out, and no other.
     if (got.family && got.family !== familyOf(site)) throw new Error("for another family");
-    profile = got.profile ?? null;
-    // Signed in as an account by BitLogin's own page: no longer the guest, here.
-    guest = false;
-    deviceGrant = got.deviceGrant ?? null;
-    vr = got.vr === true;
-    grantFamily = got.family ?? null;
-    devicePub = got.devicePubkey ?? null;
-    app = got.app?.permissions ?? null;
-    more = app || got.family ? [] : (got.more ?? []);
-    gates = appGates();
-    pubkey = got.pubkey;
-    name = fromName ?? null;
-    gate = createSignGate();
-    passGate = createSignGate(passLimits);
-    dropPending();
-    // Another account's receipts are not this one's: what was held is let go until BitLogin's page hands over more.
-    forgetHeld();
     // A site the user left "remember" ticked for is kept, so they are not asked again when its page is next
     // loaded: until they take it back or sign out of it there, with no end of its own (2026-12-04, the owner). A
     // site they unticked it for is allowed for this visit: it lasts as long as the page does, and nothing is
@@ -1073,15 +1056,39 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // too (SF5a) is kept as itself, by its own address.
     // A site let read private messages is asked again after seven days, however well BitLogin knows it: what
     // was read can't be unread, so the say is not left standing (the owner, 2026-11-20).
+    const letDo = got.app || got.family ? [] : (got.more ?? []);
     const nowSec = Math.floor(Date.now() / 1000);
-    until = !got.remember ? nowSec + SIGN_LIMITS.visitSec : more.includes("messages") ? nowSec + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil;
+    const visitEnd = nowSec + SIGN_LIMITS.visitSec;
+    let end = !got.remember ? visitEnd : letDo.includes("messages") ? nowSec + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil;
     // Way 2: never past the account's grant for the headset's own key.
-    if (deviceGrant) until = Math.min(until, Number(deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
-    remembered = got.remember === true && (await signer.keepSignerGrant({ site, until, ...(name ? { name } : {}) }).catch(() => false));
-    keptForVisit = got.remember === true && !remembered;
+    if (got.deviceGrant) end = Math.min(end, Number(got.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
+    // Kept first, and only then taken up here, all at once: a world that asks in between is not told of an Allow whose
+    // "remembered" and end are still to change (2026-12-22).
+    const kept = got.remember === true && (await signer.keepSignerGrant({ site, until: end, ...(fromName ? { name: fromName } : {}) }).catch(() => false));
+    // Signed out, or taken up afresh, while it was being kept: what that came to stands.
+    if (headless !== signer) return void (await remember());
+    profile = got.profile ?? null;
+    // Signed in as an account by BitLogin's own page: no longer the guest, here.
+    guest = false;
+    deviceGrant = got.deviceGrant ?? null;
+    vr = got.vr === true;
+    grantFamily = got.family ?? null;
+    devicePub = got.devicePubkey ?? null;
+    app = got.app?.permissions ?? null;
+    more = letDo;
+    gates = appGates();
+    pubkey = got.pubkey;
+    name = fromName ?? null;
+    gate = createSignGate();
+    passGate = createSignGate(passLimits);
+    dropPending();
+    // Another account's receipts are not this one's: what was held is let go until BitLogin's page hands over more.
+    forgetHeld();
+    until = kept ? end : Math.min(end, visitEnd);
+    remembered = kept;
+    keptForVisit = got.remember === true && !kept;
     // Another signer frame at this address takes up what is kept now (a sign-in for the family reaches both).
     tellBeside();
-    if (!remembered) until = Math.min(until, Math.floor(Date.now() / 1000) + SIGN_LIMITS.visitSec);
     // What an account before this one held here is written over: nothing of theirs is left for this one.
     keepHeld();
   };

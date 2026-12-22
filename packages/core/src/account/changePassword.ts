@@ -2,6 +2,7 @@
 import { getPublicKeyHex } from "../crypto/secp256k1.js";
 import { derivePasswordKeys, normalizeLoginName } from "./normalize.js";
 import { nextCreatedAt } from "./timestamp.js";
+import { UNCOUNTED_VAULT_RELAYS, relaysWrittenTo } from "../nostr/bootstrap.js";
 import { RelayPool, countAcknowledgements } from "../nostr/pool.js";
 import {
   D_TAG_PASSWORD_CAPSULE,
@@ -43,6 +44,15 @@ export interface ChangePasswordParams {
   oldPassword: string;
   newPassword: string;
   vaultRelayUrls: string[];
+  /** Relays the new copy is not sent to (RESTING_VAULT_RELAYS where not given). They are asked, and tombstoned, all the same. */
+  notWrittenTo?: readonly string[];
+  /**
+   * The person's own relays among `vaultRelayUrls`. A new device doesn't look there, so their copy is one more, as
+   * BitRelay's is: never one of those needed before the old password is ended, nor their "nothing here" an answer.
+   */
+  uncounted?: readonly string[];
+  /** Relays asked nothing and sent nothing but the end of the old password: ones the person stopped using. */
+  alsoEndedAt?: readonly string[];
   /** The account signed in: a login name and password that open another one are refused, and nothing is changed. */
   expectPublicKey?: string;
   store?: KeyValueStore;
@@ -81,7 +91,9 @@ export async function changePassword(
   );
   const oldLocatorPublicKey = getPublicKeyHex(oldKeys.locatorPrivateKey);
 
+  const uncounted = [...UNCOUNTED_VAULT_RELAYS, ...(params.uncounted ?? [])];
   const readPool = new RelayPool(params.vaultRelayUrls, {
+    extras: uncounted,
     authPrivateKey: oldKeys.locatorPrivateKey,
   });
   let readResult;
@@ -135,9 +147,10 @@ export async function changePassword(
   // "nothing here" and no relay that connected was left unfinished; the new capsule goes only to those.
   const free = await checkAddressFree({
     urls: params.vaultRelayUrls,
+    uncounted,
     timeoutMs: params.timeoutMs,
     read: async (urls, timeoutMs) => {
-      const newLocatorCheckPool = new RelayPool(urls, { authPrivateKey: newKeys.locatorPrivateKey });
+      const newLocatorCheckPool = new RelayPool(urls, { authPrivateKey: newKeys.locatorPrivateKey, extras: uncounted });
       try {
         return await readCredentialCapsule(newLocatorCheckPool, newLocatorPublicKey, newKeys.capsuleKey, timeoutMs);
       } finally {
@@ -155,7 +168,8 @@ export async function changePassword(
       `Couldn't check that the new password is free under this login name: ${UNCHECKED_WORDS[free.why]}. Your password wasn't changed. Try again in a moment.`,
     );
   }
-  const newCredentialRelayUrls = free.writeUrls;
+  // The old capsule's tombstone, below, goes everywhere: a relay no longer written to must not keep an old password working.
+  const newCredentialRelayUrls = relaysWrittenTo(free.writeUrls, params.notWrittenTo);
 
   const newGeneration = oldPayload.generation + 1;
 
@@ -190,6 +204,7 @@ export async function changePassword(
 
   // Only the relays that answered "nothing here" at the new address.
   const newPool = new RelayPool(newCredentialRelayUrls, {
+    extras: uncounted,
     authPrivateKey: newKeys.locatorPrivateKey,
   });
   const newCredentialPublish = await publishAndVerify(
@@ -199,6 +214,7 @@ export async function changePassword(
       dTag: D_TAG_PASSWORD_CAPSULE,
       minAcks: params.minAcknowledgements,
       timeoutMs: params.timeoutMs,
+      uncounted,
     },
   );
   newPool.closeAll();
@@ -213,8 +229,7 @@ export async function changePassword(
   // strictly safer end state.
   if (!newCredentialPublish.success) {
     throw new RegistrationFailedError(
-      "The new credential capsule did not reach the required relay acknowledgement and readback quorum. " +
-        "Your existing password still works; nothing was changed. Please retry.",
+      "Your password wasn't changed: too few relays kept the new one. Your existing password still works. Please retry.",
     );
   }
 
@@ -230,7 +245,9 @@ export async function changePassword(
     createdAt: now,
   });
 
-  const oldPool = new RelayPool(params.vaultRelayUrls, {
+  // Every relay given its whole time here, an extra copy too: where this doesn't arrive, the old password still works.
+  const oldPool = new RelayPool([...new Set([...params.vaultRelayUrls, ...(params.alsoEndedAt ?? [])])], {
+    extras: [],
     authPrivateKey: oldKeys.locatorPrivateKey,
   });
   const [tombstoneOutcomes, deletionOutcomes] = await Promise.all([

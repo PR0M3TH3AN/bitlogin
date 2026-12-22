@@ -19,8 +19,12 @@ import {
   importAccount,
   decodeEverydayPrivateKey,
   NostrSigner,
-  type RecoveredIdentity
+  type RebroadcastResult,
+  type RecoveredIdentity,
+  type ReplicaHealthResult
 } from "@bitlogin/core/account";
+import { adviceFor, changeRelayChoices, cleanRelayUrl, loadRelayChoices, loadRelayNotes, noteLook, noteSent, notWrittenTo, ownRelays, relaysUsed, saveRelayNotes, shortRelayList, trialWords, whyNotStop, type RelayChange, type RelayChoices } from "./relayChoices.js";
+import { readCopiesMark, topUpCopies } from "./quietCopies.js";
 import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
 import type { CachedSessionData } from "./sessionCache.js";
@@ -35,6 +39,8 @@ import {
   refreshBootstrapList,
   relaySetsFor,
   type RelaySets,
+  relaysWrittenTo,
+  signNostrEvent,
   encodeNsec,
   encodeNpub,
   Nip46Client,
@@ -338,6 +344,92 @@ function applyRelaySets(sets: RelaySets): void {
   if (!hostVaultRelays) vaultRelayUrls = sets.vaultRelays;
   if (!hostDiscoveryRelays) discoveryRelayUrls = sets.discoveryRelays;
 }
+
+/** BitRelay (docs/relays.md): its copy is one more, and read back before it counts. */
+const BITRELAY_KEEPS = "wss://relay.bitblocks.network";
+/** The last look at the account's copies here, which "stop using" is measured against. */
+let lastLook: { of: string; look: ReplicaHealthResult } | null = null;
+/** The person's choice of relays. `relays` may be slow, or none may answer: then what this browser holds. */
+async function relayChoices(): Promise<RelayChoices & { sure: boolean }> {
+  const { signer } = requireUnlocked();
+  const pool = storePool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16));
+  try {
+    return await loadRelayChoices({ signer, store, relays: pool });
+  } finally {
+    pool.closeAll();
+  }
+}
+/** Where a signed-in account's copies are: the shipped relays and the person's own, less those they stopped using. */
+const accountRelays = async (): Promise<{ used: string[]; notTo: string[]; choices: RelayChoices; sure: boolean }> => {
+  const { sure, ...choices } = await relayChoices().catch(() => ({ stopped: [], added: [], left: [], at: 0, sure: false }));
+  return { used: relaysUsed(vaultRelayUrls, choices), notTo: notWrittenTo(choices), choices, sure };
+};
+/** Look at the copies, and keep what was seen of each relay in this browser. */
+async function lookAtCopies(urls: string[]): Promise<ReplicaHealthResult> {
+  const { signer } = requireUnlocked();
+  if (!session.activeCredentialEvent || !session.activeRecoveryEvent) throw new Error("No active capsule events are known in this session yet.");
+  const look = await checkReplicaHealth({ relayUrls: urls, credentialEvent: session.activeCredentialEvent, recoveryEvent: session.activeRecoveryEvent });
+  await saveRelayNotes({ signer, store }, noteLook(await loadRelayNotes({ signer, store }), look, Date.now() / 1000)).catch(() => {});
+  return look;
+}
+async function sendCopies(urls: string[]): Promise<RebroadcastResult> {
+  const { signer } = requireUnlocked();
+  if (!session.activeCredentialEvent || !session.activeRecoveryEvent) throw new Error("No active capsule events are known in this session yet.");
+  const sent = await rebroadcastCapsules({ relayUrls: urls, credentialEvent: session.activeCredentialEvent, recoveryEvent: session.activeRecoveryEvent });
+  await saveRelayNotes({ signer, store }, noteSent(await loadRelayNotes({ signer, store }), sent, Date.now() / 1000)).catch(() => {});
+  return sent;
+}
+/** A relay tried as an account's copies are: a sealed record from a key made for it, sent, read back, and deleted. */
+async function tryRelay(url: string): Promise<void> {
+  const key = generatePrivateKey();
+  const pubkey = getPublicKeyHex(key);
+  const at = Math.floor(Date.now() / 1000);
+  const sign = (kind: number, tags: string[][], content: string) => signNostrEvent({ pubkey, kind, created_at: at, tags, content }, key);
+  const seal = new NostrSigner(key);
+  const test = sign(30078, [["d", "bitlogin-relay-test"], ["expiration", String(at + 3600)]], seal.nip44Encrypt(pubkey, "A test of this relay. Nothing is in it.".padEnd(3000)));
+  const pool = new RelayPool([url], { authPrivateKey: key, atOnce: 1 });
+  let took = false;
+  try {
+    const sent = (await pool.publishAll(test, 8000))[0]!.result;
+    const answered = sent.ok || !/connecting to relay|Not connected|Timed out/u.test(sent.message);
+    const back = sent.ok ? (await pool.queryQuorum({ kinds: [30078], authors: [pubkey], limit: 1 }, 8000)).outcomes[0]!.events.some((e) => e.id === test.id) : false;
+    took = sent.ok;
+    const wrong = trialWords(answered ? sent : null, back);
+    if (wrong) throw new Error(wrong);
+  } finally {
+    // Whether it passed or not: what the relay took, it is asked to delete. It runs out by itself in an hour too.
+    if (took) await pool.publishAll(sign(5, [["e", test.id], ["a", `30078:${pubkey}:bitlogin-relay-test`], ["k", "30078"]], ""), 4000).catch(() => []);
+    pool.closeAll();
+    wipe(key);
+  }
+}
+const COPIES_MARK = "bitlogin:copies:v1:";
+/** A test's, at a local address: top up on the relays its page names. */
+let quietCopiesHere = false;
+/** An account's copies topped up by themselves (quietCopies.ts): on BitLogin's own page, for a full session. */
+async function topUpQuietly(): Promise<void> {
+  if (!session.signer || session.signerOnly || !session.activeCredentialEvent || !session.activeRecoveryEvent) return;
+  // A page that names its own relays has decided where its accounts live.
+  if (!quietCopiesHere && (hostVaultRelays || !isSignInAddress(selfOrigin()) || isLocalAddress(selfOrigin()))) return;
+  const of = session.signer.getPublicKey();
+  const work = async () =>
+    topUpCopies({
+      mark: readCopiesMark(await store.get(COPIES_MARK + of).catch(() => null)),
+      save: (mark) => store.set(COPIES_MARK + of, JSON.stringify(mark)),
+      relays: async () => {
+        const { used, notTo, sure } = await accountRelays();
+        return sure ? relaysWrittenTo(used, notTo) : null;
+      },
+      bitrelay: vaultRelayUrls.includes(BITRELAY_KEEPS) ? BITRELAY_KEEPS : "",
+      look: lookAtCopies,
+      send: sendCopies,
+      still: () => session.signer?.getPublicKey() === of && !leaving(),
+      now: () => Date.now() / 1000
+    });
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  // One tab at a time; another that finds it taken leaves it.
+  await (locks ? locks.request(`bitlogin:copies:${of}`, { ifAvailable: true }, (lock) => (lock ? work() : undefined)) : work());
+}
 /** How long the wallet's opening waits for the account's relay list to be read again, where the session has one. */
 const RELAY_LIST_WAIT_MS = 1500;
 const requestQueue = new LaneQueue();
@@ -557,7 +649,7 @@ let sessionsSetting: { of: string; setting: SessionsRelaySetting; at: number } |
 async function sessionsSettingFor(signer: NostrSigner, fresh: boolean): Promise<SessionsRelaySetting> {
   const me = signer.getPublicKey();
   if (!fresh && sessionsSetting && sessionsSetting.of === me && Date.now() - sessionsSetting.at < 600_000) return sessionsSetting.setting;
-  const pool = readPool([...vaultRelayUrls].slice(0, 8));
+  const pool = readPool([...vaultRelayUrls].slice(0, 9));
   try {
     const setting = await loadSessionsRelay({ signer, store, relays: pool }).catch(() => ({ relay: "", on: false, at: 0 }));
     if (sessionsSetting?.of !== me) knownSessions.clear();
@@ -3412,7 +3504,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const pool = storePool([...vaultRelayUrls].slice(0, 8));
+      const pool = storePool([...vaultRelayUrls].slice(0, 9));
       try {
         const deps = { signer, store, relays: pool };
         if (action === "sessionsRelayLoad") return await loadSessionsRelay(deps);
@@ -3497,7 +3589,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // version step or two, and a dense code with tiny modules is measurably
       // harder for a phone camera to lock onto. NIP-46 needs one shared
       // relay; the second is the redundancy.
-      const relayUrls = vaultRelayUrls.slice(0, 2);
+      const relayUrls = vaultRelayUrls.filter((url) => url !== BITRELAY_KEEPS).slice(0, 2);
       // A fresh attempt supersedes any prior one: cancel its listener and
       // wipe its key rather than orphaning them (BL-22).
       discardNostrconnectPending();
@@ -3606,6 +3698,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (p.discoveryRelayUrls?.length) discoveryRelayUrls = p.discoveryRelayUrls;
       // Way 2's switch, off: a test turns it on only where BitLogin runs at a local address (never a live one).
       if (p.deviceKeys === true && isLocalAddress(selfOrigin())) deviceKeysHere = true;
+      if (p.quietCopies === true && isLocalAddress(selfOrigin())) quietCopiesHere = true;
       if (p.vrWay === true && isLocalAddress(selfOrigin())) vrWayHere = true;
       if (p.ownPage === true && isLocalAddress(selfOrigin())) ownPageHere = true;
       if (typeof p.keepOnlyMs === "number" && p.keepOnlyMs > 0 && p.keepOnlyMs < KEEP_ONLY_MS && isLocalAddress(selfOrigin())) keepOnlyMsHere = p.keepOnlyMs;
@@ -3700,11 +3793,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // capsule the relays disagree about, or one older than this device has
       // seen, must not be spread further.
       if (!result.rollbackWarning && !result.relayDisagreementWarning) {
-        void rebroadcastCapsules({
-          relayUrls: vaultRelayUrls,
-          credentialEvent: result.credentialEvent,
-          recoveryEvent: result.recoveryCapsuleEvent
-        }).catch(() => undefined);
+        void accountRelays()
+          .then(async ({ used, notTo, sure }) => {
+            // Not known which relays the person stopped using: nothing is sent, and the next opening looks again.
+            if (sure) await rebroadcastCapsules({ relayUrls: relaysWrittenTo(used, notTo), credentialEvent: result.credentialEvent, recoveryEvent: result.recoveryCapsuleEvent });
+          })
+          .catch(() => undefined);
       }
       return {
         everydayPublicKey: result.everydayPublicKey,
@@ -3749,6 +3843,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         newLoginName: p.newLoginName,
         newPassword: p.newPassword,
         vaultRelayUrls,
+        ...(session.signer ? { notWrittenTo: (await accountRelays()).notTo } : {}),
         store
       });
       session.activeCredentialEvent = result.credentialEvent;
@@ -3766,11 +3861,17 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     case "changePassword": {
       const p = payload as ChangePasswordPayload;
+      const mine = await accountRelays();
       const result = await changePasswordFlow({
         loginName: p.loginName,
         oldPassword: p.oldPassword,
         newPassword: p.newPassword,
-        vaultRelayUrls,
+        // The person's own relays too: the old password's copy there is ended like the others, also on one they stopped
+        // using. The new one there is an extra: a new device doesn't look there, so it never makes up the two needed.
+        vaultRelayUrls: [...new Set([...vaultRelayUrls, ...mine.choices.added])],
+        uncounted: ownRelays(vaultRelayUrls, mine.choices.added),
+        alsoEndedAt: mine.choices.left,
+        notWrittenTo: mine.notTo,
         // The login name is typed by hand where it isn't known: it must open this account and no other.
         ...(session.everydayPrivateKey ? { expectPublicKey: getPublicKeyHex(session.everydayPrivateKey) } : {}),
         store,
@@ -3902,26 +4003,93 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       });
     }
 
+    // Your relays (docs/relays.md): the account's copies, where they are and where they aren't. On a person's press.
     case "repairReplicas": {
-      if (!session.activeCredentialEvent || !session.activeRecoveryEvent) {
-        throw new Error("No active capsule events are known in this session yet.");
-      }
-      return rebroadcastCapsules({
-        relayUrls: vaultRelayUrls,
-        credentialEvent: session.activeCredentialEvent,
-        recoveryEvent: session.activeRecoveryEvent
-      });
+      const { to } = payload as { to?: unknown };
+      const { used, notTo } = await accountRelays();
+      const writable = relaysWrittenTo(used, notTo);
+      const asked = Array.isArray(to) ? writable.filter((url) => to.includes(url)) : writable;
+      return sendCopies(asked.length > 0 ? asked : writable);
     }
 
     case "checkReplicaHealth": {
-      if (!session.activeCredentialEvent || !session.activeRecoveryEvent) {
-        throw new Error("No active capsule events are known in this session yet.");
+      const { signer } = requireUnlocked();
+      const { used, choices } = await accountRelays();
+      const look = await lookAtCopies(used);
+      lastLook = { of: signer.getPublicKey(), look };
+      const notes = await loadRelayNotes({ signer, store });
+      return {
+        ...look,
+        advice: Object.fromEntries(look.relays.flatMap(({ relayUrl }) => { const advice = adviceFor(relayUrl, notes[relayUrl]); return advice ? [[relayUrl, advice]] : []; })),
+        added: ownRelays(vaultRelayUrls, choices.added),
+        stopped: choices.stopped
+      };
+    }
+
+    // Stop using, use again, or add: the person's own press, kept with the account.
+    case "relaysChange": {
+      const { signer } = requireUnlocked();
+      const p = payload as RelayChange;
+      const stop = Array.isArray(p.stop) ? p.stop : [];
+      if (stop.length > 0) {
+        if (!lastLook || lastLook.of !== signer.getPublicKey()) throw new Error("Check your relays first, then choose.");
+        // Told from the look itself, so it doesn't hang on the choice being read once more.
+        const why = whyNotStop(lastLook.look, stop, ownRelays(vaultRelayUrls, lastLook.look.relays.map((r) => r.relayUrl)));
+        if (why) throw new Error(why);
       }
-      return checkReplicaHealth({
-        relayUrls: vaultRelayUrls,
-        credentialEvent: session.activeCredentialEvent,
-        recoveryEvent: session.activeRecoveryEvent
-      });
+      const pool = storePool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16));
+      try {
+        const { stopped, added } = await changeRelayChoices({ signer, store, relays: pool }, { stop, ...(Array.isArray(p.use) ? { use: p.use } : {}) });
+        return { stopped, added };
+      } finally {
+        pool.closeAll();
+      }
+    }
+
+    // A relay of the person's own, tried before it is added: a sealed test record, from a new key as an account's
+    // copies are, sent and read back, then asked to be deleted. Only then is it kept in the list.
+    case "relaysAdd": {
+      const { signer } = requireUnlocked();
+      const url = cleanRelayUrl((payload as { url?: unknown }).url);
+      if (!url) throw new Error("That isn't a relay's address. It looks like wss://relay.example.");
+      const { used, choices } = await accountRelays();
+      if (used.includes(url)) throw new Error("You use that relay already.");
+      if (choices.stopped.includes(url)) throw new Error("You stopped using that relay. Press “Use again” beside it.");
+      await tryRelay(url);
+      const pool = storePool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16));
+      try {
+        const { stopped, added } = await changeRelayChoices({ signer, store, relays: pool }, { add: [url] });
+        await sendCopies([url]).catch(() => undefined);
+        return { stopped, added };
+      } finally {
+        pool.closeAll();
+      }
+    }
+
+    // The public list of relays (kind 10002), as it is and as the short one would be. Published only by "publicRelaysSave".
+    case "publicRelays":
+    case "publicRelaysSave": {
+      const { signer } = requireUnlocked();
+      const me = signer.getPublicKey();
+      const good = (lastLook?.of === me ? lastLook.look.relays : []).filter((r) => r.credential === "current" && r.recovery === "current").map((r) => r.relayUrl);
+      const ask = [...new Set([...cleanRelays(session.relays), ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 28);
+      const pool = readPool(ask);
+      try {
+        const found = await pool.queryQuorum({ kinds: [10002], authors: [me], limit: 2 }, 4000);
+        const now = found.outcomes.flatMap((o) => o.events).filter((e) => e.kind === 10002 && e.pubkey === me && verifyNostrEvent(e)).sort((a, b) => b.created_at - a.created_at)[0];
+        const shipped = [...BUILTIN_VAULT_RELAYS, ...BUILTIN_DISCOVERY_RELAYS, ...vaultRelayUrls];
+        const shippedHere = new Set(shipped.map(cleanRelayUrl));
+        const short = shortRelayList(now?.tags ?? [], good, shipped);
+        const view = { id: now?.id ?? "", now: (now?.tags ?? []).filter((t) => t[0] === "r" && t[1]).map((t) => t[1]!), short: short?.map((t) => t[1]!) ?? null, yours: short?.filter((t) => !shippedHere.has(cleanRelayUrl(t[1]))).length ?? 0 };
+        if (action === "publicRelays") return view;
+        if (found.respondedCount === 0 || !now || !short || (payload as { id?: unknown }).id !== now.id) throw new Error("Your public list couldn't be read, or changed meanwhile. Nothing was changed. Try again.");
+        const record = signer.signEvent({ kind: 10002, created_at: Math.max(Math.floor(Date.now() / 1000), now.created_at + 1), tags: [...now.tags.filter((t) => t[0] !== "r"), ...short], content: now.content });
+        const took = countAcknowledgements(await pool.publishAll(record, 6000));
+        if (took === 0) throw new Error("No relay took the new list. Nothing was changed. Try again in a moment.");
+        return { id: record.id, now: view.short!, short: null, yours: 0 };
+      } finally {
+        pool.closeAll();
+      }
     }
 
     case "getSessionStatus": {
@@ -3937,7 +4105,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "restoreSession": {
       // Sealed under the lock, and not unlocked: not "no session". The caller asks for the PIN or the device.
       if (!lockKey && (await cachedSessionState(store)) === "locked") return { restored: false, locked: true };
-      return restoreFromCache();
+      const restored = await restoreFromCache();
+      if (restored.restored) void topUpQuietly().catch(() => undefined);
+      return restored;
     }
 
     // Log out: this account is forgotten on this device. Other accounts kept here stay, and so does the lock
@@ -4698,7 +4868,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "rebuildFromPhrase", "completeRecovery",
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
-  "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "getSessionStatus", "restoreSession", "logout",
+  "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",

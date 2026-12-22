@@ -139,6 +139,22 @@ describe("the review's findings, each failing before its mend", { timeout: 120_0
     expect(one.wallet.state().trials ?? []).toEqual([]);
   }, 60_000);
 
+  it("4: a mint that gave no answer is not quoted as saying the browser's words", async () => {
+    const mint = await mintWith({});
+    const one = device(newAccount());
+    await one.wallet.open();
+    await one.wallet.addMint(mint.url);
+    await add(one.wallet, mint, 1);
+    const real = globalThis.fetch;
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input instanceof Request ? input.url : input).endsWith("/swap") ? Promise.reject(new TypeError("Failed to fetch")) : real(input, init)) as typeof fetch;
+    try {
+      await expect(one.wallet.tryMint(mint.url)).rejects.toThrow("The mint didn't answer. Your sat is still in your wallet.");
+    } finally {
+      globalThis.fetch = real;
+    }
+  }, 60_000);
+
   it("4 and 5: a trial whose first answer was lost is found again by restore", async () => {
     const mint = await mintWith({ swapTrouble: (n) => (n === 1 ? "act-then-fail" : "ok") });
     const account = newAccount();

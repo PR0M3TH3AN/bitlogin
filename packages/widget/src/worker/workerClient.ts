@@ -491,8 +491,20 @@ export class WorkerClient {
   buildRecoveryExport() {
     return this.call("buildRecoveryExport", {});
   }
-  repairReplicas() {
-    return this.call("repairReplicas", {});
+  repairReplicas(to?: string[]) {
+    return this.call("repairReplicas", to ? { to } : {});
+  }
+  relaysChange(change: { stop?: string[]; use?: string[] }) {
+    return this.call("relaysChange", change);
+  }
+  relaysAdd(url: string) {
+    return this.call("relaysAdd", { url });
+  }
+  publicRelays() {
+    return this.call("publicRelays", {});
+  }
+  publicRelaysSave(id: string) {
+    return this.call("publicRelaysSave", { id });
   }
   previewPhraseRebuild(payload: PhraseRebuildPayload) {
     return this.call("previewPhraseRebuild", payload);

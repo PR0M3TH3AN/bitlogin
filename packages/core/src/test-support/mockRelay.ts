@@ -51,6 +51,8 @@ export class MockRelay {
   public refusePublishDTags: Set<string> = new Set();
   /** When true, every connection is refused at the handshake: a relay that is down, or unreachable. */
   public refuseConnections = false;
+  /** When true, a connection is taken and nothing on it is ever answered: a relay that has stalled. */
+  public stalled = false;
   /** Milliseconds before EOSE is sent: a relay that connects and answers slowly. */
   public eoseDelayMs = 0;
   /**
@@ -58,6 +60,17 @@ export class MockRelay {
    * as real relays, passed on to whoever is listening and kept by none (NIP-01).
    */
   public keepsEphemeral = true;
+
+  /** Refuse a record with these words until the socket is signed in as the record's own key (NIP-42), as BitRelay does. */
+  public asksSignIn = "";
+  /** And refuse it signed in, too. */
+  public refusesSignedIn = false;
+  /** The keys that signed in, and the records sent, taken or not. */
+  public signedInAs: string[] = [];
+  public sent: { kind: number; pubkey: string }[] = [];
+  get sentTimes(): number {
+    return this.sent.length;
+  }
 
   private constructor(wss: WebSocketServer, port: number) {
     this.wss = wss;
@@ -80,7 +93,10 @@ export class MockRelay {
   }
 
   private handleConnection(socket: WebSocket): void {
+    const challenge = `challenge-${this.port}`;
+    let signedIn = "";
     socket.on("message", (raw) => {
+      if (this.stalled) return;
       let msg: unknown;
       try {
         msg = JSON.parse(String(raw));
@@ -90,8 +106,16 @@ export class MockRelay {
       if (!Array.isArray(msg)) return;
       const [type, ...rest] = msg as [string, ...unknown[]];
 
+      if (type === "AUTH") {
+        const [event] = rest as [NostrEvent];
+        const good = verifyNostrEvent(event) && event.kind === 22242 && findTagValue(event, "challenge") === challenge;
+        if (good) this.signedInAs.push((signedIn = event.pubkey));
+        socket.send(JSON.stringify(["OK", event.id, good, good ? "" : "invalid: not this challenge"]));
+        return;
+      }
       if (type === "EVENT") {
         const [event] = rest as [NostrEvent];
+        this.sent.push({ kind: event?.kind, pubkey: event?.pubkey });
         if (!verifyNostrEvent(event)) {
           const eventId = typeof event === "object" && event !== null && "id" in event && typeof event.id === "string" ? event.id : "";
           socket.send(JSON.stringify(["OK", eventId, false, "invalid: bad signature, id, or shape"]));
@@ -99,6 +123,11 @@ export class MockRelay {
         }
         if (this.requireAuthForKinds.has(event.kind)) {
           socket.send(JSON.stringify(["OK", event.id, false, "auth-required: publish requires NIP-42 AUTH"]));
+          return;
+        }
+        if (this.asksSignIn && (signedIn !== event.pubkey || this.refusesSignedIn)) {
+          socket.send(JSON.stringify(["OK", event.id, false, this.asksSignIn]));
+          if (!signedIn) socket.send(JSON.stringify(["AUTH", challenge]));
           return;
         }
         const dTag = findTagValue(event, "d");
