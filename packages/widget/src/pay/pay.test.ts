@@ -1,4 +1,4 @@
-import type { PaidPart } from "./paidPart.js";
+import { whatBecame, type PaidPart, type PaymentEnd, type TriedPart } from "./paidPart.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
@@ -339,7 +339,7 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     for (const replaced of [false, true]) {
       if (replaced) service.expire(plan.order);
       sent.length = 0;
-      await expect(client.resume(listing, plan.order, noted)).rejects.toMatchObject({ code: "service", message: expect.stringContaining(`already paid ${fee.sats} sats of this`) });
+      await expect(client.resume(listing, plan.order, { paid: noted, open: [] })).rejects.toMatchObject({ code: "uncounted", sats: fee.sats, message: expect.stringContaining(`already paid ${fee.sats} sats of this`) });
       expect(sent).toEqual([[proof]]);
     }
     const now = service.orders.get(plan.order)!.legs.find((leg) => leg.role === "bitunlock")!;
@@ -348,12 +348,43 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect((await client.resume(listing, plan.order))!.legs.find((leg) => leg.role === "service")!.status).toBe("pending");
     // Counted at last: the rest is paid, once, and nothing else.
     paid.add(now.paymentRequest);
-    const later = (await client.resume(listing, plan.order, noted))!;
+    const later = (await client.resume(listing, plan.order, { paid: noted, open: [] }))!;
     const payments: string[] = [];
     sent.length = 0;
     await completePurchase({ client, listing, plan: later, paid: noted, wait: async () => {}, pay: async (leg) => (payments.push(leg.role), paid.add(leg.invoice), {}) });
     expect(payments).toEqual(["seller"]);
     expect(sent[0]).toEqual([proof]);
+  });
+
+  it("with a payment nobody knows the end of, reads the order and never has it refreshed", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "end-unknown", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer));
+    const plan = await client.quote(listing);
+    const fee = plan.legs.find((leg) => leg.role === "service")!;
+    const tried: TriedPart = { hash: fee.hash, role: "service", to: "", sats: fee.sats, mint: "https://mint.example", quote: "q1" };
+    const invoices = () => service.orders.get(plan.order)!.legs.map((leg) => leg.paymentRequest);
+    const before = invoices();
+    service.expire(plan.order);
+    const noted: PaidPart[] = [];
+    const become = (end: PaymentEnd | Error) => whatBecame({ tried: [tried] }, { ask: async () => { if (end instanceof Error) throw end; return end; }, notePaid: async (part) => noted.push(part) });
+    for (const [end, words] of [[{ state: "pending" }, "still sending a payment of"], [{ state: "unknown" }, "couldn't say whether a payment of"], [new Error("down"), "couldn't say whether a payment of"]] as const) {
+      const asked = service.requests.length;
+      await expect(client.resume(listing, plan.order, await become(end))).rejects.toMatchObject({ code: "uncounted", sats: fee.sats, message: expect.stringContaining(words) });
+      expect(service.requests.slice(asked).some((r) => r.endsWith("/refresh"))).toBe(false);
+      expect(invoices()).toEqual(before);
+    }
+    // Known to have been paid: noted, with its proof. Known not to have been: as good as never tried.
+    expect(await become({ state: "paid", proof: "7c".repeat(32) })).toEqual({ paid: [{ hash: fee.hash, role: "service", to: "", sats: fee.sats, proof: "7c".repeat(32) }], open: [] });
+    expect(noted).toHaveLength(1);
+    const free = await become({ state: "unpaid" });
+    expect(free).toEqual({ paid: [], open: [] });
+    expect((await client.resume(listing, plan.order, free))!.legs.every((leg) => leg.status === "pending")).toBe(true);
+    expect(invoices()).not.toEqual(before);
+    // A part known to be paid isn't asked about again.
+    expect(await whatBecame({ paid: noted, tried: [tried] }, { ask: async () => { throw new Error("asked"); }, notePaid: async () => {} })).toEqual({ paid: noted, open: [] });
   });
 
   it("notes a part as paid whenever the wallet knows: after the wait was over, and where the wallet's own copy couldn't be written", async () => {

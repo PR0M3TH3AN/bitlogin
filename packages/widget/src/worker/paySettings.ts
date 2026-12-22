@@ -12,7 +12,7 @@ import { countAcknowledgements, verifyNostrEvent, type NostrEvent, type NostrFil
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { cleanPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { cleanCoordinate } from "../pay/listing.js";
-import { cleanPaidPart, cleanPaidParts, type PaidPart } from "../pay/paidPart.js";
+import { cleanPaidPart, cleanPaidParts, cleanTriedPart, cleanTriedParts, type PaidPart, type TriedPart } from "../pay/paidPart.js";
 import { cleanOrigin } from "../embedded/policy.js";
 
 /**
@@ -33,6 +33,8 @@ export interface OpenOrder {
   client: string;
   /** The parts the wallet says were paid, with their proofs: sent with every check, and never paid again. */
   paid?: PaidPart[];
+  /** The parts a mint was about to be asked to pay, each written down before it was asked. */
+  tried?: TriedPart[];
   at: number;
 }
 /** The most unfinished purchases kept. Past it, the oldest goes. */
@@ -46,7 +48,8 @@ function cleanOrder(input: unknown): OpenOrder | null {
   const service = cleanOrigin(o.service);
   if (!service) return null;
   const paid = cleanPaidParts(o.paid);
-  return { listing, order: o.order, key: o.key, service, title: typeof o.title === "string" ? o.title.slice(0, 80) : "", via: cleanOrigin(o.via) || "", client: typeof o.client === "string" && /^[0-9a-f]{64}$/u.test(o.client) ? o.client : "", at: typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0, ...(paid.length ? { paid } : {}) };
+  const tried = cleanTriedParts(o.tried);
+  return { listing, order: o.order, key: o.key, service, title: typeof o.title === "string" ? o.title.slice(0, 80) : "", via: cleanOrigin(o.via) || "", client: typeof o.client === "string" && /^[0-9a-f]{64}$/u.test(o.client) ? o.client : "", at: typeof o.at === "number" && Number.isFinite(o.at) ? o.at : 0, ...(paid.length ? { paid } : {}), ...(tried.length ? { tried } : {}) };
 }
 const cleanOrders = (input: unknown): OpenOrder[] => (Array.isArray(input) ? input.map(cleanOrder).filter((o): o is OpenOrder => !!o).slice(-OPEN_ORDERS_MOST) : []);
 
@@ -132,7 +135,7 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
  * relays. The browser's copy is written before this returns: a purchase is not paid for until its order is kept.
  */
 export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySettings> {
-  const change = (input ?? {}) as { limitSats?: unknown; addOrder?: unknown; removeOrder?: unknown; paidPart?: unknown };
+  const change = (input ?? {}) as { limitSats?: unknown; addOrder?: unknown; removeOrder?: unknown; paidPart?: unknown; triedPart?: unknown };
   const was = await readLocal(deps);
   const kept: Kept = { limitSats: was?.limitSats ?? PAY_LIMIT.default, orders: was?.orders ?? [], at: deps.now ?? Date.now() / 1000, saved: false };
   if (change.limitSats !== undefined) {
@@ -141,9 +144,12 @@ export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySe
   } else if (change.addOrder !== undefined) {
     const order = cleanOrder({ ...(change.addOrder as object), at: kept.at });
     if (!order) throw new Error("That is not an order this wallet can keep.");
-    // The same order kept again keeps what was paid of it.
-    const paid = cleanPaidParts([...(kept.orders.find((o) => o.order === order.order)?.paid ?? []), ...(order.paid ?? [])]);
+    // The same order kept again keeps what was paid of it, and what was tried.
+    const had = kept.orders.find((o) => o.order === order.order);
+    const paid = cleanPaidParts([...(had?.paid ?? []), ...(order.paid ?? [])]);
     if (paid.length) order.paid = paid;
+    const tried = cleanTriedParts([...(had?.tried ?? []), ...(order.tried ?? [])]);
+    if (tried.length) order.tried = tried;
     // One open order for a listing at a service: a newer one takes the older one's place.
     kept.orders = [...kept.orders.filter((o) => !(o.listing === order.listing && o.service === order.service)), order].slice(-OPEN_ORDERS_MOST);
   } else if (typeof change.removeOrder === "string") {
@@ -161,6 +167,15 @@ export async function savePaySettings(deps: Deps, input: unknown): Promise<PaySe
       await writeLocal(deps, kept);
     }
     return { limitSats: kept.limitSats, orders: kept.orders, unsaved: held ? true : !(was?.saved ?? true) };
+  } else if (change.triedPart !== undefined) {
+    const { order, part } = (change.triedPart ?? {}) as { order?: unknown; part?: unknown };
+    const tried = cleanTriedPart(part);
+    const held = kept.orders.find((o) => o.order === order);
+    // Refused, the part isn't paid: a payment that can't be asked about later isn't begun.
+    if (!tried || !held) throw new Error("That is not a payment this wallet can keep.");
+    held.tried = cleanTriedParts([...(held.tried ?? []), tried]);
+    await writeLocal(deps, kept);
+    return { limitSats: kept.limitSats, orders: kept.orders, unsaved: true };
   } else throw new Error("That is not a change this wallet keeps.");
   await writeLocal(deps, kept);
   kept.saved = await send(deps, kept).catch(() => false);

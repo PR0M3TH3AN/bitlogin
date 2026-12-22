@@ -13,7 +13,7 @@ import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { readReceipt, receiptGood, type UnlockService } from "../pay/listing.js";
-import type { PaidPart } from "../pay/paidPart.js";
+import type { PaidPart, TriedPart } from "../pay/paidPart.js";
 import { SIGNER_ONLY_ACTIONS, VR_ACTIONS, VR_BUY_ACTIONS, VR_POST_ACTIONS, vrNarrow } from "../worker/handoff.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { SignerReply } from "./policy.js";
@@ -81,7 +81,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const services = o.services ?? [{ endpoint: unlock.url, pubkey: unlock.pubkey }];
     const listed = new Map<string, NostrEvent>();
     const kept: { event: NostrEvent; title: string; via: string }[] = [];
-    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string; paid?: PaidPart[] }[] = [];
+    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string; paid?: PaidPart[]; tried?: TriedPart[] }[] = [];
     const notices: number[] = [];
     const shownNotices: string[] = [];
     const said: Record<string, any>[] = [];
@@ -120,6 +120,11 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         notePaid: async (order: string, part: PaidPart) => {
           const held = orders.find((kept) => kept.order === order);
           if (held) held.paid = [...(held.paid ?? []), part];
+        },
+        noteTried: async (order: string, part: TriedPart) => {
+          const held = orders.find((kept) => kept.order === order);
+          if (!held) throw new Error("no such order");
+          held.tried = [...(held.tried ?? []), part];
         },
         dropOrder: async (order: string) => void orders.splice(0, orders.length, ...orders.filter((kept) => kept.order !== order))
       }
@@ -220,6 +225,35 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(mint.paid.length).toBe(paidBefore);
     expect(f.orders.map((order) => order.order)).toEqual([kept]);
   });
+
+  it("asks the mint before the service: with a payment still on its way nothing is refreshed or offered, and once it lands only the rest is paid", async () => {
+    const f = await frame(3000);
+    const listing = f.sell(`on-its-way-${Date.now()}`, 600);
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    mint.nextMelt = "cut";
+    expect((await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).t).toBe("refused");
+    const kept = f.orders[0]!;
+    expect(kept.tried).toHaveLength(1);
+    const before = unlock.orders.get(kept.order)!.legs.map((leg) => leg.paymentRequest);
+    unlock.expire(kept.order);
+    const asked = unlock.requests.length;
+    const again = await f.ask({ t: "buy", listing });
+    expect(again).toMatchObject({ t: "refused", words: expect.stringContaining("still sending a payment") });
+    expect(unlock.requests.slice(asked).some((r) => r.endsWith("/refresh")), "not asked to look again").toBe(false);
+    expect(unlock.orders.get(kept.order)!.legs.map((leg) => leg.paymentRequest), "no invoice was replaced").toEqual(before);
+    // It lands. The mint says so, its proof is kept, and what is offered is the rest.
+    mint.settlePending();
+    const paidBefore = mint.paid.length;
+    const later = await f.ask({ t: "buy", listing });
+    expect(f.orders[0]!.paid).toMatchObject([{ hash: kept.tried![0]!.hash }]);
+    // Its invoice was never replaced, so the service counts it, run out or not.
+    expect(later.t).toBe("confirm");
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: later.confirm, yes: true })).t).toBe("bought");
+    expect(mint.paid.length, "the rest, and nothing twice").toBe(paidBefore + 1);
+    expect(new Set(mint.paid).size).toBe(mint.paid.length);
+  }, 60_000);
 
   it("a no buys nothing, and with the switch off a world can't find out what was bought elsewhere: it is asked as if not held, and the press buys and shows nothing", async () => {
     // Off is no longer the default (2026-12-04), but stays a setting, so its path is held to what it was.
@@ -501,6 +535,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(vrNarrow("paySettingsSave", { addOrder: { order: "o" } }, known)).toBe(true);
     expect(vrNarrow("paySettingsSave", { removeOrder: "o" }, known)).toBe(true);
     expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" } }, known)).toBe(true);
+    expect(vrNarrow("paySettingsSave", { triedPart: { order: "o" } }, known)).toBe(true);
     expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" }, limitSats: 0 }, known)).toBe(false);
     expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" }, removeOrder: "o" }, known)).toBe(false);
     for (const bad of [{ limitSats: 0 }, { limitSats: 0, addOrder: { order: "o" } }, { addOrder: { order: "o" }, removeOrder: "o" }, {}, null]) expect(vrNarrow("paySettingsSave", bad, known), JSON.stringify(bad)).toBe(false);

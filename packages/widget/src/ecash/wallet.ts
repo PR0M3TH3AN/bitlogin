@@ -14,6 +14,7 @@
  * `reconcile` asks the mint which proofs are spent, the next time the wallet
  * is opened.
  */
+import type { PaymentEnd } from "../pay/paidPart.js";
 import { cleanInvoice, cleanMint, sumProofs, type EcashProof, type EcashToken } from "./nip60.js";
 import type { EcashRoll, EcashState } from "../worker/ecashStore.js";
 import type { SeedWorker } from "./seededMint.js";
@@ -81,6 +82,9 @@ const plain = (proofs: readonly { id: string; amount: { toNumber(): number } | n
 
 /** How many proofs one state check asks about (NUT-07): well under what mints take. */
 const RECONCILE_CHUNK = 100;
+
+/** How long a mint is waited for when it is asked how a payment ended. */
+const ENDED_WAIT_MS = 10_000;
 
 export function createEcashWallet(store: EcashStore, options: { locks?: boolean } = {}) {
   let state: EcashState = { mints: [], tokens: [], offline: false, unsaved: false };
@@ -486,6 +490,18 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
       } catch (err) {
         throw mintError(err);
       }
+    },
+
+    /**
+     * What became of a payment, asked of the mint by its own id for it: this wallet needs to hold nothing there. It is
+     * `unknown` where the mint can't be reached, or doesn't say in time: never "not paid".
+     */
+    async ended(mint: string, quote: string): Promise<PaymentEnd> {
+      const { MeltQuoteState } = await lib();
+      const said = await Promise.race([at(mint).then((wallet) => wallet.checkMeltQuoteBolt11(quote)), new Promise<null>((done) => setTimeout(() => done(null), ENDED_WAIT_MS))]).catch(() => null);
+      if (said?.state === MeltQuoteState.PAID) return { state: "paid", proof: said.payment_preimage ?? "" };
+      if (said?.state === MeltQuoteState.PENDING) return { state: "pending" };
+      return { state: said?.state === MeltQuoteState.UNPAID ? "unpaid" : "unknown" };
     },
 
     /**

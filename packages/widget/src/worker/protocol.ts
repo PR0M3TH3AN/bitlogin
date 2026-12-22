@@ -649,7 +649,7 @@ import type { RankedMint } from "../ecash/mints.js";
 export type { RankedMint };
 
 // ---- A person's files (docs/files.md; worker/driveStore.ts) ----
-import type { PaidPart } from "../pay/paidPart.js";
+import type { PaidPart, TriedPart } from "../pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./paySettings.js";
 export type { OpenOrder, PaySettings };
 import type { KeptReceipt, ReceiptsState } from "./receiptStore.js";
@@ -842,7 +842,7 @@ export type WorkerActionMap = {
   unlockAuth: [{ url: string; method: "GET" | "POST"; payload?: string }, { token: string }];
   /** The person's own limit on a payment with no receipt, kept with the account. */
   paySettingsLoad: [Record<string, never>, PaySettings];
-  paySettingsSave: [{ limitSats: number } | { addOrder: Omit<OpenOrder, "at"> } | { removeOrder: string } | { paidPart: { order: string; part: PaidPart } }, PaySettings];
+  paySettingsSave: [{ limitSats: number } | { addOrder: Omit<OpenOrder, "at"> } | { removeOrder: string } | { paidPart: { order: string; part: PaidPart } } | { triedPart: { order: string; part: TriedPart } }, PaySettings];
   /** The newest of this account's own lists for a world on relays, and whether any relay answered. */
   guestListFind: [{ subject: string; scope: "user-allow" | "user-deny" }, { event: NostrEvent | null; answered: boolean }];
   /** Sign this account's list for a world, built in the worker from the world, the list's scope and the people. */

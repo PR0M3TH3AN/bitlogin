@@ -27,7 +27,7 @@ import type { SeedWorker } from "./ecash/seededMint.js";
 import type { PairOffer } from "./embedded/pair.js";
 import type { DriveSave, DriveState, RankedServer } from "./worker/driveStore.js";
 import type { KeptReceipt, ReceiptsState } from "./worker/receiptStore.js";
-import type { PaidPart } from "./pay/paidPart.js";
+import type { PaidPart, TriedPart } from "./pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
 import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
@@ -214,6 +214,8 @@ export interface HeadlessSigner {
     dropOrder(order: string): Promise<PaySettings>;
     /** A part of a kept order was paid: its proof goes with every later check, and it is never paid again. */
     notePaid(order: string, part: PaidPart): Promise<PaySettings>;
+    /** Before a mint is asked to pay a part of a kept order: which mint, and its id for the payment. Throws: then it isn't paid. */
+    noteTried(order: string, part: TriedPart): Promise<PaySettings>;
   };
   /**
    * The account's ecash wallet (docs/ecash.md), for BitLogin's own pages: what it holds, its mints, and the
@@ -651,6 +653,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       async notePaid(order, part) {
         await requirePubkey();
         return client.paySettingsSave({ paidPart: { order, part } });
+      },
+      async noteTried(order, part) {
+        await requirePubkey();
+        return client.paySettingsSave({ triedPart: { order, part } });
       }
     },
     drive: {

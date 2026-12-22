@@ -13,6 +13,19 @@ export interface PaidPart {
   proof: string;
 }
 
+/**
+ * A part the wallet was about to ask a mint to pay, written down first: which mint, and the mint's own id for the
+ * payment. If the mint never says how it ended, or the page is closed, it can be asked again with these.
+ */
+export interface TriedPart {
+  hash: string;
+  role: PaidPart["role"];
+  to: string;
+  sats: number;
+  mint: string;
+  quote: string;
+}
+
 const HEX64 = /^[0-9a-f]{64}$/u;
 const PARTS_MOST = 20;
 
@@ -24,6 +37,20 @@ export function cleanPaidPart(input: unknown): PaidPart | null {
   return { hash: p.hash, role: p.role, to: typeof p.to === "string" && HEX64.test(p.to) ? p.to : "", sats: p.sats, proof: typeof p.proof === "string" && HEX64.test(p.proof) ? p.proof : "" };
 }
 
+export function cleanTriedPart(input: unknown): TriedPart | null {
+  const part = cleanPaidPart(input);
+  const { mint, quote } = (input ?? {}) as { mint?: unknown; quote?: unknown };
+  if (!part || typeof mint !== "string" || mint.length > 300 || !/^https?:\/\/[^\s"'<>\\]+$/u.test(mint) || typeof quote !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(quote)) return null;
+  return { hash: part.hash, role: part.role, to: part.to, sats: part.sats, mint, quote };
+}
+
+/** The latest try of each invoice at each mint. */
+export function cleanTriedParts(input: unknown): TriedPart[] {
+  const kept = new Map<string, TriedPart>();
+  for (const part of (Array.isArray(input) ? input : []).map(cleanTriedPart)) if (part) kept.set(`${part.mint} ${part.quote}`, part);
+  return [...kept.values()].slice(-PARTS_MOST);
+}
+
 /** One entry for each invoice paid; a proof that comes later is added to its entry. */
 export function cleanPaidParts(input: unknown): PaidPart[] {
   const kept = new Map<string, PaidPart>();
@@ -33,4 +60,43 @@ export function cleanPaidParts(input: unknown): PaidPart[] {
   return [...kept.values()].slice(-PARTS_MOST);
 }
 
-export const samePart = (leg: { role: string; to?: string; sats: number }, part: PaidPart): boolean => leg.role === part.role && (leg.to ?? "") === part.to && leg.sats === part.sats;
+export const samePart = (leg: { role: string; to?: string; sats: number }, part: { role: string; to: string; sats: number }): boolean => leg.role === part.role && (leg.to ?? "") === part.to && leg.sats === part.sats;
+
+/** What a mint says became of a payment it was asked to make. `unknown`: it couldn't be asked, or didn't say. */
+export type PaymentEnd = { state: "paid"; proof: string } | { state: "pending" } | { state: "unpaid" } | { state: "unknown" };
+
+/**
+ * What became of each part tried and not known to be paid, asked of the mint itself, before the selling service is
+ * asked to look again: its look can put a new invoice in the place of one whose payment is still on its way, and the
+ * old one's payment would then not be counted. A part that was paid is noted, with its proof. A part the mint says
+ * wasn't paid is as good as never tried. The rest are `open`: nothing may be refreshed or paid until they are known.
+ */
+export async function whatBecame(
+  order: { paid?: readonly PaidPart[]; tried?: readonly TriedPart[] } | null,
+  o: { ask(mint: string, quote: string): Promise<PaymentEnd>; notePaid(part: PaidPart): Promise<unknown> }
+): Promise<{ paid: PaidPart[]; open: { part: TriedPart; pending: boolean }[] }> {
+  const paid = [...(order?.paid ?? [])];
+  const open: { part: TriedPart; pending: boolean }[] = [];
+  const unsure = (order?.tried ?? []).filter((part) => !paid.some((p) => p.hash === part.hash));
+  const ends = await Promise.all(unsure.map((part) => o.ask(part.mint, part.quote).catch((): PaymentEnd => ({ state: "unknown" }))));
+  for (const [i, part] of unsure.entries()) {
+    const end = ends[i]!;
+    if (end.state === "paid") {
+      const { mint: _mint, quote: _quote, ...rest } = part;
+      const known = { ...rest, proof: end.proof };
+      paid.push(known);
+      await o.notePaid(known).catch(() => {});
+    } else if (end.state !== "unpaid") open.push({ part, pending: end.state === "pending" });
+  }
+  return { paid, open: open.filter(({ part }) => !paid.some((p) => p.hash === part.hash)) };
+}
+
+/** What is written down before a mint is asked to pay this part: from the wallet's own quote for it. */
+export const triedPart = (leg: { hash: string; role: PaidPart["role"]; to?: string; sats: number }, quoted: { mint: string; quote: unknown }): TriedPart => ({
+  hash: leg.hash,
+  role: leg.role,
+  to: leg.to ?? "",
+  sats: leg.sats,
+  mint: quoted.mint,
+  quote: String((quoted.quote as { quote?: unknown } | null)?.quote ?? "")
+});
