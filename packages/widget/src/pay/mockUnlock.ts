@@ -57,8 +57,8 @@ export interface MockUnlock {
   failUnlocks: number;
   /** The word it refuses those with. */
   failCode: string;
-  /** What each order says of how it is delivered, in its own field. "": it has no such field, as before 2026-12. */
-  saysMode: string;
+  /** What each order says of how it is delivered, in its own field: its listing's mode, unless said here. "": no such field. */
+  saysMode: string | null;
   /** Next unlock: give no receipt with it (it is then among the buyer's receipts). */
   omitReceipt: boolean;
   /** Let an order's unpaid invoices run out, as ten minutes would. Asked about again, each gets a new one. */
@@ -102,6 +102,7 @@ export async function startMockUnlock(
     throw Object.assign(new Error(code), { status, code });
   };
 
+  const modeOf = (coordinate: string): string => self.saysMode ?? listings.get(coordinate)?.tags.find((t) => t[0] === "br:delivery-mode")?.[1] ?? "";
   const self: MockUnlock = {
     url: "",
     pubkey: service.getPublicKey(),
@@ -112,7 +113,7 @@ export async function startMockUnlock(
     omitReceipt: false,
     failUnlocks: 0,
     failCode: "fulfillment_unavailable",
-    saysMode: "",
+    saysMode: null,
     payees: new Set(),
     cheat: "",
     revoked: new Set(),
@@ -279,7 +280,7 @@ export async function startMockUnlock(
       const order = self.orders.get(one[1]!);
       if (!order || order.buyerPubkey !== buyer) return fail(404, "order_not_found");
       look(order);
-      return { orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: order.buyerPubkey, state: order.state, paymentPlan: plan(order), ...(self.saysMode ? { deliveryMode: self.saysMode } : {}) };
+      return { orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: order.buyerPubkey, state: order.state, paymentPlan: plan(order), ...(modeOf(order.productCoordinate) ? { deliveryMode: modeOf(order.productCoordinate) } : {}) };
     }
     if (method === "GET" && path === "/v1/access-entitlements") {
       const asked = url.searchParams.get("productCoordinate");

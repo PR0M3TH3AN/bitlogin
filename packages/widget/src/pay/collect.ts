@@ -2,7 +2,8 @@
  * An order whose every part is paid is collected, whatever its listing says now: withdrawn, changed, or gone from the
  * relays. Only paying needs a listing. Nothing here is given a wallet, a price or an invoice, so nothing here can pay.
  *
- * It is collected by itself only where that does nothing but hand over what is ready: the delivery mode is "static".
+ * It is collected by itself only where that does nothing but hand over what is ready: the order and the seller's own
+ * signed listing both say the delivery mode is "static".
  * Where a provider would start work, or it isn't known, the person presses for it, and is told so first.
  */
 import { deliveryModeOf } from "./listing.js";
@@ -21,11 +22,14 @@ export interface KeptOrder {
 /** All a collection may use of the service's client: there is no way to pay among it. */
 export type CollectClient = Pick<UnlockClient, "paidUp" | "unlock">;
 
-/** The order's own word goes first, and the listing's tag where it has none. Where they differ, neither is believed. */
+/**
+ * The order's own word, and the listing's. "static" only where both say so: a service may fill in its default where a
+ * seller said nothing, and a listing may have changed since. Either alone may say that work starts. Where they differ,
+ * neither is believed.
+ */
 export function finishing(said: string, tagged: string): Finishing {
-  if (said && tagged && said !== tagged) return "unknown";
-  const mode = said || tagged;
-  return mode === "static" || mode === "execution" ? mode : "unknown";
+  if (said === tagged) return said === "static" || said === "execution" ? said : "unknown";
+  return (said === "execution" && !tagged) || (tagged === "execution" && !said) ? "execution" : "unknown";
 }
 
 export interface PaidOrder {

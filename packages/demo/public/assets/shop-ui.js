@@ -440,9 +440,10 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const short = !pretend && owed > 0 && (quotes.size === 0 || have < owed + fees);
     $("shop-short").hidden = !short;
     $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
-    // Paid in full, and begun elsewhere: how long ago isn't known here.
+    // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
+    const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;
-    $("shop-finish-words").textContent = owed > 0 ? "" : lib.finishWords(lib.finishing("", lib.deliveryModeOf(found.event, listing.coordinate)), Date.now() / 1000);
+    $("shop-finish-words").textContent = owed > 0 ? "" : lib.finishWords(lib.finishing(tagged, tagged), Date.now() / 1000);
     $("shop-yes").hidden = short;
     $("shop-yes").disabled = false;
     $("shop-yes").textContent = owed === 0 ? "Finish, nothing more to pay" : owed < plan.totalSats ? `Pay the ${sats(owed)} that is left` : `Pay ${sats(owed)}`;

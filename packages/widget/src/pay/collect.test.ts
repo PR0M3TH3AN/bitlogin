@@ -78,15 +78,25 @@ describe("collecting an order that is paid", () => {
     expect(await collectAlone(client, kept, () => Promise.reject(new Error("no relay")))).toBeNull();
   });
 
-  it("goes by the order's own word, and by neither where the listing says otherwise", async () => {
+  it("by itself only where the order and the seller's listing both say it is ready", async () => {
     const { client, kept, made } = await ordered("all");
     service.saysMode = "execution";
     expect((await paidOrder(client, kept, null))?.finishing).toBe("execution");
     expect((await paidOrder(client, kept, made.event))?.finishing).toBe("unknown");
     expect(await collectAlone(client, kept, async () => made.event)).toBeNull();
+    // The service's word with no listing to be found: it may be a default that stood in for a seller who said nothing.
     service.saysMode = "static";
-    expect((await collectAlone(client, kept, async () => null))?.receipt.order).toBe(kept.order);
-    expect([finishing("static", ""), finishing("", "static"), finishing("", ""), finishing("static", "execution")]).toEqual(["static", "static", "unknown", "unknown"]);
+    expect((await paidOrder(client, kept, null))?.finishing).toBe("unknown");
+    expect(await collectAlone(client, kept, async () => null)).toBeNull();
+    // The listing's word with none from the service.
+    service.saysMode = "";
+    expect((await paidOrder(client, kept, made.event))?.finishing).toBe("unknown");
+    expect(await collectAlone(client, kept, async () => made.event)).toBeNull();
+    expect(service.requests.some((r) => r.endsWith("/unlock"))).toBe(false);
+    service.saysMode = "static";
+    expect((await collectAlone(client, kept, async () => made.event))?.receipt.order).toBe(kept.order);
+    expect([finishing("static", ""), finishing("", "static"), finishing("", ""), finishing("access", "access")]).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    expect([finishing("static", "execution"), finishing("execution", "static"), finishing("", "execution"), finishing("execution", "")]).toEqual(["unknown", "unknown", "execution", "execution"]);
   });
 
   it("asks once where the service won't just now, and the order can be collected later", async () => {
