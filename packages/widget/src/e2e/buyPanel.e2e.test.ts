@@ -255,6 +255,62 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
   };
 
 
+  it("probe: a press on the panel's Close, against when the panel said ready", async () => {
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    const rows: Record<string, unknown>[] = [];
+    try {
+      const context = await browser.newContext();
+      await makeAccount(context);
+      // Each page's own record: when its panel said "ready". In the panel: when a click reached it, before any guard.
+      await context.addInitScript(() => {
+        const w = window as any;
+        w.readyAt = [];
+        w.clicks = [];
+        addEventListener("message", (e) => e.data?.bitlogin === "bitlogin-panel" && e.data.t === "ready" && w.readyAt.push(Date.now()));
+        addEventListener("click", () => w.clicks.push(Date.now()), true);
+      });
+      const page = await context.newPage();
+      await page.goto(`${world}/store.html`);
+      await page.waitForFunction(() => !!(window as any).c?.state().known, undefined, { timeout: 60_000 });
+      const allowing = context.waitForEvent("page");
+      await page.evaluate(() => void (window as any).c.signIn());
+      const allow = await allowing;
+      await allow.locator("#allow-app").waitFor({ state: "visible", timeout: 30_000 });
+      await allow.waitForTimeout(1000);
+      await allow.locator("#allow-app").click();
+      for (let i = 0; i < 9; i++) {
+        if (i) await page.goto(`${world}/store.html`);
+        await page.waitForFunction(() => (window as any).c?.state().signedIn === true, undefined, { timeout: 60_000 });
+        await page.evaluate((l) => void (window as any).buy(l), `30078:${"ab".repeat(32)}:nothing here`);
+        const panel = page.frameLocator("#host >> iframe");
+        await panel.locator('[data-shop="done"]').waitFor({ state: "visible", timeout: 60_000 });
+        const doneAt = Date.now();
+        // Every third: pressed as soon as "ready" is said. The rest: as the test that went red, a second after the words.
+        const early = i % 3 === 2;
+        if (early) await page.waitForFunction(() => (window as any).readyAt.length > 0, undefined, { timeout: 30_000 });
+        else await page.waitForTimeout(1000);
+        await panel.locator("#shop-close").click();
+        const inPanel = page.frames().find((f) => new URL(f.url()).pathname.startsWith("/connect/panel/"));
+        const clickAt = await inPanel?.evaluate(() => (window as any).clicks.at(-1) as number).catch(() => null);
+        const ended = () => page.waitForFunction(() => (window as any).result === null, undefined, { timeout: 4000 }).then(() => true, () => false);
+        const heard = await ended();
+        const readyAt = (await page.evaluate(() => (window as any).readyAt[0])) as number | undefined;
+        let second: boolean | null = null;
+        if (!heard) {
+          await panel.locator("#shop-close").click({ timeout: 5000 }).catch(() => {});
+          second = await ended();
+        }
+        rows.push({ i, early, readyAfterWords: readyAt ? readyAt - doneAt : null, clickAfterReady: readyAt && clickAt ? clickAt - readyAt : null, heard, second });
+      }
+    } finally {
+      console.log(`PROBE ${JSON.stringify(rows)}`);
+      await browser.close();
+    }
+    // Whatever the first press met, the shop has its answer by the second.
+    expect(rows.length).toBe(9);
+    expect(rows.filter((r) => !r.heard && !r.second)).toEqual([]);
+  }, 300_000);
+
   it("a shop shows BitLogin's panel inside its own page for a purchase (docs/paying.md PY15): no window; the purchase waits on the panel; ended there, the page hears null and the frame is gone", async () => {
     // Storage shared, as where the browser lets BitLogin keep it: this is about the panel in the page, not storage.
     const browser = await playwright!.chromium.launch({ channel: "chromium" });
