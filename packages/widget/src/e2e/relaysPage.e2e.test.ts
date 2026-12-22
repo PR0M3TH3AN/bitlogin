@@ -154,6 +154,7 @@ describe.skipIf(!playwright)("your relays", () => {
       await widget.locator('[data-action="relays-public"]').evaluate((b) => b.closest("details")!.setAttribute("open", ""));
       await widget.locator('[data-action="relays-public"]').click();
       await widget.getByText("2 you added stay.").waitFor();
+      expect(await widget.locator(".card").innerText()).toMatch(/Other Nostr apps read this to find your posts[^]*Now \(13\):[^]*Shorter list \(6\):[^]*harder to find\.\s+Publish the shorter list/u);
       for (const fold of await widget.locator(".relay-fold").all()) await fold.evaluate((d) => d.setAttribute("open", ""));
       await picture("4-all-open");
     } finally {

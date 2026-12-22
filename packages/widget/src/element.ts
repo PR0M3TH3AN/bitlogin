@@ -1568,7 +1568,7 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.relaysPublic("Reading your public list…", () => this.worker.publicRelays());
       case "relays-public-save": {
         const id = this.publicRelayList?.id ?? "";
-        return this.relaysPublic("Publishing the short list…", () => this.worker.publicRelaysSave(id), "Done. Your public list is the short one now.");
+        return this.relaysPublic("Publishing the shorter list…", () => this.worker.publicRelaysSave(id), "Done. Your public list is the shorter one now.");
       }
       case "sign-test-event":
         return this.handleSignTestEvent();
@@ -2992,13 +2992,14 @@ export class BitLoginAuthElement extends HTMLElement {
     const list = (rows: RelayRow[], sight: (row: RelayRow) => boolean) => `<ul class="relay-list">${rows.map((row) => this.renderRelayRow(row, "stop", sight(row))).join("")}</ul>`;
     const listed = this.publicRelayList;
     const names = (urls: string[]) => escapeHtml(urls.map(relayName).join(", "));
-    const publicPart = !listed
-      ? `<p>Other Nostr apps read this to find your posts. A short list can make them faster.</p><button class="secondary" type="button" data-action="relays-public" ${off}>Show my public list</button>`
+    // What the list is for stays above it, opened or not.
+    const publicPart = `<p>Other Nostr apps read this to find your posts. A short list can make them faster.</p>${!listed
+      ? `<button class="secondary" type="button" data-action="relays-public" ${off}>Show my public list</button>`
       : listed.now.length === 0
         ? `<p>You have no public list, or no relay answered with it.</p>`
         : listed.short
-          ? `<p><strong>Now, ${listed.now.length}:</strong> ${names(listed.now)}</p><p><strong>Short, ${listed.short.length}:</strong> ${names(listed.short)}</p>${listed.yours > 0 ? `<p>${listed.yours} you added ${listed.yours === 1 ? "stays" : "stay"}.</p>` : ""}<p>Posts that are only on a relay left out can be harder to find.</p><button class="secondary" type="button" data-action="relays-public-save" ${off}>Publish the short list</button>`
-          : `<p><strong>${listed.now.length}:</strong> ${names(listed.now)}</p><p>There is nothing to shorten.</p>`;
+          ? `<p><strong>Now (${listed.now.length}):</strong> ${names(listed.now)}</p><p><strong>Shorter list (${listed.short.length}):</strong> ${names(listed.short)}</p>${listed.yours > 0 ? `<p>${listed.yours} you added ${listed.yours === 1 ? "stays" : "stay"}.</p>` : ""}<p>Posts that are only on a relay left out can be harder to find.</p><button class="secondary" type="button" data-action="relays-public-save" ${off}>Publish the shorter list</button>`
+          : `<p><strong>Now (${listed.now.length}):</strong> ${names(listed.now)}</p><p>There is nothing to shorten.</p>`}`;
     return `
       ${top}
       ${urgent}
