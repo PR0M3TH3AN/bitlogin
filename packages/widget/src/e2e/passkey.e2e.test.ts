@@ -5118,8 +5118,31 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await widget.locator(".pubkey").waitFor({ timeout: 90_000 });
 
           // Sign-in: filled the way a password manager fills, then submitted.
+          const pressedAt = Date.now();
+          const state = () =>
+            widget.evaluate((el) => {
+              const root = el.shadowRoot ?? el;
+              return {
+                text: (root.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
+                buttons: Array.from(root.querySelectorAll<HTMLButtonElement>("[data-action]")).map((b) => `${b.dataset.action}${b.disabled ? " (disabled)" : ""}`),
+                signedIn: Boolean(root.querySelector(".pubkey"))
+              };
+            });
+          await widget.evaluate((el) => {
+            const seen: string[] = ((window as any).signOutSeen = []);
+            const from = performance.now();
+            const note = (what: string) => seen.push(`${Math.round(performance.now() - from)}ms ${what}`);
+            for (const type of ["pointerdown", "pointerup", "click"]) {
+              el.addEventListener(type, (e) => note(`${type} on ${((e.composedPath()[0] as Element)?.closest?.("[data-action]") as HTMLElement | null)?.dataset.action ?? "no button"}`), true);
+            }
+            el.addEventListener("bitlogin-logout", () => note("bitlogin-logout"));
+          });
           await widget.locator('[data-action="logout"]').click();
-          await widget.locator('[data-action="goto-login"]').click();
+          await widget.locator('[data-action="goto-login"]').click().catch(async (err: unknown) => {
+            console.log(`SIGNOUT-STATE ${engine} failed after ${Date.now() - pressedAt}ms`, JSON.stringify({ ...(await state()), seen: await page.evaluate(() => (window as any).signOutSeen), errors }));
+            throw err;
+          });
+          console.log(`SIGNOUT-OK ${engine} ${Date.now() - pressedAt}ms`);
           expect((await fieldsOf("login")).map(({ autocomplete, type, readOnly, visible }) => ({ autocomplete, type, readOnly, visible }))).toEqual([
             { autocomplete: "username", type: "text", readOnly: false, visible: true },
             { autocomplete: "current-password", type: "password", readOnly: false, visible: true }
