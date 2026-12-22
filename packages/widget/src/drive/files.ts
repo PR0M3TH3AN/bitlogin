@@ -3,6 +3,7 @@
  * index (tree.ts), the servers (blossom.ts) and where the index is kept
  * (worker/driveStore.ts), brought together. Runs on a page of BitLogin's own.
  */
+import { NEVER_ASKED } from "../ecash/neverAsked.js";
 import { BlossomError, checkUpload, deleteBlob, downloadBlob, openFile, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type UploadCheck } from "./blossom.js";
 import { cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
 import type { DriveSave, DriveState, RankedServer } from "../worker/driveStore.js";
@@ -48,7 +49,18 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     if (!quoted) return null;
     const within = quoted.sats <= state.settings.autoPaySats;
     if (!within && !(await options.confirmPay?.(quoted.sats, server))) return null;
-    return quoted.pay();
+    let proof: string | null;
+    try {
+      proof = await quoted.pay();
+    } catch (err) {
+      const code = String((err as { code?: unknown } | null)?.code ?? "");
+      // The mint was never asked: nothing can have gone.
+      if (NEVER_ASKED.includes(code)) return null;
+      if (code !== "unsaved") throw new BlossomError("unclear", "Your mint didn't say whether the file server was paid, so the file wasn't saved. Check your wallet in a few minutes before you save it again.");
+      proof = null;
+    }
+    if (!proof) throw new BlossomError("paid", "The file server was paid, but there is no proof of it to show the server, so the file wasn't saved.");
+    return proof;
   };
   /** Delete bytes nothing names any more from every server that holds them. Best effort: a server may refuse. */
   const forget = async (blobs: readonly DriveFile[]): Promise<void> => {
@@ -134,6 +146,11 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
           held.push(server);
         } catch (err) {
           last = err;
+          // Money went for this file, or may have: no other server is paid for it without the person knowing that.
+          if (err instanceof BlossomError && (err.code === "paid" || err.code === "unclear")) {
+            if (held.length === 0) throw err;
+            break;
+          }
           // The first server is the one that must have it. A second copy is a kindness.
           if (held.length === 0 && server === servers[servers.length - 1]) throw err;
         }

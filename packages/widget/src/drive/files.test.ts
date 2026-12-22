@@ -262,6 +262,37 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     await expect(broke.put(broke.ROOT, { name: "d.txt", type: "text/plain", bytes: text("d") }, { private: false })).rejects.toMatchObject({ code: "payment" });
   });
 
+  it("pays no second server for a file once money went for it, or may have, and says which", async () => {
+    let pay: () => Promise<string | null> = async () => null;
+    let paid = 0;
+    const payer = { quote: async () => ({ sats: 21, pay: () => (paid++, pay()) }) };
+    const { files } = await open([one.url, two.url], { payer });
+    await files.setAutoPay(50);
+    one.price = { invoice: "lnbc210n1mockinvoice", proof: "proof-of-payment" };
+    two.price = { invoice: "lnbc210n1mockinvoice", proof: "proof-of-payment" };
+    const save = () => files.put(files.ROOT, { name: "a.txt", type: "text/plain", bytes: text("a") }, { private: false });
+    const fails = (code: string) => async () => {
+      throw Object.assign(new Error("The mint did not do that."), { name: "EcashError", code });
+    };
+    const tried = async (how: typeof pay) => {
+      paid = 0;
+      pay = how;
+      const said = await save().then(() => "saved", (err: { code: string }) => err.code);
+      return [said, paid];
+    };
+    // The mint didn't say; or no answer came in time.
+    expect(await tried(fails("mint"))).toEqual(["unclear", 1]);
+    expect(await tried(async () => { throw new Error("too long"); })).toEqual(["unclear", 1]);
+    // Paid: with no proof, with the wallet's copy not written, and with a server that then won't have the file.
+    expect(await tried(async () => null)).toEqual(["paid", 1]);
+    expect(await tried(fails("unsaved"))).toEqual(["paid", 1]);
+    expect(await tried(async () => "another proof")).toEqual(["paid", 1]);
+    expect([one.blobs.size, two.blobs.size]).toEqual([0, 0]);
+    // The mint was never asked: nothing went, so the next server is tried, as ever.
+    expect(await tried(fails("not-enough"))).toEqual(["payment", 2]);
+    expect(await tried(async () => "proof-of-payment")).toEqual(["saved", 2]);
+  });
+
   it("gives a permission note that works for one file at one server and nothing else", async () => {
     const { files, store, signer } = await open([one.url]);
     const file = await files.put(files.ROOT, { name: "mine.txt", type: "text/plain", bytes: text("mine") }, { private: false });

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, BrowserContext, FrameLocator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { startMockBlossom } from "../drive/mockBlossom.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 
@@ -780,6 +781,82 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
       await mint.close();
     }
   }, 420_000);
+
+  it("a file server that charges for a file a site offered: it can be said yes to, and the save is followed with the panel put away", async () => {
+    const mint = await startMockMint();
+    const blossom = await startMockBlossom();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await made(context);
+      await fundWallet(context, mint);
+      const panel = page.frameLocator("#panel");
+      const putAway = () => page.evaluate(() => (window as any).hidePanel());
+      const busy = () => page.evaluate(() => (window as any).said.filter((m: any) => m.t === "busy").map((m: any) => m.busy));
+      await page.evaluate(() => (window as any).showPanel({ mode: "files" }));
+      await panel.locator('[data-files="servers"]').waitFor({ state: "visible" });
+      await page.waitForTimeout(1200);
+      await panel.locator("#files-server").fill(blossom.url);
+      await panel.locator('#files-server-form button[type="submit"]').click();
+      await panel.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor();
+      await putAway();
+
+      let letThrough = () => {};
+      let waiting = 0;
+      await context.route(`${mint.url}/v1/melt/bolt11`, async (route) => {
+        const gate = new Promise<void>((done) => (letThrough = done));
+        waiting++;
+        await gate;
+        await route.continue();
+      });
+      let at = "";
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      const heard = () => inWorld().evaluate(() => (window as any).heard.filter((m: any) => m.id === "f").map((m: any) => m.t));
+      /** A world of its own offers a file; the person saves it, and says yes to what the server charges. */
+      const saidYes = async (name: string) => {
+        blossom.price = { invoice: mint.invoice(40), proof: "00".repeat(32) };
+        at = await freshWorld();
+        await page.evaluate((to) => (window as any).goTo(to), at);
+        await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+        await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+        await inWorld().evaluate((n) => (window as any).ask("f", { t: "file-save", name: n, type: "text/plain", bytes: new TextEncoder().encode(n), private: true }), name);
+        await expect.poll(heard, { timeout: 30_000 }).toEqual(["asking"]);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+        await panel.locator("#files-save-yes").waitFor({ state: "visible" });
+        await page.waitForTimeout(1200);
+        await panel.locator("#files-save-yes").click();
+        await panel.locator("#files-ask-label").filter({ hasText: "charges up to 42 sats to keep this file" }).waitFor();
+        expect(await busy(), "nothing is paid yet").toEqual([]);
+        const before = waiting;
+        await panel.locator("#files-ask-yes").click();
+        await expect.poll(() => waiting, { timeout: 30_000 }).toBe(before + 1);
+        expect(await busy()).toEqual([true]);
+      };
+
+      // ---- Put away while the server is being paid: it is saved all the same, and the site hears so.
+      await saidYes("a.txt");
+      await putAway();
+      expect(await heard()).toEqual(["asking"]);
+      letThrough();
+      await expect.poll(heard, { timeout: 60_000 }).toEqual(["asking", "file-saved"]);
+      await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+      expect(blossom.blobs.size).toBe(1);
+
+      // ---- On screen, and nobody knows whether it was paid: said so. The file wasn't saved, and that is what a No says.
+      await saidYes("b.txt");
+      mint.nextMelt = "cut";
+      letThrough();
+      await panel.locator("#files-error").filter({ hasText: "Your mint didn't say whether the file server was paid, so the file wasn't saved." }).waitFor();
+      await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+      expect(blossom.blobs.size).toBe(1);
+      await panel.locator("#files-save-no").click();
+      await expect.poll(heard, { timeout: 30_000 }).toEqual(["asking", "refused"]);
+    } finally {
+      await browser.close();
+      await blossom.close();
+      await mint.close();
+    }
+  }, 300_000);
 
   describe("one question after another, on one page", () => {
     let browser: Browser;

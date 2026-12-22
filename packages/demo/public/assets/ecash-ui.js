@@ -15,8 +15,8 @@ const host = (url) => {
 /** A press sooner than a person could have read the amount is ignored, as Allow is. */
 const TOO_SOON_MS = 900;
 /** How long the mint is waited for on one payment, as a purchase waits (pay/unlock.ts): past it, it isn't known. */
-const PAY_WAIT_MS = 90_000;
-const answersWithin = (work, ms) =>
+export const PAY_WAIT_MS = 90_000;
+export const answersWithin = (work, ms) =>
   new Promise((done, failed) => {
     const timer = setTimeout(() => failed(new Error("The mint took too long to answer.")), ms);
     work.then(done, failed).finally(() => clearTimeout(timer));
