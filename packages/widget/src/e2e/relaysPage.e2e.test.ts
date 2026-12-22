@@ -11,6 +11,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BrowserContext } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { registerAccount } from "../../../core/src/account/create.js";
+import { derivePasswordKeys, normalizeLoginName } from "../../../core/src/account/normalize.js";
+import { getPublicKeyHex } from "../../../core/src/crypto/secp256k1.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -244,20 +246,55 @@ describe.skipIf(!playwright)("your relays", () => {
       expect(tests).toHaveLength(1);
       expect(tests[0]!.pubkey).not.toBe(who.made.everydayPublicKey);
 
-      // ---- Never below four good ones.
+      // ---- Never below four good shipped ones: their own is one more, and doesn't make it up.
       const keeping = phone.widget.locator(".relay-fold", { hasText: "Keeping your account" });
-      for (let left = 7; left >= 3; left--) {
+      for (let left = 7; left >= 4; left--) {
         await keeping.locator("summary").first().click();
         const row = keeping.locator(".relay-row").first();
         await row.locator(".relay-more summary").click();
         await row.locator('[data-action="relays-stop"]').click();
-        if (left >= 4) await phone.widget.locator(".relays-answer", { hasText: `${left} relays keep a copy.` }).waitFor({ timeout: 60_000 });
-        else await phone.widget.locator(".notice.error", { hasText: "Add another first." }).waitFor({ timeout: 60_000 });
+        if (left >= 5) await phone.widget.locator(".relays-answer", { hasText: `${left} relays keep a copy.` }).waitFor({ timeout: 60_000 });
+        else await phone.widget.locator(".notice.error", { hasText: "fewer than four of BitLogin's own relays" }).waitFor({ timeout: 60_000 });
       }
     } finally {
       await browser.close();
     }
   }, 420_000);
+
+  it("a password change that only one's own relays took fails, and a new device still signs in with the old password", async () => {
+    const who = await account("own-only");
+    const second = await MockRelay.start();
+    const browser = await playwright!.chromium.launch();
+    try {
+      const { page, widget } = await signIn(await browser.newContext({ serviceWorkers: "block" }), who);
+      await widget.locator('[data-action="goto-health"]').click();
+      const add = widget.locator(".relay-fold", { hasText: "Add a relay" });
+      await add.waitFor({ timeout: 60_000 });
+      for (const relay of [own, second]) {
+        if (!(await add.locator("form").isVisible())) await add.locator("summary").click();
+        expect(await add.innerText()).toContain("A new device doesn't look there when you sign in, so it counts as an extra copy.");
+        await add.locator('input[name="relay-address"]').fill(relay.url);
+        await add.locator('button[type="submit"]').click();
+        await expect.poll(() => relay.storedEvents().some((e) => e.pubkey === who.made.locatorPublicKey), { timeout: 60_000 }).toBe(true);
+        await widget.getByText("Added. It passed the test, and keeps your copies now.").waitFor({ timeout: 60_000 });
+        await expect.poll(() => widget.locator('[data-action="health-recheck"]').isEnabled(), { timeout: 60_000 }).toBe(true);
+      }
+      await widget.locator('[data-action="goto-dashboard"]').first().click();
+      await widget.locator('[data-action="goto-change-password"]').click();
+      await expect.poll(() => widget.locator("#generatedPassword").inputValue(), { timeout: 30_000 }).not.toBe("");
+      const next = await widget.locator("#generatedPassword").inputValue();
+      const locator = getPublicKeyHex((await derivePasswordKeys(next, normalizeLoginName(who.loginName))).locatorPrivateKey);
+      for (const relay of relays) relay.refusePublishFrom.add(locator);
+      await widget.locator("#oldPassword").fill(who.password);
+      await widget.locator('form[data-form="change-password"] button[type="submit"]').click();
+      await widget.locator(".notice.error", { hasText: "Your existing password still works" }).waitFor({ timeout: 90_000 });
+      expect(second.storedEvents().some((e) => e.pubkey === locator), "their own did take it").toBe(true);
+      await signIn(await browser.newContext({ serviceWorkers: "block" }), who);
+    } finally {
+      await browser.close();
+      await second.close();
+    }
+  }, 300_000);
 
   it("copies are topped up by themselves at an opening, once", async () => {
     const who = await account("quiet");

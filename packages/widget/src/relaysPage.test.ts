@@ -27,6 +27,18 @@ describe("the answer", () => {
     expect(relaysAnswer(look({ [BIT]: G, ...many(1) }))).toMatchObject({ level: "danger", detail: "Only 2 relays keep a copy, BitRelay among them. Send it to more of them now." });
     expect(relaysAnswer(look({ ...many(1) })).detail).toBe("Only 1 relay keeps a copy. Send it to more of them now.");
   });
+  it("counts a relay of one's own as one more copy, as a new device doesn't look there", () => {
+    const own = ["wss://mine1", "wss://mine2", "wss://mine3", "wss://mine4"];
+    const mine = Object.fromEntries(own.map((url) => [url, G]));
+    const answer = (states: Record<string, [ReplicaStatus, ReplicaStatus]>) => relaysAnswer({ ...look(states), added: own });
+    expect(answer({ ...many(4), ...mine })).toEqual({ level: "safe", headline: "Your account is safe.", detail: "8 relays keep a copy." });
+    expect(answer({ ...many(3), ...mine })).toMatchObject({ level: "thin", detail: "7 relays keep a copy, 4 of your own among them. 4 or more besides your own is safe." });
+    expect(answer({ [BIT]: G, ...many(2), "wss://mine1": G })).toMatchObject({ level: "thin", detail: "4 relays keep a copy, BitRelay and 1 of your own among them. 4 or more besides those is safe." });
+    expect(answer({ ...many(1), ...mine })).toMatchObject({ level: "danger", detail: "Only 5 relays keep a copy, 4 of your own among them. Send it to more of them now." });
+    // Nowhere but on their own: a new device can't find it.
+    expect(answer({ ...many(4, NO), ...mine })).toMatchObject({ level: "gone", headline: "Your account needs sending again.", detail: "Only relays of your own have every copy, and a new device doesn't look there. Send it to the others now." });
+    expect(answer({ "wss://a": NO, "wss://b": X, "wss://c": X, ...mine })).toMatchObject({ level: "unknown", headline: "Too few relays answered." });
+  });
   it("says which way in is gone", () => {
     expect(relaysAnswer(look({ "wss://a": ["current", "missing"] }))).toMatchObject({ level: "gone", detail: expect.stringContaining("with your recovery phrase.") });
     expect(relaysAnswer(look({ "wss://a": ["missing", "current"] })).detail).toContain("with your password.");
@@ -106,6 +118,10 @@ describe("the short public list", () => {
   it("keeps every relay someone else put there, as it was, and a few good ones of ours", () => {
     const theirs = ["r", "wss://mine.example/", "write"];
     expect(shortRelayList([...now, theirs], ["wss://e", "wss://d", "wss://c", "wss://b", BIT], shipped)).toEqual([["r", BIT], ["r", "wss://b"], ["r", "wss://c"], ["r", "wss://d"], theirs]);
+  });
+  it("keeps how each of ours was marked", () => {
+    const marked = now.map((t, i) => (i === 1 ? [...t, "read"] : i === 2 ? ["r", `${t[1]}/`, "write"] : t));
+    expect(shortRelayList(marked, shipped, shipped)).toEqual([["r", BIT], ["r", "wss://a", "read"], ["r", "wss://b/", "write"], ["r", "wss://c"]]);
   });
   it("is not offered where it would change nothing, or nothing good is known", () => {
     expect(shortRelayList(now, ["wss://a"], shipped)).toBeNull();

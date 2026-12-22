@@ -23,7 +23,7 @@ import {
   type RecoveredIdentity,
   type ReplicaHealthResult
 } from "@bitlogin/core/account";
-import { adviceFor, changeRelayChoices, cleanRelayUrl, GOOD_FEWEST, goodCopies, loadRelayChoices, loadRelayNotes, noteLook, noteSent, notWrittenTo, relaysUsed, saveRelayNotes, shortRelayList, trialWords, type RelayChange, type RelayChoices } from "./relayChoices.js";
+import { adviceFor, changeRelayChoices, cleanRelayUrl, loadRelayChoices, loadRelayNotes, noteLook, noteSent, notWrittenTo, ownRelays, relaysUsed, saveRelayNotes, shortRelayList, trialWords, whyNotStop, type RelayChange, type RelayChoices } from "./relayChoices.js";
 import { readCopiesMark, topUpCopies } from "./quietCopies.js";
 import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
@@ -361,7 +361,7 @@ async function relayChoices(): Promise<RelayChoices & { sure: boolean }> {
 }
 /** Where a signed-in account's copies are: the shipped relays and the person's own, less those they stopped using. */
 const accountRelays = async (): Promise<{ used: string[]; notTo: string[]; choices: RelayChoices; sure: boolean }> => {
-  const { sure, ...choices } = await relayChoices().catch(() => ({ stopped: [], added: [], at: 0, sure: false }));
+  const { sure, ...choices } = await relayChoices().catch(() => ({ stopped: [], added: [], left: [], at: 0, sure: false }));
   return { used: relaysUsed(vaultRelayUrls, choices), notTo: notWrittenTo(choices), choices, sure };
 };
 /** Look at the copies, and keep what was seen of each relay in this browser. */
@@ -3866,8 +3866,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         loginName: p.loginName,
         oldPassword: p.oldPassword,
         newPassword: p.newPassword,
-        // The person's own relays too: the old password's copy there is ended like the others.
+        // The person's own relays too: the old password's copy there is ended like the others, also on one they stopped
+        // using. The new one there is an extra: a new device doesn't look there, so it never makes up the two needed.
         vaultRelayUrls: [...new Set([...vaultRelayUrls, ...mine.choices.added])],
+        uncounted: ownRelays(vaultRelayUrls, mine.choices.added),
+        alsoEndedAt: mine.choices.left,
         notWrittenTo: mine.notTo,
         store,
         acknowledgeRollback: p.acknowledgeRollback
@@ -4016,7 +4019,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return {
         ...look,
         advice: Object.fromEntries(look.relays.flatMap(({ relayUrl }) => { const advice = adviceFor(relayUrl, notes[relayUrl]); return advice ? [[relayUrl, advice]] : []; })),
-        added: choices.added,
+        added: ownRelays(vaultRelayUrls, choices.added),
         stopped: choices.stopped
       };
     }
@@ -4028,7 +4031,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const stop = Array.isArray(p.stop) ? p.stop : [];
       if (stop.length > 0) {
         if (!lastLook || lastLook.of !== signer.getPublicKey()) throw new Error("Check your relays first, then choose.");
-        if (goodCopies(lastLook.look, stop) < GOOD_FEWEST) throw new Error("Add another first. Without this one, fewer than four relays would keep your account.");
+        // Told from the look itself, so it doesn't hang on the choice being read once more.
+        const why = whyNotStop(lastLook.look, stop, ownRelays(vaultRelayUrls, lastLook.look.relays.map((r) => r.relayUrl)));
+        if (why) throw new Error(why);
       }
       const pool = storePool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16));
       try {

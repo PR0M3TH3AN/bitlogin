@@ -3022,6 +3022,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <input id="relay-address" name="relay-address" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="wss://relay.example" value="${escapeHtml(this.relayTyped)}" ${off}>
           <button class="secondary" type="submit" ${off}>Test it and add it</button>
         </form>
+        <p>A new device doesn't look there when you sign in, so it counts as an extra copy.</p>
         <p>It's tried first with a sealed test record, which has nothing of yours in it.</p>
       </details>
       <details class="relay-fold"${listed ? " open" : ""}><summary>Your public list of relays</summary>${publicPart}</details>

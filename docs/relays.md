@@ -33,8 +33,8 @@ and nowhere else. The marker that ends an old password goes to every relay.
 
 ## RL3. The page
 
-**The answer.** Four or more relays besides BitRelay with both copies: "Your
-account is safe." Two or three: "Kept, but thinly." Fewer: red. It counts the
+**The answer.** Four or more shipped relays besides BitRelay with both copies:
+"Your account is safe." Two or three: "Kept, but thinly." Fewer: red. It counts the
 copy that fewest relays hold. A relay that is down never changes the colour.
 
 **Three groups:** missing a copy (with "Send your account to these"),
@@ -49,17 +49,23 @@ answered counts against none. What was seen is kept sealed in this browser.
 
 **"Stop using"** changes only where copies are sent. It follows the account
 (a sealed record, kind 30078, `d` = `bitlogin-relays`). It is refused where
-fewer than four good relays besides BitRelay would be left. Every shipped
+fewer than four good shipped relays besides BitRelay would be left. Every shipped
 relay is still asked at a sign-in on a new device, which can't know the
 choice before it has found the account.
 
 **A relay of one's own** is tried first with a sealed test record from a new
 key, as an account's copies are: sent, read back, then asked to be deleted.
-It is not asked at a sign-in on a new device, for the same reason.
+It is not asked at a sign-in on a new device, for the same reason. So its copy
+is one more, exactly as BitRelay's is: it never counts towards "safe", towards
+the four that "Stop using" leaves, or towards the two copies a password change
+needs, taken and read back, before it ends the old password. Without that, an
+account could be left where no new device looks. One that is stopped is
+remembered, and gets nothing but the marker that ends an old password.
 
 **The public list** (kind 10002) is separate. The page can shorten it, as its
 own press, after showing it before and after. Relays that BitLogin doesn't
-ship stay on it untouched, and the page says how many.
+ship stay on it untouched, and the page says how many. Ours keep how they were
+marked, "read" or "write".
 
 ## RL4. Copies topped up by themselves
 

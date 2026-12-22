@@ -2,7 +2,7 @@
 import { getPublicKeyHex } from "../crypto/secp256k1.js";
 import { derivePasswordKeys, normalizeLoginName } from "./normalize.js";
 import { nextCreatedAt } from "./timestamp.js";
-import { relaysWrittenTo } from "../nostr/bootstrap.js";
+import { UNCOUNTED_VAULT_RELAYS, relaysWrittenTo } from "../nostr/bootstrap.js";
 import { RelayPool, countAcknowledgements } from "../nostr/pool.js";
 import {
   D_TAG_PASSWORD_CAPSULE,
@@ -46,6 +46,13 @@ export interface ChangePasswordParams {
   vaultRelayUrls: string[];
   /** Relays the new copy is not sent to (RESTING_VAULT_RELAYS where not given). They are asked, and tombstoned, all the same. */
   notWrittenTo?: readonly string[];
+  /**
+   * The person's own relays among `vaultRelayUrls`. A new device doesn't look there, so their copy is one more, as
+   * BitRelay's is: never one of those needed before the old password is ended, nor their "nothing here" an answer.
+   */
+  uncounted?: readonly string[];
+  /** Relays asked nothing and sent nothing but the end of the old password: ones the person stopped using. */
+  alsoEndedAt?: readonly string[];
   store?: KeyValueStore;
   minAcknowledgements?: number;
   timeoutMs?: number;
@@ -131,8 +138,10 @@ export async function changePassword(
   // like an unchecked registration would.
   // As at registration (freeAddress.ts, 2026-11-25): the new password's address is free only where a quorum answered
   // "nothing here" and no relay that connected was left unfinished; the new capsule goes only to those.
+  const uncounted = [...UNCOUNTED_VAULT_RELAYS, ...(params.uncounted ?? [])];
   const free = await checkAddressFree({
     urls: params.vaultRelayUrls,
+    uncounted,
     timeoutMs: params.timeoutMs,
     read: async (urls, timeoutMs) => {
       const newLocatorCheckPool = new RelayPool(urls, { authPrivateKey: newKeys.locatorPrivateKey });
@@ -198,6 +207,7 @@ export async function changePassword(
       dTag: D_TAG_PASSWORD_CAPSULE,
       minAcks: params.minAcknowledgements,
       timeoutMs: params.timeoutMs,
+      uncounted,
     },
   );
   newPool.closeAll();
@@ -229,7 +239,7 @@ export async function changePassword(
     createdAt: now,
   });
 
-  const oldPool = new RelayPool(params.vaultRelayUrls, {
+  const oldPool = new RelayPool([...new Set([...params.vaultRelayUrls, ...(params.alsoEndedAt ?? [])])], {
     authPrivateKey: oldKeys.locatorPrivateKey,
   });
   const [tombstoneOutcomes, deletionOutcomes] = await Promise.all([

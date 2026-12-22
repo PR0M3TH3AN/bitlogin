@@ -4,7 +4,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { ReplicaHealthResult, ReplicaStatus } from "@bitlogin/core/account";
-import { adviceFor, changeRelayChoices, cleanRelayUrl, goodCopies, loadRelayChoices, loadRelayNotes, noteLook, notWrittenTo, noteSent, relaysUsed, saveRelayNotes, type RelayNotes } from "./relayChoices.js";
+import { adviceFor, changeRelayChoices, cleanRelayUrl, goodCopies, loadRelayChoices, loadRelayNotes, noteLook, notWrittenTo, noteSent, ownRelays, relaysUsed, saveRelayNotes, whyNotStop, type RelayNotes } from "./relayChoices.js";
 import { COPIES_ROUND, readCopiesMark, topUpCopies, type CopiesMark } from "./quietCopies.js";
 
 const DAY = 86_400;
@@ -47,7 +47,14 @@ describe("a person's choice of relays", () => {
     expect(notWrittenTo(there)).toContain("wss://dead.example");
 
     const back = await changeRelayChoices({ signer, store: laptop, relays, now: NOW }, { use: ["wss://dead.example"], stop: ["wss://mine.example"] });
-    expect(back).toMatchObject({ stopped: [], added: [] });
+    expect(back).toMatchObject({ stopped: [], added: [], left: ["wss://mine.example"] });
+    // Remembered to end an old password there; added again, it is no longer one that was left.
+    const other = await changeRelayChoices({ signer, store: phone, relays, now: NOW }, { stop: ["wss://a"] });
+    expect(other).toMatchObject({ stopped: ["wss://a"], left: ["wss://mine.example"] });
+    const again = await changeRelayChoices({ signer, store: phone, relays, now: NOW }, { add: ["wss://mine.example"] });
+    expect(again).toMatchObject({ added: ["wss://mine.example"], left: [] });
+    expect(ownRelays(["wss://a/", "wss://mine.example/"], again.added), "one that is shipped too is counted").toEqual([]);
+    expect(ownRelays(["wss://a/"], ["wss://a", ...again.added])).toEqual(["wss://mine.example"]);
   });
 
   it("is not changed where no relay answers: what another device chose can't be read", async () => {
@@ -114,6 +121,23 @@ describe("advice to stop using a relay", () => {
   });
   it("counts good copies without BitRelay's", () => {
     expect(goodCopies(look({ "wss://relay.bitblocks.network": good, "wss://a": good, "wss://b": ["current", "missing"], "wss://c": good }), ["wss://c"])).toBe(1);
+  });
+});
+
+describe("a relay of one's own is one more copy: a new device doesn't look there", () => {
+  const good = ["current", "current"] as [ReplicaStatus, ReplicaStatus];
+  const own = ["wss://mine1", "wss://mine2", "wss://mine3", "wss://mine4"];
+  const all = (urls: string[]) => look(Object.fromEntries(urls.map((url) => [url, good])));
+  it("four of them good don't let every shipped one be stopped", () => {
+    const shipped = ["wss://a", "wss://b", "wss://c", "wss://d", "wss://e"];
+    expect(whyNotStop(all([...shipped, ...own]), shipped, own)).toContain("BitLogin's own relays");
+    expect(whyNotStop(all([...shipped, ...own]), ["wss://a", "wss://b"], own)).not.toBe("");
+    expect(whyNotStop(all([...shipped, ...own]), ["wss://a"], own)).toBe("");
+  });
+  it("one of them may always be stopped, but not together with a shipped one that is needed", () => {
+    const few = all(["wss://a", "wss://b", ...own]);
+    expect(whyNotStop(few, ["wss://mine1"], own)).toBe("");
+    expect(whyNotStop(few, ["wss://mine1", "wss://a"], own)).not.toBe("");
   });
 });
 

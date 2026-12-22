@@ -26,23 +26,36 @@ const relays = (n: number): string => (n === 1 ? "1 relay keeps" : `${n} relays 
 const weakest = (look: ReplicaHealthResult, counted: (r: RelayReplicaHealth) => boolean = () => true): number =>
   Math.min(...(["credential", "recovery"] as const).map((copy) => look.relays.filter((r) => counted(r) && r[copy] === "current").length));
 
-export function relaysAnswer(look: ReplicaHealthResult): RelaysAnswer {
+/** `added`: the person's own relays. A new device doesn't look there, so like BitRelay's each is one more copy. */
+export function relaysAnswer(look: ReplicaHealthResult & { added?: readonly string[] }): RelaysAnswer {
   if (look.relays.every((r) => r.credential === "unreachable" && r.recovery === "unreachable"))
     return { level: "unknown", headline: "No relay answered.", detail: "That says nothing about your account. Check your connection, then try again." };
   if (look.credentialCurrentCount === 0 && look.relays.some((r) => r.credential === "newer"))
     return { level: "stale", headline: "This device is out of date.", detail: "Your password was probably changed on another device. Log out here, and sign in with the new one." };
+  const isOwn = (r: RelayReplicaHealth): boolean => (look.added ?? []).includes(r.relayUrl);
   const all = weakest(look);
-  const counted = weakest(look, (r) => !isBitRelay(r.relayUrl));
-  if (all === 0) {
-    const answered = look.relays.filter((r) => r.credential !== "unreachable" && r.recovery !== "unreachable").length;
-    if (answered < Math.ceil(look.relays.length / 2)) return { level: "unknown", headline: "Too few relays answered.", detail: "It isn't known yet whether your account is kept. Check your connection, then try again." };
-    const lost = look.credentialCurrentCount > 0 ? "your recovery phrase" : look.recoveryCurrentCount > 0 ? "your password" : "your password or your recovery phrase";
-    return { level: "gone", headline: "Your account needs sending again.", detail: `No relay that answered has every copy, so a new device can't find your account with ${lost}. This device still has it. Send it now.` };
+  if (weakest(look, (r) => !isOwn(r)) === 0) {
+    // Where a new device looks, one of the copies is nowhere.
+    const asked = look.relays.filter((r) => !isOwn(r));
+    const answered = asked.filter((r) => r.credential !== "unreachable" && r.recovery !== "unreachable").length;
+    if (answered < Math.ceil(asked.length / 2)) return { level: "unknown", headline: "Too few relays answered.", detail: "It isn't known yet whether your account is kept. Check your connection, then try again." };
+    const headline = "Your account needs sending again.";
+    if (all > 0) return { level: "gone", headline, detail: "Only relays of your own have every copy, and a new device doesn't look there. Send it to the others now." };
+    const there = (copy: "credential" | "recovery"): boolean => asked.some((r) => r[copy] === "current");
+    const lost = there("credential") ? "your recovery phrase" : there("recovery") ? "your password" : "your password or your recovery phrase";
+    return { level: "gone", headline, detail: `No relay that answered has every copy, so a new device can't find your account with ${lost}. This device still has it. Send it now.` };
   }
+  const counted = weakest(look, (r) => !isBitRelay(r.relayUrl) && !isOwn(r));
   if (counted >= SAFE_COPIES) return { level: "safe", headline: "Your account is safe.", detail: `${relays(all)} a copy.` };
-  const besides = all > counted ? ", BitRelay among them" : "";
-  if (counted >= THIN_COPIES) return { level: "thin", headline: "Kept, but thinly.", detail: `${relays(all)} a copy${besides}. ${SAFE_COPIES} or more besides BitRelay is safe.` };
-  return { level: "danger", headline: "Too few relays keep your account.", detail: `Only ${relays(all)} a copy${besides}. Send it to more of them now.` };
+  // The extra ones, named: they are in the number, and don't make it safe.
+  const holds = (r: RelayReplicaHealth): boolean => r.credential === "current" && r.recovery === "current";
+  const bitrelay = look.relays.some((r) => isBitRelay(r.relayUrl) && holds(r));
+  const own = look.relays.filter((r) => isOwn(r) && holds(r)).length;
+  const extras = [...(bitrelay ? ["BitRelay"] : []), ...(own > 0 ? [`${own} of your own`] : [])];
+  const among = all > counted && extras.length > 0 ? `, ${extras.join(" and ")} among them` : "";
+  const besides = extras.length > 1 ? "those" : own > 0 ? "your own" : "BitRelay";
+  if (counted >= THIN_COPIES) return { level: "thin", headline: "Kept, but thinly.", detail: `${relays(all)} a copy${among}. ${SAFE_COPIES} or more besides ${besides} is safe.` };
+  return { level: "danger", headline: "Too few relays keep your account.", detail: `Only ${relays(all)} a copy${among}. Send it to more of them now.` };
 }
 
 export interface RelayRow {

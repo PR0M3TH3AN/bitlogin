@@ -14,16 +14,19 @@ export const RELAY_CHOICES_D = "bitlogin-relays";
 /** At most this many of a person's own, and this many stopped. */
 export const RELAYS_ADDED_MOST = 6;
 const STOPPED_MOST = 60;
+const LEFT_MOST = 12;
 /** Fewer good copies than this, not counting BitRelay's, and none may be stopped. */
 export const GOOD_FEWEST = 4;
 
 export interface RelayChoices {
   stopped: string[];
   added: string[];
+  /** Their own that they stopped using: sent nothing but the end of an old password, whose copy may still be there. */
+  left: string[];
   /** When it was set, in seconds: the newest wins. 0 where nothing was chosen. */
   at: number;
 }
-const NONE: RelayChoices = { stopped: [], added: [], at: 0 };
+const NONE: RelayChoices = { stopped: [], added: [], left: [], at: 0 };
 
 /** A relay's address in one form, or "" where it can't be one: `wss://` (or this machine, for tests), no query. */
 export function cleanRelayUrl(url: unknown): string {
@@ -40,9 +43,9 @@ const cleanList = (value: unknown, most: number): string[] =>
 
 function readBody(body: unknown): RelayChoices | null {
   if (!body || typeof body !== "object") return null;
-  const b = body as { stopped?: unknown; added?: unknown; at?: unknown };
+  const b = body as { stopped?: unknown; added?: unknown; left?: unknown; at?: unknown };
   if (typeof b.at !== "number" || !Number.isFinite(b.at)) return null;
-  return { stopped: cleanList(b.stopped, STOPPED_MOST), added: cleanList(b.added, RELAYS_ADDED_MOST), at: b.at };
+  return { stopped: cleanList(b.stopped, STOPPED_MOST), added: cleanList(b.added, RELAYS_ADDED_MOST), left: cleanList(b.left, LEFT_MOST), at: b.at };
 }
 
 export interface ChoiceRelays {
@@ -109,9 +112,10 @@ export async function changeRelayChoices(deps: Deps, change: RelayChange): Promi
   if (added.length > RELAYS_ADDED_MOST) throw new Error(`You can add ${RELAYS_ADDED_MOST} relays of your own. Stop using one of them first.`);
   const at = Math.max(Math.floor(deps.now ?? Date.now() / 1000), Math.floor(was.at) + 1);
   const next: RelayChoices = {
-    // One of their own that is stopped is let go altogether: nothing else would ever ask it.
+    // One of their own that is stopped isn't asked any more, and is remembered only to end an old password there.
     stopped: [...new Set([...was.stopped, ...stop.filter((url) => !added.includes(url))])].filter((url) => !use.includes(url)).slice(-STOPPED_MOST),
     added: added.filter((url) => !stop.includes(url)),
+    left: [...new Set([...was.left, ...added.filter((url) => stop.includes(url))])].filter((url) => !added.includes(url) || stop.includes(url)).slice(-LEFT_MOST),
     at
   };
   const { signer, relays } = deps;
@@ -127,6 +131,12 @@ export async function changeRelayChoices(deps: Deps, change: RelayChange): Promi
 export const relaysUsed = (shipped: readonly string[], choices: RelayChoices): string[] => {
   const used = [...new Set([...shipped, ...choices.added])].filter((url) => !choices.stopped.includes(url));
   return used.length > 0 ? used : [...shipped];
+};
+/** Of these relays, the person's own: those not shipped. A new device doesn't look there, so each is one more copy. */
+export const ownRelays = (shipped: readonly string[], urls: readonly string[]): string[] => {
+  const plain = (url: string): string => cleanRelayUrl(url) || url;
+  const ours = new Set(shipped.map(plain));
+  return urls.filter((url) => !ours.has(plain(url)));
 };
 /** What a password change and a re-send leave out. */
 export const notWrittenTo = (choices: RelayChoices): string[] => [...new Set([...choices.stopped, ...RESTING_VAULT_RELAYS])];
@@ -214,9 +224,16 @@ export function adviceFor(relayUrl: string, note: RelayNote | undefined): RelayA
   return null;
 }
 
-/** How many relays hold both copies, not counting BitRelay's: what "good" and "safe" are measured by. */
+/** How many relays hold both copies, not counting BitRelay's, nor any of `without`: what "good" is measured by. */
 export const goodCopies = (look: ReplicaHealthResult, without: readonly string[] = []): number =>
   look.relays.filter((r) => r.credential === "current" && r.recovery === "current" && !UNCOUNTED_VAULT_RELAYS.includes(r.relayUrl) && !without.includes(r.relayUrl)).length;
+
+/** Why these may not be stopped, or "" where they may. `own`: the person's own relays. */
+export function whyNotStop(look: ReplicaHealthResult, stop: readonly string[], own: readonly string[]): string {
+  // One of their own was never counted on.
+  if (stop.every((url) => own.includes(url))) return "";
+  return goodCopies(look, [...stop, ...own]) < GOOD_FEWEST ? "Then fewer than four of BitLogin's own relays would keep your account, and a new device looks only there. Send your account to more of them first." : "";
+}
 
 /** How many of the shipped relays a short public list names. */
 const LISTED_FEW = 4;
@@ -230,8 +247,10 @@ export function shortRelayList(now: string[][], good: readonly string[], shipped
   const ours = new Set(shipped.map(cleanRelayUrl));
   const theirs = listed.filter((t) => !ours.has(cleanRelayUrl(t[1])));
   const few = shipped.filter((url, i) => good.includes(url) && shipped.indexOf(url) === i).slice(0, LISTED_FEW);
+  /** One of ours as it is listed now, with how it is marked ("read", "write"). */
+  const asListed = (url: string): string[] => listed.find((t) => cleanRelayUrl(t[1]) === cleanRelayUrl(url)) ?? ["r", url];
   if (few.length < 2 || listed.length - theirs.length <= few.length) return null;
-  return [...few.map((url) => ["r", url]), ...theirs];
+  return [...few.map(asListed), ...theirs];
 }
 
 /** What a tried relay did, in words, or "" where it passed. */

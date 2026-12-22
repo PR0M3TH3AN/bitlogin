@@ -11,7 +11,9 @@ would plausibly want. Newest first.
 - BitRelay (`wss://relay.bitblocks.network`) is first in the built-in relays. It is one more copy, and never one of the
   two a new account needs. A page that sets `vault-relays` is left alone.
 - "Account backup health" is now "Your relays" (docs/relays.md). It says first whether the account is safe, then what
-  can be done: send copies where they are missing, stop using a relay that doesn't work, use it again, or add one.
+  can be done: send copies where they are missing, stop using a relay that doesn't work, use it again, or add one. A
+  relay of one's own is one more copy, as a new device doesn't look there: `changePassword` takes `uncounted` for it,
+  and `alsoEndedAt` for relays that only get the end of the old password.
 - Copies are topped up by themselves, once, for someone who stays signed in.
 - Nothing new is written to relay.mostr.pub or nostr-pub.wellorder.net. An account is still looked for there, last.
 - A relay that asks for a sign-in before it takes a login record gets one, as the record's own key, once.
