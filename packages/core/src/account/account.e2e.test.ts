@@ -761,6 +761,14 @@ describe("BitLogin Phase 0 end-to-end scenarios (§32)", () => {
     ARGON2_TIMEOUT * 2,
   );
 
+  it("a rotation is refused for another account than the one signed in, which keeps its password", async () => {
+    const mine = await registerAccount({ loginName: "rotation-mine", password: "throwaway password 51", vaultRelayUrls });
+    await registerAccount({ loginName: "rotation-theirs", password: "throwaway password 52", vaultRelayUrls });
+    await expect(
+      changePassword({ loginName: "rotation-theirs", oldPassword: "throwaway password 52", newPassword: "throwaway password 53", vaultRelayUrls, expectPublicKey: mine.everydayPublicKey }),
+    ).rejects.toThrow(/another account/);
+    await loginWithPassword({ loginName: "rotation-theirs", password: "throwaway password 52", vaultRelayUrls });
+  }, 45_000);
   it("a rotation that cannot publish the new capsule leaves the OLD password working (§18.1 ordering)", async () => {
     // The tombstone DESTROYS the old capsule. Publishing it before the new
     // capsule is known durable can leave an account with neither password --
