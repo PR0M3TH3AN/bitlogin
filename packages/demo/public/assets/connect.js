@@ -54,6 +54,7 @@ import {
   askStorageAccess,
   askStorageHandle,
   grantedStorageHandle,
+  leavingWaits,
   paymentBegins,
   storageAccessState
 } from "../vendor/bitlogin/bitlogin-window.js";
@@ -261,7 +262,12 @@ let endHold = null;
 let holdSoonOver = null;
 const holdPayment = async () => {
   clearTimeout(holdSoonOver);
-  if (endHold) return true;
+  if (endHold) {
+    if (!(await leavingWaits())) return true;
+    // Still held from a payment just over, with a sign-out waiting behind it: that one waits for no new payment.
+    holdOver();
+    return false;
+  }
   const end = await paymentBegins();
   if (!end) return false;
   if (endHold) end();

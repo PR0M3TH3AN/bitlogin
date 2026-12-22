@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { afterPayments, paymentBegins, paymentGoing } from "./paymentGate.js";
+import { afterPayments, leavingWaits, paymentBegins, paymentGoing } from "./paymentGate.js";
 
 /** The browser's locks as its standard describes them: one queue for each name, and a waiting request blocks those behind it. */
 function standInLocks() {
@@ -16,7 +16,7 @@ function standInLocks() {
     while (waiting.length && free(name, waiting[0]!.mode)) waiting.shift()!.go();
   };
   return {
-    query: async () => ({ held: [...held].flatMap(([name, modes]) => modes.map((mode) => ({ name, mode }))), pending: [] }),
+    query: async () => ({ held: [...held].flatMap(([name, modes]) => modes.map((mode) => ({ name, mode }))), pending: [...queue].flatMap(([name, waits]) => waits.map(({ mode }) => ({ name, mode }))) }),
     request(name: string, options: { mode: Mode; ifAvailable?: boolean; signal?: AbortSignal }, work: (lock: object | null) => unknown) {
       return new Promise((resolve, reject) => {
         const go = () => {
@@ -55,6 +55,20 @@ describe("signing out during a payment", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("says a sign-out is waiting while it is, to a page that still has its hold", async () => {
+    expect(await leavingWaits()).toBe(false);
+    const over = (await paymentBegins())!;
+    expect(await leavingWaits(), "another payment is no sign-out").toBe(false);
+    const out = afterPayments(async () => "out");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await leavingWaits()).toBe(true);
+    over();
+    expect(await out).toBe("out");
+    expect(await leavingWaits()).toBe(false);
+    vi.stubGlobal("navigator", {});
+    expect(await leavingWaits(), "a browser without these locks pays as before").toBe(false);
   });
 
   it("signs out at once, with nothing said or saved, where nothing is being paid", async () => {

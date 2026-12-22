@@ -41,6 +41,16 @@ export async function paymentBegins(): Promise<(() => void) | null> {
   });
 }
 
+/**
+ * Whether a sign-out, or a switch of account, is waiting for payments to end. Asked by a page that still has its hold
+ * from a payment just over: a new one begun under it would be cut through when the sign-out has waited long enough.
+ */
+export async function leavingWaits(): Promise<boolean> {
+  const locks = await gateLocks();
+  const now = await locks?.query?.().catch(() => null);
+  return !!now?.pending?.some((lock) => lock.name === GATE && lock.mode === "exclusive");
+}
+
 /** Whether BitLogin is paying now, in any of its pages on this storage. Not known is "no": nothing waits on a guess. */
 export async function paymentGoing(): Promise<boolean> {
   const locks = await gateLocks();

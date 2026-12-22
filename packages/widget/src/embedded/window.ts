@@ -24,7 +24,7 @@ export { describePermissions, knownAppName, type AppPermissions, type Permission
 export { declineFamily, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
-export { paymentBegins } from "../paymentGate.js";
+export { leavingWaits, paymentBegins } from "../paymentGate.js";
 export { SIGN_LIMITS, type Asked } from "./policy.js";
 export { ACCOUNT_NAME, ACCOUNT_OPEN } from "./names.js";
 export { approvalWindowFeatures, inHeadsetBrowser } from "./headset.js";
