@@ -59,8 +59,10 @@ describe("where the notice and the history's site come from", () => {
   it("is sent after a payment made in VR, by the worker, for the session's own site; a page names no site", async () => {
     const { readFileSync } = await import("node:fs");
     const frame = readFileSync(new URL("./vrSigner.ts", import.meta.url), "utf8");
-    const pay = frame.indexOf("const paid = await (await openWallet(h)).pay(c.quoted as never);");
+    // The pinned line changed on 2026-12-21: a payment is waited for 90 seconds, and one that ends later is told too.
+    const pay = frame.indexOf("const paid = await answersWithin(work, deps.payWaitMs ?? PAY_WAIT_MS);");
     expect(pay).toBeGreaterThan(-1);
+    expect(frame.indexOf("work.then((paid) => tellPhone(h, paid.paid + paid.fee), (after) => unsaved(after) && tellPhone(h, quoted.amount));", pay)).toBeGreaterThan(pay);
     // Told through the one place that tells the phone: what left the wallet, fee and all, a payment's and a purchase's.
     expect(frame.indexOf("tellPhone(h, paid.paid + paid.fee);", pay)).toBeGreaterThan(pay);
     expect(frame).toContain("const tellPhone = (h: HeadlessSigner, spent: number) => spent > 0 && setTimeout(() => void h.vrNotice(spent).catch(() => {}), 0);");
