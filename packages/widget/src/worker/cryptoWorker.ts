@@ -25,6 +25,7 @@ import {
 } from "@bitlogin/core/account";
 import { adviceFor, changeRelayChoices, cleanRelayUrl, loadRelayChoices, loadRelayNotes, noteLook, noteSent, notWrittenTo, ownRelays, relaysUsed, saveRelayNotes, shortRelayList, trialWords, whyNotStop, type RelayChange, type RelayChoices } from "./relayChoices.js";
 import { readCopiesMark, topUpCopies } from "./quietCopies.js";
+import { sweepCounts, takeKeptCount, type CountAnswer, type CountLimits, type CountLocks } from "./keptCounts.js";
 import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
 import type { CachedSessionData } from "./sessionCache.js";
@@ -60,7 +61,7 @@ import {
   type DecryptedConnectionRecord,
   type NwcCredential
 } from "@bitlogin/core/vault";
-import { IndexedDbKeyValueStore } from "../storage/indexedDbStore.js";
+import { WorkerStore } from "../storage/pageStore.js";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
 import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
@@ -79,8 +80,8 @@ import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayLis
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { allowsInVr, inFamily, knownFamily, noAllowApp, readFamily } from "../embedded/family.js";
-import { SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney, type AppPermissions } from "../embedded/permissions.js";
-import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, signClass } from "../embedded/policy.js";
+import { APP_LIMITS, SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney, type AppPermissions } from "../embedded/permissions.js";
+import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, SIGN_LIMITS, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
 import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievements.js";
@@ -159,7 +160,7 @@ import { RelayKeeper } from "./relayKeeper.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
-import { beforeClose, fromPage, shared as onOwnStorage, toPage } from "./workerPort.js";
+import { beforeClose, fromPage, shared as onOwnStorage, toPage, whenPageStore } from "./workerPort.js";
 import { UPLOAD_STANDIN } from "../embedded/itemAsk.js";
 import { BITRELAY, BITRELAY_PATHS, claimBodyOk, memoryKey, parseMemory, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "../bitrelayEnroll.js";
 
@@ -215,10 +216,13 @@ import type {
   SignerKeepPayload,
   TakeBackPayload,
   SignerSitePayload,
-  SignerTouchPayload
+  SignerCountPayload,
+  SignedWhat
 } from "./protocol.js";
 
 interface SessionState {
+  /** The account signed in to BitLogin itself, for a site with nothing allowed (docs/no-allow.md). */
+  visitor: boolean;
   signer: NostrSigner | null;
   everydayPrivateKey: Uint8Array | null;
   accountId: string | null;
@@ -305,6 +309,7 @@ const session: SessionState = {
   family: null,
   memberOf: null,
   guest: null,
+  visitor: false,
   device: null,
   deviceGrant: null,
   vr: false,
@@ -334,7 +339,8 @@ let phonePaired: { phone: PhonePairing; offers: Map<string, PairOffer>; numbers:
 let vaultRelayUrls: string[] = [...BUILTIN_VAULT_RELAYS];
 let discoveryRelayUrls: string[] = [...BUILTIN_DISCOVERY_RELAYS];
 
-const store = new IndexedDbKeyValueStore();
+const store = new WorkerStore();
+whenPageStore((port) => store.takePort(port));
 store.onClosedUnder = () => closedUnder();
 
 let hostVaultRelays = false;
@@ -659,25 +665,33 @@ async function sessionsSettingFor(signer: NostrSigner, fresh: boolean): Promise<
     pool.closeAll();
   }
 }
-async function takeWorldCount(what: string, site: string, limits: { burst: number; perMs: number; hourly: number }, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
-  const key = `${WORLD_COUNTS}${what}:${site}`;
-  let already = worldCounts.get(key);
-  if (!already) {
-    try {
-      const before: unknown = kept ? JSON.parse((await store.get(key)) ?? "[]") : [];
-      already = Array.isArray(before) ? before.filter((t): t is number => typeof t === "number" && Number.isFinite(t)).slice(-limits.hourly) : [];
-    } catch {
-      already = [];
-    }
-  }
-  const gate = createSignGate(limits, already);
-  // A count of when, not a secret: the time is what is counted.
-  const nowMs = Date.now();
-  const ok = gate.take(nowMs);
-  worldCounts.set(key, gate.times());
-  if (ok && kept) await store.set(key, JSON.stringify(gate.times())).catch(() => {});
-  return ok;
+async function takeWorldCount(what: string, site: string, limits: CountLimits, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
+  return (await countFor(`${what}:${site}`, limits, kept, kept && (await outlivesPage(site)))) === "ok";
 }
+const countLocks = () => (typeof navigator === "undefined" ? undefined : (navigator.locks as CountLocks | undefined));
+/** Counts whose hour has passed, let go: at the worker's start, behind each count written, and as an account leaves. */
+const sweepWorldCounts = () => sweepCounts({ store, prefix: WORLD_COUNTS, memory: worldCounts, now: () => Date.now(), locks: countLocks() }).catch(() => undefined);
+const countFor = async (key: string, limits: CountLimits, write: boolean, outlives: boolean): Promise<CountAnswer> => {
+  const answer = await takeKeptCount({ store, memory: worldCounts, key: WORLD_COUNTS + key, limits, write, outlives, now: () => Date.now(), locks: countLocks() });
+  if (write) void sweepWorldCounts();
+  return answer;
+};
+/** The grant this session was taken up from or kept as, where one is kept: a family's counts are the family's. */
+const keptGrantOf = (site: string) => loadSignerGrant(store, session.family && inFamily(site, session.family) ? session.family : site, Date.now() / 1000);
+/** Whether what this session may do for the site is still there once its page is loaded again. */
+async function outlivesPage(site: string): Promise<boolean> {
+  if (session.visitor || session.guest) return true;
+  const kept = await keptGrantOf(site);
+  return !!kept && !!session.everydayPrivateKey && getPublicKeyHex(kept.everydayPrivateKey) === getPublicKeyHex(session.everydayPrivateKey);
+}
+/** What is counted for a site's signatures (docs/sign-in-window.md, "The count"), and how often each may be. */
+const SIGNED_COUNTS: Readonly<Record<SignedWhat, CountLimits>> = {
+  note: { burst: SIGN_LIMITS.burst, perMs: SIGN_LIMITS.perMs, hourly: SIGN_LIMITS.hourly },
+  pass: { burst: SIGN_LIMITS.passBurst, perMs: SIGN_LIMITS.perMs, hourly: SIGN_LIMITS.passHourly },
+  public: APP_LIMITS.public,
+  sensitive: APP_LIMITS.sensitive
+};
+const VISITOR_PASSES: CountLimits = { burst: SIGN_LIMITS.visitorPassBurst, perMs: SIGN_LIMITS.perMs, hourly: SIGN_LIMITS.visitorPassHourly };
 
 function requireApp(): HandoffApp {
   if (!session.signerOnly || !session.app) throw new Error("refused");
@@ -711,6 +725,7 @@ function clearSession(): void {
   session.family = null;
   session.memberOf = null;
   session.guest = null;
+  session.visitor = false;
   session.device = null;
   session.deviceGrant = null;
   session.vr = false;
@@ -854,6 +869,7 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
   // A BitBlocks app's own set (docs/no-allow.md NA9), as the page declared it: no Allow, and nothing written.
   session.app = app ? { site, permissions: app } : null;
   session.site = site;
+  session.visitor = true;
   await markSignerHere();
   session.remember = false;
   session.profile = null;
@@ -868,8 +884,7 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
     until: Math.floor(Date.now() / 1000) + VISITOR_SESSION_SEC,
     ...(name ? { name } : {}),
     ...(listed?.picture ? { profile: { picture: listed.picture } } : {}),
-    signed: [],
-    ...(app ? { permissions: app, signedSensitive: [] } : { more: [...WORLD_MORE] }),
+    ...(app ? { permissions: app } : { more: [...WORLD_MORE] }),
     visitor: true,
     ...(noAsk && !app ? { noAsk: true } : {})
   };
@@ -2062,7 +2077,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.relays = [];
         // What this guest was let do here in VR, where it was (docs/vr-way.md, "Allow in VR").
         session.more = await loadGuestMore(p.site, session.signer.getPublicKey(), Date.now() / 1000);
-        return { restored: true, everydayPublicKey: session.signer.getPublicKey(), until: Math.floor(Date.now() / 1000) + GUEST_SESSION_SEC, signed: [], guest: true, ...(session.more.length ? { more: session.more } : {}) };
+        return { restored: true, everydayPublicKey: session.signer.getPublicKey(), until: Math.floor(Date.now() / 1000) + GUEST_SESSION_SEC, guest: true, ...(session.more.length ? { more: session.more } : {}) };
       }
       clearSession();
       session.signer = new NostrSigner(grant.everydayPrivateKey);
@@ -2091,33 +2106,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         until: grant.until,
         ...(grant.name ? { name: grant.name } : {}),
         ...(grant.profile ? { profile: grant.profile } : {}),
-        signed: grant.signed,
-        ...(grant.signedPass ? { signedPass: grant.signedPass } : {}),
         check: checkDue(Date.now() / 1000, grantedAt(grant), grant.checkedAt ?? 0),
         ...(family ? { family } : {}),
         ...(session.memberOf ? { memberOf: session.memberOf } : {}),
         ...(session.more.length ? { more: cleanMore(session.more) } : {}),
-        ...(grant.permissions ? { permissions: grant.permissions, signedSensitive: grant.signedSensitive ?? [] } : {})
+        ...(grant.permissions ? { permissions: grant.permissions } : {})
       };
     }
 
     // Count a signature against the site, where reloading the page can't lose the count.
-    case "signerTouch": {
-      const { everydayPrivateKey } = requireUnlocked();
+    // One signature for the site, counted before it is made (keptCounts.ts). For a site let sign for this visit only,
+    // nothing is written: its permission ends with the page.
+    case "signerCount": {
+      requireUnlocked();
       if (!session.signerOnly) throw new Error("Only a signer-only session is counted for a site.");
-      const p = payload as SignerTouchPayload;
-      const now = Date.now() / 1000;
-      // A family's counts are the family's: every site of it shares one (docs/site-family.md SF5).
-      const kept = await loadSignerGrant(store, session.family && inFamily(p.site, session.family) ? session.family : p.site, now);
-      // Only a grant that is there, and is this session's, is rewritten.
-      if (kept && getPublicKeyHex(kept.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) {
-        await saveSignerGrant(
-          store,
-          { ...kept, signed: Array.isArray(p.signed) ? p.signed : [], ...(Array.isArray(p.signedPass) ? { signedPass: p.signedPass } : {}), ...(kept.permissions ? { signedSensitive: Array.isArray(p.signedSensitive) ? p.signedSensitive : [] } : {}) },
-          now
-        );
-      }
-      return {};
+      const { site, what } = payload as SignerCountPayload;
+      const limits = Object.hasOwn(SIGNED_COUNTS, what) ? SIGNED_COUNTS[what] : null;
+      if (!limits || (session.site && session.site !== site)) throw new Error("refused");
+      const outlives = await outlivesPage(site);
+      const where = session.family && inFamily(site, session.family) ? session.family : site;
+      // The passes of the account signed in here, and of a guest, have their own number and their own count: a site
+      // allowed later begins the count of what it was allowed.
+      const unasked = what === "pass" && (session.visitor || session.guest);
+      return { answer: await countFor(`${unasked ? "visitor-pass" : what}:${where}`, unasked ? VISITOR_PASSES : limits, outlives, outlives) };
     }
 
     // Signing out of a site that was allowed as one of a family signs out of the family: otherwise its next page
@@ -2136,7 +2147,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       await store.delete(HELD_RECEIPTS + site).catch(() => {});
       await store.delete(GUEST_MORE_PREFIX + site).catch(() => {});
       // Its counts go with it: nothing is left here that says the site was ever used.
-      for (const what of ["save", "follow", "seal", "unwrap", "reach", "score", "achieve"]) {
+      // Counts belong to a permission given for the site. Those of the account signed in here, and of a guest, are the
+      // hour's, and run out with it.
+      if (!session.visitor && !session.guest) for (const what of ["save", "follow", "seal", "unwrap", "reach", "score", "achieve", ...Object.keys(SIGNED_COUNTS)]) {
         worldCounts.delete(`${WORLD_COUNTS}${what}:${site}`);
         await store.delete(`${WORLD_COUNTS}${what}:${site}`).catch(() => {});
       }
@@ -3688,6 +3701,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     }
 
     case "configure": {
+      void sweepWorldCounts();
       const p = payload as ConfigurePayload;
       // A host that names its own relays has taken that decision on itself:
       // the signed relay list (spec §19.1) only ever extends the BUILT-IN
@@ -4113,6 +4127,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // Log out: this account is forgotten on this device. Other accounts kept here stay, and so does the lock
     // they are sealed under; with none left, everything goes as it always did.
     case "logout": {
+      void sweepWorldCounts();
       const me = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
       const others = forgetKept(await loadKept(store), me);
       if (me) await clearSessionSlot(store, keptSlot(me));
@@ -4172,6 +4187,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // Forget one kept account that is not the one signed in. (For that one: log out.)
     case "accountsRemove": {
+      void sweepWorldCounts();
       const pubkey = String((payload as AccountPayload).pubkey ?? "");
       const active = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
       if (pubkey === active) throw new Error("Log out to remove the account that is signed in.");
@@ -4870,7 +4886,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
-  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerTouch", "signerForget", "signerHold", "signerHeld",
+  "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",

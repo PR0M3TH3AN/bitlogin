@@ -41,7 +41,13 @@ const until = (seconds) => (seconds - Date.now() / 1000 < 172_800 ? new Date(sec
 const lasts = (receipt) => (receipt.expiresAt ? `Yours until ${until(receipt.expiresAt)}.` : "Yours to keep.");
 
 let lib = null;
-const load = async () => (lib ??= await import("../vendor/bitlogin/bitlogin-ecash.js"));
+let tries = 0;
+/** What does the work here, fetched once: given up on after 20 seconds, and after a failure asked for anew (2026-12-22). */
+const load = async () =>
+  (lib ??= await Promise.race([
+    import(tries++ === 0 ? "../vendor/bitlogin/bitlogin-ecash.js" : `../vendor/bitlogin/bitlogin-ecash.js?again=${tries}`),
+    new Promise((_done, no) => setTimeout(() => no(new Error("Importing a module script failed: no answer in 20 s")), 20_000))
+  ]));
 const servicesKnown = () => {
   const tried = local ? lib.localService(document.documentElement.dataset.unlockService) : null;
   return tried ? [...lib.UNLOCK_SERVICES, tried] : [...lib.UNLOCK_SERVICES];

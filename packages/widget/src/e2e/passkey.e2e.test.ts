@@ -585,6 +585,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const browser = await playwright!.chromium.launch();
       try {
         const context = await browser.newContext();
+        // The write of the count takes its time here (2026-12-22), as on a busy machine: a page loaded again finds it.
+        await context.addInitScript(() => {
+          const post = Worker.prototype.postMessage;
+          Worker.prototype.postMessage = function (this: Worker, message: any, ...rest: any[]) {
+            if (message?.action === "signerCount" || message?.action === "signerTouch") setTimeout(() => post.call(this, message, ...(rest as [])), 400);
+            else post.call(this, message, ...(rest as []));
+          };
+        });
         const cdp = await context.newCDPSession(await context.newPage());
         await cdp.send("WebAuthn.enable");
         await cdp.send("WebAuthn.addVirtualAuthenticator", {

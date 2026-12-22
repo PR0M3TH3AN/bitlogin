@@ -55,7 +55,7 @@ export const HANDOFF_PURPOSE = "bitlogin:signer-handoff:v1";
  * beside them), and keeping and checking its grant. Never a raw signature, a note, a save, a message or anything of the
  * wallet: those are the phone's ("Do this from your phone").
  */
-export const DEVICE_ACTIONS: ReadonlySet<string> = new Set(["configure", "getPublicKey", "getSessionStatus", "logout", "handoffBegin", "handoffAccept", "roomPass", "signerCheck", "signerForget", "signerKeep", "signerRestore", "signerTouch"]);
+export const DEVICE_ACTIONS: ReadonlySet<string> = new Set(["configure", "getPublicKey", "getSessionStatus", "logout", "handoffBegin", "handoffAccept", "roomPass", "signerCheck", "signerForget", "signerKeep", "signerRestore", "signerCount"]);
 
 /**
  * VR way: what a signer frame may also ask where the person chose it at the pairing. The wallet's own records and the
@@ -154,7 +154,7 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   // grant with the VR way chosen, or the family's own guest. Not on VR_ACTIONS, as a guest has no VR way.
   "vrAllowMore",
   "vrAllowApp",
-  "signerTouch",
+  "signerCount",
   "signerForget",
   // "Don't ask again in this world" (docs/no-allow.md NA2), for the world's own site and account only.
   "noAskSet"

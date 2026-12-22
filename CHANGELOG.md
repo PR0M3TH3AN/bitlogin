@@ -6,6 +6,19 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · What a site has signed is counted in one place
+
+- The count of a site's notes, reactions and passes is kept before they are signed, for every site.
+- A signed-in person's and a guest's passes: ten a minute and 120 an hour for each site.
+- `sign` and `pass` are refused with `why: "slow"` where a site asks too often, and `why: "unsaved"`, with `words`, where
+  the browser couldn't save.
+
+## Unreleased · A page that takes long says so
+
+- The panel's wallet, files and purchases have one limit over the whole opening, and "Try again" begins on a new worker.
+- `createHeadlessSigner` takes `signal`: ended, also while its worker is still starting.
+- In Safari a page carries out its crypto worker's reads and writes. Copy all files of a release together, as always.
+
 ## Unreleased · Your relays
 
 - BitRelay (`wss://relay.bitblocks.network`) is first in the built-in relays. It is one more copy, and never one of the
@@ -22,6 +35,11 @@ would plausibly want. Newest first.
   `extras`).
 - The signer answers `state` with an Allow only once it is kept, so `remembered` and `until` no longer change a moment
   after `unlocked` is first true.
+
+## Unreleased · A page that can't be loaded says so
+
+- Opening the wallet, your files or Purchases says so at once. Where part of BitLogin's page can't be loaded, or takes
+  over 12 seconds, it says that, with "Try again". The same for a site's question that needs one of them.
 
 ## Unreleased · The password form takes a login name
 

@@ -172,6 +172,66 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         const settings = profile.device ? pw.devices[profile.device]! : profile.custom!;
         const context = await browser.newContext({ ...settings });
         const page = await context.newPage();
+        // What the page said, for a wait that runs out: 2026-12-22, the wallet's did, and nobody knew what was on screen.
+        const heard: string[] = [];
+        const began = Date.now();
+        const hear = (what: string) => heard.push(`${((Date.now() - began) / 1000).toFixed(1)} ${what}`.slice(0, 900));
+        page.on("console", (m) => hear(`console ${m.type()}: ${m.text()}`));
+        page.on("pageerror", (e) => hear(`page error: ${e.message}`));
+        page.on("requestfailed", (r) => hear(`failed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
+        page.on("worker", (w) => (hear("worker started"), w.on("close", () => hear("worker ended"))));
+        // Straight out: vitest leaves out what a passing test prints where an AI agent runs it.
+        const loud = (what: string) => process.stderr.write(`${what}\n`);
+        /** What the panel shows now, what it told its client, what was heard, and which part no longer answers. */
+        const findings = async (): Promise<string> => {
+          const at = page.frames().find((f) => f.url().includes("/connect/panel/"));
+          const read = at?.evaluate(() => ({
+            ready: document.readyState,
+            sections: Array.from(document.querySelectorAll<HTMLElement>("main > section")).filter((s) => s.offsetHeight > 0).map((s) => s.id),
+            wallet: Array.from(document.querySelectorAll<HTMLElement>("#ecash [data-ecash]")).filter((s) => s.offsetHeight > 0).map((s) => s.dataset.ecash),
+            text: document.querySelector<HTMLElement>("main")?.innerText.trim().slice(0, 400)
+          }));
+          const shown = await Promise.race([read ?? "no panel frame", sleep(5000).then(() => "the panel's page didn't answer in 5 s")]).catch(String);
+          const said = await page.evaluate(() => (window as any).said as { t: string }[]).then((all) => all.map((m) => m.t), String);
+          // Which part no longer answers: the page or a worker, its storage, or its locks.
+          const parts = async () => {
+            const within = <T,>(work: Promise<T>) => Promise.race([work.catch((e: unknown) => `threw ${String(e).slice(0, 160)}`), new Promise<string>((done) => setTimeout(() => done("no answer in 4 s"), 4000))]);
+            const open = (name: string) => within(new Promise<string>((done) => {
+              const t = Date.now();
+              const r = indexedDB.open(name);
+              r.onblocked = () => done("blocked");
+              r.onerror = () => done(`error ${r.error?.name}`);
+              r.onsuccess = () => {
+                const stores = Array.from(r.result.objectStoreNames);
+                if (!stores.length) return r.result.close(), done(`opened in ${Date.now() - t} ms`);
+                const q = r.result.transaction(stores[0]!, "readonly").objectStore(stores[0]!).count();
+                q.onsuccess = () => (r.result.close(), done(`opened and read ${q.result} in ${Date.now() - t} ms`));
+                q.onerror = () => done(`read error ${q.error?.name}`);
+              };
+            }));
+            const kept = await open("bitlogin");
+            const files = performance.getEntriesByType("resource").map((e) => `${e.name.split("/").pop()} ${Math.round(e.startTime)}+${Math.round(e.duration)}`).slice(-14);
+            const locks = await within(navigator.locks.query().then((l) => ({ held: l.held?.map((h) => `${h.name} by ${h.clientId}`), pending: l.pending?.map((h) => `${h.name} by ${h.clientId}`) })));
+            return { fresh: await open("bitlogin-trial"), kept, locks, files };
+          };
+          const asked = async (name: string, ask: () => Promise<unknown>) => hear(`${name}: ${JSON.stringify(await Promise.race([ask(), sleep(20_000).then(() => "didn't run in 20 s")]).catch(String))}`.slice(0, 900));
+          if (at) await asked("panel", () => at.evaluate(parts));
+          // A new crypto worker, asked whether it started: which a worker answers outside its queue.
+          if (at) await asked("a new worker", () => at.evaluate(() => new Promise<string>((done) => {
+            const t = Date.now();
+            const w = new Worker(new URL("/vendor/bitlogin/cryptoWorker.js", location.origin), { type: "module" });
+            w.onmessage = () => (w.terminate(), done(`answered in ${Date.now() - t} ms`));
+            w.onerror = () => done("error");
+            setTimeout(() => (w.terminate(), done("no answer in 8 s")), 8000);
+            w.postMessage({ id: "bitlogin-worker-started", action: "bitlogin-worker-started" });
+          })));
+          for (const [i, w] of page.workers().entries()) await asked(`worker ${i} ${w.url().split("/").pop()}`, () => w.evaluate(parts));
+          return `shown: ${JSON.stringify(shown)}\nsaid: ${JSON.stringify(said)}\nheard:\n${heard.slice(-40).join("\n")}`;
+        };
+        /** Thrown with the wait that ran out. */
+        const saying = async (error: unknown): Promise<never> => {
+          throw new Error(`${error instanceof Error ? error.message : String(error)}\n${await findings()}`);
+        };
         const screen = settings.viewport;
         const box = placed(screen);
         found.frame = box;
@@ -339,15 +399,182 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         const walletShown = '[data-ecash="setup"], [data-ecash="home"]';
         const walletAsked = Date.now();
         frame = await open("wallet", false);
-        await panel.locator(`${walletShown}, #account:not([hidden])`).filter({ visible: true }).first().waitFor({ timeout: 90_000 });
+        /**
+         * A browser may stall while the panel opens, on a busy machine. The measure is what a person gets: the words and "Try again" in their time, and one press that opens
+         * the wallet. Anything else is red. Which part was silent is written out loudly, for the one who looks for it.
+         */
+        const walletOpens = async () => {
+          const asked = Date.now();
+          const again = panel.locator("#code-again");
+          await panel.locator(`${walletShown}, #account:not([hidden]), #code-again`).filter({ visible: true }).first().waitFor({ timeout: 25_000 }).catch(saying);
+          if (!(await again.isVisible())) return;
+          const after = Date.now() - asked;
+          expect(await panel.locator("#status").textContent()).toBe("Opening your wallet is taking long. Check your connection, then try again. Nothing was changed.");
+          loud(`\n!!!! THE OPENING STALLED: ${profile.name}. "Try again" came after ${after} ms.\n${await findings()}\n!!!!\n`);
+          // It may have come by itself while that was asked.
+          if (await again.isVisible()) await again.click();
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 30_000 }).catch(saying);
+          loud(`!!!! AND ONE PRESS OPENED IT: ${profile.name}`);
+        };
+        await walletOpens();
         if (!(await panel.locator(walletShown).filter({ visible: true }).count())) await sleep(3000);
         if (!(await panel.locator(walletShown).filter({ visible: true }).count())) {
           found.walletStuckAt = (await frame.evaluate(() => ({ shown: Array.from(document.querySelectorAll("main > section:not([hidden]), main [id]:not([hidden])")).map((e) => e.id).filter(Boolean).slice(0, 12), status: document.getElementById("status")?.textContent?.trim().slice(0, 200) ?? "" })));
           throw new Error(`the wallet didn't show: ${JSON.stringify(found.walletStuckAt)}`);
         }
         found.walletMs = Date.now() - walletAsked;
+        loud(`wallet shown after ${found.walletMs} ms: ${profile.name}`);
         await sleep(1500);
         found.wallet = await frame.evaluate(survey);
+
+        // The code of a page that is opened doesn't come (2026-12-22): never an empty panel. It says so, and "Try again"
+        // asks for the file anew; one that only comes late still opens by itself. Once for each browser engine.
+        if (profile.name === "Android Chrome (Pixel 7)" || profile.name === "Safari (iPhone 14)") {
+          const line = panel.locator("#status");
+          const again = panel.locator("#code-again");
+          for (const [mode, file, shows, words] of [
+            ["wallet", "ecash-ui.js", walletShown, "BitLogin couldn't load your wallet."],
+            ["files", "files-ui.js", "#files", "BitLogin couldn't load your files."],
+            ["library", "shop-ui.js", "#library", "BitLogin couldn't load Purchases."]
+          ] as const) {
+            const asked: string[] = [];
+            const matches = (url: URL) => url.pathname.endsWith(`/assets/${file}`);
+            await page.route(matches, (route) => {
+              asked.push(new URL(route.request().url()).search);
+              return asked.length === 1 ? route.abort() : route.continue();
+            });
+            await open(mode, false);
+            await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+            expect(await line.textContent(), mode).toBe(`${words} Check your connection, then try again. Nothing was changed.`);
+            // Past the first moments, in which a press is held.
+            await sleep(1000);
+            await again.click();
+            await panel.locator(shows).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+            expect(await again.isVisible(), mode).toBe(false);
+            expect(await line.textContent(), mode).toBe("");
+            expect(asked, mode).toEqual(["", "?again=2"]);
+            // Closed and opened again in the same visit: the file that came is used, and nothing is said.
+            await page.evaluate(() => (window as any).say({ t: "hide" }));
+            await sleep(300);
+            expect(await panel.locator(shows).filter({ visible: true }).count(), mode).toBe(0);
+            await page.evaluate((m) => (window as any).say({ t: "show", mode: m }), mode);
+            await panel.locator(shows).filter({ visible: true }).first().or(again.filter({ visible: true })).first().waitFor({ timeout: 60_000 }).catch(saying);
+            expect(await again.isVisible(), `${mode}, opened again`).toBe(false);
+            expect(asked, `${mode}, opened again`).toEqual(["", "?again=2"]);
+            await page.unroute(matches);
+          }
+          let letGo = () => {};
+          const held = new Promise<void>((done) => (letGo = done));
+          const slow = (url: URL) => url.pathname.endsWith("/assets/ecash-ui.js");
+          await page.route(slow, async (route) => (await held, route.continue()));
+          await open("wallet", false);
+          expect(await line.textContent()).toBe("Opening your wallet.");
+          await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+          expect(await line.textContent()).toBe("Opening your wallet is taking long. Check your connection, then try again. Nothing was changed.");
+          letGo();
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+          expect(await again.isVisible()).toBe(false);
+          await page.unroute(slow);
+          // The first hangs, and the second is refused: said, though the first is still on its way. That one still opens.
+          let first = () => {};
+          const hanging = new Promise<void>((done) => (first = done));
+          const tried: string[] = [];
+          await page.route(slow, async (route) => {
+            tried.push(new URL(route.request().url()).search);
+            if (tried.length > 1) return route.abort();
+            await hanging;
+            return route.continue();
+          });
+          await open("wallet", false);
+          await line.filter({ hasText: "Opening your wallet is taking long." }).waitFor({ timeout: 30_000 }).catch(saying);
+          await again.click();
+          await line.filter({ hasText: "BitLogin couldn't load your wallet." }).waitFor({ timeout: 10_000 }).catch(saying);
+          expect(await again.isVisible()).toBe(true);
+          expect(tried).toEqual(["", "?again=2"]);
+          first();
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+          expect(await again.isVisible()).toBe(false);
+          await page.unroute(slow);
+          // Closed by its client while the file was on its way: it opens nothing when it comes.
+          let late = () => {};
+          const kept = new Promise<void>((done) => (late = done));
+          await page.route(slow, async (route) => (await kept, route.continue()));
+          frame = await open("wallet", false);
+          const came = page.waitForResponse((r) => slow(new URL(r.url())), { timeout: 30_000 });
+          await page.evaluate(() => (window as any).say({ t: "hide" }));
+          await sleep(300);
+          late();
+          await came;
+          await sleep(1500);
+          expect(await frame.evaluate(() => ["ecash", "account", "code-again"].filter((id) => !document.getElementById(id)!.hidden))).toEqual([]);
+          await page.unroute(slow);
+          frame = await open("wallet", false);
+          await walletOpens();
+          // What comes before the file never answers, each part in turn: the page's own read of the browser's store,
+          // the panel's worker starting, the session, and the question about the lock. Said the same way, never "sign
+          // in", and "Try again" begins on a new worker, with the old one ended.
+          await page.addInitScript(() => {
+            if (!location.pathname.includes("/connect/panel/")) return;
+            const stalls = (what: string) => localStorage.getItem("trial-stall") === what;
+            const counts = ((window as any).trialWorkers = { begun: 0, ended: 0 });
+            const opens = IDBFactory.prototype.open;
+            IDBFactory.prototype.open = function (this: IDBFactory, ...args: Parameters<IDBFactory["open"]>) {
+              return stalls("store") && args[0] === "bitlogin" ? ({} as IDBOpenDBRequest) : opens.apply(this, args);
+            };
+            window.Worker = class extends Worker {
+              constructor(url: string | URL, options?: WorkerOptions) {
+                super(stalls("gone") ? new URL("/no-such-worker.js", location.origin) : url, options);
+                counts.begun++;
+              }
+              terminate() {
+                counts.ended++;
+                super.terminate();
+              }
+              postMessage(message: any, transfer?: any) {
+                const action = message?.action;
+                // Nothing is said to have been kept, so that the lock is asked about.
+                if (stalls("lockStatus") && action === "restoreSession") {
+                  setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: { id: message.id, ok: true, result: { restored: false } } })), 0);
+                  return;
+                }
+                if (stalls("worker") || (action && stalls(action))) return;
+                super.postMessage(message, transfer);
+              }
+            } as typeof Worker;
+          });
+          const workersNow = () => frame.evaluate(() => (window as any).trialWorkers as { begun: number; ended: number });
+          for (const what of ["store", "worker", "restoreSession", "lockStatus", "gone"]) {
+            await frame.evaluate((w) => localStorage.setItem("trial-stall", w), what);
+            frame = await open("wallet", false);
+            await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+            expect(await line.textContent(), what).toBe(`Opening your wallet ${what === "gone" ? "didn't work" : "is taking long"}. Check your connection, then try again. Nothing was changed.`);
+            const before = await workersNow();
+            // Past the first moments, in which a press is held: a worker that never came is said at once.
+            await sleep(1000);
+            await frame.evaluate(() => localStorage.removeItem("trial-stall"));
+            await again.click();
+            await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+            expect(await again.isVisible(), what).toBe(false);
+            expect(await line.textContent(), what).toBe("");
+            const after = await workersNow();
+            if (what !== "store" && what !== "gone") expect(after.ended - before.ended, `${what}: the silent worker is ended`).toBeGreaterThan(0);
+            expect(after.begun - before.begun, `${what}: a new worker`).toBeGreaterThan(0);
+          }
+          // Stalled again after the press: the next one loads the panel anew, and the wallet opens by itself.
+          await frame.evaluate(() => localStorage.setItem("trial-stall", "store"));
+          frame = await open("wallet", false);
+          await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+          await again.click();
+          await line.filter({ hasText: /^Opening your wallet\.$/u }).waitFor({ timeout: 10_000 }).catch(saying);
+          await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+          expect(await line.textContent()).toBe("Opening your wallet is taking long. If it stays like this, close your browser completely and open it again. Nothing was changed.");
+          expect(heard.join("\n")).toContain("Not answered: who is signed in, a second time.");
+          await frame.evaluate(() => (localStorage.removeItem("trial-stall"), ((window as any).trialSamePage = true)));
+          await again.click();
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+          frame = page.frames().find((f) => f.url().includes("/connect/panel/"))!;
+          expect(await frame.evaluate(() => (window as any).trialSamePage)).toBeUndefined();
+        }
 
         // The lock: its settings, turned on, locked with Lock now, and the PIN asked in the account page.
         frame = await open("account", false);

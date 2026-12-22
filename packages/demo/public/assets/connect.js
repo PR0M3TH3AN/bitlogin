@@ -195,7 +195,94 @@ const status = (text) => {
   $("status").textContent = text;
   // The press that reloads an out-of-date page goes with the line that says so, and with nothing else.
   $("reload-updated").hidden = true;
+  $("code-again").hidden = true;
 };
+/**
+ * The code of a page opened from here (the wallet, the files, purchases) is fetched when it is opened. What was on
+ * screen is put away first, so where that file didn't come nothing was left: an empty panel, with no limit and no word
+ * (2026-12-22). Now `opening` is on screen meanwhile, and a fetch that fails or takes long says so, with a press that
+ * asks for the file anew: a module that failed is remembered by its address, failed. One that comes late still opens.
+ */
+const CODE_SLOW_MS = 12_000;
+/**
+ * Each page's code, and the address it is asked for at: moved on where that one failed, or is still not here when the
+ * person tries again; kept, for every later opening, at the one that first came. So a page that failed once doesn't
+ * say so again at its next opening, and there is one copy of what it keeps.
+ */
+const CODE = {
+  wallet: { load: (again) => import(`./ecash-ui.js${again}`), at: 1, last: 1, came: false },
+  shop: { load: (again) => import(`./shop-ui.js${again}`), at: 1, last: 1, came: false },
+  files: { load: (again) => Promise.all([import(`./files-ui.js${again}`), import(`./files-menu.js${again}`)]).then(([ui, menu]) => ({ ...ui, ...menu })), at: 1, last: 1, came: false }
+};
+const moveOn = (page, from) => {
+  if (!page.came && page.at === from) page.at = ++page.last;
+};
+const codeOf = async (page) => {
+  const at = page.at;
+  try {
+    const code = await page.load(at === 1 ? "" : `?again=${at}`);
+    if (!page.came) Object.assign(page, { at, came: true });
+    return code;
+  } catch (error) {
+    moveOn(page, at);
+    throw error;
+  }
+};
+let codeTurn = 0;
+/** When the opening this file is the last part of began: one clock for all of it. 0 where the file is all there is. */
+let openingSince = 0;
+/** What stands on screen where a page doesn't open: the words, and the one press that tries again. */
+const offerAgain = (words, again, advice = "Check your connection, then try again.") => {
+  status(`${words} ${advice} Nothing was changed.`);
+  $("code-again").onclick = again;
+  $("code-again").hidden = false;
+  toClient({ t: "size", size: "tall" });
+};
+const pageCode = (page, what, opening, after = "") =>
+  new Promise((resolve) => {
+    const turn = ++codeTurn;
+    // Closed, gone elsewhere, or the site's question given up on: a file that still comes opens nothing.
+    const question = found;
+    let latest = 0;
+    let waited = openingSince ? performance.now() - openingSince : 0;
+    const over = () => turn !== codeTurn || found !== question;
+    const go = () => {
+      const mine = ++latest;
+      const asked = page.at;
+      // Only the latest try speaks: an earlier one that fails says nothing, and one that comes after all still opens.
+      const trouble = (words) => {
+        if (over() || mine !== latest) return;
+        offerAgain(words, () => {
+          if (over()) return;
+          moveOn(page, asked);
+          go();
+        });
+      };
+      const long = () => trouble(`Opening ${what} is taking long.`);
+      const left = CODE_SLOW_MS - waited;
+      waited = 0;
+      if (left > 0) status(opening);
+      else long();
+      const slow = left > 0 ? setTimeout(long, left) : 0;
+      codeOf(page).then(
+        (code) => {
+          clearTimeout(slow);
+          if (over()) return;
+          codeTurn++;
+          status(after);
+          resolve(code);
+        },
+        () => {
+          clearTimeout(slow);
+          trouble(`BitLogin couldn't load ${what}.`);
+        }
+      );
+    };
+    go();
+  });
+const walletCode = (opening, after) => pageCode(CODE.wallet, "your wallet", opening, after);
+const shopCode = (what, opening, after) => pageCode(CODE.shop, what, opening, after);
+const filesCode = (opening, after) => pageCode(CODE.files, "your files", opening, after);
 /** A press sooner than a person could have read the question was meant for the site, and is ignored. */
 const TOO_SOON_MS = 900;
 
@@ -337,9 +424,13 @@ const putAside = () => {
   over.add(found);
   void found.answer(said).catch(() => false);
 };
+/** The workers still starting: one that never does is ended too, with whatever it holds. */
+const starting = new Set();
 const theWorker = async () => {
   if (worker) return worker;
-  const made = await createHeadlessSigner(relays);
+  const ends = new AbortController();
+  starting.add(ends);
+  const made = await createHeadlessSigner({ ...relays, signal: ends.signal }).finally(() => starting.delete(ends));
   if (worker) {
     made.destroy();
     return worker;
@@ -1067,8 +1158,8 @@ const askPay = async () => {
   // A tip (docs/paying.md): the site named who it is for and how much, and no invoice. The wallet's screens find
   // the lightning address, show who it is for, and pay only an invoice for exactly that amount.
   const tip = question.ask.what === "tip" ? { sats: question.ask.sats, ...(question.ask.to ? { to: question.ask.to } : {}) } : null;
-  status(tip ? "A site is asking you to send a tip from your ecash wallet." : "A site is asking to be paid from your ecash wallet.");
-  const { openEcash } = await import("./ecash-ui.js");
+  const asking = tip ? "A site is asking you to send a tip from your ecash wallet." : "A site is asking to be paid from your ecash wallet.";
+  const { openEcash } = await walletCode(asking, asking);
   // The wallet is the signed-in account's: its session is taken up first.
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
@@ -1103,8 +1194,8 @@ const askBuy = async () => {
   if (!sameAccount()) return;
   const question = found;
   const answered = (result, done) => answerTo(question, result, done);
-  status("A site is asking you to buy something.");
-  const { openShop } = await import("./shop-ui.js");
+  const asking = "A site is asking you to buy something.";
+  const { openShop } = await shopCode("this purchase", asking, asking);
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
   if (found !== question) return;
@@ -1137,7 +1228,7 @@ const askBuy = async () => {
     done: (result) => {
       // Told "unconfirmed" when it was put away, and bought after all: its signer is handed the receipt, for `have`.
       if (over.has(question) && result?.receipt)
-        void import("./shop-ui.js")
+        void codeOf(CODE.shop)
           .then(({ receiptsFor }) => receiptsFor(session, buyer, question.site, { always: true }))
           .then((held) => held.length && question.hold(held))
           .catch(() => {})
@@ -1237,8 +1328,7 @@ const ownPayment = () => {
 };
 const showLibrary = async () => {
   $("account").hidden = true;
-  status("");
-  const { openLibrary } = await import("./shop-ui.js");
+  const { openLibrary } = await shopCode("Purchases", OWN_PAGES.library.opening);
   await openLibrary({ ...ownPayment(), worker: await theWorker(), pubkey: who.pubkey, resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
 };
 /**
@@ -1250,10 +1340,11 @@ const askFile = async () => {
   const question = found;
   const answered = (result, done) => answerTo(question, result, done);
   const saving = found.ask.what === "save";
-  status(saving ? "A site wants to save a file to your files." : "A site is asking you for a file.");
-  const { openFiles } = await import("./files-ui.js");
+  const asking = saving ? "A site wants to save a file to your files." : "A site is asking you for a file.";
+  const { openFiles } = await filesCode(asking, asking);
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
+  if (found !== question) return;
   await openFiles({
     worker: session,
     resize: (size) => toClient({ t: "size", size }),
@@ -1271,8 +1362,7 @@ const showFiles = async () => {
   clearFilesMenu();
   const account = who;
   $("account").hidden = true;
-  status("");
-  const { openFiles, createFilesMenu } = await import("./files-ui.js");
+  const { openFiles, createFilesMenu } = await filesCode(OWN_PAGES.files.opening);
   const session = await theWorker();
   if (who !== account) return;
   if (atOwnAddress && account?.pubkey) {
@@ -1288,8 +1378,7 @@ const showFiles = async () => {
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
 const showEcash = async (back) => {
   $("account").hidden = true;
-  status("");
-  const { openEcash } = await import("./ecash-ui.js");
+  const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
   await openEcash({ ...ownPayment(), worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
 };
 
@@ -1322,7 +1411,7 @@ const handOverReceipts = () => {
   if (who.pubkey !== found.askedAs) return;
   const forSite = found;
   void prepare()
-    .then(async (session) => (await import("./shop-ui.js")).receiptsFor(session, who.pubkey, forSite.site, { always: true }))
+    .then(async (session) => (await codeOf(CODE.shop)).receiptsFor(session, who.pubkey, forSite.site, { always: true }))
     .then((held) => held.length && forSite.hold(held))
     .catch(() => {});
 };
@@ -1750,6 +1839,7 @@ async function showProfile() {
 }
 
 const showAccount = () => {
+  codeTurn++;
   syncOwnDoor("account");
   clearFilesMenu();
   closeEditor?.();
@@ -1953,7 +2043,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     const remember = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
     // What they bought from this site (docs/paying.md) is looked up while the key is handed over, so the site's
     // signer can say "they have this" with no question. Only this site's own listings, and only if they let it.
-    const receipts = import("./shop-ui.js")
+    const receipts = codeOf(CODE.shop)
       .then(({ receiptsFor }) => receiptsFor(session, who.pubkey, found.site))
       .catch(() => []);
     const ok = await found.grant(session, who.name, remember, asFamily, withMore);
@@ -2003,16 +2093,18 @@ $("advanced").addEventListener("click", showAccount);
 /** What the person's own pages say when nobody is signed in, and when this browser is locked. */
 const OWN_PAGES = {
   profile: { open: showProfile, signIn: "Sign in first, then edit your public profile.", locked: "your public profile opens" },
-  files: { open: () => showFiles(), signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
-  wallet: { open: () => showEcash(), signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
-  library: { open: () => showLibrary(), signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
+  files: { open: () => showFiles(), opening: "Opening your files.", signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
+  wallet: { open: () => showEcash(), opening: "Opening your wallet.", signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
+  library: { open: () => showLibrary(), opening: "Opening your purchases.", signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
 };
 /**
  * Open one of the person's own pages, on this panel's own worker: taken up for the account signed in here, or, where
  * the lock holds it, opened with the PIN first (2026-11-24). The account widget below has a worker of its own, and a
  * PIN typed there opens that one alone: this one used to stay locked, and the wallet said "Sign in first".
  */
-const openOwnPage = async (mode) => {
+/** Where a new worker didn't help. */
+const AGAIN_ADVICE = "If it stays like this, close your browser completely and open it again.";
+const openOwnPage = async (mode, again = false) => {
   closeEditor?.();
   closeEditor = null;
   if (mode === "profile" && !atOwnAddress) return;
@@ -2024,39 +2116,89 @@ const openOwnPage = async (mode) => {
   }
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
-  who = await readWho();
+  // Said before anything is waited for: who is signed in is read next, and the worker takes the session up.
+  const turn = ++codeTurn;
+  const over = () => turn !== codeTurn;
+  if (page.opening) status(page.opening);
+  // The browser may stall in any of these, with no limit of its own or a minute for each: said once, for all of them,
+  // with a press that begins again on a new worker, the old one ended first with whatever it holds (2026-12-22). Where
+  // that stalls as well, the press loads this page anew. An opening that comes late still opens, unless begun again.
+  const began = performance.now();
+  // What is waited for, by its name alone: said in the console where it doesn't come, and nothing else with it.
+  let waitingFor = "who is signed in";
+  const trouble = (how) => {
+    console.warn(`BitLogin panel: "${page.opening}" stopped waiting. Not answered: ${waitingFor}${again ? ", a second time" : ""}.`);
+    offerAgain(`${page.opening.replace(/\.$/u, "")} ${how}`, () => {
+      if (over()) return;
+      // Never while a payment is under way: a page loaded anew would lose what it still has to keep.
+      if (again && !moneyOut.size) {
+        codeTurn++;
+        syncOwnDoor(mode);
+        if (!inPanel || !bringUpToDate(mode)) location.reload();
+        return;
+      }
+      endWorker(worker);
+      for (const ends of starting) ends.abort();
+      void openOwnPage(mode, true);
+    }, again ? AGAIN_ADVICE : undefined);
+  };
+  const slow = page.opening ? setTimeout(() => over() || trouble("is taking long."), CODE_SLOW_MS) : 0;
+  const nowWho = await readWho();
+  if (over()) return clearTimeout(slow);
+  who = nowWho;
+  waitingFor = "a new worker";
   // A panel shown again, for the account its worker already took up, needn't take it up again: that would wait
   // behind whatever the worker is still reading (§SW19.8).
   let why = "";
+  let noWorker = false;
+  const session = () =>
+    theWorker().catch((error) => {
+      noWorker = true;
+      throw error;
+    });
   const restored = !who
     ? null
     : worker && restoredFor === who.pubkey
       ? true
-      : await (await theWorker()).restore().catch((error) => {
-          why = failedAs(error);
-          return null;
-        });
+      : await session()
+          .then((worker) => ((waitingFor = "taking up the session"), worker.restore()))
+          .catch((error) => {
+            why = failedAs(error);
+            return null;
+          });
+  if (over()) return clearTimeout(slow);
   if (restored && who) {
+    clearTimeout(slow);
     restoredFor = who.pubkey;
-    return void page.open();
+    openingSince = began;
+    void page.open();
+    openingSince = 0;
+    return;
+  }
+  // No answer at all isn't "nobody is signed in": the words above, and their press, stay. Nor is a worker that never
+  // came, or died starting: that is said at once.
+  if (why === "timeout" && page.opening) return;
+  if (noWorker && page.opening) {
+    clearTimeout(slow);
+    return trouble("didn't work.");
   }
   if (who && !why) why = worker?.whyNotRestored?.() ?? "";
-  const lock = who ? await (await theWorker()).lockStatus().catch(() => null) : null;
+  waitingFor = "whether this browser is locked";
+  const lock = who
+    ? await theWorker()
+        .then((session) => session.lockStatus())
+        .catch((error) => ((why = failedAs(error)), null))
+    : null;
+  if (over()) return clearTimeout(slow);
+  if (why === "timeout" && page.opening) return;
+  clearTimeout(slow);
   if (lock?.locked) {
     for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
     toClient({ t: "size", size: "tall" });
     return unlock(
       lock,
-      async () => {
-        const opened = await (await theWorker()).restore().catch(() => null);
-        who = await readWho();
-        if (opened && who) {
-          restoredFor = who.pubkey;
-          return void page.open();
-        }
-        showAccount();
-        status(page.signIn);
-      },
+      // Open now: begun again from the top, with the same clock and the same way out.
+      () => openOwnPage(mode),
       { status: "This browser is locked.", why: `This browser is locked. Open it, and ${page.locked} next.` }
     );
   }
@@ -2232,6 +2374,7 @@ addEventListener("pagehide", () => found && insteadOfNo.has(found) && putAside()
 const hide = () => {
   clearBacklogReview();
   document.documentElement.dataset.panelHidden = "1";
+  codeTurn++;
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;
   holdingSizes = false;

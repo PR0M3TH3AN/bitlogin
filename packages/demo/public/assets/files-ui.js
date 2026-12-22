@@ -3,7 +3,6 @@
 // permission note, for one file at one server.
 //
 // Nothing a file, a folder, a server or a site says is ever put on the page as markup: every word is written as text.
-export { createFilesMenu } from "./files-menu.js";
 
 const $ = (id) => document.getElementById(id);
 const host = (url) => {
@@ -20,6 +19,7 @@ const el = (tag, props = {}, ...children) => {
 };
 
 let lib = null;
+let tries = 0;
 
 /**
  * Open the file browser.
@@ -458,7 +458,11 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   show("loading");
   resize("tall");
   try {
-    lib ??= await import("../vendor/bitlogin/bitlogin-files.js");
+    // Given up on after 20 seconds, and after a failure asked for anew (2026-12-22).
+    lib ??= await Promise.race([
+      import(tries++ === 0 ? "../vendor/bitlogin/bitlogin-files.js" : `../vendor/bitlogin/bitlogin-files.js?again=${tries}`),
+      new Promise((_done, no) => setTimeout(() => no(new Error("Importing a module script failed: no answer in 20 s")), 20_000))
+    ]);
     // A server that charges is paid from the person's own ecash wallet: without asking up to what they allowed, and
     // otherwise only on a yes, here.
     const payer = {

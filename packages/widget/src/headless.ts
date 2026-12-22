@@ -32,7 +32,7 @@ import type { DriveSave, DriveState, RankedServer } from "./worker/driveStore.js
 import type { KeptReceipt, ReceiptsState } from "./worker/receiptStore.js";
 import type { PaidPart, TriedPart } from "./pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
-import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
+import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignedWhat, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
@@ -58,6 +58,8 @@ export interface HeadlessSignerOptions {
   deviceKeys?: boolean;
   /** VR way's switch, for tests only: taken only where BitLogin runs at a local address. */
   vrWay?: boolean;
+  /** Ends this signer's worker, also while it is still starting: a page that has waited long enough begins on a new one. */
+  signal?: AbortSignal;
 }
 
 export interface HeadlessSigner {
@@ -368,9 +370,9 @@ export interface HeadlessSigner {
     visitor?: boolean,
     /** With `asApplication`: the set the page declared, held with no Allow by BitBlocks' own apps only (NA9). */
     permissions?: AppPermissions
-  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; signed: number[]; signedPass?: number[]; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; signedSensitive?: number[]; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
-  /** Record when the last signatures for a site were made, so reloading its page can't lose the count. */
-  touchSignerGrant(site: string, signed: number[], signedSensitive?: number[], signedPass?: number[]): Promise<void>;
+  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+  /** Count one signature for a site before it is made, where loading its page again can't lose it (keptCounts.ts). */
+  countSigned(site: string, what: SignedWhat): Promise<"ok" | "slow" | "unsaved">;
   /** Forget a site. */
   forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string): Promise<void>;
   /** Whether a guest account is kept here for a family: its public key, or null (docs/guest-accounts.md). */
@@ -456,6 +458,9 @@ const NO_SESSION =
  */
 export async function createHeadlessSigner(options: HeadlessSignerOptions = {}): Promise<HeadlessSigner> {
   const client = new WorkerClient(options.storageHandle ? { handle: options.storageHandle } : options.ownStorage === false ? { ownStorage: false } : {});
+  const { signal } = options;
+  if (signal?.aborted) client.terminate();
+  else signal?.addEventListener("abort", () => client.terminate(), { once: true });
   await client.configure({
     vaultRelayUrls: options.vaultRelays ?? [],
     discoveryRelayUrls: options.discoveryRelays ?? [],
@@ -857,20 +862,18 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         until: res.until,
         ...(res.name ? { name: res.name } : {}),
         ...(res.profile ? { profile: res.profile } : {}),
-        signed: res.signed ?? [],
-        ...(res.signedPass ? { signedPass: res.signedPass } : {}),
         ...(res.check ? { check: res.check } : {}),
         ...(res.family ? { family: res.family } : {}),
         ...(res.memberOf ? { memberOf: res.memberOf } : {}),
         ...(res.more?.length ? { more: res.more } : {}),
-        ...(res.permissions ? { permissions: res.permissions, signedSensitive: res.signedSensitive ?? [] } : {}),
+        ...(res.permissions ? { permissions: res.permissions } : {}),
         ...(res.guest ? { guest: true } : {}),
         ...(res.visitor ? { visitor: true as const } : {}),
         ...(res.noAsk ? { noAsk: true as const } : {})
       };
     },
-    async touchSignerGrant(site, signed, signedSensitive, signedPass) {
-      await client.signerTouch({ site, signed, ...(signedSensitive ? { signedSensitive } : {}), ...(signedPass ? { signedPass } : {}) });
+    async countSigned(site, what) {
+      return (await client.signerCount({ site, what })).answer;
     },
     async holdReceipts(site, receipts) {
       await client.signerHold({ site, receipts });

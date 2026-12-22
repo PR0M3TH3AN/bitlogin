@@ -29,7 +29,8 @@ it.skipIf(!existsSync(chromium.executablePath()))("navigates Files without sendi
     });
     await page.goto("https://files.test/");
     await page.evaluate(`(async () => {
-      const {createFilesMenu,openFiles} = await import("/assets/files-ui.js");
+      const {openFiles} = await import("/assets/files-ui.js");
+      const {createFilesMenu} = await import("/assets/files-menu.js");
       const {offer} = await import("/assets/page-actions.js");
       const files = {id:"root", name:"Files", files:[]};
       const docs = {id:"hidden-folder-id", name:"Documents", files:[
