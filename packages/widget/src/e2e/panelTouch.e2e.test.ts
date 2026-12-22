@@ -175,7 +175,7 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         // What the page said, for a wait that runs out: 2026-12-22, the wallet's did, and nobody knew what was on screen.
         const heard: string[] = [];
         const began = Date.now();
-        const hear = (what: string) => heard.push(`${((Date.now() - began) / 1000).toFixed(1)} ${what}`.slice(0, 240));
+        const hear = (what: string) => heard.push(`${((Date.now() - began) / 1000).toFixed(1)} ${what}`.slice(0, 900));
         page.on("console", (m) => hear(`console ${m.type()}: ${m.text()}`));
         page.on("pageerror", (e) => hear(`page error: ${e.message}`));
         page.on("requestfailed", (r) => hear(`failed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
@@ -191,6 +191,39 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
           }));
           const shown = await Promise.race([read ?? "no panel frame", sleep(5000).then(() => "the panel's page didn't answer in 5 s")]).catch(String);
           const said = await page.evaluate(() => (window as any).said as { t: string }[]).then((all) => all.map((m) => m.t), String);
+          // Which part no longer answers: the page or a worker, its storage, or its locks.
+          const parts = async () => {
+            const within = <T,>(work: Promise<T>) => Promise.race([work.catch((e: unknown) => `threw ${String(e).slice(0, 160)}`), new Promise<string>((done) => setTimeout(() => done("no answer in 4 s"), 4000))]);
+            const open = (name: string) => within(new Promise<string>((done) => {
+              const t = Date.now();
+              const r = indexedDB.open(name);
+              r.onblocked = () => done("blocked");
+              r.onerror = () => done(`error ${r.error?.name}`);
+              r.onsuccess = () => {
+                const stores = Array.from(r.result.objectStoreNames);
+                if (!stores.length) return r.result.close(), done(`opened in ${Date.now() - t} ms`);
+                const q = r.result.transaction(stores[0]!, "readonly").objectStore(stores[0]!).count();
+                q.onsuccess = () => (r.result.close(), done(`opened and read ${q.result} in ${Date.now() - t} ms`));
+                q.onerror = () => done(`read error ${q.error?.name}`);
+              };
+            }));
+            const kept = await open("bitlogin");
+            const files = performance.getEntriesByType("resource").map((e) => `${e.name.split("/").pop()} ${Math.round(e.startTime)}+${Math.round(e.duration)}`).slice(-14);
+            const locks = await within(navigator.locks.query().then((l) => ({ held: l.held?.map((h) => h.name), pending: l.pending?.map((h) => h.name) })));
+            return { fresh: await open("bitlogin-trial"), kept, locks, files };
+          };
+          const asked = async (name: string, ask: () => Promise<unknown>) => hear(`${name}: ${JSON.stringify(await Promise.race([ask(), sleep(20_000).then(() => "didn't run in 20 s")]).catch(String))}`.slice(0, 900));
+          if (at) await asked("panel", () => at.evaluate(parts));
+          // A new crypto worker, asked whether it started: which a worker answers outside its queue.
+          if (at) await asked("a new worker", () => at.evaluate(() => new Promise<string>((done) => {
+            const t = Date.now();
+            const w = new Worker(new URL("/vendor/bitlogin/cryptoWorker.js", location.origin), { type: "module" });
+            w.onmessage = () => (w.terminate(), done(`answered in ${Date.now() - t} ms`));
+            w.onerror = () => done("error");
+            setTimeout(() => (w.terminate(), done("no answer in 8 s")), 8000);
+            w.postMessage({ id: "bitlogin-worker-started", action: "bitlogin-worker-started" });
+          })));
+          for (const [i, w] of page.workers().entries()) await asked(`worker ${i} ${w.url().split("/").pop()}`, () => w.evaluate(parts));
           throw new Error(`${error instanceof Error ? error.message : String(error)}\nshown: ${JSON.stringify(shown)}\nsaid: ${JSON.stringify(said)}\nheard:\n${heard.slice(-40).join("\n")}`);
         };
         const screen = settings.viewport;
@@ -367,6 +400,8 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
           throw new Error(`the wallet didn't show: ${JSON.stringify(found.walletStuckAt)}`);
         }
         found.walletMs = Date.now() - walletAsked;
+        console.log(`wallet shown after ${found.walletMs} ms: ${profile.name}`);
+        if (process.env.BITLOGIN_TRIAL) await saying(new Error("a trial of the message itself"));
         await sleep(1500);
         found.wallet = await frame.evaluate(survey);
 
