@@ -31,8 +31,8 @@ async function holding(options: MockMintOptions = {}) {
   return { mint, wallet, proofs };
 }
 const seed = () => ecashSeed(generatePrivateKey());
-const trial = (wallet: Wallet, s: Uint8Array, proof: Proof) =>
-  tryMint({ wallet, seed: standInSeedWorker({ signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), seed: s, lock: standInLock() }), proof, keep: async () => {} });
+const trial = (wallet: Wallet, s: Uint8Array, proof: Proof, wait?: (ms: number) => Promise<void>) =>
+  tryMint({ ...(wait ? { wait } : {}), wallet, seed: standInSeedWorker({ signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), seed: s, lock: standInLock() }), proof, keep: async () => {} });
 const one = (proofs: Proof[]) => proofs.find((p) => Number(p.amount) === 1)!;
 
 describe("the trial of a mint, at a press", () => {
@@ -95,5 +95,42 @@ describe("the trial of a mint, at a press", () => {
     const two = plain.proofs.find((p) => Number(p.amount) === 2)!;
     expect(await trial(plain.wallet, seed(), two)).toMatchObject({ outcome: "not-tried", cost: 0 });
     expect((await plain.wallet.checkProofsStates([two]))[0]?.state).toBe(CheckStateEnum.UNSPENT);
+  });
+
+  // Minibits runs cdk-mintd 0.18.7, which answers 11008 to an output it holds, and takes nothing (2026-12-22).
+  for (const [said, answer] of [
+    ["already signed (11003)", { detail: "Blinded message already signed", code: 11003 }],
+    ["duplicate outputs (11008)", { detail: "Duplicate outputs", code: 11008 }],
+    ["duplicate outputs, in words alone", { detail: "Duplicate outputs", code: 0 }]
+  ] as const) {
+    it(`is passed by a mint that refuses it as ${said}, with the sat unspent`, async () => {
+      const { wallet, proofs } = await holding({ refusesWith: () => answer });
+      const result = await trial(wallet, seed(), one(proofs));
+      expect(result).toMatchObject({ outcome: "passed", cost: 0 });
+      if (result.outcome !== "passed") throw new Error("not passed");
+      expect((await wallet.checkProofsStates([result.kept]))[0]?.state).toBe(CheckStateEnum.UNSPENT);
+    });
+  }
+
+  it("is failed by a mint that says duplicate outputs and has spent the sat", async () => {
+    const { wallet, proofs } = await holding({ spendsThenRefuses: true, refusesWith: () => ({ detail: "Duplicate outputs", code: 11008 }) });
+    expect(await trial(wallet, seed(), one(proofs))).toMatchObject({ outcome: "failed", cost: 1 });
+  });
+
+  it("asks once more of a mint still busy with the output, and calls it neither passed nor failed where it stays so", async () => {
+    const busy = { detail: "Outputs are pending", code: 11004 };
+    const waits: number[] = [];
+    const wait = async (ms: number) => void waits.push(ms);
+    const soon = await holding({ refusesWith: (n) => (n === 1 ? busy : { detail: "Duplicate outputs", code: 11008 }) });
+    expect(await trial(soon.wallet, seed(), one(soon.proofs), wait)).toMatchObject({ outcome: "passed", cost: 0 });
+    expect(waits).toHaveLength(1);
+    const stays = await holding({ refusesWith: () => busy });
+    expect(await trial(stays.wallet, seed(), one(stays.proofs), wait)).toMatchObject({ outcome: "not-tried", cost: 0 });
+    expect(waits).toHaveLength(2);
+  });
+
+  it("isn't passed by a refusal that says something else", async () => {
+    const { wallet, proofs } = await holding({ refusesWith: () => ({ detail: "Something went wrong", code: 50000 }) });
+    await expect(trial(wallet, seed(), one(proofs))).rejects.toThrow("Something went wrong");
   });
 });

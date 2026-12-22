@@ -32,6 +32,7 @@ export interface TrialDeps {
    * review's finding 4): where the second fails for another reason, or its answer is lost, the sat is still held.
    */
   keep(once: Proof): Promise<void>;
+  wait?(ms: number): Promise<void>;
 }
 
 export type TrialResult =
@@ -43,7 +44,15 @@ const supports = (info: { nuts?: Record<string, { supported?: boolean; disabled?
   const nut = info.nuts?.[String(n)];
   return !!nut && nut.supported !== false && nut.disabled !== true;
 };
-const alreadySigned = (err: unknown): boolean => /already signed/iu.test(String((err as Error)?.message ?? "")) || (err as { code?: number })?.code === 10002;
+/**
+ * How mints say they have seen the output before: in words, or by code. 11003 is "already signed" (10002 in older
+ * mints), and 11008 "duplicate outputs", which cdk mints answer: the trial sends one output, so it can only be a
+ * duplicate of the one before. What makes it a pass is asked of the mint apart: whether the proof is still unspent.
+ */
+const alreadySigned = (err: unknown): boolean => /already (?:been )?signed|duplicate outputs?/iu.test(String((err as Error)?.message ?? "")) || [10002, 11003, 11008].includes((err as { code?: number })?.code ?? 0);
+/** The mint is still at work on that output. */
+const stillPending = (err: unknown): boolean => (err as { code?: number })?.code === 11004 || /outputs? (?:are|is) pending/iu.test(String((err as Error)?.message ?? ""));
+const PENDING_WAIT_MS = 3000;
 
 export async function tryMint(deps: TrialDeps): Promise<TrialResult> {
   const { wallet } = deps;
@@ -83,9 +92,22 @@ export async function tryMint(deps: TrialDeps): Promise<TrialResult> {
   if (!once) throw new Error("The mint's answer could not be finished into a proof.");
   await deps.keep(once);
   // 2. That proof, swapped into the same output again.
+  const again = () => wallet.mint.swap({ inputs: [once], outputs: [out] });
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   try {
-    await wallet.mint.swap({ inputs: [once], outputs: [out] });
+    // Still at work on the output: asked once more, a little later.
+    await again().catch(async (err: unknown) => {
+      if (!stillPending(err)) throw err;
+      await wait(PENDING_WAIT_MS);
+      return again();
+    });
   } catch (err) {
+    if (stillPending(err)) {
+      // Neither a refusal nor a signature. "Nothing was spent" is said only where the mint says so.
+      const [state] = await wallet.checkProofsStates([once]);
+      if (state?.state === CheckStateEnum.UNSPENT) return { keysetId, outcome: "not-tried", why: "The mint was still busy with the test. Try again later.", cost: 0 };
+      throw err;
+    }
     if (!alreadySigned(err)) throw err;
     // Refused: it passes only if the proof is still unspent. A mint that took it before refusing has cost the sat,
     // and would lose a whole invoice the same way on a retried claim.

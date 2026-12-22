@@ -10,7 +10,7 @@
  * Needs no key material: both capsules are public, encrypted events, and the
  * check only compares what a relay returns against events already in hand.
  */
-import { RelayPool } from "../nostr/pool.js";
+import { FEW_AT_ONCE, RelayPool } from "../nostr/pool.js";
 import {
   verifyNostrEvent,
   findTagValue,
@@ -100,7 +100,7 @@ async function checkOneCapsule(
   timeoutMs: number | undefined,
 ): Promise<Map<string, { status: ReplicaStatus; error?: string }>> {
   const address = capsuleAddress(expected);
-  const pool = new RelayPool(relayUrls);
+  const pool = new RelayPool(relayUrls, { atOnce: FEW_AT_ONCE });
   try {
     const quorum = await pool.queryQuorum(
       {
@@ -129,11 +129,12 @@ export async function checkReplicaHealth(
 ): Promise<ReplicaHealthResult> {
   const relayUrls = [...new Set(params.relayUrls)];
   // One pool per capsule: the two addresses are unlinkable on the wire unless
-  // a client asks for both over the same connection.
-  const [credential, recovery] = await Promise.all([
-    checkOneCapsule(relayUrls, params.credentialEvent, params.timeoutMs),
-    checkOneCapsule(relayUrls, params.recoveryEvent, params.timeoutMs),
-  ]);
+  // a client asks for both over the same connection. One after the other, a
+  // few relays at a time: two connections to every relay at once is more than
+  // some relays, and some browsers beside what is already open, will take, and
+  // a refused connection was shown as a relay without the copy.
+  const credential = await checkOneCapsule(relayUrls, params.credentialEvent, params.timeoutMs);
+  const recovery = await checkOneCapsule(relayUrls, params.recoveryEvent, params.timeoutMs);
 
   const relays = relayUrls.map((relayUrl): RelayReplicaHealth => {
     const c = credential.get(relayUrl) ?? { status: "unreachable" as const };

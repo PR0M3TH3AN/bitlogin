@@ -133,7 +133,7 @@ describe("the review's findings, each failing before its mend", { timeout: 120_0
     await one.wallet.open();
     await one.wallet.addMint(mint.url);
     await add(one.wallet, mint, 1);
-    await expect(one.wallet.tryMint(mint.url)).rejects.toThrow();
+    await expect(one.wallet.tryMint(mint.url)).rejects.toThrow(/^The test didn't finish: the mint said ".+"\. Your sat is still in your wallet\.$/u);
     await one.wallet.open();
     expect(one.wallet.balance()).toBe(1);
     expect(one.wallet.state().trials ?? []).toEqual([]);
@@ -146,7 +146,7 @@ describe("the review's findings, each failing before its mend", { timeout: 120_0
     await one.wallet.open();
     await one.wallet.addMint(mint.url);
     await add(one.wallet, mint, 1);
-    await expect(one.wallet.tryMint(mint.url)).rejects.toThrow();
+    await expect(one.wallet.tryMint(mint.url)).rejects.toThrow(/restoring from your mints can find it/u);
     expect((await one.wallet.restore()).found).toBe(1);
     expect(one.wallet.balance()).toBe(1);
   }, 120_000);

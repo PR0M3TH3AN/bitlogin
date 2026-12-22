@@ -1,5 +1,5 @@
 /** Multi-relay coordination: quorum reads and best-effort broadcast publishing (§16.1, §16.2, §17.3, §19.3). */
-import { RelayConnection, type NostrFilter, type PublishResult } from "./relay.js";
+import { RelayConnection, RelayRefusedError, type NostrFilter, type PublishResult } from "./relay.js";
 import type { NostrEvent } from "./event.js";
 
 export interface RelayQueryOutcome {
@@ -26,6 +26,13 @@ export interface RelayPoolOptions {
   authPrivateKey?: Uint8Array;
   connectTimeoutMs?: number;
   /**
+   * Ask or send to this many relays at a time, letting go of each connection when it has answered, and try once more,
+   * a moment later, a relay that refused the connection. For a careful look at every relay, where nobody waits on the
+   * first answers: a refusal may be of one connection too many, by the browser or the relay, and says nothing of what
+   * the relay holds. Not for kept connections.
+   */
+  atOnce?: number;
+  /**
    * Connections kept by the caller, open between pools (the worker's: docs/panel-speed-2026-11-23.md). `closeAll`
    * then leaves them open: they are the caller's to close.
    */
@@ -39,20 +46,52 @@ export interface RelayPoolOptions {
   heard?: (url: string, answered: boolean) => void;
 }
 
+/** Careful work's `atOnce` (health.ts, repair.ts), and how long after a refusal the one fresh try comes. */
+export const FEW_AT_ONCE = 6;
+const AGAIN_AFTER_MS = 1000;
+
 const NOT_WAITED = "Not waited for: it didn't answer a moment ago.";
 
 export class RelayPool {
   private readonly connections: Map<string, RelayConnection> = new Map();
   private readonly kept: boolean;
+  private readonly atOnce: number;
   private readonly notWaitedFor: (url: string) => boolean;
   private readonly heard: (url: string, answered: boolean) => void;
 
   constructor(relayUrls: string[], options: RelayPoolOptions = {}) {
     this.kept = Boolean(options.connectionFor);
+    this.atOnce = this.kept ? 0 : (options.atOnce ?? 0);
     this.notWaitedFor = options.notWaitedFor ?? (() => false);
     this.heard = options.heard ?? (() => {});
     for (const url of new Set(relayUrls)) {
       this.connections.set(url, options.connectionFor ? options.connectionFor(url) : new RelayConnection(url, options));
+    }
+  }
+
+  /** `work` for each relay, answers in the order given: all together, or `atOnce` at a time. */
+  private async each<T>(entries: [string, RelayConnection][], work: (entry: [string, RelayConnection]) => Promise<T>): Promise<T[]> {
+    if (!this.atOnce) return Promise.all(entries.map(work));
+    const out: T[] = [];
+    let next = 0;
+    const turns = async () => {
+      while (next < entries.length) {
+        const i = next++;
+        out[i] = await work(entries[i]!).finally(() => entries[i]![1].closeAndWait());
+      }
+    };
+    await Promise.all(Array.from({ length: this.atOnce }, turns));
+    return out;
+  }
+
+  /** Ask or send; where work goes a few at a time, a refused connection gets one fresh try. */
+  private async tried<T>(ask: () => Promise<T>): Promise<T> {
+    try {
+      return await ask();
+    } catch (err) {
+      if (!this.atOnce || !(err instanceof RelayRefusedError)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, AGAIN_AFTER_MS));
+      return ask();
     }
   }
 
@@ -82,18 +121,16 @@ export class RelayPool {
   /** Queries every configured relay and waits for a quorum of responses (or all timeouts) before returning (§16.2). */
   async queryQuorum(filter: NostrFilter, timeoutMs = 8000): Promise<QuorumQueryResult> {
     const { waited, skipped } = this.split();
-    const asked = await Promise.all(
-      waited.map(async ([relayUrl, conn]): Promise<RelayQueryOutcome> => {
-        try {
-          const events = await conn.queryOnce(filter, timeoutMs);
-          this.heard(relayUrl, true);
-          return { relayUrl, events, responded: true };
-        } catch (err) {
-          this.heard(relayUrl, false);
-          return { relayUrl, events: [], responded: false, error: (err as Error).message };
-        }
-      })
-    );
+    const asked = await this.each(waited, async ([relayUrl, conn]): Promise<RelayQueryOutcome> => {
+      try {
+        const events = await this.tried(() => conn.queryOnce(filter, timeoutMs));
+        this.heard(relayUrl, true);
+        return { relayUrl, events, responded: true };
+      } catch (err) {
+        this.heard(relayUrl, false);
+        return { relayUrl, events: [], responded: false, error: (err as Error).message };
+      }
+    });
     const outcomes = [...asked, ...skipped.map(([relayUrl]): RelayQueryOutcome => ({ relayUrl, events: [], responded: false, error: NOT_WAITED }))];
     const respondedCount = outcomes.filter((o) => o.responded).length;
     const totalCount = outcomes.length;
@@ -109,18 +146,16 @@ export class RelayPool {
   async publishAll(event: NostrEvent, timeoutMs = 8000): Promise<RelayPublishOutcome[]> {
     const { waited, skipped } = this.split();
     const unwaited = this.sendUnwaited(skipped, event, timeoutMs);
-    const sent = await Promise.all(
-      waited.map(async ([relayUrl, conn]): Promise<RelayPublishOutcome> => {
-        try {
-          const result = await conn.publish(event, timeoutMs);
-          this.heard(relayUrl, !result.message.startsWith("timeout"));
-          return { relayUrl, result };
-        } catch (err) {
-          this.heard(relayUrl, false);
-          return { relayUrl, result: { ok: false, message: (err as Error).message } };
-        }
-      })
-    );
+    const sent = await this.each(waited, async ([relayUrl, conn]): Promise<RelayPublishOutcome> => {
+      try {
+        const result = await this.tried(() => conn.publish(event, timeoutMs));
+        this.heard(relayUrl, !result.message.startsWith("timeout"));
+        return { relayUrl, result };
+      } catch (err) {
+        this.heard(relayUrl, false);
+        return { relayUrl, result: { ok: false, message: (err as Error).message } };
+      }
+    });
     return [...sent, ...unwaited];
   }
 
