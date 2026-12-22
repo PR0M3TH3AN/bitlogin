@@ -10,9 +10,10 @@
  * origin is delivered to nothing else, so a site posing as the signer hears
  * nothing; and with no signer found, there is nothing to allow.
  */
+import { BEGIN_WAIT_MS } from "./openAsk.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
-import { handoffMessage, readHandoffMessage, type Asked } from "./policy.js";
+import { handoffMessage, readHandoffMessage, type Asked, type HowItStands } from "./policy.js";
 import { describePermissions, heldAsLocal, knownAppName, mayHold, RESERVED_KINDS, type AppPermissions, type PermissionWords } from "./permissions.js";
 import { familyDomain, inFamily, knownFamily } from "./family.js";
 import { familyOf } from "./publicSuffix.js";
@@ -100,6 +101,14 @@ export interface FoundSigner {
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
   answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  /** How this question stands here, told to its signer when it asks. A panel is kept after its question was put away. */
+  onHowItStands(say: () => HowItStands): void;
+  /**
+   * At the press, before any money goes: whether the question still stands, and from then on no other of that page takes
+   * its place. "over" where the page no longer waits; "silent" where its signer didn't answer in time (a phone may let a
+   * page behind this one sleep). Nothing may be paid at either, and after "silent" it can be asked again.
+   */
+  begin(): Promise<"stands" | "over" | "silent">;
   /**
    * Hand the site's signer the person's receipts for that site's own listings (docs/paying.md), so it can answer
    * `have` with no question. Only once it is signed in. They replace what it held.
@@ -216,6 +225,8 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
     let settled = false;
     let onDone: ((ok: boolean, forVisit: boolean) => void) | null = null;
     let forVisit = false;
+    let howItStands: () => HowItStands = () => "shown";
+    let onBegun: ((said: "stands" | "over") => void) | null = null;
     let onSealed: ((sealed: { senderPublicKey: string; payload: string } | null) => void) | null = null;
     let onFrameAgain: ((source: Window, msg: Extract<NonNullable<ReturnType<typeof readHandoffMessage>>, { t: "frame" }>) => void) | null = null;
     /** Say hello to every frame of the opener. Only one of this origin's own can hear it. */
@@ -242,6 +253,8 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       const msg = readHandoffMessage(e.data);
       if (!msg || msg.nonce !== nonce) return;
       if (msg.t === "done" && frame && e.source === frame) return void onDone?.(msg.ok, msg.forVisit === true);
+      if (msg.t === "there" && frame && e.source === frame) return void frame.postMessage(handoffMessage({ t: "there", nonce, how: howItStands() }), me);
+      if (msg.t === "begun" && frame && e.source === frame) return void onBegun?.(msg.ok ? "stands" : "over");
       if (msg.t === "guestSealed" && frame && e.source === frame) return void onSealed?.(msg.sealed);
       // Every signer's last answer, before and after one is chosen: one heard late still says what its world wants.
       if (msg.t === "frame") heard.set(e.source as Window, msg);
@@ -337,6 +350,25 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
             };
             frame!.postMessage(handoffMessage({ t: "hello", nonce }), me);
           });
+        },
+        onHowItStands(say) {
+          howItStands = say;
+        },
+        async begin() {
+          // A signer from before this was asked: as it always was.
+          if (!msg.begins) return "stands";
+          // A page opens BitLogin's window by its name. While money may go this one has another, so whatever is opened
+          // meanwhile (a sign-in, a client from before this, the page loaded anew) comes beside it, never over it.
+          const named = window.name;
+          if (window.opener) window.name = "bitlogin-paying";
+          const begun = new Promise<"stands" | "over" | "silent">((done) => {
+            onBegun = done;
+            setTimeout(() => done("silent"), BEGIN_WAIT_MS);
+          });
+          frame!.postMessage(handoffMessage({ t: "begin", nonce, world }), me);
+          const said = await begun;
+          if (said !== "stands" && window.opener) window.name = named;
+          return said;
         },
         async answer(result) {
           const answered = new Promise<boolean>((done) => {

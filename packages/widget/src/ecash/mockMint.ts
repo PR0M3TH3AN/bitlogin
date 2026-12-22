@@ -30,6 +30,8 @@ export interface MockMint {
   nextMelt: "pay" | "refuse" | "take-then-fail" | "silent" | "cut";
   /** Every payment still on its way arrives. */
   settlePending(): void;
+  /** How many payments are on their way now: begun, and not settled. */
+  onItsWay(): number;
   /** Every invoice the mint paid. */
   paid: string[];
   requests: string[];
@@ -170,6 +172,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     payAllFunding() {
       for (const q of funding.values()) if (q.state === "UNPAID") q.state = "PAID";
     },
+    onItsWay: () => onTheWay.size,
     settlePending() {
       for (const [quote, secrets] of onTheWay) {
         const q = melts.get(quote)!;

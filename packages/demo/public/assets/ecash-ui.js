@@ -37,7 +37,7 @@ let wallet = null;
  *   closed   () => void: a request is put away with nothing said, since whether it was paid isn't known
  *   done     ({ invoice, preimage? } | null) for a request; () for the wallet opened on its own, when Back is pressed at home
  */
-export async function openEcash({ worker, name = "", resize, request, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, settling = (work) => work }) {
+export async function openEcash({ worker, name = "", resize, request, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work }) {
   if (request) request = { ...request };
   /** A local copy of BitLogin may ask a lightning address on this machine. The real address never does. */
   const local = /^(?:localhost|127(?:\.[0-9]{1,3}){3}|10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})$/u.test(location.hostname);
@@ -430,12 +430,28 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-pay-no").disabled = true;
     $("ecash-note-name").disabled = true;
     const mine = quoted;
+    // The page that asked still waits for it, and puts nothing else in its place from here on.
+    const site = request ? await begin() : "stands";
+    if (site !== "stands") {
+      $("ecash-pay-no").disabled = false;
+      if (site === "silent") {
+        $("ecash-pay-yes").textContent = `${request.tip ? "Send" : "Pay"} ${sats(mine.amount)}`;
+        $("ecash-pay-yes").disabled = false;
+        $("ecash-note-name").disabled = false;
+        return error("We couldn't reach the site, so nothing was paid. Go back to it, then press again here.");
+      }
+      $("ecash-pay-yes").hidden = true;
+      return error("The site isn't waiting for this any more, so nothing was paid. Go back to it and ask again.");
+    }
     // A sign-out waits for a payment, and lets no new one begin.
     if (!(await hold())) {
       $("ecash-pay-no").disabled = false;
       $("ecash-pay-yes").hidden = true;
       return error("You're signing out, so nothing was paid. Sign in again to pay.");
     }
+    // Put away since the press, and its site told so: nothing is paid after that.
+    if (request && !active()) return paying(false);
+    error("");
     paying(true);
     const work = settling(wallet.pay(mine));
     const answer = (result) => ({ invoice: mine.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) });
@@ -511,7 +527,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       work.then((result) => late(result), (after) => late(null, after));
     }
   };
-  $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish(null) : home());
+  $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish({ declined: true }) : home());
   $("ecash-pay-fund").onclick = () => show("fund");
 
   /** Add a mint, once it has answered as one, and go on to what the person came for. */

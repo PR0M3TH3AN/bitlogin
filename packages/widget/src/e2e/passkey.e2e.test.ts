@@ -807,8 +807,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         let more = 0;
         for (let i = 0; i < 4; i++) if ((await ask({ t: "sign", event: { kind: 7, content: "+", tags: [] } })).t === "signed") more++;
         expect(more).toBe(1);
-        // Two passes a minute, and the first was made before the page was loaded again.
-        expect((await ask({ t: "pass", session: sessionKey })).t).toBe("signed");
+        // Ten passes a minute, and the first was made before the page was loaded again.
+        for (let i = 2; i <= 10; i++) expect((await ask({ t: "pass", session: sessionKey })).t, String(i)).toBe("signed");
         expect((await ask({ t: "pass", session: sessionKey })).t).toBe("refused");
         await page.reload();
         await page.waitForFunction(() => typeof (window as any).ask === "function");
@@ -2964,11 +2964,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         for (const kind of [0, 3, 4, 27235, 27300, 30078]) expect((await three.ask({ t: "sign", event: { kind, content: "{}", tags: [] } })).t, String(kind)).toBe("refused");
         expect((await three.ask({ t: "encrypt", peer: sessionKey, text: "x" })).t).toBe("refused");
 
-        // The counts are the family's. Two passes a minute: the third site made one, the second makes one, and
+        // The counts are the family's. Ten passes a minute: the third site made one, the second makes nine, and
         // then neither gets another. Three notes a minute, the same way.
         await two.page.reload();
         await two.page.waitForFunction(() => typeof (window as any).ask === "function");
-        expect((await two.ask({ t: "pass", session: sessionKey })).t).toBe("signed");
+        for (let i = 2; i <= 10; i++) expect((await two.ask({ t: "pass", session: sessionKey })).t, String(i)).toBe("signed");
         expect((await two.ask({ t: "pass", session: sessionKey })).t).toBe("refused");
         expect((await two.ask({ t: "sign", event: { kind: 7, content: "+", tags: [] } })).t).toBe("signed");
         expect((await two.ask({ t: "sign", event: { kind: 7, content: "+", tags: [] } })).t).toBe("signed");

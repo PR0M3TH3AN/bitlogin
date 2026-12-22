@@ -376,7 +376,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         expect(Date.now() - began, "the test itself took over a minute").toBeLessThan(60_000);
         expect(more, again).toEqual([expect.objectContaining({ t: "refused", why: "slow" }), expect.objectContaining({ t: "refused", why: "slow" })]);
       }
-      // Then allowed, by the person: what it was allowed has a count of its own, two passes a minute.
+      // Then allowed, by the person: what it was allowed has a count of its own, ten passes a minute. Ten loads
+      // more, as through doors or in a room loaded again, and never a refusal; the one after is told it was too often.
       const popup = context.waitForEvent("page", { timeout: 60_000 });
       await page.mouse.click(5, 5);
       expect(await page.evaluate(() => (window as any).openBitLogin())).toBe(true);
@@ -385,8 +386,14 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await win.waitForTimeout(1200);
       await win.locator("#allow").click();
       await page.waitForFunction(() => (window as any).replies.some((r: { t: string; remembered?: boolean; id?: string }) => r.t === "state" && r.remembered === true && !r.id), undefined, { timeout: 60_000 });
-      const allowed = [await pass(), await pass(), await pass()];
-      expect(allowed.map((r) => r.t)).toEqual(["signed", "signed", "refused"]);
+      const allowedAt = Date.now();
+      for (let load = 1; load <= 10; load++) {
+        if (load > 1) expect(await worldState(page), `allowed, load ${load}`).toMatchObject({ unlocked: true, pubkey: me, remembered: true });
+        expect(await pass(), `allowed, load ${load}`).toMatchObject({ t: "signed", event: { kind: 27300, pubkey: me } });
+      }
+      const eleventh = await pass();
+      expect(Date.now() - allowedAt, "the test itself took over a minute").toBeLessThan(60_000);
+      expect(eleventh).toMatchObject({ t: "refused", why: "slow" });
     } finally {
       await browser.close();
     }

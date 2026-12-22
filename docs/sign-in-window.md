@@ -605,11 +605,11 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
   that signs as the account signed in to BitLogin, or as a family's guest, has
   no grant and is counted the same way, and signing out by itself doesn't
   begin its counts again.
-  - **Passes** are counted apart: two a minute and ten an hour for a site that
-    was allowed; ten and 120 for the signed-in account and a guest, as walking
-    between worlds under one address asks for one at each load. The two
-    are separate counts: a site that is allowed begins the count of what it was
-    allowed.
+  - **Passes** are counted apart: ten a minute and 120 an hour, as walking
+    between worlds and loading a room again ask for one each time (it was two
+    and ten for a site that was allowed, until 2026-12-22). A site that was
+    allowed has a count of its own, apart from the one for the signed-in
+    account and a guest where nothing was allowed.
   - **A refusal says why**: `why: "slow"` for a note or a pass asked too often,
     and `why: "unsaved"`, with words to show, where the browser couldn't write
     the count of a permission that outlives the page. A site allowed for one
@@ -1494,8 +1494,37 @@ site is signed in as, shows it, and brings back the answer.
   do on its own say, because every answer is a press on BitLogin's page.
   Not a wallet: an application asks for one through the widget, at its own
   address. Anything else answers `refused`.
-- **One question at a time,** dropped after five minutes; a new one ends
-  the one before. Two a minute and ten an hour for each kind of question.
+- **One question at a time,** dropped after five minutes. A payment, a tip, a
+  purchase or a note that stands in an open window or panel of BitLogin's is
+  not ended by the next question: that one is refused with `why: "open"`, and
+  the client brings the open window to the front (`embedded/openAsk.ts`). Any
+  other question is ended by a new one. One nobody was shown, or whose window
+  was closed, holds nothing up. Two a minute and ten an hour for each kind of
+  question.
+- **A window counts as open** only if it said hello and still answers its
+  signer (`there`): a browser calls a crashed window open. One that was
+  blocked, closed, crashed or loaded with something else holds nothing up.
+  It has 0.7 s to answer. Once it was pressed it is asked four times in a
+  row before it counts as gone: it may only be slow, with money on its way.
+  Nor does a panel its client put away and kept, but while money is still on
+  its way: then the words are "A payment is still on its way. Try again in a
+  moment."
+- **At the press, before any money goes,** BitLogin's window asks its signer
+  whether the question still stands (`begin`, `begun`). Where the site no
+  longer waits, nothing is paid and the window says so. It waits fifteen
+  seconds for that answer; where none comes (a phone may let the page behind
+  it sleep) nothing is paid, and the same button can be pressed again. From then on the
+  window has a name of its own, so a sign-in, a change of account or a page
+  loaded anew opens beside it, never over it.
+- **What the site is told:** `{ t: "refused", id, why?, words? }`. `why` is
+  "declined" for the person's own no with nothing paid, "open" for a question
+  that was not put because an earlier one stands, and "unclear" where it was
+  pressed and how it ended isn't known. Treat anything but "declined" as not
+  confirmed. A site signed out of meanwhile hears "unclear"; the window says
+  how it ended.
+- **From the client,** `options.why` is told "declined", "open" or "unclear"
+  before the answer `null`. `null` means not confirmed: look before you ask
+  again.
 - **The embedded signer signs none of it.** Its session still signs a note
   and a reaction and nothing else: the worker's floor (§SW4) is unchanged.
   A careful kind is signed by the session of BitLogin's own page, after the
