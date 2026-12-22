@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · One question at a time
+
+- A question put to the person is finished before the next one of the same page. `pay`, `tip`, `buy` and the others take
+  `options.why`, told "declined", "open" or "unclear" before the answer `null`. `null` means not confirmed: look before
+  you ask again.
+
 ## Unreleased · What a site has signed is counted in one place
 
 - The count of a site's notes, reactions and passes is kept before they are signed, for every site.

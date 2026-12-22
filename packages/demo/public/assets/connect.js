@@ -424,6 +424,14 @@ const putAside = () => {
   over.add(found);
   void found.answer(said).catch(() => false);
 };
+/**
+ * What the question's signer hears when another is put (embedded/openAsk.ts): on screen; put away with money still on
+ * its way; or put away, and over or not known, where it holds nothing up.
+ */
+const saysHowItStands = (question) => {
+  question?.onHowItStands(() => (found === question && !finished ? "shown" : moneyOut.has(question) ? "paying" : "gone"));
+  return question;
+};
 /** The workers still starting: one that never does is ended too, with whatever it holds. */
 const starting = new Set();
 const theWorker = async () => {
@@ -694,6 +702,8 @@ const clearBacklogReview = () => {
 /**
  * Answers `question`, once. A client keeps this panel between openings, and a payment may end after it is put away.
  */
+/** The person's own no, and nothing paid: the one answer a site may read as "it didn't go". */
+const DECLINED = { declined: true };
 const answerTo = async (question, result, done) => {
   if (over.has(question)) return moneyOver(question);
   over.add(question);
@@ -711,8 +721,11 @@ const answerTo = async (question, result, done) => {
   $("guests").hidden = true;
   const ok = await giving;
   if (found !== question) return;
-  status(result === null ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
-  setTimeout(() => { if (found === question) leave(ok && result !== null); }, result === null ? 0 : 700);
+  const no = result === null || result === DECLINED;
+  // Paid, and the site can't be told: signed out there meanwhile, or gone. It stays up, so nobody pays twice.
+  if (!ok && (result?.paid || result?.tipped || result?.bought)) return status("This was paid, but the site couldn't be told. Don't pay again: your wallet shows it.");
+  status(no ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
+  setTimeout(() => { if (found === question) leave(ok && !no); }, no ? 0 : 700);
 };
 /**
  * A figure in a look, drawn by BitLogin's own code from the parts, never a picture a world sent (docs/look-signed-once.md):
@@ -769,7 +782,7 @@ const askLook = async () => {
   toClient({ t: "size", size: "menu" });
   $("look").hidden = false;
   askedAt = performance.now();
-  $("look-no").onclick = () => void answered(null);
+  $("look-no").onclick = () => void answered(DECLINED);
   $("look-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
     // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
@@ -878,7 +891,7 @@ const askItem = async () => {
       $("item-replaces").hidden = false;
     })
     .catch(() => {});
-  $("item-no").onclick = () => void answered(null);
+  $("item-no").onclick = () => void answered(DECLINED);
   $("item-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
     // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
@@ -928,7 +941,7 @@ const askPostOrFollow = () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
-  $("confirm-no").onclick = () => void answered(null);
+  $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
     $("confirm-yes").disabled = true;
@@ -976,7 +989,7 @@ const askUnseal = () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
-  $("confirm-no").onclick = () => void answered(null);
+  $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
     $("confirm-yes").disabled = true;
@@ -1075,7 +1088,7 @@ const askBacklog = async () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
-  no.onclick = () => void answered(null);
+  no.onclick = () => void answered(DECLINED);
   yes.onclick = async () => {
     if (yes.disabled || performance.now() - askedAt < TOO_SOON_MS || document.visibilityState !== "visible" || !active()) return;
     yes.disabled = no.disabled = true;
@@ -1130,7 +1143,7 @@ const askSign = async () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
-  $("confirm-no").onclick = () => void answered(null);
+  $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
     $("confirm-yes").disabled = true;
@@ -1175,6 +1188,7 @@ const askPay = async () => {
     active: () => found === question,
     settling,
     hold: holdPayment,
+    begin: () => question.begin(),
     paying: (on, unclear) => {
       if (unclear) neverKnown.add(question);
       else neverKnown.delete(question);
@@ -1183,7 +1197,7 @@ const askPay = async () => {
     },
     // Nobody knows whether it was paid: its site hears nothing, since "no" may not be true.
     closed: () => leave(),
-    done: (paid) => void answered(!paid ? null : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
+    done: (paid) => void answered(!paid ? null : paid.declined ? DECLINED : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
   });
 };
 /**
@@ -1217,6 +1231,7 @@ const askBuy = async () => {
     active: () => found === question,
     settling,
     hold: holdPayment,
+    begin: () => question.begin(),
     // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
@@ -1235,7 +1250,7 @@ const askBuy = async () => {
           .finally(() => moneyOver(question));
       else void (result?.unconfirmed
         ? answered({ unconfirmed: result.unconfirmed }, "The site was told this was paid and has no receipt yet, so it won't ask you to pay again.")
-        : answered(result ? { bought: result } : null, "Done. The site has your receipt."));
+        : answered(result?.declined ? DECLINED : result ? { bought: result } : null, "Done. The site has your receipt."));
     }
   });
 };
@@ -1262,7 +1277,7 @@ const askGuests = async () => {
   $("guests-yes").hidden = false;
   $("guests-yes").disabled = true;
   $("guests-no").textContent = "No";
-  $("guests-no").onclick = () => void answered(null);
+  $("guests-no").onclick = () => void answered(DECLINED);
   $("guests-new-row").hidden = true;
   $("guests-title").textContent = "Reading the list.";
   $("guests-who").textContent = "";
@@ -1390,7 +1405,7 @@ const askWallet = () => {
   announce("A site is asking to use a wallet.");
   toClient({ t: "size", size: "tall" });
   $("wallet").hidden = false;
-  $("wallet-no").onclick = () => void answered(null);
+  $("wallet-no").onclick = () => void answered(DECLINED);
   // The widget's own wallet step: a connection already made for this site, or a new one, chosen with Bitcoin
   // Connect or pasted. It is saved for this site's address, the one shown above, and for no other.
   const widget = makeWidget();
@@ -2345,7 +2360,7 @@ const route = async (mode, world) => {
   // account page comes first, and says why; with the lock on, its PIN is asked first.
   if (mode === "files" || mode === "wallet" || mode === "library") return openOwnPage(mode);
   status("Looking for the world that asked.");
-  found = await findEmbeddedSigner({ inClient: true, world });
+  found = saysHowItStands(await findEmbeddedSigner({ inClient: true, world }));
   if (!found) status("BitLogin's signer wasn't found in that world, so there is nothing to allow. The world may not support it yet.");
   else await begin(mode === "switch");
 };
@@ -2597,11 +2612,11 @@ if (inPanel) {
   // Opened by BitLogin's own panel, where its browser keeps nothing (D3): the world's signer is beside that panel,
   // in its client's page, and only the world the panel was shown for is answered.
   const world = decodeURIComponent(location.hash.slice(location.hash.indexOf("=") + 1));
-  found = await findEmbeddedSigner({ viaPanel: true, world });
+  found = saysHowItStands(await findEmbeddedSigner({ viaPanel: true, world }));
   if (!found) status("BitLogin's signer wasn't found in that world, so there is nothing to allow. The world may not support it yet.");
   else await begin(location.hash.startsWith("#panel-switch="));
 } else {
-  found = await findEmbeddedSigner();
+  found = saysHowItStands(await findEmbeddedSigner());
   if (!found) {
     status("No BitLogin signer was found in the page that opened this window, so there is nothing to allow. The site may not support this, or your browser kept the two apart.");
   } else {

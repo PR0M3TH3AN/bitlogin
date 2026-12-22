@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { BEGIN_WITHIN_MS, heldUpWords, holdsUp, mayBegin, unclear, waitsOn, type Standing } from "./openAsk.js";
+import { handoffMessage, PROTOCOL_VERSION, readHandoffMessage, readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
+
+const signerRequest = (m: object) => ({ nswp: SIGNER_PROTOCOL, v: PROTOCOL_VERSION, ...m });
+const open = { closed: false };
+const asked = (more: Partial<Standing> = {}): Standing => ({ what: "tip", at: 0, shownIn: open, ...more });
+
+describe("one question of a page at a time", () => {
+  it("a payment or a note in an open window holds up the next; nothing else does", () => {
+    for (const what of ["pay", "tip", "buy", "sign", "post"] as const) expect(holdsUp(asked({ what })), what).toBe(true);
+    for (const what of ["wallet", "follow", "look", "item", "save", "pick", "guests"] as Standing["what"][]) expect(holdsUp(asked({ what })), what).toBe(false);
+    expect(holdsUp(null)).toBe(false);
+  });
+  it("one nobody was shown, or whose window was closed, holds nothing up", () => {
+    expect(holdsUp(asked({ shownIn: null }))).toBe(false);
+    expect(holdsUp(asked({ shownIn: { closed: true } }))).toBe(false);
+    expect(holdsUp(asked({ shownIn: { closed: true }, begun: true }))).toBe(false);
+  });
+  it("a payment begins only from the window it was shown in, and while the page still waits", () => {
+    expect(mayBegin(asked(), open, BEGIN_WITHIN_MS)).toBe(true);
+    expect(mayBegin(asked(), open, BEGIN_WITHIN_MS + 1)).toBe(false);
+    expect(mayBegin(asked(), { closed: false }, 0)).toBe(false);
+    expect(mayBegin(null, open, 0)).toBe(false);
+  });
+  it("once pressed it is waited for, as long as its window is there", () => {
+    expect(waitsOn(asked())).toBe(false);
+    expect(waitsOn(asked({ begun: true }))).toBe(true);
+    expect(waitsOn(asked({ begun: true, shownIn: { closed: true } }))).toBe(false);
+  });
+  it("put away, it holds the next one up only while money is on its way, and says that", () => {
+    expect(heldUpWords("shown")).toBe("Finish what's open in BitLogin first.");
+    expect(heldUpWords("paying")).toBe("A payment is still on its way. Try again in a moment.");
+    expect(heldUpWords("gone")).toBeNull();
+    expect(heldUpWords(null)).toBeNull();
+  });
+  it("is asked and answered between BitLogin's window and its signer, for one site", () => {
+    const begin = { t: "begin" as const, nonce: "abc123", world: "https://w.example" };
+    expect(readHandoffMessage(handoffMessage(begin))).toEqual(begin);
+    expect(readHandoffMessage({ ...handoffMessage(begin), world: "not a site" })).toBeNull();
+    const begun = { t: "begun" as const, nonce: "abc123", ok: false };
+    expect(readHandoffMessage(handoffMessage(begun))).toEqual(begun);
+    expect(readHandoffMessage({ ...handoffMessage(begun), ok: "yes" })).toBeNull();
+    expect(readHandoffMessage(handoffMessage({ t: "there", nonce: "abc123" }))).toEqual({ t: "there", nonce: "abc123" });
+    expect(readHandoffMessage(handoffMessage({ t: "there", nonce: "abc123", how: "gone" }))).toEqual({ t: "there", nonce: "abc123", how: "gone" });
+    expect(readSignerRequest(signerRequest({ t: "standing", id: "a1" }))).toEqual({ t: "standing", id: "a1" });
+  });
+  it("a no is told apart from an answer that isn't known, and is never said beside a payment", () => {
+    const no = { t: "answer" as const, nonce: "abc123", world: "https://w.example", declined: true as const };
+    expect(readHandoffMessage(handoffMessage(no))).toEqual(no);
+    expect(readHandoffMessage({ ...handoffMessage(no), tipped: { sats: 5 } })).toBeNull();
+    expect(unclear("tip").words).toContain("Check your wallet");
+    expect(unclear("post")).toEqual({ why: "unclear" });
+  });
+});
