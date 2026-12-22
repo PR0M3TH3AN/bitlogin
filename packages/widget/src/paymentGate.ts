@@ -41,6 +41,13 @@ export async function paymentBegins(): Promise<(() => void) | null> {
   });
 }
 
+/** Whether BitLogin is paying now, in any of its pages on this storage. Not known is "no": nothing waits on a guess. */
+export async function paymentGoing(): Promise<boolean> {
+  const locks = await gateLocks();
+  const now = await locks?.query?.().catch(() => null);
+  return !!now?.held?.some((lock) => lock.name === GATE && lock.mode === "shared");
+}
+
 /**
  * Sign out once no payment is under way: at once where there is none. Else `waiting` is told, so the person reads why;
  * and when the payments are over, or `waitMs` has passed, `save` sends what is left to finish to the account's relays.

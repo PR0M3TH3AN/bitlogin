@@ -11,7 +11,7 @@ import { encodeNpub } from "@bitlogin/core/nostr";
 import { tellBrowser } from "./browserTold.js";
 import { randomUniformInt } from "@bitlogin/core/crypto/random";
 import { WorkerClient } from "./worker/workerClient.js";
-import { afterPayments } from "./paymentGate.js";
+import { afterPayments, paymentGoing } from "./paymentGate.js";
 import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
 import { readConfigFromElement } from "./config.js";
 import { WIDGET_STYLES } from "./styles.js";
@@ -126,6 +126,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private signingOut = false;
   /** Signing out waits for a payment under way in this browser, in any of BitLogin's pages (paymentGate.ts). */
   private finishingPayment = false;
+  /** "Lock now" pressed during a payment: asked whether to wait for it, then waiting. */
+  private lockAsks: "" | "asked" | "waiting" = "";
   private presses: HeldPress | null = null;
   private errorMessage: string | undefined;
   /**
@@ -1551,6 +1553,10 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.refreshAccounts();
       case "lock-now":
         return this.lockNowPressed();
+      case "lock-now-anyway":
+        return this.lockHere();
+      case "lock-now-wait":
+        return this.lockAfterPayment();
       case "goto-lock-settings":
         this.lockNote = "";
         this.goto("lock-settings");
@@ -2360,6 +2366,7 @@ export class BitLoginAuthElement extends HTMLElement {
   /** The session is gone from memory and sealed at rest: say so to the host, and ask to unlock. */
   private showLocked(): void {
     const had = Boolean(this.session);
+    this.lockAsks = "";
     this.session = null;
     clearActiveSession(this);
     this.releaseSigner();
@@ -2380,9 +2387,29 @@ export class BitLoginAuthElement extends HTMLElement {
     }
   }
 
+  /**
+   * "Lock now" wipes the account's key at once, everywhere. During a payment that stops it half way, to be finished after
+   * the unlock, so it is asked first (the orchestrator, 2026-12-21). Too many wrong PINs ask nothing, and wait for nothing.
+   */
   private async lockNowPressed(): Promise<void> {
-    this.lock = await this.worker.lockNow();
+    if (!(await paymentGoing())) return this.lockHere();
+    this.lockAsks = "asked";
+    this.render();
+  }
+
+  private async lockHere(): Promise<void> {
+    this.lockAsks = "";
+    // Locked meanwhile from another of BitLogin's pages: that is what was asked for.
+    this.lock = await this.worker.lockNow().catch(() => this.worker.lockStatus());
     this.showLocked();
+  }
+
+  private async lockAfterPayment(): Promise<void> {
+    this.lockAsks = "waiting";
+    this.render();
+    await afterPayments(async () => {
+      if (this.lockAsks === "waiting" && this.session) await this.lockHere();
+    }, { save: () => this.worker.paySettingsLoad() });
   }
 
   /** What an unlock came back with: in, wrong with tries left, or removed. */
@@ -2477,6 +2504,13 @@ export class BitLoginAuthElement extends HTMLElement {
 
   private renderLockButtons(): string {
     if (!this.lock) return "";
+    if (this.lock.on && this.lockAsks === "asked")
+      return `<p role="status">A payment is still going. It will be finished after you unlock.</p>
+         <button class="secondary" type="button" data-action="lock-now-anyway">Lock now</button>
+         <button class="secondary" type="button" data-action="lock-now-wait">Wait</button>`;
+    if (this.lock.on && this.lockAsks === "waiting")
+      return `<p role="status">Your payment is being finished first. Then BitLogin locks.</p>
+         <button class="secondary" type="button" data-action="lock-now-anyway">Lock now</button>`;
     return this.lock.on
       ? `<button class="secondary" type="button" data-action="lock-now">Lock now</button>
          <button class="secondary" type="button" data-action="goto-lock-settings">Lock settings</button>`

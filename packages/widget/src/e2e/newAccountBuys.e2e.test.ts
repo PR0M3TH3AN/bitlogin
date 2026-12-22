@@ -866,6 +866,144 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 480_000);
 
+  /** BitLogin's own page, with a PIN lock turned on. */
+  const withLock = async (context: BrowserContext, PIN: string) => {
+    const own = await ownPage(context);
+    const widget = own.page.locator("bitlogin-auth").first();
+    await widget.locator('[data-action="goto-lock-settings"]').click();
+    await widget.locator('input[name="newLockPin"]').fill(PIN);
+    await widget.locator('input[name="newLockPinAgain"]').fill(PIN);
+    await widget.locator('form[data-form="lock-enable"] button[type="submit"]').click();
+    await widget.locator('[data-action="lock-off"]').waitFor();
+    await widget.locator('[data-action="goto-dashboard"]').first().click();
+    return { own, widget };
+  };
+
+  it("\"Wait\", at \"Lock now\" during a purchase: it is finished first, and then BitLogin locks by itself", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      await fundWallet(context, mint);
+      const { widget } = await withLock(context, "pin-428517");
+      const buying = await beginsPaying(context, shop, `a-lamp-waits-${crypto.randomUUID().slice(0, 8)}`);
+      await buying.pay();
+      await widget.locator('[data-action="lock-now"]').click();
+      await widget.locator('[data-action="lock-now-wait"]').click();
+      await widget.getByText("Your payment is being finished first. Then BitLogin locks.").waitFor();
+      expect(await widget.locator('form[data-form="lock-open"]').count()).toBe(0);
+      buying.answer();
+      await widget.locator('form[data-form="lock-open"]').waitFor({ timeout: 60_000 });
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === buying.listing.coordinate);
+      expect(orders.map((o) => o.state)).toEqual(["fulfilled"]);
+      expect(mint.paid).toHaveLength(orders[0]!.legs.length);
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 240_000);
+
+  /** Where a purchase is when BitLogin is locked: which request, and whether before it leaves or after its answer. */
+  it.each([
+    ["before the mint is asked", /\/v1\/swap$/u, false, 0],
+    ["after the mint split, before it is kept", /\/v1\/swap$/u, true, 0],
+    ["after the mint is asked to pay, before it answers", /\/v1\/melt\/bolt11$/u, false, 1],
+    ["after the mint has paid, before the order is saved", /\/v1\/melt\/bolt11$/u, true, 1],
+    ["with all of it paid, before the service is asked to count it", /\/v1\/orders\/[^/]+\/refresh$/u, false, 2],
+    ["with all of it paid, before the receipt is kept", /\/v1\/orders\/[^/]+\/unlock$/u, true, 2]
+  ] as const)("locked during a purchase, %s: finished after the unlock, each part paid once, every sat there", async (_where, request, answered, paidFirst) => {
+    const PIN = "pin-428517";
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      await fundWallet(context, mint);
+      const { own, widget } = await withLock(context, PIN);
+
+      const buying = await beginsPaying(context, shop, `a-lamp-locked-${crypto.randomUUID().slice(0, 8)}`);
+      buying.answer();
+      await context.unroute(/\/melt\/bolt11$/u);
+      // The first such request alone: held here until BitLogin is locked, before it goes or with its answer in hand.
+      let go = () => {};
+      const locked = new Promise<void>((done) => (go = done));
+      let first = true;
+      const reached = new Promise<void>((there) => {
+        void context.route(request, async (route) => {
+          // With all of it paid: not the look after its first part.
+          if (!first || mint.paid.length < (paidFirst === 2 ? 2 : 0)) return route.continue();
+          first = false;
+          const response = answered ? await route.fetch() : null;
+          there();
+          await locked;
+          await (response ? route.fulfill({ response }) : route.continue()).catch(() => undefined);
+        });
+      });
+      await buying.view.waitForTimeout(1200);
+      await buying.view.locator("#shop-yes").click();
+      await reached;
+
+      // ---- "Lock now" asks first, and then locks at once.
+      await widget.locator('[data-action="lock-now"]').click();
+      await widget.getByText("A payment is still going. It will be finished after you unlock.").waitFor();
+      expect(await widget.locator('[data-action="lock-now-wait"]').innerText()).toBe("Wait");
+      if (SHOTS) await own.page.screenshot({ path: join(SHOTS, "lock-asks.png") });
+      await widget.locator('[data-action="lock-now-anyway"]').click();
+      await widget.locator('form[data-form="lock-open"]').waitFor();
+      go();
+      await expect.poll(() => mint.paid.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(paidFirst);
+      await own.page.waitForTimeout(3000);
+      expect(mint.paid.length, "nothing more is paid while locked").toBeLessThanOrEqual(Math.max(1, paidFirst));
+      await buying.view.close();
+      await context.unroute(request);
+
+      // ---- Unlocked: Purchases has it as not finished, and finishes it. A mint's "not paid" counts after a minute.
+      await widget.locator('input[name="lockPin"]').fill(PIN);
+      await widget.locator('form[data-form="lock-open"] button[type="submit"]').click();
+      await widget.locator('[data-action="lock-now"]').waitFor({ timeout: 60_000 });
+      await own.page.waitForTimeout(61_000);
+      const later = await context.newPage();
+      await later.goto(`${signIn}/connect/#purchases`);
+      if (paidFirst === 2 && answered) {
+        // The service had finished it: its receipt is found there, and nothing is left to press.
+        await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor();
+        await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
+        await later.reload();
+      } else {
+        await later.locator("#library-open li").filter({ hasText: "A lamp" }).getByRole("button", { name: "Finish" }).click();
+        const yes = later.locator("#shop-yes");
+        await yes.waitFor({ state: "visible" });
+        if (paidFirst === 2) expect(await yes.innerText()).toBe("Finish, nothing more to pay");
+        await later.waitForTimeout(1200);
+        await yes.click();
+      }
+      await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor({ timeout: 60_000 });
+      await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === buying.listing.coordinate);
+      expect(orders.map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort(), "each part once").toEqual(orders[0]!.legs.map((leg) => leg.paymentRequest).sort());
+
+      // ---- 2000 sats, less the price and the one sat each part's routing cost.
+      const left = 2000 - orders[0]!.legs.reduce((sum, leg) => sum + leg.amountSats + 1, 0);
+      const wallet = await context.newPage();
+      await wallet.goto(`${signIn}/connect/#wallet`);
+      await wallet.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      await expect.poll(async () => Number((await wallet.locator("#ecash-total").innerText()).replace(/\D/gu, "")), { timeout: 30_000 }).toBe(left);
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 420_000);
+
   it("the panel put away before paying, and while paying: the payment goes on", async () => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });

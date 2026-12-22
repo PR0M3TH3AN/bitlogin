@@ -547,8 +547,11 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
       }
       const fresh = rows.filter((row) => !mine.receipts.some((item) => item.receipt.event.id === row.receipt.event.id));
       if (fresh.length) {
+        // One begun here is named as it was when it was begun.
+        const begun = (await settingsRead).orders;
+        const named = (row) => begun.find((order) => order.order === row.receipt.order);
         mine = await worker.pay
-          .keep(fresh.map((row) => ({ event: row.receipt.event, title: "", via: "" })))
+          .keep(fresh.map((row) => ({ event: row.receipt.event, title: named(row)?.title ?? "", via: named(row)?.via ?? "" })))
           .then(() => kept(worker, pubkey))
           .catch(() => mine);
       }
@@ -556,9 +559,15 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
     }
     // Purchases begun and not finished: shown as that, each with one press to finish it. Never as bought.
     const settings = await settingsRead;
-    $("library-open-row").hidden = settings.orders.length === 0;
+    // One whose own receipt is here was finished after all (locked, or closed, before its receipt was kept): let go.
+    const over = settings.orders.filter((order) => mine.receipts.some((item) => item.receipt.order === order.order));
+    const open = settings.orders.filter((order) => !over.includes(order));
+    void (async () => {
+      for (const order of over) await worker.pay.dropOrder(order.order).catch(() => null);
+    })();
+    $("library-open-row").hidden = open.length === 0;
     $("library-open").replaceChildren(
-      ...settings.orders.map((order) => {
+      ...open.map((order) => {
         const row = document.createElement("li");
         const what = document.createElement("span");
         what.className = "library-what";

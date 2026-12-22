@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · "Lock now" during a payment asks first
+
+- With a payment going, "Lock now" says "A payment is still going. It will be finished after you unlock.", with "Lock
+  now" and "Wait". "Lock now" locks at once, as ever; "Wait" locks by itself once the payment is over, after 90 seconds
+  at most. Too many wrong PINs lock at once, with no question.
+- Purchases no longer lists as not finished one whose receipt is there.
+
 ## Unreleased · Signing out finishes a payment first
 
 - Signing out while BitLogin is paying, in any of its tabs, windows or panels in this browser, says "Finishing your
