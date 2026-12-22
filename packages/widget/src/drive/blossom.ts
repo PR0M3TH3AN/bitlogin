@@ -112,11 +112,16 @@ function invoiceIn(response: Response): string {
   return value.length <= 2000 && /^ln(bc|tb|tbs|bcrt)[0-9a-z]+$/u.test(value) ? value : "";
 }
 
+/** How long between tries to hand over a file that is already paid for: two more, then it is given up. */
+export const PAID_RETRY = { waits: [2000, 5000] };
+
 /**
  * Upload a blob (BUD-02). Where the server wants paying first (BUD-07), `pay`
  * is asked with its Lightning invoice and answers with the proof of payment,
  * or null to stop: then nothing is uploaded. Whatever goes wrong after that
- * proof says that the server was paid.
+ * proof says that the server was paid. A line lost then, or a server in
+ * trouble (5xx), is tried again with the same proof: a new upload would be
+ * paid for again. A clear refusal is not.
  */
 export async function uploadBlob(server: string, bytes: Uint8Array, type: string, sha256: string, sign: BlossomSigner, pay?: (invoice: string) => Promise<string | null>): Promise<{ url: string }> {
   const send = async (proof?: string): Promise<Response> =>
@@ -132,7 +137,15 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
   const proof = pay ? await pay(invoice) : null;
   if (!proof) throw new BlossomError("payment", "That server wants paying first, and it wasn't paid. Nothing was uploaded.", reasonOf(first));
   try {
-    return await taken(await send(proof), server, sha256);
+    for (const wait of [...PAID_RETRY.waits, null]) {
+      const response = await send(proof).catch((err: unknown) => {
+        if (wait === null || !(err instanceof BlossomError) || err.code !== "network") throw err;
+        return null;
+      });
+      if (response && (response.status < 500 || wait === null)) return await taken(response, server, sha256);
+      await new Promise((done) => setTimeout(done, wait ?? 0));
+    }
+    throw new BlossomError("network", "The server didn't answer.");
   } catch (err) {
     throw new BlossomError("paid", `That server was paid, and the file still wasn't saved there. ${(err as Error)?.message ?? ""}`.trim(), err instanceof BlossomError ? err.reason : "");
   }

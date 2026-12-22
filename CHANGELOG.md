@@ -11,7 +11,7 @@ would plausibly want. Newest first.
 
 - What a file server charges can be said yes to in the middle of a save. The question's own buttons were switched off.
 - Where the mint doesn't say whether a server was paid, or one was paid and didn't keep the file, the person is told so,
-  and no other server is paid for that file. `BlossomError` has two new codes: `unclear` and `paid`.
+  and no other server is paid for that file. A paid server that doesn't answer is handed the file twice more first. `BlossomError` has two new codes: `unclear` and `paid`.
 - A save goes on when the panel is put away while a server is being paid for it.
 
 ## Unreleased · In VR, a payment nobody knows the end of is said to be that

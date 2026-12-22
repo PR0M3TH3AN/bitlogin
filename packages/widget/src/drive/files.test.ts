@@ -5,7 +5,7 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
 import { blossomAuth, loadDrive, saveDrive, type DriveRelays } from "../worker/driveStore.js";
-import { BlossomError, openFile, sealFile, sha256Hex } from "./blossom.js";
+import { BlossomError, openFile, PAID_RETRY, sealFile, sha256Hex } from "./blossom.js";
 import { createFiles, type FilesOptions, type FilesStore } from "./files.js";
 import { startMockBlossom, type MockBlossom } from "./mockBlossom.js";
 
@@ -291,6 +291,46 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     // The mint was never asked: nothing went, so the next server is tried, as ever.
     expect(await tried(fails("not-enough"))).toEqual(["payment", 2]);
     expect(await tried(async () => "proof-of-payment")).toEqual(["saved", 2]);
+  });
+
+  it("hands a paid file over again with the same proof where the line is lost or the server is in trouble, and never pays twice", async () => {
+    let paid = 0;
+    const payer = { quote: async () => ({ sats: 21, pay: async () => (paid++, "proof-of-payment") }) };
+    const { files } = await open([one.url], { payer });
+    await files.setAutoPay(50);
+    one.price = { invoice: "lnbc210n1mockinvoice", proof: "proof-of-payment" };
+    const reached = globalThis.fetch;
+    const waits = PAID_RETRY.waits;
+    PAID_RETRY.waits = [10, 10];
+    /** Uploads with the proof meet `answers` in turn, then the server itself. Returns what became of it, and the proofs sent. */
+    const tried = async (name: string, answers: (() => Response)[]) => {
+      paid = 0;
+      const proofs: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const proof = new Headers(init?.headers).get("X-Lightning");
+        if (!proof) return reached(input, init);
+        proofs.push(proof);
+        const answer = answers.shift();
+        return answer ? answer() : reached(input, init);
+      }) as typeof fetch;
+      const said = await files.put(files.ROOT, { name, type: "text/plain", bytes: text(name) }, { private: false }).then(() => "saved", (err: { code: string }) => err.code);
+      globalThis.fetch = reached;
+      return [said, proofs.length, new Set(proofs).size, paid];
+    };
+    const lost = () => {
+      throw new TypeError("network");
+    };
+    const status = (code: number) => () => new Response(null, { status: code });
+    try {
+      expect(await tried("r1", [lost, status(503)])).toEqual(["saved", 3, 1, 1]);
+      expect(await tried("r2", [lost, lost, lost])).toEqual(["paid", 3, 1, 1]);
+      expect(await tried("r3", [status(500), status(500), status(500)])).toEqual(["paid", 3, 1, 1]);
+      // A clear refusal is final.
+      expect(await tried("r4", [status(413)])).toEqual(["paid", 1, 1, 1]);
+    } finally {
+      globalThis.fetch = reached;
+      PAID_RETRY.waits = waits;
+    }
   });
 
   it("gives a permission note that works for one file at one server and nothing else", async () => {
