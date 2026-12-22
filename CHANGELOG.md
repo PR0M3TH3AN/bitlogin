@@ -7,6 +7,11 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · A purchase is kept until its payment is known
+
+- Where a mint gives no clear answer to a payment, the purchase stays under Purchases as not finished, in the panel and
+  the headset's own way, and the site is told it is unconfirmed.
+
 ## Unreleased · A part already paid is never asked for again
 
 - An order begun in BitUnlock's own checkout or on another device, with money in it, is found and finished at BitLogin.

@@ -196,6 +196,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
   let wallet;
   let listing;
   let client;
+  let begunBefore = false;
   try {
     await load();
     const services = servicesKnown();
@@ -272,6 +273,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     // one that is open, and never a second charge for a part that was paid.
     const settings = await settingsSoon;
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
+    begunBefore = !!open;
     let plan = null;
     try {
       plan = open ? await client.resume(listing, open.order) : null;
@@ -279,6 +281,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       if (open && !plan) {
         await worker.pay.dropOrder(open.order).catch(() => null);
         open = null;
+        begunBefore = false;
       }
       // One begun elsewhere, with money in it, is finished here and never paid for twice.
       plan ??= await client.resume(listing);
@@ -393,7 +396,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
           pay: async (leg) => {
             if (pretend) return client.settle(leg.hash).then(() => ({}));
             const quoted = quotes.get(leg.hash) ?? (await wallet.quote(leg.invoice));
-            if (quoted.amount !== leg.sats) throw new Error("A part of the payment plan changed. Nothing more was spent.");
+            if (quoted.amount !== leg.sats) throw new lib.PurchaseError("plan", "A part of the payment plan changed. Nothing more was spent.");
             return wallet.pay(quoted);
           }
         });
@@ -411,14 +414,20 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
         if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
         // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
         if (err?.code === "receipt" || err?.code === "delivery") return stop(`${err.message} It is kept under Purchases as not finished.`);
-        // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept.
-        if (plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
+        // Not known to be paid, and not known not to be: the order is kept, and the site is told so, never "no".
+        if (err?.code === "unclear") {
+          moneyMoved = { order: plan.order, paidSats: owed };
+          return stop(err.message);
+        }
+        // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
+        // is one kept from an earlier try: what became of that payment may still not be known.
+        if (!begunBefore && plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
         stop(err?.message || "That didn't work, and nothing was paid.");
       }
     };
   } catch (err) {
     const known = err?.code === "sold" || err?.code === "plan" || err?.code === "service";
-    stop(known ? err.message : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
+    stop(known ? err.message : begunBefore ? "The purchase couldn't be opened. Nothing was spent just now, and anything you paid before still counts." : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
   }
 }
 

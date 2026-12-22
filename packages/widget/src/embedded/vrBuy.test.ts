@@ -114,7 +114,8 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         receipts: async () => ({ receipts: [...kept], offline: false, unsaved: false }),
         keep: async (more: typeof kept) => (kept.push(...more), { receipts: [...kept], offline: false, unsaved: false }),
         settings: async () => ({ limitSats: o.limitSats ?? 1000, orders: [...orders] }),
-        keepOrder: async (order: (typeof orders)[number]) => void orders.push(order),
+        // As the account keeps them (paySettings.ts): a newer one for the same listing takes the older one's place.
+        keepOrder: async (order: (typeof orders)[number]) => void orders.splice(0, orders.length, ...orders.filter((kept) => !(kept.listing === order.listing && kept.service === order.service)), order),
         dropOrder: async (order: string) => void orders.splice(0, orders.length, ...orders.filter((kept) => kept.order !== order))
       }
     } as unknown as HeadlessSigner;
@@ -184,6 +185,36 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(again.receipt.id).toBe(bought.receipt.id);
     expect(mint.paid.length).toBe(before + put.lines.length);
   }, 60_000);
+
+  it("keeps the order where the mint gave no clear answer to a payment", async () => {
+    const f = await frame(3000);
+    const listing = f.sell(`unclear-${Date.now()}`, 600);
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    // The mint is asked to pay, and its answer is lost.
+    const reached = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/melt\/bolt11$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname)) throw new TypeError("network");
+      return reached(input, init);
+    }) as typeof fetch;
+    const said = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true }).finally(() => (globalThis.fetch = reached));
+    expect(said.t).toBe("refused");
+    expect(said.words).toContain("didn't say whether this was paid");
+    expect(f.orders.map((order) => order.listing)).toEqual([listing]);
+    // Its invoices run out, and the service can't say yet whether they were paid: asked again and pressed, nothing is
+    // paid, and the order is still the one kept. Let go here, the next ask would have made a second.
+    const kept = f.orders[0]!.order;
+    unlock.expire(kept);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      /\/refresh$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? new Response(JSON.stringify({ error: { code: "payment_adapter_unavailable" } }), { status: 503 }) : reached(input, init)) as typeof fetch;
+    const paidBefore = mint.paid.length;
+    const again = await f.ask({ t: "buy", listing });
+    expect(again.t).toBe("confirm");
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: again.confirm, yes: true }).finally(() => (globalThis.fetch = reached))).t).toBe("refused");
+    expect(mint.paid.length).toBe(paidBefore);
+    expect(f.orders.map((order) => order.order)).toEqual([kept]);
+  });
 
   it("a no buys nothing, and with the switch off a world can't find out what was bought elsewhere: it is asked as if not held, and the press buys and shows nothing", async () => {
     // Off is no longer the default (2026-12-04), but stays a setting, so its path is held to what it was.

@@ -519,18 +519,21 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean 
         melted = await wallet.meltProofsBolt11(quoted.quote as Parameters<CashuWallet["meltProofsBolt11"]>[0], send);
       } catch (err) {
         // Paid or not, nobody knows from here. Nothing is dropped: the mint is asked what is spent.
-        await reconcile();
+        await reconcile().catch(() => {});
         throw mintError(err);
       }
       const { MeltQuoteState } = await lib();
       if (melted.quote.state !== MeltQuoteState.PAID) {
-        await reconcile();
+        await reconcile().catch(() => {});
         throw new EcashError("not-paid", "The mint has not paid it yet. If it does, the sats are spent; if not, they stay yours. Open the wallet again in a minute to see.");
       }
       const change = plain(melted.change);
       // Everything that left the wallet: the invoice, what routing cost, and any fee the mint takes on its own proofs.
       const spent = heldBefore - sumProofs(rest) - sumProofs(change);
-      state = await store.roll({ destroy: held.map((token) => token.event), keep: [{ mint, proofs: [...rest, ...change] }], history: { direction: "out", amount: spent } });
+      state = await store.roll({ destroy: held.map((token) => token.event), keep: [{ mint, proofs: [...rest, ...change] }], history: { direction: "out", amount: spent } }).catch((err: unknown) => {
+        // Paid, and what is left couldn't be written down: never said as "nothing went".
+        throw err instanceof EcashError ? err : new EcashError("unsaved", "It was paid, but your wallet couldn't be saved just now. Open the wallet again in a minute.");
+      });
       return { paid: quoted.amount, fee: spent - quoted.amount, preimage: melted.quote.payment_preimage ?? null };
     }
   };

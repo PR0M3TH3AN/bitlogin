@@ -99,6 +99,8 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
   document.getElementById("host").attachShadow({ mode: "open" }).append(slot);
   window.c = c;
   window.slot = slot;
+  // When the panel said "ready": it ignores a press in the first 0.9 s from there (TOO_SOON_MS in connect.js).
+  addEventListener("message", (e) => e.data?.bitlogin === "bitlogin-panel" && e.data.t === "ready" && (window.panelReady = true));
   window.buy = (listing) => ((window.result = undefined), c.buy(listing, { panel: slot }).then((r) => (window.result = r ?? null)));
 </script>`);
     if (url.pathname === "/connect/widget-test.html") return html(ownPage(relays));
@@ -294,6 +296,9 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
       expect(await page.evaluate(() => (window as any).slot.querySelector("iframe")?.getAttribute("allow"))).toBe("publickey-credentials-get; storage-access");
       expect(await page.evaluate(() => (window as any).result)).toBeUndefined();
       expect(windows, "no BitLogin window was opened").toBe(0);
+      // Counted from "ready", which can come after the words are on screen: a press sooner is ignored, as it is meant to be
+      // (2026-12-21: pressed a second after the words, this once fell inside that time and was never heard).
+      await page.waitForFunction(() => (window as any).panelReady === true, undefined, { timeout: 30_000 });
       await page.waitForTimeout(1000);
       await panel.locator("#shop-close").click();
       await page.waitForFunction(() => (window as any).result === null, undefined, { timeout: 30_000 });

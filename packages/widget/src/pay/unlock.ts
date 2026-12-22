@@ -32,7 +32,7 @@ export class PartPaidError extends Error {
 
 export class PurchaseError extends Error {
   constructor(
-    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn",
+    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear",
     message: string,
     /** The service's own word for why it refused, where it gave one. Never shown: it picks the words that are. */
     public readonly serviceCode = ""
@@ -370,6 +370,26 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   return client;
 }
 
+/** What the wallet says when the mint was never asked to pay: nothing can have gone. */
+const NEVER_ASKED = ["no-wallet", "not-enough", "bad-input"];
+/**
+ * The wallet stopped without knowing whether the mint paid (no answer, or "not yet"). That is not "nothing was paid":
+ * the payment may still arrive, so the order must be kept, or asking again would make a second one beside it.
+ */
+const notKnown = (err: unknown): boolean => (err as { name?: unknown } | null)?.name === "EcashError" && !NEVER_ASKED.includes(String((err as { code?: unknown }).code));
+
+/**
+ * How long the wallet is waited for on one part. A mint may hold a payment for a minute, and the site itself waits five:
+ * past this it isn't known whether it was paid, and the person is told so instead of being left at "Paying".
+ */
+const PAY_WAIT_MS = 90_000;
+const answersWithin = <T>(work: Promise<T>, ms: number): Promise<T> =>
+  new Promise<T>((done, fail) => {
+    const timer = setTimeout(() => fail(unclear()), ms);
+    work.then(done, fail).finally(() => clearTimeout(timer));
+  });
+const unclear = () => new PurchaseError("unclear", "Your mint didn't say whether this was paid. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes, and anything that was paid is counted.");
+
 /**
  * Pay what is left of a plan and unlock it. `pay` pays one invoice from the
  * person's wallet and gives the proof where there is one. Each part is paid
@@ -386,6 +406,8 @@ export async function completePurchase(input: {
   wait?(ms: number): Promise<void>;
   /** How many times the service is asked whether a payment arrived, a second apart. */
   tries?: number;
+  /** How long the wallet is waited for on one part, before it is said not to be known. */
+  payWaitMs?: number;
 }): Promise<{ receipt: Receipt; delivery: string }> {
   const { client, listing } = input;
   const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
@@ -412,7 +434,9 @@ export async function completePurchase(input: {
     if (leg.status === "settled") continue;
     if (leg.status === "expired") throw new PurchaseError("expired", "This offer ran out before it was paid. Ask again from the site for a new one.");
     input.progress?.({ paying: leg });
-    const paid = await input.pay(leg);
+    const paid = await answersWithin(input.pay(leg), input.payWaitMs ?? PAY_WAIT_MS).catch((err: unknown) => {
+      throw notKnown(err) ? unclear() : err;
+    });
     paidSats += leg.sats;
     if (typeof paid.preimage === "string" && HEX64.test(paid.preimage)) proofs.push(paid.preimage);
     let settled = false;
