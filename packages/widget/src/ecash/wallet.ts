@@ -101,6 +101,8 @@ const SPLIT_GONE_S = 5 * 60;
 const UNPAID_FOR_SURE_S = 60;
 /** How long a mint that never answers, or can't hand back what it signed, is asked: from the first time it was. */
 const UNANSWERED_S = 30 * 86_400;
+/** How long past its end an invoice its mint says is unpaid is still kept, and asked about. */
+const RUN_OUT_S = 86_400;
 /** How long one mint is given to answer for all its notes, and how much of that an opening wallet waits at most. */
 const MEND_WAIT_MS = 20_000;
 const OPEN_WAITS_MS = 1500;
@@ -480,7 +482,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       const said = await Promise.race([asking.catch(() => null), late]);
       clearTimeout(timer);
       if (said === "unpaid") {
-        const over = now() > (one.expiresAt ?? one.at + UNANSWERED_S) + 60;
+        // A day past its end: this device's clock may be ahead of the mint's, and it could then still be paid.
+        const over = now() > (one.expiresAt ?? one.at + UNANSWERED_S) + RUN_OUT_S;
         await store.funding!({ ...mine, ...(over ? { done: [one.quote] } : { asked: [{ quote: one.quote, answered: true }] }) });
       } else if (said === null) {
         const tooLong = one.silent !== undefined && now() - one.silent >= UNANSWERED_S;
@@ -626,6 +629,10 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
      */
     async claim(funding: FundQuote, added?: () => void, begins?: () => Promise<() => void>): Promise<boolean> {
       return ["added", "taken"].includes(await claimOnce(funding, added, begins));
+    },
+    /** `claim`, saying which: "busy" is another tab, or `collect` here, at it now. Only "unpaid" is the mint's own no. */
+    claimed(funding: FundQuote, added?: () => void, begins?: () => Promise<() => void>): Promise<Claimed> {
+      return claimOnce(funding, added, begins);
     },
     /**
      * Ask about every invoice left open here, as at an opening: for a page that comes back to the front. Resolves when

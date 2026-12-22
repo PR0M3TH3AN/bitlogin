@@ -101,6 +101,23 @@ describe("the wallet adds by the seed only at a mint that passed the trial", { t
     expect(wallet.balance()).toBe(5);
   });
 
+  it("knows whose it is after a mint's test, as before it: an invoice left open is still collected", async () => {
+    const mint = await mintWith();
+    const { store } = account();
+    const wallet = createEcashWallet(store, LOCKS);
+    await wallet.open();
+    const of = wallet.state().of;
+    expect(of).toMatch(/^[0-9a-f]{64}$/u);
+    await wallet.addMint(mint.url);
+    await add(wallet, mint, 4);
+    expect(await wallet.tryMint(mint.url)).toEqual({ outcome: "passed", cost: 0 });
+    expect(wallet.state().of).toBe(of);
+    const funding = await wallet.fund(mint.url, 50);
+    mint.payFunding(funding.quote);
+    await wallet.collect();
+    expect([wallet.balance(), wallet.arrived()]).toEqual([54, 50]);
+  });
+
   it("a top-up made by the seed, whose page went while the mint gave its sats, is finished at the next opening, and nothing else is looked for", async () => {
     const mint = await mintWith();
     const { store } = account();

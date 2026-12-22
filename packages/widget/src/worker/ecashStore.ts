@@ -183,7 +183,9 @@ function once(tokens: readonly EcashToken[]): EcashToken[] {
   return out;
 }
 
-const state = (copy: LocalCopy, offline: boolean): EcashState => ({
+/** `of`: whose it is, by public key. Always said: a wallet that doesn't know it can't name its account in what it writes. */
+const state = (copy: LocalCopy, offline: boolean, of: string): EcashState => ({
+  of,
   mints: copy.wallet?.mints ?? [],
   tokens: once(copy.tokens),
   offline,
@@ -278,7 +280,7 @@ async function publishWallet(deps: { signer: NostrSigner; relays: EcashRelays },
  */
 /** The browser's own copy, and nothing asked of relays: to show at once, marked as being checked. It writes nothing. */
 export async function peekEcash(deps: { signer: NostrSigner; store: KeyValueStore }): Promise<EcashState> {
-  return { ...state(await readLocal(deps.store, deps.signer), true), of: deps.signer.getPublicKey() };
+  return state(await readLocal(deps.store, deps.signer), true, deps.signer.getPublicKey());
 }
 
 export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStore; relays: EcashRelays; now?: number }): Promise<EcashState> {
@@ -295,7 +297,7 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
     // record's proofs are left to the mint's word at the check.
     relays.queryQuorum({ kinds: [5], authors: [me], "#k": [String(TOKEN_KIND)], limit: ECASH_LIMITS.tokens, ...(fullRead ? {} : { since: Math.max(0, local.readAt! - DAY) }) }, 6000)
   ]).catch(() => [null, null, null] as const);
-  if (!tokens || !wallets || !deletions || tokens.respondedCount === 0) return state(local, true);
+  if (!tokens || !wallets || !deletions || tokens.respondedCount === 0) return state(local, true, me);
 
   const mine = (events: NostrEvent[], kind: number) => events.filter((event) => event.kind === kind && event.pubkey === me && verifyNostrEvent(event));
   const open = (event: NostrEvent): string | null => {
@@ -417,7 +419,7 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
     await writeLocal(store, signer, next);
     return next;
   });
-  return { ...state(merged, false), of: me };
+  return state(merged, false, me);
 }
 
 /** A wallet record's date: now, or a second after the record it replaces where the clock says the same or earlier. */
@@ -457,7 +459,7 @@ export async function setEcashMints(deps: { signer: NostrSigner; store: KeyValue
   });
   const took = await publishWallet(deps, wallet, at);
   if (!took) throw new Error("The wallet was saved in this browser, but no relay took it. Try again when you are online.");
-  return { ...state(await markSent(deps, at), false), of: deps.signer.getPublicKey() };
+  return state(await markSent(deps, at), false, deps.signer.getPublicKey());
 }
 
 export interface EcashRoll {
@@ -531,7 +533,7 @@ export async function rollEcash(
   return { added, next };
   });
   const { added } = first;
-  sealed?.(state(first.next, false));
+  sealed?.(state(first.next, false, signer.getPublicKey()));
 
   const gone = [...destroy].filter((id) => !isLocal(id));
   // Every new record is signed first, so the line of history can name them, and all are sent at once.
@@ -568,7 +570,7 @@ export async function rollEcash(
   // Where this browser's lanes have gone further than the wallet record says (sats just added by the seed), the record
   // is sent again with the counters, so restore elsewhere follows each lane that far (finding 2).
   const sent = await sendCounters(deps, now);
-  return { ...state(sent ? { ...next, wallet: sent.wallet, ...(sent.walletAt ? { walletAt: sent.walletAt } : {}), walletUnsent: !!sent.walletUnsent } : next, false), of: signer.getPublicKey() };
+  return state(sent ? { ...next, wallet: sent.wallet, ...(sent.walletAt ? { walletAt: sent.walletAt } : {}), walletUnsent: !!sent.walletUnsent } : next, false, signer.getPublicKey());
 }
 
 /**
@@ -594,6 +596,6 @@ export async function keepEcashTrial(deps: { signer: NostrSigner; store: KeyValu
     await writeLocal(store, signer, { ...local, wallet, walletAt: at, walletUnsent: true });
     return { wallet, at };
   });
-  if (await publishWallet(deps, wallet, at)) return state(await markSent(deps, at), false);
-  return { ...state(await withLocal(signer, () => readLocal(store, signer)), false), of: signer.getPublicKey() };
+  if (await publishWallet(deps, wallet, at)) return state(await markSent(deps, at), false, signer.getPublicKey());
+  return state(await withLocal(signer, () => readLocal(store, signer)), false, signer.getPublicKey());
 }

@@ -4,7 +4,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
-import { loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
+import { keepEcashTrial, loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
 import { ecashFunding } from "../worker/ecashFunding.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { createEcashWallet, EcashError, type EcashStore } from "./wallet.js";
@@ -27,7 +27,7 @@ function storeFor(signer: NostrSigner, kv = new InMemoryKeyValueStore()) {
     }
   } as EcashRelays;
   const deps = { signer, store: kv, relays, newKey: () => "cd".repeat(32) };
-  const store: EcashStore = { load: () => loadEcash(deps), setMints: (mints) => setEcashMints(deps, mints), roll: (roll) => rollEcash(deps, roll), begun: (change) => ecashBegun(deps, change), funding: (change) => ecashFunding(deps, change) };
+  const store: EcashStore = { keepTrial: (trial) => keepEcashTrial(deps, trial), load: () => loadEcash(deps), setMints: (mints) => setEcashMints(deps, mints), roll: (roll) => rollEcash(deps, roll), begun: (change) => ecashBegun(deps, change), funding: (change) => ecashFunding(deps, change) };
   return { store, events };
 }
 
@@ -481,7 +481,7 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     it("the 1 sat a mint is tested with is split only once that is written down, and found again", async () => {
       const { store } = await funded(1000);
       const seed = { lane: () => Promise.reject(new Error("not asked")) } as unknown as NonNullable<EcashStore["seed"]>;
-      const { lose, store: page } = losing({ ...store, seed, keepTrial: () => store.load() });
+      const { lose, store: page } = losing({ ...store, seed });
       const wallet = createEcashWallet(page, { locks: true });
       await wallet.open();
       // Nothing of 1 sat is held, so one is split off.
@@ -558,9 +558,37 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
           globalThis.fetch = reached;
         }
         expect(await store.funding!({})).toHaveLength(1);
-        const wallet = await openedAfter(store, DAY);
+        // Unpaid, by the mint's word, and past its end: kept a day more, since this device's clock may be ahead.
+        await openedAfter(store, DAY - 3600);
+        expect(await store.funding!({})).toHaveLength(1);
+        const wallet = await openedAfter(store, DAY + 3600);
         expect(await store.funding!({})).toEqual([]);
         expect(wallet.arrived()).toBe(0);
+      });
+
+      it("says busy, and never unpaid, while another is taking it: then that it is taken", async () => {
+        const { store, funding } = await left();
+        const wallet = createEcashWallet(store);
+        await wallet.open();
+        await wallet.mended();
+        expect(await wallet.claimed(funding)).toBe("unpaid");
+        mint.payFunding(funding.quote);
+        const reached = globalThis.fetch;
+        let go = () => {};
+        const held = new Promise<void>((done) => (go = done));
+        globalThis.fetch = (async (...args: Parameters<typeof fetch>) => (await held, reached(...args))) as typeof fetch;
+        try {
+          const back = wallet.collect();
+          await new Promise((done) => setTimeout(done, 50));
+          expect(await wallet.claimed(funding)).toBe("busy");
+          expect(await wallet.claim(funding)).toBe(false);
+          go();
+          await back;
+        } finally {
+          globalThis.fetch = reached;
+        }
+        expect(await wallet.claimed(funding)).toBe("taken");
+        expect([wallet.balance(), wallet.arrived()]).toEqual([1000, 1000]);
       });
 
       it("two tabs at the same moment take it once", async () => {

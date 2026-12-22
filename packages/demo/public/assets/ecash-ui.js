@@ -596,7 +596,11 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
             begun = true;
             return () => {};
           };
-          if (!(await wallet.claim(mine, added, begins))) {
+          const claimed = await wallet.claimed(mine, added, begins);
+          // Being taken this moment, by another tab or by this page's own look on coming back: asked again, and nothing
+          // is said of it. Once it is taken, that is what the next asking hears.
+          if (claimed === "busy") return;
+          if (claimed === "unpaid") {
             if (funding !== mine) return;
             // Said only once the mint has: a page that slept past the end may have been paid meanwhile.
             if (mine.expiresAt && Date.now() / 1000 > mine.expiresAt) {
