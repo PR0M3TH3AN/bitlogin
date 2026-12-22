@@ -2,6 +2,7 @@
 import { getPublicKeyHex } from "../crypto/secp256k1.js";
 import { derivePasswordKeys, normalizeLoginName } from "./normalize.js";
 import { nextCreatedAt } from "./timestamp.js";
+import { relaysWrittenTo } from "../nostr/bootstrap.js";
 import { RelayPool, countAcknowledgements } from "../nostr/pool.js";
 import {
   D_TAG_PASSWORD_CAPSULE,
@@ -43,6 +44,8 @@ export interface ChangePasswordParams {
   oldPassword: string;
   newPassword: string;
   vaultRelayUrls: string[];
+  /** Relays the new copy is not sent to (RESTING_VAULT_RELAYS where not given). They are asked, and tombstoned, all the same. */
+  notWrittenTo?: readonly string[];
   store?: KeyValueStore;
   minAcknowledgements?: number;
   timeoutMs?: number;
@@ -150,7 +153,8 @@ export async function changePassword(
       `Couldn't check that the new password is free under this login name: ${UNCHECKED_WORDS[free.why]}. Your password wasn't changed. Try again in a moment.`,
     );
   }
-  const newCredentialRelayUrls = free.writeUrls;
+  // The old capsule's tombstone, below, goes everywhere: a relay no longer written to must not keep an old password working.
+  const newCredentialRelayUrls = relaysWrittenTo(free.writeUrls, params.notWrittenTo);
 
   const newGeneration = oldPayload.generation + 1;
 

@@ -396,23 +396,22 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // Backup health panel, against the same relays: healthy at first,
         // then every relay drops the account (the loss this panel exists
         // for), the panel says so, and one tap re-sends it from this device.
-        const healthNotice = widget.locator(".notice:has(strong)").first();
-        const healthRows = widget.locator(".health-row");
+        const answer = widget.locator(".relays-answer");
         await widget.locator('[data-action="goto-health"]').click();
-        await healthRows.first().waitFor({ timeout: 30_000 });
-        expect(await healthRows.count()).toBe(3);
-        expect(await healthNotice.textContent()).toContain("Stored on every relay");
-        expect(await widget.locator(".health-cell.bad").count()).toBe(0);
+        await answer.waitFor({ timeout: 30_000 });
+        // Three stand-ins: kept by every one, and still fewer than is safe.
+        expect(await answer.innerText()).toMatch(/^Kept, but thinly\.\s+3 relays keep a copy\./u);
+        expect(await widget.locator('[data-action="relays-send"]').count()).toBe(0);
 
         for (const relay of relays) relay.wipeAllData();
         await widget.locator('[data-action="health-recheck"]').click();
-        await widget.locator(".health-cell.bad").first().waitFor({ timeout: 30_000 });
-        expect(await healthNotice.textContent()).toContain("Relays have dropped your account");
-        expect(await widget.locator(".health-cell.bad").count()).toBe(6);
+        await widget.locator('[data-action="relays-send"]').waitFor({ timeout: 30_000 });
+        expect(await answer.innerText()).toContain("Your account needs sending again.");
+        expect(await widget.locator('[data-action="relays-send"]').innerText()).toBe("Send it to these 3");
 
-        await widget.locator('[data-action="health-repair"]').click();
-        await widget.locator(".notice:has-text('Stored on every relay')").waitFor({ timeout: 30_000 });
-        expect(await widget.locator(".health-cell.bad").count()).toBe(0);
+        await widget.locator('[data-action="relays-send"]').click();
+        await widget.getByText("Sent. All 3 keep it now.").waitFor({ timeout: 30_000 });
+        expect(await answer.innerText()).toContain("Kept, but thinly.");
         expect(relays.every((r) => r.storedEventKinds().filter((kind) => kind === 30078).length >= 2)).toBe(true);
         await widget.locator('[data-action="goto-dashboard"]').click();
         await pubkeyLine.waitFor({ timeout: 30_000 });

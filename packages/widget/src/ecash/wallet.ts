@@ -18,6 +18,7 @@
  */
 import type { PaymentEnd } from "../pay/paidPart.js";
 import { paymentBegins } from "../paymentGate.js";
+import { isNetworkError } from "./seedRestore.js";
 import { cleanInvoice, cleanMint, sumProofs, type EcashProof, type EcashToken } from "./nip60.js";
 import type { EcashRoll, EcashState } from "../worker/ecashStore.js";
 import type { SeedWorker } from "./seededMint.js";
@@ -821,7 +822,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         const [now] = await wallet.checkProofsStates([tested as never]).catch(() => []);
         const said = String((err as Error)?.message || "no answer").slice(0, 160);
         const sat = now?.state === CheckStateEnum.UNSPENT ? "Your sat is still in your wallet." : now?.state !== CheckStateEnum.SPENT ? "It hasn't said what became of the sat it was tested with." : once ? "The sat it was tested with was spent." : "Its answer about the sat was lost: restoring from your mints can find it.";
-        throw new EcashError("mint", `The test didn't finish: the mint said "${said}". ${sat}`);
+        throw new EcashError("mint", isNetworkError(err) ? `The mint didn't answer. ${sat}` : `The test didn't finish: the mint said "${said}". ${sat}`);
       }
       if (result.outcome === "not-tried") return { outcome: "not-tried", why: result.why, cost: 0 };
       // Failed: the proof the trial ended with is spent, and that sat is gone, said once in the history.

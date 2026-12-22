@@ -20,6 +20,7 @@ import {
   deriveRecoveryKeys,
   normalizeLoginName,
 } from "./normalize.js";
+import { relaysWrittenTo } from "../nostr/bootstrap.js";
 import { RelayPool } from "../nostr/pool.js";
 import {
   D_TAG_PASSWORD_CAPSULE,
@@ -134,7 +135,7 @@ export async function registerAccount(
         `Couldn't check that this login name and password are free: ${UNCHECKED_WORDS[free.why]}. Nothing was registered. Try again in a moment.`,
       );
     }
-    const credentialRelayUrls = free.writeUrls;
+    const credentialRelayUrls = relaysWrittenTo(free.writeUrls);
 
     // §15.3 — validate an imported identity before minting any other account secrets.
     const imported = params.everydayPrivateKey !== undefined;
@@ -206,7 +207,7 @@ export async function registerAccount(
       // §15.6 — recovery must be durable before a credential capsule that the
       // caller can use is allowed to exist. A failed recovery quorum therefore
       // exits before credential construction or publication.
-      const recoveryPool = new RelayPool(params.vaultRelayUrls, {
+      const recoveryPool = new RelayPool(relaysWrittenTo(params.vaultRelayUrls), {
         authPrivateKey: recoveryPrivateKey,
       });
       let recoveryPublish: PublishVerificationResult;

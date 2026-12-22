@@ -57,6 +57,9 @@ export interface RelayConnectionOptions {
  *  are single-digit result sets). */
 const MAX_BUFFERED_EVENTS = 1000;
 
+/** How long a relay's challenge, and then its answer to the sign-in, are waited for. */
+const SIGN_IN_WAIT_MS = 3000;
+
 /** Frame-size ceiling (UTF-16 code units) applied before JSON.parse. The
  *  largest legitimate BitLogin events (padded capsules, recovery payloads)
  *  sit far below this. */
@@ -145,6 +148,8 @@ export class RelayConnection {
   private readonly authPrivateKey?: Uint8Array;
   private readonly connectTimeoutMs: number;
   private authenticated = false;
+  /** Settles when the relay has answered the last sign-in sent on this socket. */
+  private signIn: Promise<boolean> | null = null;
 
   constructor(url: string, options: RelayConnectionOptions = {}) {
     if (!isAllowedRelayUrl(url)) {
@@ -199,6 +204,7 @@ export class RelayConnection {
       });
       socket.addEventListener("close", () => {
         letGo(socket);
+        this.signIn = null;
         this.connectPromise = null;
       });
       socket.addEventListener("message", (ev: MessageEvent) => {
@@ -338,6 +344,10 @@ export class RelayConnection {
       this.authPrivateKey,
     );
     this.authenticated = true;
+    this.signIn = new Promise((resolve) => {
+      const timer = setTimeout(() => (this.pendingPublishes.delete(event.id), resolve(false)), SIGN_IN_WAIT_MS);
+      this.pendingPublishes.set(event.id, ({ ok }) => (clearTimeout(timer), resolve(ok)));
+    });
     this.send(["AUTH", event]);
   }
 
@@ -345,7 +355,21 @@ export class RelayConnection {
     return this.authenticated;
   }
 
+  /**
+   * Send a record. A relay that asks for a sign-in first, as BitRelay does for the room it keeps for login records, is
+   * signed in to as the record's own key, where that is this connection's, and sent the same record once more. Once
+   * only: a second refusal is its answer. Never signed in as any other key.
+   */
   async publish(event: NostrEvent, timeoutMs = 8000): Promise<PublishResult> {
+    const said = await this.sendOnce(event, timeoutMs);
+    if (said.ok || !said.message.startsWith("auth-required:")) return said;
+    if (!this.authPrivateKey || getPublicKeyHex(this.authPrivateKey) !== event.pubkey) return said;
+    // The challenge may come with the refusal, or just behind it.
+    for (let waited = 0; !this.signIn && waited < SIGN_IN_WAIT_MS; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+    return (await this.signIn) ? this.sendOnce(event, timeoutMs) : said;
+  }
+
+  private async sendOnce(event: NostrEvent, timeoutMs: number): Promise<PublishResult> {
     await this.connect();
     return new Promise<PublishResult>((resolve) => {
       const timer = setTimeout(() => {

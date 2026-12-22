@@ -4,8 +4,7 @@ import {
   isValidLoginName,
   parseRecoveryExport,
   RecoveryExportParseError,
-  type RecoveryExportFile,
-  type ReplicaHealthResult
+  type RecoveryExportFile
 } from "@bitlogin/core/account/light";
 import { encodeNpub } from "@bitlogin/core/nostr";
 import { tellBrowser } from "./browserTold.js";
@@ -16,9 +15,10 @@ import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
 import { readConfigFromElement } from "./config.js";
 import { WIDGET_STYLES } from "./styles.js";
 import { chooseWalletViaBitcoinConnect } from "./vault/bitcoinConnect.js";
-import type { RecoverResult, RepairReplicasResult, VaultConnectionSummary } from "./worker/protocol.js";
+import type { PublicRelays, RecoverResult, RelaysLook, RepairReplicasResult, VaultConnectionSummary } from "./worker/protocol.js";
 import { buildVaultIntegrityWarnings } from "./vault/integrityWarnings.js";
-import { buildKeyBackupText, relayProblemNotes, replicaStatusLabel, summarizeReplicaHealth } from "./replicaHealth.js";
+import { buildKeyBackupText } from "./replicaHealth.js";
+import { relayGroups, relayName, relaysAnswer, sentWords, tidyUp, type RelayRow } from "./relaysPage.js";
 import { detectForeignNip07Provider, Nip07Signer } from "./signers/nip07.js";
 import { Nip46Signer } from "./signers/nip46.js";
 import type { Signer, SignerCapabilities, SignerMethod } from "./signers/types.js";
@@ -320,8 +320,12 @@ export class BitLoginAuthElement extends HTMLElement {
   private recoveredByRebuild = false;
 
   // Replica health panel (§24.4): null while a check is running or has failed.
-  private replicaHealth: ReplicaHealthResult | null = null;
-  private replicaHealthBusy: "checking" | "repairing" | null = null;
+  private replicaHealth: RelaysLook | null = null;
+  /** What the page is doing, in words shown beside the spinner; null when nothing. */
+  private replicaHealthBusy: string | null = null;
+  /** The public list of relays, once asked for (docs/relays.md). */
+  private publicRelayList: PublicRelays | null = null;
+  private relayTyped = "";
   private replicaRepairNote = "";
   /** Each relay's reply to the last re-send, so a refusal can be shown in the
    *  relay's own words. Cleared whenever a fresh check starts. */
@@ -420,7 +424,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.vaultRelayUrls = config.vaultRelayUrls ?? [];
     this.discoveryRelayUrls = config.discoveryRelayUrls ?? [];
     void this.worker
-      .configure({ vaultRelayUrls: this.vaultRelayUrls, discoveryRelayUrls: this.discoveryRelayUrls, ...(isOwnBitLoginPage() ? { ownPage: true } : {}) })
+      .configure({ vaultRelayUrls: this.vaultRelayUrls, discoveryRelayUrls: this.discoveryRelayUrls, ...(isOwnBitLoginPage() ? { ownPage: true } : {}), ...(this.hasAttribute("data-quiet-copies") ? { quietCopies: true } : {}) })
       .then(() => this.tryRestoreSession());
 
     // A browser that can run VR is a headset's, for which way comes first: asked once, quietly (it needs no permission).
@@ -1547,8 +1551,22 @@ export class BitLoginAuthElement extends HTMLElement {
       case "goto-health":
       case "health-recheck":
         return this.loadReplicaHealth();
-      case "health-repair":
-        return this.handleRepairReplicas();
+      case "relays-send":
+        return this.relaysWork("Sending your account…", { send: (target.dataset.relays ?? "").split(" ").filter(Boolean) });
+      case "relays-stop":
+        return this.relaysWork("Saving your choice…", { stop: [target.dataset.relay!] });
+      case "relays-use":
+        return this.relaysWork("Saving your choice…", { use: [target.dataset.relay!] });
+      case "relays-tidy": {
+        const tidy = this.replicaHealth && tidyUp(relayGroups(this.replicaHealth, this.replicaRepairReplies));
+        return tidy ? this.relaysWork("Tidying up…", tidy) : undefined;
+      }
+      case "relays-public":
+        return this.relaysPublic("Reading your public list…", () => this.worker.publicRelays());
+      case "relays-public-save": {
+        const id = this.publicRelayList?.id ?? "";
+        return this.relaysPublic("Publishing the short list…", () => this.worker.publicRelaysSave(id), "Done. Your public list is the short one now.");
+      }
       case "sign-test-event":
         return this.handleSignTestEvent();
       case "reveal-nsec":
@@ -1641,6 +1659,8 @@ export class BitLoginAuthElement extends HTMLElement {
           return await this.handleRecoverNewCredentialsSubmit();
         case "change-password":
           return await this.handleChangePasswordSubmit();
+        case "relays-add":
+          return await this.handleRelayAddSubmit();
         case "vault-import":
           return await this.handleVaultImportSubmit();
         case "bunker-connect":
@@ -2817,14 +2837,16 @@ export class BitLoginAuthElement extends HTMLElement {
     this.replicaHealth = null;
     this.replicaRepairNote = "";
     this.replicaRepairReplies = null;
-    this.replicaHealthBusy = "checking";
+    this.publicRelayList = null;
+    this.relayTyped = "";
+    this.replicaHealthBusy = "Asking each relay for your account…";
     this.goto("health");
     await this.refreshReplicaHealth();
   }
 
   private async refreshReplicaHealth(): Promise<void> {
     try {
-      this.replicaHealth = await this.worker.checkReplicaHealth();
+      await this.lookAgain(false);
     } catch (err) {
       this.replicaHealth = null;
       this.errorMessage = err instanceof Error ? err.message : String(err);
@@ -2833,25 +2855,82 @@ export class BitLoginAuthElement extends HTMLElement {
     this.renderBehind("health");
   }
 
-  /** Re-sends both signed capsules to every vault relay, then checks again.
-   *  Needs no key: relays keep whichever copy is newest, so this can restore
-   *  a dropped account but never roll one back (§24.4). */
-  private async handleRepairReplicas(): Promise<void> {
+  /**
+   * One press on the relays page: send first, look again, and only then stop using, so "fewer than four would keep
+   * your account" is measured against what is there now. Sending needs no key: a relay keeps whichever copy is newest,
+   * so it can bring back a dropped account and never roll one back (§24.4).
+   */
+  private async relaysWork(busy: string, work: { send?: string[]; stop?: string[]; use?: string[] }): Promise<void> {
     if (this.replicaHealthBusy) return;
-    this.replicaHealthBusy = "repairing";
+    this.replicaHealthBusy = busy;
+    this.replicaRepairNote = "";
+    this.errorMessage = undefined;
+    this.render();
+    const said: string[] = [];
+    try {
+      if (work.send?.length) {
+        this.replicaRepairReplies = (await this.worker.repairReplicas(work.send)).relays;
+        await this.lookAgain();
+        if (this.replicaHealth) said.push(sentWords(work.send, this.replicaHealth));
+      }
+      if (work.stop?.length || work.use?.length) {
+        await this.worker.relaysChange({ ...(work.stop ? { stop: work.stop } : {}), ...(work.use ? { use: work.use } : {}) });
+        const [one, more] = work.stop ?? [];
+        if (one) said.push(more ? `You stopped using ${work.stop!.length} relays.` : `You stopped using ${relayName(one)}.`);
+        await this.lookAgain();
+      }
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    this.replicaRepairNote = said.join(" ");
+    this.replicaHealthBusy = null;
+    this.renderBehind("health");
+  }
+
+  private async lookAgain(say = true): Promise<void> {
+    if (say) {
+      this.replicaHealthBusy = "Checking again…";
+      this.renderBehind("health");
+    }
+    this.replicaHealth = await this.worker.checkReplicaHealth();
+  }
+
+  private async handleRelayAddSubmit(): Promise<void> {
+    if (this.replicaHealthBusy) return;
+    this.relayTyped = this.field("relay-address").trim();
+    this.replicaHealthBusy = "Trying that relay with a test record…";
     this.replicaRepairNote = "";
     this.errorMessage = undefined;
     this.render();
     try {
-      const repair = await this.worker.repairReplicas();
-      this.replicaRepairReplies = repair.relays;
-      this.replicaRepairNote = `Re-sent to ${repair.relaysTried} relays: ${repair.credentialAcknowledgedCount} accepted the sign-in copy, ${repair.recoveryAcknowledgedCount} accepted the recovery copy.`;
+      await this.worker.relaysAdd(this.relayTyped);
+      const url = this.relayTyped.replace(/^wss:\/\//iu, "").replace(/\/+$/u, "").toLowerCase();
+      this.relayTyped = "";
+      await this.lookAgain();
+      // What is said of the copies is what the look found, never that they were sent.
+      const there = this.replicaHealth?.relays.find((r) => r.relayUrl.replace(/^wss?:\/\//u, "") === url.replace(/^ws:\/\//u, ""));
+      this.replicaRepairNote = there?.credential === "current" && there.recovery === "current" ? "Added. It passed the test, and keeps your copies now." : "Added. It passed the test, but doesn't have your copies yet.";
     } catch (err) {
-      this.replicaHealthBusy = null;
-      this.fail(err);
-      return;
+      this.errorMessage = err instanceof Error ? err.message : String(err);
     }
-    await this.refreshReplicaHealth();
+    this.replicaHealthBusy = null;
+    this.renderBehind("health");
+  }
+
+  private async relaysPublic(busy: string, ask: () => Promise<PublicRelays>, done = ""): Promise<void> {
+    if (this.replicaHealthBusy) return;
+    this.replicaHealthBusy = busy;
+    this.replicaRepairNote = "";
+    this.errorMessage = undefined;
+    this.render();
+    try {
+      this.publicRelayList = await ask();
+      this.replicaRepairNote = done;
+    } catch (err) {
+      this.errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    this.replicaHealthBusy = null;
+    this.renderBehind("health");
   }
 
   /** What this account's backups can and cannot do, from the capsule's own
@@ -2862,58 +2941,82 @@ export class BitLoginAuthElement extends HTMLElement {
       : "Relays can drop an account at any time, and this account's key is not contained in its recovery phrase (it was imported, or the account predates phrase-derived keys). Keep your recovery phrase <strong>and</strong> your private key: the phrase only works while a relay, or your recovery export file, still holds the account.";
   }
 
+  /** One relay: a line, and more once it is opened. The button that mends it stays in sight. */
+  private renderRelayRow(row: RelayRow, action: "stop" | "use", inSight: boolean): string {
+    const button = `<button class="relay-act" type="button" data-action="relays-${action}" data-relay="${escapeHtml(row.url)}" ${this.replicaHealthBusy ? "disabled" : ""} aria-label="${action === "stop" ? "Stop using" : "Use"} ${escapeHtml(row.name)}${action === "use" ? " again" : ""}">${action === "stop" ? "Stop using" : "Use again"}</button>`;
+    const line = `<span class="relay-name">${escapeHtml(row.name)}</span>${row.says ? `<span class="relay-says">${escapeHtml(row.says)}</span>` : ""}`;
+    const more = row.technical.map((text) => `<p>${escapeHtml(text)}</p>`).join("");
+    return `
+      <li class="relay-row">
+        ${more ? `<details class="relay-more"><summary>${line}</summary>${more}${inSight ? "" : button}</details>` : `<div class="relay-line">${line}</div>`}
+        ${inSight ? button : ""}
+      </li>`;
+  }
+
+  /** Your relays (docs/relays.md): the answer, then what can be done about it. */
   private renderReplicaHealth(): string {
     const busy = this.replicaHealthBusy;
     const result = this.replicaHealth;
-    const repairNote = this.replicaRepairNote ? `<p class="small">${escapeHtml(this.replicaRepairNote)}</p>` : "";
+    const off = busy ? "disabled" : "";
+    const working = busy ? `<p class="sub" role="status"><span class="spinner"></span>${escapeHtml(busy)}</p>` : "";
+    const said = this.replicaRepairNote ? `<p class="relays-said" role="status">${escapeHtml(this.replicaRepairNote)}</p>` : "";
     const backupReminder = `<div class="notice info">${this.renderBackupAdvice()} <button class="link-inline" type="button" data-action="goto-export">Open Export identity</button></div>`;
-    if (!result) {
-      return `
-        ${this.renderScreenHead("Account backup health", "goto-dashboard")}
-        ${
-          busy
-            ? `<p class="sub"><span class="spinner"></span>${busy === "repairing" ? "Re-sending your account to every relay…" : "Asking each relay for your account…"}</p>`
-            : ""
-        }
-        ${this.renderError()}
-        ${repairNote}
-        ${busy ? "" : `<button class="secondary" type="button" data-action="health-recheck">Check again</button>`}
-        ${backupReminder}
-      `;
-    }
-    const summary = summarizeReplicaHealth(result);
-    const noticeClass = summary.level === "healthy" ? "info" : summary.level === "lost" || summary.level === "at-risk" ? "error" : "warn";
-    const cell = (label: string, status: ReplicaHealthResult["relays"][number]["credential"]) =>
-      `<span class="health-cell ${status === "current" ? "ok" : "bad"}">${label}: ${escapeHtml(replicaStatusLabel(status))}</span>`;
-    const rows = result.relays
-      .map(
-        (relay) => `
-        <div class="health-row">
-          <span class="health-relay">${escapeHtml(relay.relayUrl.replace(/^wss?:\/\//u, ""))}</span>
-          ${cell("Sign-in", relay.credential)}
-          ${cell("Recovery", relay.recovery)}
-          ${relayProblemNotes(
-            relay,
-            this.replicaRepairReplies?.find((reply) => reply.relayUrl === relay.relayUrl)
-          )
-            .map((note) => `<span class="health-note">${escapeHtml(note)}</span>`)
-            .join("")}
-        </div>`
-      )
-      .join("");
-    const repairButton = `<button class="${summary.repairUseful ? "primary" : "secondary"}" type="button" data-action="health-repair" ${busy ? "disabled" : ""}>
-        ${busy === "repairing" ? '<span class="spinner"></span>Re-sending…' : "Re-send my account to every relay"}
-      </button>`;
+    const again = `<button class="secondary" type="button" data-action="health-recheck" ${off}>Check again</button>`;
+    const head = this.renderScreenHead("Your relays", "goto-dashboard");
+    if (!result) return `${head}${working}${this.renderError()}${said}${busy ? "" : again}${backupReminder}`;
+
+    const answer = relaysAnswer(result);
+    const verdict = `<div class="relays-answer ${answer.level}"><strong>${escapeHtml(answer.headline)}</strong><span>${escapeHtml(answer.detail)}</span></div>`;
+    const top = `${head}${verdict}${working}${this.renderError()}${said}`;
+    if (answer.level === "unknown" || answer.level === "stale") return `${top}${again}${backupReminder}`;
+
+    const groups = relayGroups(result, this.replicaRepairReplies);
+    const tidy = tidyUp(groups);
+    const send = groups.missing.map((row) => row.url);
+    const sendButton =
+      send.length > 0
+        ? `<button class="${tidy || answer.level === "safe" ? "secondary" : "primary"}" type="button" data-action="relays-send" data-relays="${escapeHtml(send.join(" "))}" ${off}>${send.length === 1 ? "Send it to this one" : `Send it to these ${send.length}`}</button>`
+        : "";
+    // Too few copies, or none: the button that mends it comes before anything else on the page.
+    const urgent = !tidy && (answer.level === "gone" || answer.level === "danger") ? sendButton : "";
+    const list = (rows: RelayRow[], sight: (row: RelayRow) => boolean) => `<ul class="relay-list">${rows.map((row) => this.renderRelayRow(row, "stop", sight(row))).join("")}</ul>`;
+    const listed = this.publicRelayList;
+    const names = (urls: string[]) => escapeHtml(urls.map(relayName).join(", "));
+    const publicPart = !listed
+      ? `<p>Other Nostr apps read this list to find you. It is separate from the copies above.</p><button class="secondary" type="button" data-action="relays-public" ${off}>Show my public list</button>`
+      : listed.now.length === 0
+        ? `<p>You have no public list, or no relay answered with it.</p>`
+        : listed.short
+          ? `<p><strong>Now, ${listed.now.length}:</strong> ${names(listed.now)}</p><p><strong>Short, ${listed.short.length}:</strong> ${names(listed.short)}</p>${listed.yours > 0 ? `<p>${listed.yours} you added ${listed.yours === 1 ? "stays" : "stay"}.</p>` : ""}<button class="secondary" type="button" data-action="relays-public-save" ${off}>Publish the short list</button>`
+          : `<p><strong>${listed.now.length}:</strong> ${names(listed.now)}</p><p>There is nothing to shorten.</p>`;
     return `
-      ${this.renderScreenHead("Account backup health", "goto-dashboard")}
-      <p class="sub">Your encrypted account lives on public relays. This asks each one for the exact copies this device holds and verifies what comes back.</p>
-      <div class="notice ${noticeClass}"><strong>${escapeHtml(summary.headline)}.</strong> ${escapeHtml(summary.detail)}</div>
-      ${this.renderError()}
-      <div class="health-list">${rows}</div>
-      <p class="small">Checked ${escapeHtml(new Date(result.checkedAt * 1000).toLocaleTimeString())}.</p>
-      ${repairNote}
-      ${summary.level === "stale" || summary.level === "unknown" ? "" : repairButton}
-      <button class="secondary" type="button" data-action="health-recheck" ${busy ? "disabled" : ""}>Check again</button>
+      ${top}
+      ${urgent}
+      ${tidy ? `<button class="primary" type="button" data-action="relays-tidy" ${off}>${escapeHtml(tidy.words)}</button>` : ""}
+      ${groups.missing.length > 0 ? `<section class="relay-group"><h3>Missing a copy</h3>${list(groups.missing, () => false)}${urgent ? "" : sendButton}</section>` : ""}
+      ${groups.later.length > 0 ? `<p class="small">BitRelay has no room for a copy today. BitLogin tries again another day.</p>` : ""}
+      ${groups.notWorking.length > 0 ? `<section class="relay-group"><h3>Not working</h3>${list(groups.notWorking, (row) => row.advised)}</section>` : ""}
+      ${groups.keeping.length > 0 ? `<details class="relay-fold"><summary>Keeping your account <span>${groups.keeping.length}</span></summary>${list(groups.keeping.map((row) => ({ ...row, says: "" })), () => false)}</details>` : ""}
+      ${
+        result.stopped.length > 0
+          ? `<details class="relay-fold"><summary>You stopped using <span>${result.stopped.length}</span></summary><ul class="relay-list">${result.stopped
+              .map((url) => this.renderRelayRow({ url, name: relayName(url), says: "Gets no new copies", advised: false, technical: [] }, "use", true))
+              .join("")}</ul><p>If you change your password, these still get one note that ends the old one.</p></details>`
+          : ""
+      }
+      <details class="relay-fold"${this.relayTyped ? " open" : ""}>
+        <summary>Add a relay</summary>
+        <form data-form="relays-add" autocomplete="off">
+          <label for="relay-address">Its address</label>
+          <input id="relay-address" name="relay-address" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="wss://relay.example" value="${escapeHtml(this.relayTyped)}" ${off}>
+          <button class="secondary" type="submit" ${off}>Test it and add it</button>
+        </form>
+        <p>It's tried first with a sealed test record, which has nothing of yours in it.</p>
+      </details>
+      <details class="relay-fold"${listed ? " open" : ""}><summary>Your public list of relays</summary>${publicPart}</details>
+      <p class="small">When you stop using a relay, it gets no new copies of your account. A new device still looks there when you sign in, so an old copy can be found.</p>
+      ${again}
+      <p class="small">Checked at ${escapeHtml(new Date(result.checkedAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}.</p>
       ${backupReminder}
     `;
   }
@@ -3645,7 +3748,7 @@ export class BitLoginAuthElement extends HTMLElement {
             : `
           ${this.phoneHere ? `<button class="secondary" type="button" data-action="goto-pair">Sign in another device</button>` : ""}
           <button class="secondary" type="button" data-action="goto-vault-manage">Wallet connections</button>
-          <button class="secondary" type="button" data-action="goto-health">Check account backup health</button>
+          <button class="secondary" type="button" data-action="goto-health">Your relays</button>
           <button class="secondary" type="button" data-action="goto-change-password">Rotate password</button>
           <button class="secondary" type="button" data-action="goto-export">Export identity</button>
           ${this.bitrelay?.view.t === "offer" ? `<button class="secondary" type="button" data-action="bitrelay-begin" data-bitrelay-row>Claim 10 MB on BitRelay</button>` : ""}`;

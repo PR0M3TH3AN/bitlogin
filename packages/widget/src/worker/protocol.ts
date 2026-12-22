@@ -35,6 +35,8 @@ export interface ConfigurePayload {
   deviceKeys?: boolean;
   /** VR way's switch, for tests: taken only where BitLogin itself runs at a local address. */
   vrWay?: boolean;
+  /** A test's, at a local address only: an account's copies are topped up by themselves on the relays the page names. */
+  quietCopies?: boolean;
   /** One of BitLogin's own pages at a local address (ownPage.ts): not checked, and not put in the record of apps. Taken only at a local address. */
   ownPage?: boolean;
   /** For tests: how long sats in hand are still kept after a sign-out by clearing. Taken only at a local address. */
@@ -653,6 +655,8 @@ export type { RankedMint };
 // ---- A person's files (docs/files.md; worker/driveStore.ts) ----
 import type { PaidPart, TriedPart } from "../pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./paySettings.js";
+import type { RelayAdvice } from "./relayChoices.js";
+export type { RelayAdvice };
 export type { OpenOrder, PaySettings };
 import type { KeptReceipt, ReceiptsState } from "./receiptStore.js";
 export type { KeptReceipt, ReceiptsState };
@@ -664,6 +668,21 @@ export interface LiftWants {
   grant: boolean;
   familyGrant: boolean;
   guest: boolean;
+}
+
+/** Your relays (docs/relays.md): a look at an account's copies, with what is advised of each relay. */
+export interface RelaysChosen {
+  added: string[];
+  stopped: string[];
+}
+export type RelaysLook = ReplicaHealthResult & RelaysChosen & { advice: Record<string, RelayAdvice> };
+/** The public list of relays: as it is, and the short one, or null where there is none to offer. */
+export interface PublicRelays {
+  id: string;
+  now: string[];
+  short: string[] | null;
+  /** How many on the short list the person or another app added: they stay. */
+  yours: number;
 }
 
 export type WorkerActionMap = {
@@ -688,8 +707,12 @@ export type WorkerActionMap = {
   nip04Decrypt: [Nip04DecryptPayload, { plaintext: string }];
   exportIdentity: [Record<string, never>, ExportIdentityResult];
   buildRecoveryExport: [Record<string, never>, RecoveryExportFile];
-  repairReplicas: [Record<string, never>, RepairReplicasResult];
-  checkReplicaHealth: [Record<string, never>, ReplicaHealthResult];
+  repairReplicas: [{ to?: string[] }, RepairReplicasResult];
+  checkReplicaHealth: [Record<string, never>, RelaysLook];
+  relaysChange: [{ stop?: string[]; use?: string[] }, RelaysChosen];
+  relaysAdd: [{ url: string }, RelaysChosen];
+  publicRelays: [Record<string, never>, PublicRelays];
+  publicRelaysSave: [{ id: string }, PublicRelays];
   getSessionStatus: [Record<string, never>, SessionStatusResult];
   restoreSession: [Record<string, never>, RestoreSessionResult];
   handoffBegin: [Record<string, never>, HandoffBeginResult];

@@ -56,6 +56,9 @@ export const WRITE_HOSTILE_RELAYS: readonly string[] = ["wss://nostr.wine", "wss
  * widening is that quorum no longer DEPENDS on it.
  */
 export const BUILTIN_VAULT_RELAYS: readonly string[] = [
+  // BitRelay, first (the owner, 2026-12-21 and 22: the default relay of all our apps). One more copy: see
+  // UNCOUNTED_VAULT_RELAYS.
+  "wss://relay.bitblocks.network",
   "wss://nos.lol",
   "wss://offchain.pub",
   "wss://nostr.bitcoiner.social",
@@ -97,6 +100,25 @@ export const BUILTIN_VAULT_RELAYS: readonly string[] = [
   // relay-fra.zombi.cloudrodion.com, relay.solomonstr.com. They are candidates for the next run, and are added
   // only if they hold again on another day (CONTRIBUTING.md, "Before a promotion: the relay probe").
 ];
+
+/**
+ * Relays whose copy is one more, and never one of those an account needs: BitRelay makes no promise yet of how long
+ * it keeps a record. A new account's two copies are on others, and its "nothing here" is not counted when the others
+ * are asked whether a name is free. What it HOLDS is believed like any relay's: every record is verified.
+ */
+export const UNCOUNTED_VAULT_RELAYS: readonly string[] = ["wss://relay.bitblocks.network"];
+
+/**
+ * Shipped relays that have not connected in any look (18 and 20 November, 22 December 2026). Nothing new is written
+ * to them. They are still asked, last, when an account is looked for: one may live there and nowhere else.
+ */
+export const RESTING_VAULT_RELAYS: readonly string[] = ["wss://relay.mostr.pub", "wss://nostr-pub.wellorder.net"];
+
+/** The relays a new record goes to: all but those not written to, unless that is every one. */
+export function relaysWrittenTo(urls: readonly string[], notWrittenTo: readonly string[] = RESTING_VAULT_RELAYS): string[] {
+  const kept = [...new Set(urls)].filter((url) => !notWrittenTo.includes(url));
+  return kept.length > 0 ? kept : [...new Set(urls)];
+}
 
 /**
  * Discovery relays: read-only lookups (profiles, relay lists), so a

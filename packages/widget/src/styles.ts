@@ -12,6 +12,8 @@ export const WIDGET_STYLES = /* css */ `
   --bl-danger-bg: #fef2f2;
   --bl-warn: #92400e;
   --bl-warn-bg: #fffbeb;
+  --bl-good: #166534;
+  --bl-good-bg: #f0fdf4;
   --bl-radius: 14px;
   /* Caps the widget's own width; a host page that wants it to fill a wider
      container (rather than stay a fixed-width card) overrides this to a
@@ -36,6 +38,8 @@ export const WIDGET_STYLES = /* css */ `
     --bl-danger-bg: #3a1414;
     --bl-warn: #fcd34d;
     --bl-warn-bg: #3a2a0a;
+    --bl-good: #86efac;
+    --bl-good-bg: #0f2a1a;
   }
 }
 :host([data-theme="dark"]) {
@@ -48,6 +52,8 @@ export const WIDGET_STYLES = /* css */ `
   --bl-danger-bg: #3a1414;
   --bl-warn: #fcd34d;
   --bl-warn-bg: #3a2a0a;
+  --bl-good: #86efac;
+  --bl-good-bg: #0f2a1a;
 }
 :host([data-theme="light"]) {
   --bl-bg: #ffffff;
@@ -55,6 +61,12 @@ export const WIDGET_STYLES = /* css */ `
   --bl-muted: #6b7280;
   --bl-border: #e5e7eb;
   --bl-input-bg: #f9fafb;
+  --bl-danger: #b91c1c;
+  --bl-danger-bg: #fef2f2;
+  --bl-warn: #92400e;
+  --bl-warn-bg: #fffbeb;
+  --bl-good: #166534;
+  --bl-good-bg: #f0fdf4;
 }
 * { box-sizing: border-box; }
 .card {
@@ -230,6 +242,198 @@ button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px;
   button.link { display: flex; align-items: center; min-height: 44px; margin-top: 4px; }
   input[type="text"], input[type="password"], input:not([type]), textarea, select { font-size: 16px; min-height: 44px; }
   .checkbox-row { min-height: 44px; align-items: center; }
+  .checkbox-row input { margin-top: 0; width: 22px; height: 22px; flex: none; }
+}
+.screen-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px -8px; /* negative left margin optically aligns the chevron with the content edge */
+}
+.screen-head h2 { margin: 0; }
+.icon-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--bl-muted);
+}
+.icon-back:hover { background: var(--bl-input-bg); color: var(--bl-fg); }
+.icon-back svg { width: 20px; height: 20px; }
+/* Right-aligned helper link under an input (e.g. "Forgot password?"). */
+.field-hint { display: flex; justify-content: flex-end; margin-top: 8px; }
+.field-hint .link-inline {
+  width: auto;
+  margin: 0;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--bl-accent);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+/* Collapsed disclosure for every non-primary sign-in path (§LM9.1: the
+   password flow stays the visual headline; alternatives are one tap away).
+   Rows are full-bleed buttons with generous minimum height so the menu works
+   as well under a thumb as a pointer. */
+.options-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  color: var(--bl-muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 0 8px;
+  margin-top: 8px;
+}
+.options-toggle:hover { color: var(--bl-fg); }
+.options-toggle svg { width: 14px; height: 14px; transition: transform 0.18s ease; }
+.options-toggle.open svg { transform: rotate(180deg); }
+.option-menu {
+  border: 1px solid var(--bl-border);
+  border-radius: 12px;
+  margin-top: 4px;
+  overflow: hidden;
+}
+.option-group-label {
+  padding: 10px 14px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bl-muted);
+}
+.option-group-label + .option-row { border-top: none; }
+.notice .link-inline {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.option-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  min-height: 56px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bl-fg);
+}
+.option-row + .option-row { border-top: 1px solid var(--bl-border); }
+.option-row:hover { background: var(--bl-input-bg); }
+.option-row:disabled { opacity: 0.55; cursor: default; }
+.option-icon { flex: none; width: 20px; height: 20px; color: var(--bl-muted); }
+.option-icon svg { display: block; width: 100%; height: 100%; }
+.option-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.option-sub { font-size: 12px; font-weight: 400; color: var(--bl-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .options-toggle svg { transition: none; }
+}
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; }
+.notice {
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.approval-title { text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.wallet-origin { text-align: center; overflow-wrap: anywhere; margin: 0 0 14px; }
+.approval-info summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--bl-accent); cursor: pointer; }
+.approval-title ~ button, .approval-title ~ form button, .approval-info ~ button { min-height: 48px; border-radius: 28px; }
+.approval-title ~ .notice { font-size: 14px; line-height: 1.45; border-radius: 13px; overflow-wrap: anywhere; }
+.notice.warn { background: var(--bl-warn-bg); color: var(--bl-warn); }
+.notice.error { background: var(--bl-danger-bg); color: var(--bl-danger); }
+.notice.info { background: var(--bl-input-bg); color: var(--bl-fg); border: 1px solid var(--bl-border); }
+.pubkey {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--bl-muted);
+  word-break: break-all;
+}
+.who { display: flex; align-items: center; gap: 12px; margin: 10px 0 12px; }
+.who-pic {
+  flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden;
+  display: grid; place-items: center; font-weight: 700; font-size: 18px;
+  background: var(--bl-input-bg); border: 1px solid var(--bl-border); color: var(--bl-fg);
+}
+.who-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.who-text { min-width: 0; }
+.who-text p { margin: 0; }
+.who-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.account-list { display: grid; gap: 8px; margin: 10px 0 14px; }
+.account-line { display: grid; gap: 2px; }
+.account-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid var(--bl-border);
+  background: var(--bl-input-bg); color: var(--bl-fg); font: inherit; margin: 0;
+}
+button.account-row { cursor: pointer; }
+button.account-row:hover { border-color: var(--bl-fg); }
+.account-row.current { background: transparent; }
+.account-row .who-text { display: grid; flex: 1; }
+.account-row .small { flex: none; }
+.divider { border-top: 1px solid var(--bl-border); margin: 18px 0; }
+.small { font-size: 12px; color: var(--bl-muted); }
+/* Your relays (docs/relays.md): the answer carries the only colour; the rows are quiet, and their buttons sit beside them. */
+.relays-answer { display: grid; gap: 2px; margin: 12px 0 14px; padding: 12px 14px; border-radius: 13px; font-size: 14px; line-height: 1.45; background: var(--bl-input-bg); }
+.relays-answer strong { font-size: 17px; line-height: 1.3; }
+.relays-answer.safe { background: var(--bl-good-bg); color: var(--bl-good); }
+.relays-answer.thin, .relays-answer.stale { background: var(--bl-warn-bg); color: var(--bl-warn); }
+.relays-answer.danger, .relays-answer.gone { background: var(--bl-danger-bg); color: var(--bl-danger); }
+.relays-said { margin: 10px 0; font-size: 14px; }
+.relay-group { margin: 18px 0; }
+.relay-group h3 { margin: 0 0 2px; font-size: 14px; }
+.relay-list { list-style: none; margin: 0; padding: 0; }
+.relay-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.relay-row + .relay-row { border-top: 1px solid var(--bl-border); }
+.relay-line { flex: 1 1 160px; min-width: 0; font-size: 14px; line-height: 1.4; }
+.relay-name, .relay-says { display: block; overflow-wrap: anywhere; }
+.relay-name { font-weight: 600; }
+.relay-says { color: var(--bl-muted); font-size: 13px; }
+button.relay-act { flex: none; width: auto; min-height: 44px; margin: 0; padding: 0 14px; border: 1px solid var(--bl-border); border-radius: 22px; background: transparent; color: var(--bl-fg); font: inherit; font-size: 13px; cursor: pointer; }
+button.relay-act:hover { background: var(--bl-input-bg); }
+button.relay-act:disabled { opacity: 0.55; cursor: default; }
+.relay-more { flex: 1 1 160px; min-width: 0; font-size: 14px; line-height: 1.4; }
+.relay-more summary, .relay-fold > summary { cursor: pointer; }
+.relay-more summary { position: relative; display: block; min-height: 44px; padding: 11px 28px 11px 0; list-style: none; }
+.relay-more summary::-webkit-details-marker { display: none; }
+.relay-more summary::after { content: ""; position: absolute; right: 6px; top: 17px; width: 7px; height: 7px; border: solid var(--bl-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.relay-more[open] summary::after { top: 21px; transform: rotate(225deg); }
+.relay-more p { margin: 2px 0; font-size: 12px; color: var(--bl-muted); overflow-wrap: anywhere; }
+.relay-line { padding: 8px 0; }
+.relay-more .relay-act { margin: 8px 0 12px; }
+.relay-fold { border-top: 1px solid var(--bl-border); font-size: 14px; }
+.relay-fold > summary { min-height: 44px; padding-block: 12px; font-weight: 600; }
+.relay-fold > summary span { color: var(--bl-muted); font-weight: 400; }
+.relay-fold p { margin: 6px 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.relay-fold form { margin: 0; }
+.relay-fold[open] { padding-bottom: 12px; }
+.relay-fold + .small { border-top: 1px solid var(--bl-border); padding-top: 12px; }
+.checkbox-row { min-height: 44px; align-items: center; }
   .checkbox-row input { margin-top: 0; width: 22px; height: 22px; flex: none; }
 }
 .screen-head {

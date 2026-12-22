@@ -14,6 +14,7 @@ import {
   normalizeLoginName,
 } from "./normalize.js";
 import { nextCreatedAt } from "./timestamp.js";
+import { relaysWrittenTo } from "../nostr/bootstrap.js";
 import { RelayPool } from "../nostr/pool.js";
 import { verifyNostrEvent, type NostrEvent } from "../nostr/event.js";
 import {
@@ -458,6 +459,8 @@ export interface CompleteRecoveryParams {
   newLoginName: string;
   newPassword: string;
   vaultRelayUrls: string[];
+  /** As for a password change (changePassword.ts). */
+  notWrittenTo?: readonly string[];
   minAcknowledgements?: number;
   timeoutMs?: number;
   now?: number;
@@ -559,7 +562,7 @@ export async function completeRecoveryWithNewCredentials(
       }
       credentialRelayUrls = free.answeredUrls;
     } else {
-      credentialRelayUrls = free.writeUrls;
+      credentialRelayUrls = relaysWrittenTo(free.writeUrls, params.notWrittenTo);
     }
 
     const nextRecoveryGeneration =

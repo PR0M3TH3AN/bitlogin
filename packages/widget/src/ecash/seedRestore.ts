@@ -115,7 +115,7 @@ export async function restoreFromMint(deps: RestoreDeps): Promise<Restored> {
 }
 
 /** A request that never got an answer from the mint: a dropped or reset connection, not a mint's refusal. */
-function isNetworkError(err: unknown): boolean {
+export function isNetworkError(err: unknown): boolean {
   const e = err as { name?: string; cause?: unknown; status?: number } | null;
   if (!e || typeof e !== "object" || typeof e.status === "number") return false;
   return e.name === "NetworkError" || e.name === "TypeError" || (e.cause instanceof Error && e.cause.name === "TypeError");

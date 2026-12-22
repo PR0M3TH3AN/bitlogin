@@ -6,6 +6,16 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Your relays
+
+- BitRelay (`wss://relay.bitblocks.network`) is first in the built-in relays. It is one more copy, and never one of the
+  two a new account needs. A page that sets `vault-relays` is left alone.
+- "Account backup health" is now "Your relays" (docs/relays.md). It says first whether the account is safe, then what
+  can be done: send copies where they are missing, stop using a relay that doesn't work, use it again, or add one.
+- Copies are topped up by themselves, once, for someone who stays signed in.
+- Nothing new is written to relay.mostr.pub or nostr-pub.wellorder.net. An account is still looked for there, last.
+- A relay that asks for a sign-in before it takes a login record gets one, as the record's own key, once.
+
 ## Unreleased · Switching accounts finishes a payment first
 
 - Choosing another account, or adding one, while BitLogin is paying in any of its tabs, windows or panels says

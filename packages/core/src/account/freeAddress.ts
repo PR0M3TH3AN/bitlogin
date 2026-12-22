@@ -11,6 +11,7 @@
  * The new capsule is then written only to the relays that answered "nothing here": none that might hold an
  * existing account is written over. (Replica repair is held to the same rule: repair.ts.)
  */
+import { UNCOUNTED_VAULT_RELAYS } from "../nostr/bootstrap.js";
 import type { CapsuleReadResult } from "./capsuleReader.js";
 
 /** How long a relay that connected and didn't finish is given when it is asked once more. */
@@ -27,6 +28,8 @@ export async function checkAddressFree<T>(params: {
   read: (urls: string[], timeoutMs?: number) => Promise<CapsuleReadResult<T>>;
   timeoutMs?: number;
   slowWaitMs?: number;
+  /** Relays whose "nothing here" doesn't count towards the quorum. One that holds a record is still decisive. */
+  uncounted?: readonly string[];
 }): Promise<FreeCheck<T>> {
   const urls = [...new Set(params.urls)];
   const first = await params.read(urls, params.timeoutMs);
@@ -40,7 +43,9 @@ export async function checkAddressFree<T>(params: {
     if (again.relays.some((r) => r.state !== "answered")) return { state: "unchecked", why: "slow", answered: answered.length, of: urls.length };
     answered.push(...slow);
   }
-  if (answered.length < Math.ceil(urls.length / 2)) return { state: "unchecked", why: "too-few", answered: answered.length, of: urls.length };
+  const counted = (list: string[]) => list.filter((url) => !(params.uncounted ?? UNCOUNTED_VAULT_RELAYS).includes(url)).length;
+  const of = counted(urls);
+  if (counted(answered) === 0 || counted(answered) < Math.ceil(of / 2)) return { state: "unchecked", why: "too-few", answered: counted(answered), of };
   return { state: "free", writeUrls: answered };
 }
 
