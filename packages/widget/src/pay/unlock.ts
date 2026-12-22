@@ -32,7 +32,7 @@ export class PartPaidError extends Error {
 
 export class PurchaseError extends Error {
   constructor(
-    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn",
+    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear",
     message: string,
     /** The service's own word for why it refused, where it gave one. Never shown: it picks the words that are. */
     public readonly serviceCode = ""
@@ -370,6 +370,14 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   return client;
 }
 
+/** What the wallet says when the mint was never asked to pay: nothing can have gone. */
+const NEVER_ASKED = ["no-wallet", "not-enough", "bad-input"];
+/**
+ * The wallet stopped without knowing whether the mint paid (no answer, or "not yet"). That is not "nothing was paid":
+ * the payment may still arrive, so the order must be kept, or asking again would make a second one beside it.
+ */
+const notKnown = (err: unknown): boolean => (err as { name?: unknown } | null)?.name === "EcashError" && !NEVER_ASKED.includes(String((err as { code?: unknown }).code));
+
 /**
  * Pay what is left of a plan and unlock it. `pay` pays one invoice from the
  * person's wallet and gives the proof where there is one. Each part is paid
@@ -412,7 +420,9 @@ export async function completePurchase(input: {
     if (leg.status === "settled") continue;
     if (leg.status === "expired") throw new PurchaseError("expired", "This offer ran out before it was paid. Ask again from the site for a new one.");
     input.progress?.({ paying: leg });
-    const paid = await input.pay(leg);
+    const paid = await input.pay(leg).catch((err: unknown) => {
+      throw notKnown(err) ? new PurchaseError("unclear", "Your mint didn't say whether this was paid. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes, and anything that was paid is counted.") : err;
+    });
     paidSats += leg.sats;
     if (typeof paid.preimage === "string" && HEX64.test(paid.preimage)) proofs.push(paid.preimage);
     let settled = false;

@@ -3,6 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
 import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
+import { EcashError } from "../ecash/wallet.js";
 import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
@@ -330,6 +331,30 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     // Nothing paid at all: the plain error, and no word of money having gone.
     const none = await client.quote(readListing(service.listing({ d: "none", priceSats: 500, seller: made.seller }).event, `30078:${made.seller.getPublicKey()}:none`, services)!);
     await expect(completePurchase({ client, listing: { ...halfListing, coordinate: `30078:${made.seller.getPublicKey()}:none` }, plan: none, wait: async () => {}, pay: async () => { throw new Error("the mint refused"); } })).rejects.toThrow("the mint refused");
+  });
+
+  it("says it isn't known, never that nothing was paid, where the mint gave no clear answer; asked again, it is the same order", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "unclear", priceSats: 500 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer));
+    const plan = await client.quote(listing);
+    const stops = (code: "mint" | "not-paid" | "unsaved" | "not-enough") => completePurchase({ client, listing, plan, wait: async () => {}, pay: async () => { throw new EcashError(code, "the wallet's words"); } });
+    for (const code of ["mint", "not-paid", "unsaved"] as const) await expect(stops(code), code).rejects.toMatchObject({ name: "PurchaseError", code: "unclear" });
+    // The mint was never asked: nothing can have gone, and the wallet's own words are said.
+    await expect(stops("not-enough")).rejects.toMatchObject({ name: "EcashError", code: "not-enough" });
+    // Kept, the order is taken up again while the payment is on its way: the same invoices, which can't be paid twice.
+    const again = await client.resume(listing, plan.order);
+    expect(again?.order).toBe(plan.order);
+    expect(again?.legs.map((leg) => leg.invoice)).toEqual(plan.legs.map((leg) => leg.invoice));
+    // It arrived after all: counted, and only what is left is paid.
+    const first = [...plan.legs].find((leg) => leg.role === "service")!;
+    paid.add(first.invoice);
+    const later = await client.resume(listing, plan.order);
+    const payments: string[] = [];
+    await completePurchase({ client, listing, plan: later!, wait: async () => {}, pay: async (leg) => (payments.push(leg.invoice), paid.add(leg.invoice), {}) });
+    expect(payments).toEqual(plan.legs.filter((leg) => leg !== first).map((leg) => leg.invoice));
   });
 
   it("believes a payment plan only as far as it matches what was asked", () => {
