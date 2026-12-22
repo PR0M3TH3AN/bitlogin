@@ -459,6 +459,7 @@
         <dl id="shop-lines" class="ecash-lines"></dl>
         <p class="ecash-plain">You get a receipt, signed by <span id="shop-service"></span> and kept with your account. <span id="shop-lasts"></span></p>
         <p id="shop-short" class="connect-warning" hidden></p>
+        <p id="shop-finish-words" class="ecash-plain" hidden></p>
         <p class="connect-small">A Lightning payment can't be taken back. A refund is the seller's to give.</p>
         <div class="cta-row">
           <button id="shop-no" class="btn secondary" type="button">Don't buy</button>
@@ -475,6 +476,17 @@
       <div class="cta-row">
         <button id="shop-hide" class="btn secondary" type="button">Not now</button>
         <button id="shop-show" class="btn primary" type="button">Show the receipt</button>
+      </div>
+    </div>
+    <!-- Every part is paid: it is finished whatever the listing says by now, and nothing here can charge. -->
+    <div data-shop="collect" class="approval-transaction" hidden>
+      <h1>Finish this purchase?</h1>
+      <p id="shop-collect-title" class="shop-title"></p>
+      <p id="shop-collect-paid" class="ecash-quiet"></p>
+      <p id="shop-collect-words" class="ecash-plain"></p>
+      <div class="cta-row">
+        <button id="shop-collect-no" class="btn secondary" type="button">Not now</button>
+        <button id="shop-collect-yes" class="btn primary" type="button">Finish, nothing more to pay</button>
       </div>
     </div>
     <div data-shop="working" hidden><p id="shop-working" class="ecash-waiting" role="status"></p></div>

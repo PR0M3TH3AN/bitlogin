@@ -498,7 +498,10 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 240_000);
 
-  it("every part paid and the page closed before the receipt came: Purchases finishes it, and nothing more is paid", async () => {
+  it.each([
+    ["collected by itself", "static"],
+    ["its listing withdrawn since, a provider's work to start: at a press, which says so", "execution"]
+  ] as const)("every part paid and the page closed before the receipt came: %s, and nothing more is paid", async (_how, mode) => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
     selling = shop;
@@ -507,7 +510,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       const context = await browser.newContext({ serviceWorkers: "block" });
       const page = await made(context);
       await fundWallet(context, mint);
-      const lamp = shop.listing({ d: "a-lamp-all-paid", priceSats: 500, title: "A lamp" });
+      const lamp = shop.listing({ d: "a-lamp-all-paid", priceSats: 500, title: "A lamp", mode });
       await publish(lamp.event);
       const at = await freshWorld();
       await page.evaluate((to) => (window as any).goTo(to), at);
@@ -529,15 +532,26 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await page.close();
       await context.unroute(/\/v1\/orders\/[^/]+\/unlock$/u);
 
+      const unlocks = () => shop.requests.filter((r) => r.endsWith("/unlock")).length;
       const later = await context.newPage();
-      await later.goto(`${signIn}/connect/#purchases`);
-      await later.locator("#library-open li").filter({ hasText: "A lamp" }).getByRole("button", { name: "Finish" }).click();
-      const yes = later.locator("#shop-yes");
-      await yes.waitFor({ state: "visible" });
-      expect(await yes.innerText()).toBe("Finish, nothing more to pay");
-      expect(await later.locator("#shop-short").isVisible()).toBe(false);
-      await later.waitForTimeout(1200);
-      await yes.click();
+      if (mode === "execution") {
+        shop.withdraw(lamp.coordinate);
+        await publish(lamp.seller.signEvent({ kind: 30078, created_at: lamp.event.created_at + 1, content: lamp.event.content, tags: lamp.event.tags.map((t) => (t[0] === "status" ? ["status", "withdrawn"] : t)) }));
+        const looked = later.waitForResponse((r) => /\/v1\/orders\/[^/]+$/u.test(r.url()) && r.request().method() === "GET");
+        await later.goto(`${signIn}/connect/#purchases`);
+        await looked;
+        await later.waitForTimeout(2000);
+        expect(unlocks(), "no work is started by itself").toBe(0);
+        await later.locator("#library-open li").filter({ hasText: "A lamp" }).getByRole("button", { name: "Finish" }).click();
+        const yes = later.locator("#shop-collect-yes");
+        await yes.waitFor({ state: "visible" });
+        expect(await yes.innerText()).toBe("Finish, nothing more to pay");
+        expect(await later.locator("#shop-collect-words").innerText()).toBe("This starts the work you paid for.");
+        if (SHOTS) await later.screenshot({ path: join(SHOTS, "finish-paid.png") });
+        await later.waitForTimeout(1200);
+        expect(unlocks()).toBe(0);
+        await yes.click();
+      } else await later.goto(`${signIn}/connect/#purchases`);
       await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor({ timeout: 60_000 });
       await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
       expect(order.state).toBe("fulfilled");
@@ -1028,8 +1042,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await own.page.waitForTimeout(61_000);
       const later = await context.newPage();
       await later.goto(`${signIn}/connect/#purchases`);
-      if (paidFirst === 2 && answered) {
-        // The service had finished it: its receipt is found there, and nothing is left to press.
+      if (paidFirst === 2) {
+        // Paid in full: the service had finished it, or it is collected by itself. Nothing is left to press.
         await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor();
         await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
         await later.reload();
@@ -1037,7 +1051,6 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         await later.locator("#library-open li").filter({ hasText: "A lamp" }).getByRole("button", { name: "Finish" }).click();
         const yes = later.locator("#shop-yes");
         await yes.waitFor({ state: "visible" });
-        if (paidFirst === 2) expect(await yes.innerText()).toBe("Finish, nothing more to pay");
         await later.waitForTimeout(1200);
         await yes.click();
       }

@@ -143,6 +143,18 @@ export function readListing(event: unknown, coordinate: string, services: readon
   };
 }
 
+/**
+ * What finishing a purchase of it does, in its seller's word: "static" hands over what is ready, "execution" starts a
+ * provider's work. Read of a listing withdrawn since, too. "" where the note isn't that listing, or doesn't say.
+ */
+export function deliveryModeOf(event: unknown, coordinate: string): string {
+  const wanted = cleanCoordinate(coordinate);
+  const e = event as NostrEvent | null;
+  if (!wanted || !e || typeof e !== "object" || !Array.isArray(e.tags) || !verifyNostrEvent(e)) return "";
+  if (e.kind !== LISTING_KIND || e.pubkey !== sellerOf(wanted) || `30078:${e.pubkey}:${tag(e, "d")}` !== wanted) return "";
+  return tag(e, "br:delivery-mode").slice(0, 40);
+}
+
 export interface Receipt {
   /** The receipt itself, whole and unchanged: it is what a world checks. */
   event: NostrEvent;
