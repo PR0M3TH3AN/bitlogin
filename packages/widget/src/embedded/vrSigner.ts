@@ -320,6 +320,8 @@ export function createVrHandler(deps: {
       lines: plan.legs.map((leg) => ({ role: leg.role, sats: leg.sats, paid: leg.status === "settled", ...(leg.label ? { label: leg.label } : {}) }))
     } as SignerReply);
   };
+  /** Paid, and only the wallet's own copy couldn't be written (ecash/wallet.ts). */
+  const unsaved = (err: unknown) => (err as { code?: unknown } | null)?.code === "unsaved";
   /**
    * The press on an invoice. Where the mint doesn't say whether it was paid, in time or at all, that is what is said:
    * never the mint's own error, which reads as "nothing went". The payment itself goes on, and the phone is told if it
@@ -338,11 +340,11 @@ export function createVrHandler(deps: {
       const code = String((err as { code?: unknown } | null)?.code ?? "");
       if (NEVER_ASKED.includes(code)) throw err;
       // Paid, and only the wallet's own copy couldn't be written: the world hears that it was paid.
-      if (code === "unsaved") {
+      if (unsaved(err)) {
         tellPhone(h, quoted.amount);
         return deps.say({ t: "paid", id } as SignerReply);
       }
-      work.then((paid) => tellPhone(h, paid.paid + paid.fee), () => {});
+      work.then((paid) => tellPhone(h, paid.paid + paid.fee), (after) => unsaved(after) && tellPhone(h, quoted.amount));
       return refuse(id, "Your mint didn't say whether this was paid. Check your wallet in a few minutes before you pay it again.");
     }
   };
@@ -371,7 +373,10 @@ export function createVrHandler(deps: {
         pay: async (leg) => {
           const quoted = c.quotes.get(leg.hash) ?? (await w.quote(leg.invoice));
           if (quoted.amount !== leg.sats) throw new Error("A part of the payment plan changed. Nothing more was spent.");
-          const paid = await w.pay(quoted as never);
+          const paid = await w.pay(quoted as never).catch((err: unknown) => {
+            if (unsaved(err)) tellPhone(h, leg.sats);
+            throw err;
+          });
           if (over) tellPhone(h, paid.paid + paid.fee);
           else spent += paid.paid + paid.fee;
           return paid;

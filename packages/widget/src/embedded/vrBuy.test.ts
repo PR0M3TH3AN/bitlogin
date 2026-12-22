@@ -363,6 +363,22 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       await expect.poll(() => f.notices.length, { timeout: 20_000 }).toBe(2);
       expect(f.notices[1]).toBeGreaterThan(0);
 
+      // ---- Paid late, and the wallet's own copy can't be written: the phone hears of it all the same.
+      const roll = f.store.roll;
+      gate = held();
+      melting(async (go) => {
+        await gate;
+        f.store.roll = async () => {
+          throw new Error("no room");
+        };
+        return go();
+      });
+      expect(await press({ t: "pay", invoice: mint.invoice(30) })).toMatchObject({ t: "refused", words: UNKNOWN });
+      expect(f.notices).toHaveLength(2);
+      answer();
+      await expect.poll(() => f.notices.slice(2), { timeout: 20_000 }).toEqual([30]);
+      f.store.roll = roll;
+
       // ---- The line to the mint is lost: said the same way, never as the mint's own error.
       melting(async () => {
         throw new TypeError("network");
