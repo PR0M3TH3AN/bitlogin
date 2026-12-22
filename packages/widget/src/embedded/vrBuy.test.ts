@@ -114,7 +114,8 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         receipts: async () => ({ receipts: [...kept], offline: false, unsaved: false }),
         keep: async (more: typeof kept) => (kept.push(...more), { receipts: [...kept], offline: false, unsaved: false }),
         settings: async () => ({ limitSats: o.limitSats ?? 1000, orders: [...orders] }),
-        keepOrder: async (order: (typeof orders)[number]) => void orders.push(order),
+        // As the account keeps them (paySettings.ts): a newer one for the same listing takes the older one's place.
+        keepOrder: async (order: (typeof orders)[number]) => void orders.splice(0, orders.length, ...orders.filter((kept) => !(kept.listing === order.listing && kept.service === order.service)), order),
         dropOrder: async (order: string) => void orders.splice(0, orders.length, ...orders.filter((kept) => kept.order !== order))
       }
     } as unknown as HeadlessSigner;
