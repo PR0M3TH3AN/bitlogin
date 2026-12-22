@@ -118,7 +118,7 @@ describe.skipIf(!playwright)("your relays", () => {
         w.checkReplicaHealth = () => (first ? Promise.resolve(look()) : new Promise((done) => (first = () => done(look()))));
         w.repairReplicas = async (to: string[]) => {
           rows = rows.map((r) => (to.includes(r.relayUrl) && r.relayUrl !== "wss://relay.snort.social" ? { ...r, credential: "current", recovery: "current" } : r));
-          return { relays: [] };
+          return { relays: to.map((relayUrl) => ({ relayUrl, credential: { ok: true, message: "" }, recovery: { ok: true, message: "" } })) };
         };
         w.relaysChange = async ({ stop = [] }: { stop?: string[] }) => {
           stopped = [...stopped, ...stop];
@@ -147,6 +147,10 @@ describe.skipIf(!playwright)("your relays", () => {
       await widget.locator('[data-action="relays-tidy"]').click();
       await widget.locator(".relays-said", { hasText: "You stopped using" }).waitFor();
       await picture("3-after-tidy");
+      // Sent once more to the one that took it and didn't keep it.
+      await widget.locator('[data-action="relays-send"]').click();
+      await widget.getByText("Took it twice, but didn't keep it. We suggest you stop using it.").waitFor();
+      await picture("3b-second-send");
       await widget.locator('[data-action="relays-public"]').evaluate((b) => b.closest("details")!.setAttribute("open", ""));
       await widget.locator('[data-action="relays-public"]').click();
       await widget.getByText("2 you added stay.").waitFor();
@@ -175,17 +179,17 @@ describe.skipIf(!playwright)("your relays", () => {
       await answer.waitFor({ timeout: 60_000 });
       expect(await answer.innerText()).toMatch(/^Your account is safe\.\s+6 relays keep a copy\.$/u);
       const missing = widget.locator(".relay-group", { hasText: "Missing a copy" });
-      const notWorking = widget.locator(".relay-group", { hasText: "Not working" });
+      const notWorking = widget.locator(".relay-group", { hasText: "Trouble right now" });
       expect(await missing.locator(".relay-row").count()).toBe(2);
       expect(await notWorking.locator(".relay-row").count()).toBe(1);
-      expect(await notWorking.innerText()).toContain("Didn't answer");
+      expect(await notWorking.innerText()).toContain("Didn't answer just now.");
       expect(await notWorking.locator(".relay-act:visible").count(), "one bad look is no reason to stop").toBe(0);
       expect(await widget.locator(".card").innerText()).not.toContain("WebSocket");
 
       // ---- Sent to both: one keeps it, one won't, and only now is there something to advise.
       await widget.locator('[data-action="relays-send"]').click();
-      await widget.getByText("Sent to 2. 1 of them keeps it now.").waitFor({ timeout: 60_000 });
-      expect(await notWorking.innerText()).toContain("Won't take it: refused by test relay. We suggest you stop using it.");
+      await widget.getByText("Sent your account to 2. 1 of them keeps it now.").waitFor({ timeout: 60_000 });
+      expect(await notWorking.innerText()).toContain("Won't take your account. We suggest you stop using it.");
       expect(await answer.innerText()).toContain("7 relays keep a copy.");
 
       // ---- One press for both kinds of thing.

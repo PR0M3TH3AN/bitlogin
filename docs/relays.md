@@ -37,12 +37,13 @@ and nowhere else. The marker that ends an old password goes to every relay.
 account is safe." Two or three: "Kept, but thinly." Fewer: red. It counts the
 copy that fewest relays hold. A relay that is down never changes the colour.
 
-**Three groups:** missing a copy (with "Send it to these"), not working, and
-keeping your account (folded). What a developer would ask is under each relay's own row.
+**Three groups:** missing a copy (with "Send your account to these"),
+trouble right now, and keeping your account (folded). What a developer would ask is under each relay's own row.
 
 **Advice to stop** is never given for one bad look: only after three
-different days without an answer, or two times a relay said yes and had lost
-the copy when asked ten minutes later or more, or a refusal by its own rules. The
+different days without an answer, or two times a relay said yes and didn't
+have the copy (at once, for two sends in one visit; else when asked ten
+minutes later or more), or a refusal by its own rules. The
 two resting relays are advised against at once. A look in which no relay
 answered counts against none. What was seen is kept sealed in this browser.
 

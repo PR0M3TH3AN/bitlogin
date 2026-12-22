@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReplicaStatus } from "@bitlogin/core/account";
 import type { RelayAdvice, RelaysLook } from "./worker/protocol.js";
-import { relayGroups, relaysAnswer, sentWords, tidyUp } from "./relaysPage.js";
+import { notKeptNow, relayGroups, relaysAnswer, sentWords, tidyUp } from "./relaysPage.js";
 import { shortRelayList, trialWords } from "./worker/relayChoices.js";
 
 const BIT = "wss://relay.bitblocks.network";
@@ -13,6 +13,8 @@ const look = (states: Record<string, [ReplicaStatus, ReplicaStatus]>, advice: Re
   return { relays, totalCount: relays.length, reachableCount: 0, credentialCurrentCount: count("credential"), recoveryCurrentCount: count("recovery"), checkedAt: 0, advice, added: [], stopped: [] };
 };
 const many = (n: number, state = G) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`wss://r${i}.example`, state]));
+
+const NO: [ReplicaStatus, ReplicaStatus] = ["missing", "missing"];
 
 describe("the answer", () => {
   it("is safe with four, however many others are down", () => {
@@ -44,8 +46,8 @@ describe("the three groups", () => {
   it("puts each where its next step is, BitRelay first", () => {
     const groups = relayGroups(all);
     expect(groups.keeping.map((r) => r.name)).toEqual(["BitRelay", "good"]);
-    expect(groups.missing.map((r) => r.says)).toEqual(["Doesn't keep your recovery copy", "Doesn't keep it"]);
-    expect(groups.notWorking.map((r) => [r.says, r.advised])).toEqual([["Didn't answer", false], ["Hasn't answered since 18 November. We suggest you stop using it.", true]]);
+    expect(groups.missing.map((r) => r.says)).toEqual(["Has no recovery copy", "Has no copy"]);
+    expect(groups.notWorking.map((r) => [r.says, r.advised])).toEqual([["Didn't answer just now.", false], ["Hasn't answered since 18 November. We suggest you stop using it.", true]]);
     expect(tidyUp(groups)).toEqual({ stop: ["wss://dead"], send: ["wss://half", "wss://none"], words: "Tidy up: stop using 1, send to 2" });
     expect(tidyUp({ ...groups, missing: [] })).toBeNull();
   });
@@ -57,11 +59,31 @@ describe("the three groups", () => {
   it("never advises against one that keeps both now", () => {
     expect(relayGroups(look({ "wss://a": G }, { "wss://a": { why: "loses" } })).keeping[0]).toMatchObject({ advised: false, says: "Keeps both copies" });
   });
-  it("gives a relay's own reason, cleaned and cut", () => {
-    const refused = (url: string, message: string) => relayGroups(look({ [url]: ["missing", "missing"] }), [{ relayUrl: url, credential: { ok: false, message }, recovery: { ok: false, message } }]).missing[0]!.says;
-    expect(refused("wss://a", "blocked: pubkey is not in our web of trust")).toBe("Won't take it: pubkey is not in our web of trust");
-    expect(refused("wss://a", `error: a\u0000b\n${"x".repeat(400)}`).length).toBeLessThan(170);
-    expect(refused("wss://a", "timeout: no OK received from relay")).toBe("Doesn't keep it");
+  it("says a relay won't in our words, with its own behind the row, cleaned and cut", () => {
+    const refused = (message: string) => relayGroups(look({ "wss://a": NO }), [{ relayUrl: "wss://a", credential: { ok: false, message }, recovery: { ok: false, message } }]).missing[0]!;
+    const row = refused("blocked: pubkey is not in our web of trust");
+    expect(row.says).toBe("Won't take your account.");
+    expect(row.technical).toContain("blocked: pubkey is not in our web of trust");
+    expect(refused(`error: a\u0000b\n${"x".repeat(400)}`).technical.at(-1)!.length).toBeLessThan(170);
+    expect(refused("timeout: no OK received from relay").says).toBe("Has no copy");
+    // Known from an earlier visit: the same, with its words kept from then.
+    const [before] = relayGroups(look({ "wss://a": NO }, { "wss://a": { why: "refuses", said: "blocked: not in our web of trust" } })).notWorking;
+    expect(before).toMatchObject({ says: "Won't take your account. We suggest you stop using it.", advised: true });
+    expect(before!.technical.at(-1)).toBe("blocked: not in our web of trust");
+  });
+  it("a copy taken and not kept is said, and the second time it is advised against", () => {
+    const yes = [{ relayUrl: "wss://a", credential: { ok: true, message: "" }, recovery: { ok: true, message: "" } }];
+    const lost = look({ "wss://a": NO });
+    const once = notKeptNow(new Map(), yes, lost);
+    expect(relayGroups(lost, yes, once).missing[0]).toMatchObject({ says: "Took it, but didn't keep it.", advised: false });
+    const twice = notKeptNow(once, yes, lost);
+    const groups = relayGroups(lost, null, twice);
+    expect(groups.missing, "not offered for a third send").toEqual([]);
+    expect(groups.notWorking[0]).toMatchObject({ says: "Took it twice, but didn't keep it. We suggest you stop using it.", advised: true });
+    // Kept, silent, or refused: none of them is a copy taken and lost.
+    expect(notKeptNow(new Map(), yes, look({ "wss://a": G })).size + notKeptNow(new Map(), yes, look({ "wss://a": X })).size).toBe(0);
+    expect(notKeptNow(new Map(), [{ ...yes[0]!, credential: { ok: false, message: "no" }, recovery: { ok: false, message: "no" } }], lost).size).toBe(0);
+    expect(relayGroups(look({ "wss://a": G }), null, twice).keeping).toHaveLength(1);
   });
   it("BitRelay's full day is no fault: apart from the rest, with nothing to press", () => {
     const no = { ok: false, message: "rate-limited: this network's writes are full for today" };
@@ -72,7 +94,7 @@ describe("the three groups", () => {
   });
   it("counts a re-send by what is there afterwards", () => {
     const after = look({ "wss://a": G, "wss://b": ["missing", "current"], "wss://c": G });
-    expect(sentWords(["wss://a", "wss://b"], after)).toBe("Sent to 2. 1 of them keeps it now.");
+    expect(sentWords(["wss://a", "wss://b"], after)).toBe("Sent your account to 2. 1 of them keeps it now.");
     expect(sentWords(["wss://a", "wss://c"], after)).toBe("Sent. All 2 keep it now.");
     expect(sentWords(["wss://b"], after)).toBe("Sent, but b doesn't keep it.");
   });

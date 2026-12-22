@@ -18,7 +18,7 @@ import { chooseWalletViaBitcoinConnect } from "./vault/bitcoinConnect.js";
 import type { PublicRelays, RecoverResult, RelaysLook, RepairReplicasResult, VaultConnectionSummary } from "./worker/protocol.js";
 import { buildVaultIntegrityWarnings } from "./vault/integrityWarnings.js";
 import { buildKeyBackupText } from "./replicaHealth.js";
-import { relayGroups, relayName, relaysAnswer, sentWords, tidyUp, type RelayRow } from "./relaysPage.js";
+import { notKeptNow, relayGroups, relayName, relaysAnswer, sentWords, tidyUp, type RelayRow } from "./relaysPage.js";
 import { detectForeignNip07Provider, Nip07Signer } from "./signers/nip07.js";
 import { Nip46Signer } from "./signers/nip46.js";
 import type { Signer, SignerCapabilities, SignerMethod } from "./signers/types.js";
@@ -330,6 +330,9 @@ export class BitLoginAuthElement extends HTMLElement {
   /** Each relay's reply to the last re-send, so a refusal can be shown in the
    *  relay's own words. Cleared whenever a fresh check starts. */
   private replicaRepairReplies: RepairReplicasResult["relays"] | null = null;
+  /** How often in this visit a relay took a copy and didn't have it afterwards. */
+  private relaysNotKept: Map<string, number> = new Map();
+  private relaysNotKeptOf = "";
 
   // Brief animated brass-seal stamp (matching the widget's own brand mark) shown once over
   // the destination screen right after a real security-relevant success -- see flashSuccess().
@@ -1558,7 +1561,7 @@ export class BitLoginAuthElement extends HTMLElement {
       case "relays-use":
         return this.relaysWork("Saving your choice…", { use: [target.dataset.relay!] });
       case "relays-tidy": {
-        const tidy = this.replicaHealth && tidyUp(relayGroups(this.replicaHealth, this.replicaRepairReplies));
+        const tidy = this.replicaHealth && tidyUp(relayGroups(this.replicaHealth, this.replicaRepairReplies, this.relaysNotKept));
         return tidy ? this.relaysWork("Tidying up…", tidy) : undefined;
       }
       case "relays-public":
@@ -2839,6 +2842,10 @@ export class BitLoginAuthElement extends HTMLElement {
     this.replicaRepairReplies = null;
     this.publicRelayList = null;
     this.relayTyped = "";
+    // Kept from look to look, and never carried to another account.
+    const of = this.session?.publicKey ?? "";
+    if (of !== this.relaysNotKeptOf) this.relaysNotKept = new Map();
+    this.relaysNotKeptOf = of;
     this.replicaHealthBusy = "Asking each relay for your account…";
     this.goto("health");
     await this.refreshReplicaHealth();
@@ -2871,7 +2878,10 @@ export class BitLoginAuthElement extends HTMLElement {
       if (work.send?.length) {
         this.replicaRepairReplies = (await this.worker.repairReplicas(work.send)).relays;
         await this.lookAgain();
-        if (this.replicaHealth) said.push(sentWords(work.send, this.replicaHealth));
+        if (this.replicaHealth) {
+          this.relaysNotKept = notKeptNow(this.relaysNotKept, this.replicaRepairReplies, this.replicaHealth);
+          said.push(sentWords(work.send, this.replicaHealth));
+        }
       }
       if (work.stop?.length || work.use?.length) {
         await this.worker.relaysChange({ ...(work.stop ? { stop: work.stop } : {}), ...(work.use ? { use: work.use } : {}) });
@@ -2970,12 +2980,12 @@ export class BitLoginAuthElement extends HTMLElement {
     const top = `${head}${verdict}${working}${this.renderError()}${said}`;
     if (answer.level === "unknown" || answer.level === "stale") return `${top}${again}${backupReminder}`;
 
-    const groups = relayGroups(result, this.replicaRepairReplies);
+    const groups = relayGroups(result, this.replicaRepairReplies, this.relaysNotKept);
     const tidy = tidyUp(groups);
     const send = groups.missing.map((row) => row.url);
     const sendButton =
       send.length > 0
-        ? `<button class="${tidy || answer.level === "safe" ? "secondary" : "primary"}" type="button" data-action="relays-send" data-relays="${escapeHtml(send.join(" "))}" ${off}>${send.length === 1 ? "Send it to this one" : `Send it to these ${send.length}`}</button>`
+        ? `<button class="${tidy || answer.level === "safe" ? "secondary" : "primary"}" type="button" data-action="relays-send" data-relays="${escapeHtml(send.join(" "))}" ${off}>${send.length === 1 ? "Send your account to this one" : `Send your account to these ${send.length}`}</button>`
         : "";
     // Too few copies, or none: the button that mends it comes before anything else on the page.
     const urgent = !tidy && (answer.level === "gone" || answer.level === "danger") ? sendButton : "";
@@ -2983,11 +2993,11 @@ export class BitLoginAuthElement extends HTMLElement {
     const listed = this.publicRelayList;
     const names = (urls: string[]) => escapeHtml(urls.map(relayName).join(", "));
     const publicPart = !listed
-      ? `<p>Other Nostr apps read this list to find you. It is separate from the copies above.</p><button class="secondary" type="button" data-action="relays-public" ${off}>Show my public list</button>`
+      ? `<p>Other Nostr apps read this to find your posts. A short list can make them faster.</p><button class="secondary" type="button" data-action="relays-public" ${off}>Show my public list</button>`
       : listed.now.length === 0
         ? `<p>You have no public list, or no relay answered with it.</p>`
         : listed.short
-          ? `<p><strong>Now, ${listed.now.length}:</strong> ${names(listed.now)}</p><p><strong>Short, ${listed.short.length}:</strong> ${names(listed.short)}</p>${listed.yours > 0 ? `<p>${listed.yours} you added ${listed.yours === 1 ? "stays" : "stay"}.</p>` : ""}<button class="secondary" type="button" data-action="relays-public-save" ${off}>Publish the short list</button>`
+          ? `<p><strong>Now, ${listed.now.length}:</strong> ${names(listed.now)}</p><p><strong>Short, ${listed.short.length}:</strong> ${names(listed.short)}</p>${listed.yours > 0 ? `<p>${listed.yours} you added ${listed.yours === 1 ? "stays" : "stay"}.</p>` : ""}<p>Posts that are only on a relay left out can be harder to find.</p><button class="secondary" type="button" data-action="relays-public-save" ${off}>Publish the short list</button>`
           : `<p><strong>${listed.now.length}:</strong> ${names(listed.now)}</p><p>There is nothing to shorten.</p>`;
     return `
       ${top}
@@ -2995,7 +3005,7 @@ export class BitLoginAuthElement extends HTMLElement {
       ${tidy ? `<button class="primary" type="button" data-action="relays-tidy" ${off}>${escapeHtml(tidy.words)}</button>` : ""}
       ${groups.missing.length > 0 ? `<section class="relay-group"><h3>Missing a copy</h3>${list(groups.missing, () => false)}${urgent ? "" : sendButton}</section>` : ""}
       ${groups.later.length > 0 ? `<p class="small">BitRelay has no room for a copy today. BitLogin tries again another day.</p>` : ""}
-      ${groups.notWorking.length > 0 ? `<section class="relay-group"><h3>Not working</h3>${list(groups.notWorking, (row) => row.advised)}</section>` : ""}
+      ${groups.notWorking.length > 0 ? `<section class="relay-group"><h3>Trouble right now</h3>${list(groups.notWorking, (row) => row.advised)}</section>` : ""}
       ${groups.keeping.length > 0 ? `<details class="relay-fold"><summary>Keeping your account <span>${groups.keeping.length}</span></summary>${list(groups.keeping.map((row) => ({ ...row, says: "" })), () => false)}</details>` : ""}
       ${
         result.stopped.length > 0

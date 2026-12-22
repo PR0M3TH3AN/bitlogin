@@ -407,7 +407,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await widget.locator('[data-action="health-recheck"]').click();
         await widget.locator('[data-action="relays-send"]').waitFor({ timeout: 30_000 });
         expect(await answer.innerText()).toContain("Your account needs sending again.");
-        expect(await widget.locator('[data-action="relays-send"]').innerText()).toBe("Send it to these 3");
+        expect(await widget.locator('[data-action="relays-send"]').innerText()).toBe("Send your account to these 3");
 
         await widget.locator('[data-action="relays-send"]').click();
         await widget.getByText("Sent. All 3 keep it now.").waitFor({ timeout: 30_000 });

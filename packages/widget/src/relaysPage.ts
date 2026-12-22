@@ -57,27 +57,29 @@ export interface RelayRow {
 }
 
 const dayWords = (seconds: number): string => new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-/** A relay's own reason, without the machine's word in front of it. */
-const reason = (said: string): string => cleanRelayText(said.replace(/^(blocked|restricted|pow|auth-required|error|invalid|rate-limited):\s*/iu, "")).replace(/[.\s]+$/u, "");
 
 function adviceWords(advice: RelayAdvice): string {
   const suggest = "We suggest you stop using it.";
-  if (advice.why === "loses") return `Said yes twice, then lost your copy. ${suggest}`;
-  if (advice.why === "refuses") return `Won't take it: ${reason(advice.said) || "it gave no reason"}. ${suggest}`;
+  if (advice.why === "loses") return `Took it twice, but didn't keep it. ${suggest}`;
+  if (advice.why === "refuses") return `Won't take your account. ${suggest}`;
   return `${advice.since ? `Hasn't answered since ${dayWords(advice.since)}` : `Didn't answer on ${advice.days ?? 3} different days`}. ${suggest}`;
 }
 
-function rowWords(r: RelayReplicaHealth, sent?: RebroadcastResult["relays"][number]): string {
-  if (r.credential === "unreachable" && r.recovery === "unreachable") return "Didn't answer";
+/** A relay's own no, not a connection that failed. */
+const refused = (reply: { ok: boolean; message: string }): boolean => !reply.ok && !/^(timeout|no reply|held back|WebSocket|Timed out|Not )/u.test(reply.message);
+
+function rowWords(r: RelayReplicaHealth, sent: RebroadcastResult["relays"][number] | undefined, notKept: number): string {
+  if (r.credential === "unreachable" && r.recovery === "unreachable") return "Didn't answer just now.";
   const lacks = (["credential", "recovery"] as const).filter((copy) => r[copy] !== "current");
   if (lacks.length === 0) return "Keeps both copies";
-  const no = sent && [sent.credential, sent.recovery].find((reply) => !reply.ok);
-  if (no && !/^(timeout|no reply|held back|WebSocket|Timed out|Not )/u.test(no.message)) return `Won't take it: ${reason(no.message) || "it gave no reason"}`;
+  const no = sent && [sent.credential, sent.recovery].some(refused);
+  if (no) return "Won't take your account.";
+  if (notKept > 0) return "Took it, but didn't keep it.";
   const names = { credential: "sign-in copy", recovery: "recovery copy" };
   if (lacks.some((copy) => r[copy] === "newer" || r[copy] === "older")) return "Has a different copy";
-  if (lacks.length === 2 && lacks.every((copy) => r[copy] === "missing")) return "Doesn't keep it";
+  if (lacks.length === 2 && lacks.every((copy) => r[copy] === "missing")) return "Has no copy";
   const [copy] = lacks.filter((c) => r[c] === "missing");
-  return copy ? `Doesn't keep your ${names[copy]}` : `Didn't answer about your ${names[lacks[0]!]}`;
+  return copy ? `Has no ${names[copy]}` : `Didn't answer about your ${names[lacks[0]!]}`;
 }
 
 export interface RelayGroups {
@@ -88,28 +90,43 @@ export interface RelayGroups {
   later: RelayRow[];
 }
 
-export function relayGroups(look: RelaysLook, sent?: RebroadcastResult["relays"] | null): RelayGroups {
+/**
+ * How often in this visit each relay said yes to a copy it then didn't have. Counted on from `before`, after a send
+ * and a new look: a relay that didn't answer the look counts for nothing.
+ */
+export function notKeptNow(before: ReadonlyMap<string, number>, sent: RebroadcastResult["relays"], look: ReplicaHealthResult): Map<string, number> {
+  const next = new Map(before);
+  for (const reply of sent) {
+    const now = look.relays.find((r) => r.relayUrl === reply.relayUrl);
+    if (now && (["credential", "recovery"] as const).some((copy) => reply[copy].ok && now[copy] === "missing")) next.set(reply.relayUrl, (next.get(reply.relayUrl) ?? 0) + 1);
+  }
+  return next;
+}
+
+export function relayGroups(look: RelaysLook, sent?: RebroadcastResult["relays"] | null, notKept: ReadonlyMap<string, number> = new Map()): RelayGroups {
   const groups: RelayGroups = { keeping: [], missing: [], notWorking: [], later: [] };
   const state = { current: "there", newer: "a newer one there", older: "an older one there", missing: "not there", unreachable: "no answer" };
   for (const r of look.relays) {
     const reply = sent?.find((one) => one.relayUrl === r.relayUrl);
     const keeps = r.credential === "current" && r.recovery === "current";
     // One that keeps both now is never advised against, whatever it did before.
-    const advice = keeps ? undefined : look.advice[r.relayUrl];
+    const times = notKept.get(r.relayUrl) ?? 0;
+    const advice: RelayAdvice | undefined = keeps ? undefined : (look.advice[r.relayUrl] ?? (times >= 2 ? { why: "loses" } : undefined));
     const row: RelayRow = {
       url: r.relayUrl,
       name: relayName(r.relayUrl),
-      says: advice ? adviceWords(advice) : rowWords(r, reply),
+      says: advice ? adviceWords(advice) : rowWords(r, reply, times),
       advised: Boolean(advice),
       technical: [
         r.relayUrl,
         `Sign-in copy: ${state[r.credential]}. Recovery copy: ${state[r.recovery]}.`,
         ...(r.error ? [cleanRelayText(r.error)] : []),
-        ...(reply ? [...new Set([reply.credential, reply.recovery].filter((one) => !one.ok && one.message).map((one) => cleanRelayText(one.message)))] : [])
+        ...(reply ? [...new Set([reply.credential, reply.recovery].filter((one) => !one.ok && one.message).map((one) => cleanRelayText(one.message)))] : []),
+        ...(advice?.why === "refuses" && !reply ? [cleanRelayText(advice.said) || "It gave no reason."] : [])
       ]
     };
     const silent = r.credential === "unreachable" && r.recovery === "unreachable";
-    const full = isBitRelay(r.relayUrl) && !silent && reply !== undefined && [reply.credential, reply.recovery].some((one) => !one.ok && !/^(timeout|no reply|held back|WebSocket|Timed out|Not )/u.test(one.message));
+    const full = isBitRelay(r.relayUrl) && !silent && reply !== undefined && [reply.credential, reply.recovery].some(refused);
     (keeps ? groups.keeping : full ? groups.later : advice || silent ? groups.notWorking : groups.missing).push(row);
   }
   for (const list of Object.values(groups) as RelayRow[][]) list.sort((a, b) => Number(isBitRelay(b.url)) - Number(isBitRelay(a.url)));
@@ -127,5 +144,5 @@ export function tidyUp(groups: RelayGroups): { stop: string[]; send: string[]; w
 export function sentWords(to: readonly string[], look: ReplicaHealthResult): string {
   const kept = look.relays.filter((r) => to.includes(r.relayUrl) && r.credential === "current" && r.recovery === "current").length;
   if (to.length === 1) return kept === 1 ? `Sent. ${relayName(to[0]!)} keeps it now.` : `Sent, but ${relayName(to[0]!)} doesn't keep it.`;
-  return kept === to.length ? `Sent. All ${kept} keep it now.` : `Sent to ${to.length}. ${kept} of them ${kept === 1 ? "keeps" : "keep"} it now.`;
+  return kept === to.length ? `Sent. All ${kept} keep it now.` : `Sent your account to ${to.length}. ${kept} of them ${kept === 1 ? "keeps" : "keep"} it now.`;
 }
