@@ -3771,6 +3771,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         oldPassword: p.oldPassword,
         newPassword: p.newPassword,
         vaultRelayUrls,
+        // The login name is typed by hand where it isn't known: it must open this account and no other.
+        ...(session.everydayPrivateKey ? { expectPublicKey: getPublicKeyHex(session.everydayPrivateKey) } : {}),
         store,
         acknowledgeRollback: p.acknowledgeRollback
       });

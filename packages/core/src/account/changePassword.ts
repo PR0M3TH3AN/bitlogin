@@ -43,6 +43,8 @@ export interface ChangePasswordParams {
   oldPassword: string;
   newPassword: string;
   vaultRelayUrls: string[];
+  /** The account signed in: a login name and password that open another one are refused, and nothing is changed. */
+  expectPublicKey?: string;
   store?: KeyValueStore;
   minAcknowledgements?: number;
   timeoutMs?: number;
@@ -103,6 +105,9 @@ export async function changePassword(
   }
   const oldPayload = readResult.best.payload!;
   const oldEvent = readResult.best.event;
+  if (params.expectPublicKey !== undefined && oldPayload.operational_public_key !== params.expectPublicKey) {
+    throw new RegistrationFailedError("That login name and password belong to another account. Nothing was changed.");
+  }
 
   // §16.2 step 6: the "old password" supplied here derives its own locator address, distinct
   // from any other password's -- if this device has already seen a newer generation than what
