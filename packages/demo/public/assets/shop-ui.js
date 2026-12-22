@@ -47,6 +47,9 @@ const servicesKnown = () => {
   return tried ? [...lib.UNLOCK_SERVICES, tried] : [...lib.UNLOCK_SERVICES];
 };
 
+/** Where listings are looked for besides the relays a service names: on a local copy, a test relay. */
+const testRelays = () => (local ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : []);
+
 /**
  * Whether a world is told what the person owns, wherever it was bought, without a question each time (2026-12-04,
  * the owner: what you bought goes with you; until then only what was bought from that world). On unless they turn it
@@ -200,6 +203,46 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
   show("loading");
   resize("tall");
 
+  /** Bought: kept before the site hears of it, in this browser first, then on the account's relays. */
+  const handOver = async (bought, order, title, via) => {
+    const saved = await worker.pay.keep([{ event: bought.receipt.event, title, via }]).catch(() => null);
+    await worker.pay.dropOrder(order).catch(() => null);
+    stop(`Bought. ${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`);
+    if (active()) $("shop-nav").hidden = true;
+    setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) }), 1400);
+  };
+  /** Every part is paid: say what finishing does, and finish it at a press. */
+  const askToCollect = (its, begun, paid) => {
+    if (!active()) return;
+    $("shop-collect-title").textContent = begun.title || begun.listing.slice(71);
+    $("shop-collect-paid").textContent = `${sats(paid.sats)} paid. Begun ${day(begun.at)}.`;
+    $("shop-collect-words").textContent = lib.finishWords(paid.finishing, begun.at);
+    $("shop-collect-yes").disabled = false;
+    show("collect");
+    resize("menu");
+    const askedAt = performance.now();
+    const went = { order: begun.order, paidSats: paid.sats };
+    // Paid already, so a site is told that, never "no".
+    moneyMoved = went;
+    $("shop-collect-no").onclick = () => finish({ unconfirmed: went });
+    $("shop-collect-yes").onclick = async () => {
+      if (performance.now() - askedAt < TOO_SOON_MS) return;
+      $("shop-collect-yes").disabled = true;
+      working("Getting what you bought.");
+      if (!(await hold())) return stop("You're signing out, so this wasn't finished. It stays under Purchases.", true);
+      paying(true, went);
+      try {
+        const bought = await lib.unlockPaid(its, begun.listing, begun.order);
+        moneyMoved = null;
+        await handOver(bought, begun.order, begun.title, begun.via || request.site || "");
+      } catch (err) {
+        stop(`${err?.message || "It couldn't be finished just now. Nothing more is owed."} It is kept under Purchases as not finished.`);
+      } finally {
+        paying(false, moneyMoved);
+      }
+    };
+  };
+
   let wallet;
   let listing;
   let client;
@@ -217,8 +260,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     // What was begun, and what a mint was asked to pay of it. Unread, nothing is sold: it could be paid for twice.
     const settingsSoon = worker.pay.settings();
     settingsSoon.catch(() => null);
-    const testRelays = local ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : [];
-    const foundSoon = policiesSoon.then((policies) => worker.pay.listing(request.listing, [...testRelays, ...policies.flatMap((policy) => policy?.relays ?? [])]));
+    const foundSoon = policiesSoon.then((policies) => worker.pay.listing(request.listing, [...testRelays(), ...policies.flatMap((policy) => policy?.relays ?? [])]));
     foundSoon.catch(() => null);
     sellerSoon = worker.pay.profile(lib.sellerOf(request.listing)).catch(() => ({ name: "" }));
     // The receipts first: something already held is never charged for again.
@@ -245,11 +287,26 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       return;
     }
 
+    // One of theirs whose every part is paid is finished whatever its listing says by now, or if it is gone: only
+    // paying needs a listing. No wallet is opened for it.
+    const begunHere = (await settingsSoon).orders.find((order) => order.listing === request.listing) ?? null;
+    let notAsked = false;
+    if (begunHere) {
+      const its = clients.find(({ service }) => service.endpoint === begunHere.service)?.client;
+      const paid = its ? await lib.seenSoon(foundSoon.then((seen) => seen?.event)).then((event) => lib.paidOrder(its, begunHere, event)).catch(() => ((notAsked = true), null)) : null;
+      if (paid) return askToCollect(its, begunHere, paid);
+    }
+
     // The listing, from the relays its service names (and, on a local copy, a test relay where test listings are
     // kept, so none need be put on a public one). Which service is not yet known: each one BitLogin knows was asked.
     const policies = await policiesSoon;
     const found = await foundSoon;
     listing = lib.readListing(found.event, request.listing, services);
+    if (notAsked && (!listing || lib.underFloor(listing))) {
+      const went = (begunHere.paid ?? []).reduce((sum, part) => sum + part.sats, 0);
+      if (went) moneyMoved = { order: begunHere.order, paidSats: went };
+      return stop(`${host(begunHere.service)} didn't answer, so this couldn't be finished just now. Anything you paid still counts, and it stays under Purchases.`, true);
+    }
     if (!listing) return stop(found.event ? "This site asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This site asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so what is for sale couldn't be looked up. Nothing was spent.", !found.event && !found.answered);
     // Its price is divided between several people, which BitLogin can't yet do: it is not sold with that ignored.
     if (listing.shared && !lib.sharesOpenAt(location.origin)) return stop("This is sold with its price shared between several people, which isn't switched on yet. Nothing was spent.");
@@ -383,6 +440,10 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const short = !pretend && owed > 0 && (quotes.size === 0 || have < owed + fees);
     $("shop-short").hidden = !short;
     $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
+    // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
+    const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
+    $("shop-finish-words").hidden = owed > 0;
+    $("shop-finish-words").textContent = owed > 0 ? "" : lib.finishWords(lib.finishing(tagged, tagged), Date.now() / 1000);
     $("shop-yes").hidden = short;
     $("shop-yes").disabled = false;
     $("shop-yes").textContent = owed === 0 ? "Finish, nothing more to pay" : owed < plan.totalSats ? `Pay the ${sats(owed)} that is left` : `Pay ${sats(owed)}`;
@@ -433,12 +494,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
             return settling(wallet.pay(quoted));
           }
         });
-        // Kept before the site hears of it: in this browser first, then on the account's relays.
-        const saved = await worker.pay.keep([{ event: bought.receipt.event, title: listing.title, via: request.site || "" }]).catch(() => null);
-        await worker.pay.dropOrder(plan.order).catch(() => null);
-        stop(`Bought. ${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`);
-        if (active()) $("shop-nav").hidden = true;
-        setTimeout(() => finish({ receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) }), 1400);
+        await handOver(bought, plan.order, listing.title, request.site || "");
       } catch (err) {
         // What was noted as paid goes to the account's relays now, for another device.
         void worker.pay.settings().catch(() => null);
@@ -477,8 +533,14 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
   }
 }
 
+/** Paid orders asked for by themselves since this page was loaded: each once. After that it is the person's press. */
+const askedAlone = new Set();
+/** Which opening of Purchases is on screen: an earlier one draws nothing. */
+let libraryTurn = 0;
 /** What the person has bought, opened on its own from the account page. */
 export async function openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling }) {
+  const turn = ++libraryTurn;
+  const here = () => turn === libraryTurn && (!active || active());
   $("library").hidden = false;
   $("library-list").replaceChildren();
   $("library-open").replaceChildren();
@@ -488,6 +550,7 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
   $("library-tell").checked = tellsWorlds(pubkey);
   $("library-tell").onchange = () => setTellsWorlds(pubkey, $("library-tell").checked);
   $("library-back").onclick = () => {
+    libraryTurn++;
     $("library").hidden = true;
     done();
   };
@@ -565,34 +628,57 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
     void (async () => {
       for (const order of over) await worker.pay.dropOrder(order.order).catch(() => null);
     })();
-    $("library-open-row").hidden = open.length === 0;
-    $("library-open").replaceChildren(
-      ...open.map((order) => {
-        const row = document.createElement("li");
-        const what = document.createElement("span");
-        what.className = "library-what";
-        const name = document.createElement("strong");
-        name.textContent = order.title || order.listing.slice(71);
-        const where = document.createElement("small");
-        where.textContent = `Not finished. ${order.via ? `Begun at ${host(order.via)}, ` : "Begun "}${day(order.at)}.`;
-        what.append(name, where);
-        const go = document.createElement("button");
-        go.type = "button";
-        go.className = "btn secondary";
-        go.textContent = "Finish";
-        go.onclick = () => {
-          $("library").hidden = true;
-          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, hold, settling, done: () => {
-            paying?.(false);
-            if (active && !active()) return;
-            void openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling });
-          } });
-        };
-        row.append(what, go);
-        return row;
-      })
-    );
+    const drawOpen = (open) => {
+      $("library-open-row").hidden = open.length === 0;
+      $("library-open").replaceChildren(...open.map(openRow));
+    };
+    const openRow = (order) => {
+      const row = document.createElement("li");
+      const what = document.createElement("span");
+      what.className = "library-what";
+      const name = document.createElement("strong");
+      name.textContent = order.title || order.listing.slice(71);
+      const where = document.createElement("small");
+      where.textContent = `Not finished. ${order.via ? `Begun at ${host(order.via)}, ` : "Begun "}${day(order.at)}.`;
+      what.append(name, where);
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "btn secondary";
+      go.textContent = "Finish";
+      go.onclick = () => {
+        libraryTurn++;
+        $("library").hidden = true;
+        void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, hold, settling, done: () => {
+          paying?.(false);
+          if (active && !active()) return;
+          void openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling });
+        } });
+      };
+      row.append(what, go);
+      return row;
+    };
+    drawOpen(open);
     drawList(mine, status, asked, false);
+    // One paid in full whose receipt never came is collected now, where that only hands over what is ready
+    // (pay/collect.ts). Nothing here can pay. One it can't collect stays as it is, for a press.
+    let left = open;
+    for (const order of open) {
+      const service = servicesKnown().find((one) => one.endpoint === order.service);
+      if (!service || askedAlone.has(order.order)) continue;
+      if (!here()) return;
+      askedAlone.add(order.order);
+      const client = lib.createUnlockClient(service, keys);
+      const note = async () => (await worker.pay.listing(order.listing, [...testRelays(), ...((await client.policy().catch(() => null))?.relays ?? [])])).event;
+      const bought = await lib.collectAlone(client, order, note, here);
+      if (!bought || (active && !active())) continue;
+      if (!(await worker.pay.keep([{ event: bought.receipt.event, title: order.title, via: order.via }]).catch(() => null))) continue;
+      await worker.pay.dropOrder(order.order).catch(() => null);
+      left = left.filter((one) => one !== order);
+      mine = await kept(worker, pubkey).catch(() => mine);
+      if (!here()) continue;
+      drawOpen(left);
+      drawList(mine, status, asked, false);
+    }
   } catch (err) {
     console.error("bitlogin: purchases couldn't be opened:", err);
     $("library-note").textContent = "Your receipts couldn't be opened just now. Nothing was changed.";

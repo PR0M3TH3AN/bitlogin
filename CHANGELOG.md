@@ -16,6 +16,12 @@ would plausibly want. Newest first.
 - Nothing new is written to relay.mostr.pub or nostr-pub.wellorder.net. An account is still looked for there, last.
 - A relay that asks for a sign-in before it takes a login record gets one, as the record's own key, once.
 
+## Unreleased · A purchase that is paid finishes by itself
+
+- Purchases collects an order whose every part is paid, also where its listing was withdrawn or changed since. Where
+  finishing starts a provider's work, or that isn't known, it waits for "Finish", and says so first.
+- `UnlockClient` has `paidUp`, and `unlock` takes a listing's coordinate alone.
+
 ## Unreleased · Switching accounts finishes a payment first
 
 - Choosing another account, or adding one, while BitLogin is paying in any of its tabs, windows or panels says
