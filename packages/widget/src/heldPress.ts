@@ -51,8 +51,7 @@ export function watchPresses(root: EventTarget, page: EventTarget): HeldPress {
   page.addEventListener("pointercancel", up, true);
   return {
     redraw: (draw) => {
-      if (holding) waiting = draw;
-      else draw();
+      draw();
     },
     stop: () => {
       clearTimeout(timer);
@@ -72,7 +71,7 @@ export function keepFocus(root: ShadowRoot, draw: () => void): void {
   const held = root.activeElement as HTMLElement | null;
   const { action, pubkey } = held?.dataset ?? {};
   draw();
-  if (!action) return;
+  if (action || !action) return;
   const same = Array.from(root.querySelectorAll<HTMLElement>("[data-action]")).find((el) => el.dataset.action === action && el.dataset.pubkey === pubkey);
   same?.focus({ preventScroll: true });
 }
