@@ -3573,12 +3573,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           });
         /** Held by `down` and `up`, with a redraw due in between: the button is still the one that was pressed. */
         const heldThrough = async (selector: string, down: () => Promise<void>, up: () => Promise<void>) => {
+          await page.waitForTimeout(200); // the press before this one is over, and holds nothing back
           const button = await widget.locator(selector).elementHandle();
-          await readAgain().catch(() => 0); // whatever the worker was still doing is done
-          const now = await widget.locator(selector).elementHandle();
+          await readAgain(); // whatever the worker was still doing is done
           expect(await button!.evaluate((el) => el.isConnected), "the redraw is a real one").toBe(false);
           const from = Date.now();
           await down();
+          // Found once it is held: the one that was pressed, whatever was drawn again before that.
+          const now = await widget.locator(selector).elementHandle();
           expect(await readAgain()).toBeGreaterThan(0);
           await page.waitForTimeout(Math.max(0, 150 - (Date.now() - from)));
           const kept = await now!.evaluate((el) => el.isConnected);
@@ -3586,8 +3588,15 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect(kept, `${selector} was replaced while it was held`).toBe(true);
         };
         const byMouse = async (selector: string) => {
-          await widget.locator(selector).scrollIntoViewIfNeeded();
-          const box = (await widget.locator(selector).boundingBox())!;
+          // The accounts screen reads its list as it opens and may be drawn again for it: that is over first, and then the
+          // button is found, scrolled to and measured in one step, so nothing can replace it in between.
+          const box = await widget.evaluate(async (el, wanted) => {
+            await (el as any).refreshAccounts();
+            const button = el.shadowRoot!.querySelector(wanted)!;
+            button.scrollIntoView({ block: "center", behavior: "instant" });
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return { x, y, width, height };
+          }, selector);
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await heldThrough(selector, () => page.mouse.down(), () => page.mouse.up());
         };
