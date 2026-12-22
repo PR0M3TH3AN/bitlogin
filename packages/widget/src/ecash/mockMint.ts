@@ -47,6 +47,8 @@ export interface MockMint {
 }
 
 export interface MockMintOptions {
+  /** Refuse a payment for the proofs it was given before looking at its quote or invoice, as some mints do. */
+  proofsFirst?: boolean;
   /** Sign an output it has signed before, instead of refusing the whole request. Off by default. */
   signsAgain?: boolean;
   /** What it says to an output it has signed before, in place of its usual words and code: by the refusal, from 1. */
@@ -255,6 +257,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     }
     if (method === "POST" && path === "/v1/melt/bolt11") {
       const q = melts.get(body.quote);
+      if (options.proofsFirst && body.inputs.some((i: any) => held(i.secret))) throw Object.assign(new Error("Proofs are pending."), { code: 11002 });
       if (!q || q.state !== "UNPAID") throw new Error("quote not payable");
       // One invoice is paid once, whichever quote asks: on its way or paid already, it is refused.
       if ([...melts.values()].some((other) => other !== q && other.request === q.request && other.state !== "UNPAID")) throw new Error("That invoice is already paid, or on its way.");

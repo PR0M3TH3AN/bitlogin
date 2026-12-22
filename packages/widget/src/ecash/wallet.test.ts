@@ -38,15 +38,15 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
   });
   afterAll(() => mint.close());
 
-  const funded = async (sats: number) => {
+  const funded = async (sats: number, at: MockMint = mint) => {
     const signer = new NostrSigner(generatePrivateKey());
     const { store, events } = storeFor(signer);
     const wallet = createEcashWallet(store);
     await wallet.open();
-    await wallet.addMint(mint.url);
-    const funding = await wallet.fund(mint.url, sats);
+    await wallet.addMint(at.url);
+    const funding = await wallet.fund(at.url, sats);
     expect(await wallet.claim(funding)).toBe(false);
-    mint.payFunding(funding.quote);
+    at.payFunding(funding.quote);
     expect(await wallet.claim(funding)).toBe(true);
     return { wallet, store, events, signer };
   };
@@ -58,6 +58,87 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     const other = createEcashWallet(store);
     await other.open();
     expect(other.balance()).toBe(100);
+  });
+
+  describe("sats waiting on a payment whose end isn't known", () => {
+    /** Told by the mint which proofs it holds, and refused for them first. */
+    let first: MockMint;
+    beforeAll(async () => {
+      first = await startMockMint({ proofsFirst: true });
+    });
+    afterAll(() => first.close());
+    const cut = async (sats: number, at = first) => {
+      const { store } = await funded(sats, at);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      const invoice = at.invoice(10);
+      const quoted = await wallet.quote(invoice);
+      at.nextMelt = "cut";
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "mint" });
+      return { store, wallet, invoice, quoted };
+    };
+    /** Opened with no mint asked yet, so it knows of nothing that waits. With 8 of 20 sats free, 12 always take some that do. */
+    const unasked = async (store: EcashStore) => {
+      const wallet = createEcashWallet(store);
+      await wallet.open({ check: false });
+      return wallet;
+    };
+
+    it("the next payment is made with others, here and once opened again, and none is lost from the wallet", async () => {
+      const { store, wallet } = await cut(1000);
+      expect(wallet.waiting(first.url)).toBe(12);
+      expect(wallet.balance()).toBe(1000);
+      const next = first.invoice(10);
+      await wallet.pay(await wallet.quote(next));
+      expect(first.paid).toContain(next);
+      expect(wallet.balance()).toBe(989);
+      const again = createEcashWallet(store);
+      await again.open();
+      expect(again.waiting()).toBe(12);
+      await again.pay(await again.quote(first.invoice(300)));
+      expect(again.balance()).toBe(688);
+      first.settlePending();
+      await again.check();
+      expect([again.waiting(), again.balance()]).toEqual([0, 676]);
+    });
+
+    it("too few left: it says how many wait, asks the mint nothing it would refuse, and asks again what waits", async () => {
+      const { wallet } = await cut(20);
+      const quoted = await wallet.quote(first.invoice(10));
+      const before = first.requests.filter((r) => r === "POST /v1/melt/bolt11").length;
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "not-enough", message: "This needs up to 12 sats. You hold 20 at that mint, but 12 of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended." });
+      expect(first.requests.filter((r) => r === "POST /v1/melt/bolt11").length).toBe(before);
+      first.settlePending();
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "not-enough", message: "This needs up to 12 sats, and you hold 8 at that mint." });
+    });
+
+    it("refused for them: nothing was paid is said only where the mint says so of this payment, and it can be tried again", async () => {
+      const { store } = await cut(20);
+      const wallet = await unasked(store);
+      const quoted = await wallet.quote(first.invoice(10));
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "refused" });
+      expect(first.paid).not.toContain(quoted.invoice);
+      const more = await wallet.fund(first.url, 100);
+      first.payFunding(more.quote);
+      expect(await wallet.claim(more)).toBe(true);
+      await wallet.pay(quoted);
+      expect(first.paid).toContain(quoted.invoice);
+    });
+
+    it("the same payment sent again, or its invoice in another, isn't said to be unpaid", async () => {
+      const one = await cut(20);
+      await expect((await unasked(one.store)).pay(one.quoted)).rejects.toMatchObject({ code: "mint" });
+      const two = await cut(20);
+      const other = await unasked(two.store);
+      await expect(other.pay(await other.quote(two.invoice))).rejects.toMatchObject({ code: "mint" });
+    });
+
+    it("no answer from the mint is never a no", async () => {
+      const { wallet } = await cut(1000, mint);
+      mint.nextMelt = "cut";
+      await expect(wallet.pay(await wallet.quote(mint.invoice(10)))).rejects.toMatchObject({ code: "mint" });
+      mint.settlePending();
+    });
   });
 
   it("pays an invoice: the sats leave, the change comes back, and the rest is still spendable", async () => {

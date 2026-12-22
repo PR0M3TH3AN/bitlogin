@@ -410,9 +410,10 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-pay-fee").textContent = sats(quoted.feeReserve);
     $("ecash-pay-mint").textContent = host(quoted.mint);
     $("ecash-pay-have").textContent = sats(have);
-    const short = have < need;
+    const waits = wallet.waiting(quoted.mint);
+    const short = have - waits < need;
     $("ecash-short").hidden = !short;
-    $("ecash-short").textContent = short ? `This needs up to ${sats(need)}, and you hold ${sats(have)} at that mint.` : "";
+    $("ecash-short").textContent = short ? lib.shortWords(need, have, waits) : "";
     $("ecash-pay-yes").hidden = short;
     $("ecash-pay-yes").disabled = false;
     $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(quoted.amount)}`;
@@ -475,8 +476,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       ended("It was paid", err.message, request ? () => finish(answer({})) : home);
       if (request) setTimeout(() => finish(answer({})), 6000);
     };
-    /** The mint was never asked: nothing can have gone. */
-    const never = (err) => ["no-wallet", "not-enough", "bad-input"].includes(err?.code);
+    /** The mint was never asked, or says itself that it took nothing. */
+    const never = (err) => ["no-wallet", "not-enough", "bad-input", "refused"].includes(err?.code);
     /** Known after all, once the screen had stopped waiting: put on that screen if it is still up, and its site told. */
     const late = (result, err) => {
       const paid = !!result || err?.code === "unsaved";

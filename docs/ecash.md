@@ -113,6 +113,13 @@ and on **Pay** the mint pays the invoice. The site then hears
 - With no wallet yet, the panel offers to start one, and to add sats, and
   then returns to the question.
 
+- **Sats waiting on an earlier payment** are left out of the next one. A mint holds the proofs of a payment whose end
+  isn't known; they stay in the balance, and come free or are found spent when the mint is next asked. Where the rest
+  isn't enough, the mint is asked once more, and then the page says how many wait.
+- **"Nothing was paid" after the mint was asked** is said only where the mint refused the payment for proofs it holds,
+  says "unpaid" of that very payment, and knows no earlier one of this browser's for the same invoice. Anything else
+  stays "This may have been paid".
+
 ## EC5. Choosing a mint
 
 The wallet lists **mints people recommend** (NIP-87, kind 38000 notes for

@@ -81,7 +81,8 @@ export interface FundQuote {
 
 export class EcashError extends Error {
   constructor(
-    readonly code: "no-wallet" | "not-enough" | "mint" | "not-paid" | "bad-input" | "unsaved" | "signed-out",
+    /** "refused": the mint was asked, and says itself that it didn't take the payment (`neverTaken`). */
+    readonly code: "no-wallet" | "not-enough" | "mint" | "not-paid" | "refused" | "bad-input" | "unsaved" | "signed-out",
     message: string
   ) {
     super(message);
@@ -109,6 +110,12 @@ const RUN_OUT_S = 86_400;
 const MEND_WAIT_MS = 20_000;
 const OPEN_WAITS_MS = 1500;
 const QUOTES_AT_ONCE = 6;
+
+/** Why a payment can't be made, in words: where sats wait on an earlier payment, how many, and what becomes of them. */
+export const shortWords = (need: number, have: number, waits: number): string =>
+  waits > 0 && have >= need
+    ? `This needs up to ${need.toLocaleString("en")} sats. You hold ${have.toLocaleString("en")} at that mint, but ${waits.toLocaleString("en")} of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended.`
+    : `This needs up to ${need.toLocaleString("en")} sats, and you hold ${have.toLocaleString("en")} at that mint.${waits > 0 ? ` ${waits.toLocaleString("en")} of them wait on an earlier payment.` : ""}`;
 
 /** Proofs that make up exactly this much with their fees, needing no split; null where the mint has to split. */
 function exactly(wallet: CashuWallet, need: number, have: EcashProof[]) {
@@ -150,6 +157,14 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
   const tokensAt = (mint: string): EcashToken[] => state.tokens.filter((token) => token.mint === mint);
   const proofsAt = (mint: string): EcashProof[] => tokensAt(mint).flatMap((token) => token.proofs);
   const balanceAt = (mint: string): number => sumProofs(proofsAt(mint));
+  /**
+   * Proofs a mint holds for a payment whose end isn't known, by their secrets, as each mint last said. They stay in the
+   * wallet and its balance: they come free, or are found spent, once the mint knows. No other payment can use them.
+   */
+  const waiting = new Map<string, Set<string>>();
+  const isWaiting = (mint: string, proof: EcashProof): boolean => waiting.get(mint)?.has(proof.secret) === true;
+  const waitingAt = (mint: string): EcashProof[] => proofsAt(mint).filter((proof) => isWaiting(mint, proof));
+  const freeAt = (mint: string): EcashProof[] => proofsAt(mint).filter((proof) => !isWaiting(mint, proof));
   const mintError = (err: unknown): EcashError => (err instanceof EcashError ? err : new EcashError("mint", `The mint did not do that: ${(err as Error)?.message ?? "no answer"}`));
   /** The worker's seed actions, where the store has them. */
   const seedParts = (): SeedWorker | null => store.seed ?? null;
@@ -523,13 +538,16 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           const wallet = await at(mint);
           const proofs = tokens.flatMap((token) => token.proofs);
           const spent = new Set<string>();
+          const held = new Set<string>();
           for (let i = 0; i < proofs.length; i += RECONCILE_CHUNK) {
             const chunk = proofs.slice(i, i + RECONCILE_CHUNK);
             const states = await wallet.checkProofsStates(chunk);
             // An answer of the wrong length is no answer: nothing is dropped on it.
             if (states.length !== chunk.length) throw new Error("the mint answered for other proofs");
             chunk.forEach((proof, j) => states[j]?.state === CheckStateEnum.SPENT && spent.add(proof.secret));
+            chunk.forEach((proof, j) => states[j]?.state === CheckStateEnum.PENDING && held.add(proof.secret));
           }
+          waiting.set(mint, held);
           return { mint, tokens, spent };
         } catch {
           /* a mint that can't be reached now is asked the next time: nothing is dropped on a guess, and its balance is
@@ -555,6 +573,24 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         unconfirmed.add(found.mint);
       }
     }
+  }
+
+  /**
+   * A payment the mint answered with a no because its proofs are held: whether it is certain that nothing was paid.
+   * Only where the mint says "unpaid" of this very payment, and no earlier one for the same invoice may still go: the
+   * proofs may be held by that one. Anything else, or no answer, isn't certain.
+   */
+  async function neverTaken(err: unknown, quoted: PayQuote, quote: string): Promise<boolean> {
+    const { MeltQuoteState, MintOperationError } = await lib();
+    if (!quote || !store.begun || !(err instanceof MintOperationError) || !(err.code === 11002 || /pending/iu.test(err.message))) return false;
+    const sure = async () => {
+      const wallet = await at(quoted.mint);
+      if ((await wallet.checkMeltQuoteBolt11(quote)).state !== MeltQuoteState.UNPAID) return false;
+      const others = (await store.begun!(forAccount(state.of))).flatMap((one) => (one.mint === quoted.mint && one.quote && one.quote !== quote ? [one.quote] : []));
+      const said = await Promise.all(others.map((other) => wallet.checkMeltQuoteBolt11(other)));
+      return !said.some((other) => other.request.toLowerCase() === quoted.invoice.toLowerCase());
+    };
+    return Promise.race([sure(), new Promise<false>((done) => setTimeout(() => done(false), ENDED_WAIT_MS))]).catch(() => false);
   }
 
   return {
@@ -600,6 +636,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     /** The mints whose balance the last check with them couldn't confirm. Their sats may include some spent elsewhere. */
     unconfirmed: (): string[] => [...unconfirmed],
     balance: (mint?: string): number => (mint ? balanceAt(mint) : sumProofs(state.tokens.flatMap((token) => token.proofs))),
+    /** Of the balance, the sats a mint holds for a payment whose end isn't known: no other payment can use them. */
+    waiting: (mint?: string): number => (mint ? [mint] : [...waiting.keys()]).reduce((sum, one) => sum + sumProofs(waitingAt(one)), 0),
     balances: (): { mint: string; sats: number }[] => [...new Set([...state.mints, ...state.tokens.map((token) => token.mint)])].map((mint) => ({ mint, sats: balanceAt(mint) })),
 
     /** Add a mint to the wallet, once it has answered as one. Making the wallet, where there is none. */
@@ -787,15 +825,16 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         // Charging for a swap would make the trial cost more than a sat: not tried, and nothing split for it.
         if (Number(wallet.getFeesForKeyset(1, wallet.keysetId)) > 0) return { outcome: "not-tried", why: "This mint charges for each swap, so it can't be tried for one sat.", cost: 0 };
         // A 1-sat proof to try with: split one off where none is held, and keep the split at once.
-        if (!proofsAt(mint).some((p) => p.amount === 1)) {
+        if (!freeAt(mint).some((p) => p.amount === 1)) {
           const before = tokensAt(mint);
-          const swap = await wallet.prepareSwapToSend(1, proofsAt(mint), { includeFees: true });
+          const held = waitingAt(mint);
+          const swap = await wallet.prepareSwapToSend(1, freeAt(mint), { includeFees: true });
           await writtenFirst(
             mint,
             [...(swap.keepOutputs ?? []), ...(swap.sendOutputs ?? [])],
             async (account) => {
               const split = await wallet.completeSwap(swap);
-              state = await store.roll({ ...account, destroy: before.map((t) => t.event), keep: [{ mint, proofs: [...plain(split.keep), ...plain(split.send)] }] });
+              state = await store.roll({ ...account, destroy: before.map((t) => t.event), keep: [{ mint, proofs: [...plain(split.keep), ...plain(split.send), ...held] }] });
             },
             { of, unwritten: "This test couldn't be written down first, so nothing was spent." }
           );
@@ -803,7 +842,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       } catch (err) {
         throw mintError(err);
       }
-      const proof = proofsAt(mint).find((p) => p.amount === 1)!;
+      const proof = freeAt(mint).find((p) => p.amount === 1)!;
       let once: EcashProof | null = null;
       let result: Awaited<ReturnType<typeof tryMint>>;
       try {
@@ -881,7 +920,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     async quote(invoiceText: string, fromMint?: string): Promise<PayQuote> {
       const invoice = cleanInvoice(invoiceText);
       if (!invoice) throw new EcashError("bad-input", "That is not a Lightning invoice.");
-      const mint = fromMint ?? [...state.mints].sort((a, b) => balanceAt(b) - balanceAt(a))[0];
+      const mint = fromMint ?? [...state.mints].sort((a, b) => sumProofs(freeAt(b)) - sumProofs(freeAt(a)) || balanceAt(b) - balanceAt(a))[0];
       if (!mint) throw new EcashError("no-wallet", "There is no ecash wallet for this account yet.");
       try {
         const quote = await (await at(mint)).createMeltQuoteBolt11(invoice);
@@ -911,10 +950,15 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       const { mint } = quoted;
       const need = quoted.amount + quoted.feeReserve;
       if (balanceAt(mint) < need) throw new EcashError("not-enough", `This needs up to ${need} sats, and the wallet holds ${balanceAt(mint)} at that mint.`);
+      // Short only by what waits: the mint may know by now, so it is asked again first.
+      if (sumProofs(freeAt(mint)) < need) await reconcile();
+      if (sumProofs(freeAt(mint)) < need) throw new EcashError("not-enough", shortWords(need, balanceAt(mint), sumProofs(waitingAt(mint))));
       const before = tokensAt(mint);
-      const have = proofsAt(mint);
+      const have = freeAt(mint);
+      /** Not used here, and written back with what is kept: every record they are in is replaced. */
+      const aside = waitingAt(mint);
       const { of } = state;
-      const heldBefore = balanceAt(mint);
+      const heldBefore = sumProofs(have);
       let send: EcashProof[];
       /** What the mint took for splitting. Counted here, not from the balance: that may go up meanwhile (`mend`). */
       let splitCost = 0;
@@ -924,7 +968,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         const keepSplit = async (split: { keep: Parameters<typeof plain>[0]; send: Parameters<typeof plain>[0] }) => {
           const chosen = plain(split.send);
           splitCost = heldBefore - sumProofs(plain(split.keep)) - sumProofs(chosen);
-          state = await store.roll({ ...forAccount(of), destroy: before.map((token) => token.event), keep: [{ mint, proofs: [...plain(split.keep), ...chosen] }] });
+          state = await store.roll({ ...forAccount(of), destroy: before.map((token) => token.event), keep: [{ mint, proofs: [...plain(split.keep), ...chosen, ...aside] }] });
           return chosen;
         };
         if (whole) send = await keepSplit(whole);
@@ -947,6 +991,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       const melt = await wallet.prepareMelt("bolt11", quoted.quote as Parameters<CashuWallet["meltProofsBolt11"]>[0], send).catch((err) => {
         throw mintError(err);
       });
+      const quoteId = String((quoted.quote as { quote?: unknown } | null)?.quote ?? "");
       return writtenFirst(mint, melt.outputData, async () => {
         let melted: Awaited<ReturnType<CashuWallet["meltProofsBolt11"]>>;
         try {
@@ -954,6 +999,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         } catch (err) {
           // Paid or not, nobody knows from here. Nothing is dropped: the mint is asked what is spent.
           await reconcile().catch(() => {});
+          if (await neverTaken(err, quoted, quoteId)) throw new EcashError("refused", "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again.");
           throw mintError(err);
         }
         const { MeltQuoteState } = await lib();
@@ -969,7 +1015,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           throw err instanceof EcashError ? err : new EcashError("unsaved", "It was paid, but your wallet couldn't be saved just now. Open the wallet again in a minute.");
         });
         return { paid: quoted.amount, fee: spent - quoted.amount, preimage: melted.quote.payment_preimage ?? null };
-      }, { quote: String((quoted.quote as { quote?: unknown } | null)?.quote ?? ""), of });
+      }, { quote: quoteId, of });
     }
   };
 }

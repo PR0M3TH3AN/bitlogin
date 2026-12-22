@@ -6,6 +6,10 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The wallet leaves out sats that wait on an earlier payment
+
+- The next payment uses the others, and the page says how many wait where the rest isn't enough.
+
 ## Unreleased · One question at a time
 
 - A question put to the person is finished before the next one of the same page. `pay`, `tip`, `buy` and the others take
