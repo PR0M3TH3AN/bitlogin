@@ -670,6 +670,117 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
     }
   }, 300_000);
 
+  it.each(["a payment", "a purchase"] as const)("a mint that says it paid only after the screen has stopped waiting, for %s: the change is kept, and only then is it over", async (what) => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await made(context);
+      await fundWallet(context, mint);
+      // A payment's screen waits 3 s here in place of 90. A purchase's limit is inside the built code: it is waited out.
+      await context.route("**/assets/ecash-ui.js*", async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        expect(body).toContain("const PAY_WAIT_MS = 90_000;");
+        await route.fulfill({ response, body: body.replace("const PAY_WAIT_MS = 90_000;", "const PAY_WAIT_MS = 3_000;") });
+      });
+      let letThrough = () => {};
+      let waiting = 0;
+      await context.route(`${mint.url}/v1/melt/bolt11`, async (route) => {
+        const gate = new Promise<void>((done) => (letThrough = done));
+        waiting++;
+        await gate;
+        await route.continue();
+      });
+      const panel = page.frameLocator("#panel");
+      let at = "";
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      const heard = (id: string) => inWorld().evaluate((i) => (window as any).heard.filter((m: any) => m.id === i).map((m: any) => m.t), id);
+      const busy = () => page.evaluate(() => (window as any).said.filter((m: any) => m.t === "busy").map((m: any) => m.busy));
+      const putAway = () => page.evaluate(() => (window as any).hidePanel());
+      /** What a page opened afresh says the wallet holds. */
+      const holds = async (sats: number) => {
+        const own = await context.newPage();
+        await own.goto(`${signIn}/connect/#wallet`);
+        await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+        await expect.poll(() => own.locator("#ecash-total").textContent(), { timeout: 30_000 }).toBe(sats.toLocaleString("en-US"));
+        await own.close();
+      };
+      const pressed = async (question: Record<string, unknown>, yes: string) => {
+        at = await freshWorld();
+        await page.evaluate((to) => (window as any).goTo(to), at);
+        await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+        await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+        await inWorld().evaluate((q) => (window as any).ask("p", q), question);
+        await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking"]);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+        await panel.locator(yes).waitFor({ state: "visible", timeout: 60_000 });
+        await page.waitForTimeout(1200);
+        const before = waiting;
+        await panel.locator(yes).click();
+        await expect.poll(() => waiting, { timeout: 30_000 }).toBe(before + 1);
+      };
+      /** The screen has stopped waiting, and the payment hasn't ended: nothing says it has. */
+      const stillGoing = async () => {
+        await page.waitForTimeout(2500);
+        expect(await busy()).toEqual([true]);
+        expect(mint.paid).toHaveLength(paidBefore);
+      };
+      let paidBefore = 0;
+
+      if (what === "a payment") {
+        const unclear = panel.locator("#ecash-error").filter({ hasText: "Your mint didn't say whether it was paid." });
+        // ---- The screen still up when it is known: it says so, and so does the site's answer.
+        await pressed({ t: "pay", invoice: mint.invoice(40) }, "#ecash-pay-yes");
+        await unclear.waitFor({ timeout: 30_000 });
+        await stillGoing();
+        letThrough();
+        await panel.locator("#ecash-done-text").filter({ hasText: /^Paid 40 sats/u }).waitFor({ timeout: 30_000 });
+        await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "paid"]);
+        await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+        await putAway();
+        // 40, and the one sat routing cost: the other sat of the two set aside came back as change.
+        await holds(2000 - 41);
+
+        // ---- Closed and hidden before it is known: its site is told all the same.
+        paidBefore = 1;
+        await pressed({ t: "pay", invoice: mint.invoice(40) }, "#ecash-pay-yes");
+        await unclear.waitFor({ timeout: 30_000 });
+        await panel.locator("#ecash-pay-no").click();
+        await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"));
+        await putAway();
+        await stillGoing();
+        expect(await heard("p")).toEqual(["asking"]);
+        letThrough();
+        await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "paid"]);
+        await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+        await holds(2000 - 82);
+      } else {
+        const lamp = shop.listing({ d: "late", priceSats: 500, title: "A late lamp" });
+        await publish(lamp.event);
+        await pressed({ t: "buy", listing: lamp.coordinate }, "#shop-yes");
+        await panel.locator("#shop-done").filter({ hasText: "Your mint didn't say whether this was paid." }).waitFor({ timeout: 120_000 });
+        await panel.locator("#shop-close").click();
+        await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "unconfirmed"]);
+        await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"));
+        await putAway();
+        await stillGoing();
+        letThrough();
+        await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
+        const legs = [...shop.orders.values()].flatMap((order) => order.legs).filter((leg) => mint.paid.includes(leg.paymentRequest));
+        expect(legs).toHaveLength(1);
+        await holds(2000 - legs[0]!.amountSats - 1);
+      }
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 420_000);
+
   describe("one question after another, on one page", () => {
     let browser: Browser;
     let kept: BrowserContext;

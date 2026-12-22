@@ -152,9 +152,10 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   active      () => boolean: whether this purchase is still the one on screen. Not: it writes nothing there
  *   paying      (on, order?) => void: money is about to go, for this order; then that it is over, with the order again
  *               where some of it went or may have
+ *   settling    (work) => work: each payment the wallet makes, so that it is seen through after this stops waiting
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, active = () => true, paying = () => {}, client: shownBy = "" }, lookedAtService = false) {
+export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, active = () => true, paying = () => {}, settling = (work) => work, client: shownBy = "" }, lookedAtService = false) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
@@ -182,7 +183,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     finished = true;
     $("shop").hidden = true;
     if (again) again();
-    else void openShop({ worker, pubkey, resize, request, done, openWallet, active, paying, client: shownBy }, lookedAtService);
+    else void openShop({ worker, pubkey, resize, request, done, openWallet, active, paying, settling, client: shownBy }, lookedAtService);
   };
   const working = (text) => {
     if (!active()) return;
@@ -270,7 +271,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
       if (!active()) return;
       $("shop").hidden = true;
-      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, client: shownBy }, true);
+      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, settling, client: shownBy }, true);
     }
 
     if (!pretend) {
@@ -384,7 +385,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, client: shownBy }, lookedAtService));
+      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, settling, client: shownBy }, lookedAtService));
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -408,7 +409,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
             if (pretend) return client.settle(leg.hash).then(() => ({}));
             const quoted = quotes.get(leg.hash) ?? (await wallet.quote(leg.invoice));
             if (quoted.amount !== leg.sats) throw new lib.PurchaseError("plan", "A part of the payment plan changed. Nothing more was spent.");
-            return wallet.pay(quoted);
+            return settling(wallet.pay(quoted));
           }
         });
         // Kept before the site hears of it: in this browser first, then on the account's relays.
@@ -447,7 +448,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
 }
 
 /** What the person has bought, opened on its own from the account page. */
-export async function openLibrary({ worker, pubkey, resize, done, active, paying }) {
+export async function openLibrary({ worker, pubkey, resize, done, active, paying, settling }) {
   $("library").hidden = false;
   $("library-list").replaceChildren();
   $("library-open").replaceChildren();
@@ -542,10 +543,10 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
         go.textContent = "Finish";
         go.onclick = () => {
           $("library").hidden = true;
-          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, done: () => {
+          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, settling, done: () => {
             paying?.(false);
             if (active && !active()) return;
-            void openLibrary({ worker, pubkey, resize, done, active, paying });
+            void openLibrary({ worker, pubkey, resize, done, active, paying, settling });
           } });
         };
         row.append(what, go);

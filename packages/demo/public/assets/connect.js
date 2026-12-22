@@ -260,6 +260,23 @@ const moneyOver = (what) => {
   afterMoney();
   sayBusy();
 };
+/**
+ * One payment by the wallet, followed until the wallet itself is done with it. A screen stops waiting sooner, and its
+ * site may have its answer: but the change is only in the mint's own, so until it is kept the worker and this frame are
+ * needed. Five minutes from the press at most.
+ */
+const SETTLE_MS = 5 * 60_000;
+const settling = (work) => {
+  const what = {};
+  moneyGoes(what);
+  const timer = setTimeout(() => moneyOver(what), SETTLE_MS);
+  const settled = () => {
+    clearTimeout(timer);
+    moneyOver(what);
+  };
+  work.then(settled, settled);
+  return work;
+};
 /** Workers let go while a payment was using one: ended when no payment is. */
 const lettingGo = new Set();
 const afterMoney = () => {
@@ -1023,6 +1040,7 @@ const askPay = async () => {
     resize: (size) => toClient({ t: "size", size }),
     request: tip ? { site: question.site, tip } : { site: question.site, invoice: question.ask.invoice },
     active: () => found === question,
+    settling,
     paying: (on, unclear) => {
       if (unclear) neverKnown.add(question);
       else neverKnown.delete(question);
@@ -1063,6 +1081,7 @@ const askBuy = async () => {
     // The wallet, to add sats, and then back to this purchase: the site keeps waiting for its answer meanwhile.
     openWallet: (back) => void showEcash(back),
     active: () => found === question,
+    settling,
     // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
@@ -1170,7 +1189,7 @@ const askGuests = async () => {
 const ownPayment = () => {
   const what = {};
   const mine = showing;
-  return { active: () => mine === showing, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
+  return { active: () => mine === showing, settling, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
 };
 const showLibrary = async () => {
   $("account").hidden = true;

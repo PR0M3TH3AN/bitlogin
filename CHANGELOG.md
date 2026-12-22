@@ -15,7 +15,8 @@ would plausibly want. Newest first.
   §SW19.8). A client that keeps the panel can wait for that before it lets the frame go.
 - A tip or an invoice that couldn't be paid is answered "no" when the panel was put away meanwhile. Where the mint
   doesn't say whether it was paid, within 90 seconds, the person is told so, and to check their wallet before paying
-  again, and the site isn't told "no".
+  again, and the site isn't told "no". The payment is followed for up to five minutes, so that its change is kept, and
+  the site is told if it turns out to have been paid.
 
 ## Unreleased · A purchase is kept until its payment is known
 
