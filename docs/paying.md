@@ -261,6 +261,15 @@ it, which a `buy` or opening Purchases does.
 
 ## PY11. Where buying is open, and a purchase that stops half way
 
+**An order whose every part is paid is always finished, whatever its listing
+says by now** (2026-12-22, `pay/collect.ts`). Only paying needs a listing: the
+order is read from its service alone, and nothing on that path has a wallet, a
+price or an invoice. Purchases collects it by itself, once each time the page
+is loaded, where the product is `static` (the order's own `deliveryMode`, else
+the listing's `br:delivery-mode`). Where a provider would start work, or it
+isn't known, or the two differ, it takes a press, and the page says first that
+work starts. Whatever the service answers short of a receipt, the order is kept.
+
 **`buy` is open at every address BitLogin signs in at** (bitlogin.network,
 login.bitportal.network, the test address) **and on a local copy**
 (`BUYING_OPEN_AT` in `embedded/permissions.ts`), on the owner's word of

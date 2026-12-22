@@ -196,7 +196,14 @@ export interface UnlockClient {
   /** Ask the service to look again at what was paid. Proofs of payment are offered where the wallet gave them. */
   refresh(listing: Listing, order: string, preimages?: string[]): Promise<Plan>;
   /** Once every part is settled: the receipt, and what the purchase delivers, where it delivers something. */
-  unlock(listing: Listing, order: string): Promise<{ receipt: Receipt; delivery: string }>;
+  unlock(listing: Pick<Listing, "coordinate">, order: string): Promise<{ receipt: Receipt; delivery: string }>;
+  /**
+   * Whether every part of an order is paid, read from the order alone: its listing may be withdrawn or gone. `paid`:
+   * what the wallet says was paid, whose proofs are offered where that is all the service still counts as open. Null
+   * where something isn't paid. `mode`: how the service says it is delivered, "" where it doesn't. Throws where it
+   * can't be asked. It makes no quote, and gives back no invoice.
+   */
+  paidUp(coordinate: string, order: string, paid?: readonly PaidPart[]): Promise<{ sats: number; mode: string } | null>;
   /** Every receipt the service holds for this buyer, with what it says of each now. Throws where it can't be asked: never an empty list. */
   receipts(): Promise<{ receipt: Receipt; status: "active" | "expired" | "revoked" }[]>;
 }
@@ -359,6 +366,22 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (plan.order !== order) throw new PurchaseError("plan", "The seller's service answered about a different order.");
       return plan;
     },
+    async paidUp(coordinate, id, paid = []) {
+      if (!ORDER.test(id)) return null;
+      const order = (await call(`/v1/orders/${encodeURIComponent(id)}`, "GET")) as Record<string, unknown> | null;
+      if (!order || order.orderId !== id || order.productCoordinate !== coordinate || order.buyerPubkey !== keys.pubkey || typeof order.state !== "string" || !OPEN.includes(order.state)) return null;
+      // No price to hold it to: nothing is paid from here, whatever it says.
+      const any = { listing: coordinate, buyer: keys.pubkey, priceSats: Number.MAX_SAFE_INTEGER, sandbox: !!session };
+      let plan = readPlan(order.paymentPlan, any);
+      if (plan.order !== id) return null;
+      const left = plan.legs.filter((leg) => leg.status !== "settled");
+      if (left.length > 0) {
+        if (!left.every((leg) => paid.some((part) => samePart(leg, part)))) return null;
+        plan = readPlan(await call(`/v1/orders/${encodeURIComponent(id)}/refresh`, "POST", { idempotencyKey: newKey(), preimages: paid.map((part) => part.proof).filter((p) => HEX64.test(p)) }), any);
+        if (plan.order !== id || plan.legs.some((leg) => leg.status !== "settled")) return null;
+      }
+      return { sats: plan.totalSats, mode: typeof order.deliveryMode === "string" ? order.deliveryMode.slice(0, 40) : "" };
+    },
     async unlock(listing, order) {
       const f = (await call(`/v1/orders/${encodeURIComponent(order)}/unlock`, "POST", { idempotencyKey: newKey() })) as Record<string, unknown> | null;
       if (!f || f.orderId !== order || f.productCoordinate !== listing.coordinate || f.buyerPubkey !== keys.pubkey) throw new PurchaseError("delivery", "The seller's service answered about a different order.");
@@ -392,6 +415,18 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
     }
   };
   return client;
+}
+
+/** Unlock an order whose every part is settled. */
+export async function unlockPaid(client: Pick<UnlockClient, "unlock">, coordinate: string, order: string): Promise<{ receipt: Receipt; delivery: string }> {
+  try {
+    return await client.unlock({ coordinate }, order);
+  } catch (err) {
+    if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery")) throw err;
+    // Every part is settled and the service gave no receipt (it may be busy, or broken for this listing). Nothing
+    // is owed and nothing is lost: the order stays, and is unlocked when it is next asked for.
+    throw new PurchaseError("receipt", "It is paid in full, and the seller's service hasn't given your receipt yet. Nothing more is owed. Try again later: you won't be charged again.", err instanceof PurchaseError ? err.serviceCode : "");
+  }
 }
 
 /** What the wallet says when the mint was never asked to pay: nothing can have gone. */
@@ -493,13 +528,6 @@ export async function completePurchase(input: {
   }
   if (!coordinate || plan.legs.some((l) => l.status !== "settled")) throw new PurchaseError("not-settled", "Not every part of the payment arrived.");
   input.progress?.({ unlocking: true });
-  try {
-    return await client.unlock(listing, plan.order);
-  } catch (err) {
-    if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery")) throw err;
-    // Every part is settled and the service gave no receipt (it may be busy, or broken for this listing). Nothing
-    // is owed and nothing is lost: the order stays, and is unlocked when it is next asked for.
-    throw new PurchaseError("receipt", "It is paid in full, and the seller's service hasn't given your receipt yet. Nothing more is owed. Try again later: you won't be charged again.", err instanceof PurchaseError ? err.serviceCode : "");
-  }
+  return unlockPaid(client, listing.coordinate, plan.order);
   }
 }

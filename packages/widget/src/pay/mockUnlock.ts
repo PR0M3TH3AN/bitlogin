@@ -44,7 +44,7 @@ export interface MockUnlock {
   /** As `localService` reads it: `<url>|<pubkey>`. */
   named: string;
   /** Sign a listing as a new seller, or as `seller`. Returns the note and its coordinate. */
-  listing(input: { d: string; priceSats: number; title?: string; seller?: NostrSigner; tags?: string[][]; delivers?: string; termSeconds?: number }): { event: NostrEvent; coordinate: string; seller: NostrSigner };
+  listing(input: { d: string; priceSats: number; title?: string; seller?: NostrSigner; tags?: string[][]; delivers?: string; termSeconds?: number; /** "static" unless said; "" leaves it off. */ mode?: string }): { event: NostrEvent; coordinate: string; seller: NostrSigner };
   /** A lightning address this answers as. */
   address(name: string): string;
   /** Next: answer a tip with an invoice for this many sats more than asked. */
@@ -55,6 +55,10 @@ export interface MockUnlock {
   comments: string[];
   /** How many unlocks to refuse next with 503 `fulfillment_unavailable`, though everything is paid. */
   failUnlocks: number;
+  /** The word it refuses those with. */
+  failCode: string;
+  /** What each order says of how it is delivered, in its own field. "": it has no such field, as before 2026-12. */
+  saysMode: string;
   /** Next unlock: give no receipt with it (it is then among the buyer's receipts). */
   omitReceipt: boolean;
   /** Let an order's unpaid invoices run out, as ten minutes would. Asked about again, each gets a new one. */
@@ -107,6 +111,8 @@ export async function startMockUnlock(
     comments: [],
     omitReceipt: false,
     failUnlocks: 0,
+    failCode: "fulfillment_unavailable",
+    saysMode: "",
     payees: new Set(),
     cheat: "",
     revoked: new Set(),
@@ -119,7 +125,7 @@ export async function startMockUnlock(
         kind: 30078,
         created_at: now(),
         content: JSON.stringify(input.title ? { title: input.title } : {}),
-        tags: [["d", input.d], ["price", String(input.priceSats), "SAT"], ["status", "active"], ["br:delivery", PROTOCOL], ["br:delivery-mode", "static"], ["br:unlock-service", self.url], ["br:unlock-service-pubkey", self.pubkey], ["br:unlock-policy", `30078:${self.pubkey}:bitunlock:service-policy:v1`], ["br:claim-epoch", "1"], ...(input.tags ?? [])]
+        tags: [["d", input.d], ["price", String(input.priceSats), "SAT"], ["status", "active"], ["br:delivery", PROTOCOL], ...(input.mode === "" ? [] : [["br:delivery-mode", input.mode ?? "static"]]), ["br:unlock-service", self.url], ["br:unlock-service-pubkey", self.pubkey], ["br:unlock-policy", `30078:${self.pubkey}:bitunlock:service-policy:v1`], ["br:claim-epoch", "1"], ...(input.tags ?? [])]
       });
       const coordinate = `30078:${seller.getPublicKey()}:${input.d}`;
       listings.set(coordinate, { priceSats: input.priceSats, delivers: input.delivers ?? "", termSeconds: input.termSeconds ?? 0, tags: event.tags, seller: seller.getPublicKey() });
@@ -273,7 +279,7 @@ export async function startMockUnlock(
       const order = self.orders.get(one[1]!);
       if (!order || order.buyerPubkey !== buyer) return fail(404, "order_not_found");
       look(order);
-      return { orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: order.buyerPubkey, state: order.state, paymentPlan: plan(order) };
+      return { orderId: order.orderId, productCoordinate: order.productCoordinate, buyerPubkey: order.buyerPubkey, state: order.state, paymentPlan: plan(order), ...(self.saysMode ? { deliveryMode: self.saysMode } : {}) };
     }
     if (method === "GET" && path === "/v1/access-entitlements") {
       const asked = url.searchParams.get("productCoordinate");
@@ -287,7 +293,7 @@ export async function startMockUnlock(
     look(order, m[2] === "refresh");
     if (m[2] === "refresh") return plan(order);
     if (order.legs.some((leg) => leg.status !== "settled")) return fail(409, "payment_incomplete");
-    if (self.failUnlocks > 0) return (self.failUnlocks--, fail(503, "fulfillment_unavailable"));
+    if (self.failUnlocks > 0) return (self.failUnlocks--, fail(503, self.failCode));
     order.receipt ??= receiptFor(order);
     order.state = "fulfilled";
     const delivers = listings.get(order.productCoordinate)!.delivers;
