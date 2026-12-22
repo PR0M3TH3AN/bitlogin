@@ -17,6 +17,8 @@ function fakeRelays() {
   const events = new Map<string, NostrEvent>();
   const self = {
     up: true,
+    /** The relays' own clock: they refuse a record dated more than 15 minutes ahead of it. 0: they take any date. */
+    clock: 0,
     events,
     relayUrls: ["wss://a.example", "wss://b.example"],
     async queryQuorum(filter: NostrFilter) {
@@ -24,7 +26,7 @@ function fakeRelays() {
       return { outcomes: [{ events: [...events.values()].filter((e) => (filter.kinds ?? []).includes(e.kind)) }], respondedCount: 2 };
     },
     async publishAll(event: NostrEvent): Promise<RelayPublishOutcome[]> {
-      const ok = self.up;
+      const ok = self.up && (self.clock === 0 || event.created_at <= self.clock + 900);
       if (ok) {
         const d = event.tags.find((t) => t[0] === "d")?.[1] ?? event.id;
         const held = events.get(d);
@@ -140,6 +142,56 @@ describe("where a person's file index is kept (docs/files.md)", () => {
       expect(names(other)).toEqual(left);
       if (left.length) expect(other.folders[0]!.files[0]).toMatchObject({ key: "cd".repeat(32) });
     }
+  });
+
+  it("a device whose clock was a day ahead: refused while it is, and taken once it is right", async () => {
+    const DAY = 86_400;
+    for (const how of ["rename", "remove"] as const) {
+      const deps = setup();
+      const real = 1_800_000_000;
+      const early = createDrive([], () => real - 60);
+      const a = early.createFolder(ROOT, "A");
+      deps.relays.clock = real;
+      await saveDrive({ ...deps, now: real - 60 }, early.takeChanges());
+      const ahead = createDrive((await loadDrive({ ...deps, now: real + DAY })).folders, () => real + DAY);
+      ahead.renameFolder(a.id, "Ahead");
+      expect((await saveDrive({ ...deps, now: real + DAY }, ahead.takeChanges())).unsaved).toBe(true);
+      expect((await saveDrive({ ...deps, now: real + DAY }, { settings: { autoPaySats: 7 } })).unsaved).toBe(true);
+      // The clock is set right.
+      deps.relays.clock = real + 60;
+      const right = createDrive((await loadDrive({ ...deps, now: real + 60 })).folders, () => real + 60);
+      expect(right.folder(a.id).name).toBe("Ahead");
+      if (how === "rename") right.renameFolder(a.id, "Right");
+      else right.deleteFolder(a.id);
+      const saved = await saveDrive({ ...deps, now: real + 60 }, right.takeChanges());
+      expect(saved.unsaved).toBe(false);
+      const other = await loadDrive({ ...deps, store: new InMemoryKeyValueStore(), now: real + 61 });
+      expect(names(other)).toEqual(how === "rename" ? ["Right"] : []);
+      expect(other.settings).toEqual({ autoPaySats: 7 });
+    }
+  });
+
+  it("a record a day ahead that relays did take: a change is dated after it, or kept here and said to be until they take it", async () => {
+    const DAY = 86_400;
+    const real = 1_800_000_000;
+    const deps = setup();
+    const ahead = createDrive([], () => real + DAY);
+    const a = ahead.createFolder(ROOT, "A");
+    await saveDrive({ ...deps, now: real + DAY }, ahead.takeChanges());
+    // Another device, its clock right, and relays that take any date: the change counts.
+    const store = new InMemoryKeyValueStore();
+    const there = createDrive((await loadDrive({ ...deps, store, now: real })).folders, () => real);
+    there.renameFolder(a.id, "B");
+    expect((await saveDrive({ ...deps, store, now: real }, there.takeChanges())).unsaved).toBe(false);
+    expect(names(await loadDrive({ ...deps, store: new InMemoryKeyValueStore(), now: real }))).toEqual(["B"]);
+    // Relays that hold it and won't take another so far ahead: kept here, and taken a day later.
+    deps.relays.clock = real;
+    there.renameFolder(a.id, "C");
+    expect((await saveDrive({ ...deps, store, now: real }, there.takeChanges())).unsaved).toBe(true);
+    expect(await loadDrive({ ...deps, store, now: real })).toMatchObject({ unsaved: true, folders: [{ name: "C" }] });
+    deps.relays.clock = real + DAY;
+    expect(await loadDrive({ ...deps, store, now: real + DAY })).toMatchObject({ unsaved: false, folders: [{ name: "C" }] });
+    expect(names(await loadDrive({ ...deps, store: new InMemoryKeyValueStore(), now: real + DAY }))).toEqual(["C"]);
   });
 
   it("opens a copy kept by the version before, which knew no dates", async () => {

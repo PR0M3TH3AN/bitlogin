@@ -41,21 +41,31 @@ export interface DriveState {
   unsaved: boolean;
 }
 
-interface LocalCopy {
-  folders: Map<string, { folder: DriveFolder; saved: boolean; dated: number }>;
-  /** Folders removed here whose removal no relay has taken yet: when, and the date of the last record known for each. */
-  removed: Map<string, { at: number; dated: number }>;
-  settings: DriveSettings & { at: number; saved: boolean; dated: number };
+/** Dates of records sent: the last a relay is known to hold, and the last sent that no relay said yes to. */
+interface Dates {
+  held: number;
+  tried: number;
 }
+interface LocalCopy {
+  folders: Map<string, { folder: DriveFolder; saved: boolean; dates: Dates }>;
+  /** Folders removed here whose removal no relay has taken yet. */
+  removed: Map<string, { at: number; dates: Dates }>;
+  settings: DriveSettings & { at: number; saved: boolean; dates: Dates };
+}
+/** Relays refuse a record dated further ahead of their clock than this. */
+const AHEAD_S = 900;
 /**
- * The date of a record: after the last one known for the same folder (`dated`), which may have been sent later than its
- * folder was changed, or be ahead of the clock. Of two with one date a relay keeps either, and says yes to both.
+ * The date of the next record: after the last one a relay holds, which may have been sent later than its folder was
+ * changed. Of two with one date a relay keeps either, and says yes to both. A date only this browser knows of counts
+ * unless it is further ahead than relays take: this device's clock was wrong then, and would have it refused for as long.
  */
-const dateFor = (now: number, item: { at: number; dated: number }): number => Math.max(Math.floor(now), Math.floor(item.at), item.dated + 1);
+const dateFor = (now: number, at: number, dates: Dates): number =>
+  Math.max(Math.floor(now), dates.held + 1, ...[Math.floor(at), dates.tried + 1].filter((date) => date <= now + AHEAD_S));
 const whole = (value: unknown): number => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0);
+const datesIn = (entry: { held?: unknown; tried?: unknown } | null | undefined): Dates => ({ held: whole(entry?.held), tried: whole(entry?.tried) });
 
 const LOCAL = "bitlogin:drive:v1:";
-const NO_SETTINGS = { autoPaySats: 0, at: 0, saved: true, dated: 0 };
+const NO_SETTINGS = { autoPaySats: 0, at: 0, saved: true, dates: { held: 0, tried: 0 } };
 const cleanSettings = (input: unknown): DriveSettings => {
   const n = (input as { autoPaySats?: unknown } | null)?.autoPaySats;
   return { autoPaySats: typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 100_000 ? n : 0 };
@@ -67,7 +77,7 @@ const cleanSettings = (input: unknown): DriveSettings => {
  */
 async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<LocalCopy> {
   const me = signer.getPublicKey();
-  const copy: LocalCopy = { folders: new Map(), removed: new Map(), settings: { ...NO_SETTINGS } };
+  const copy: LocalCopy = { folders: new Map(), removed: new Map(), settings: { ...NO_SETTINGS, dates: datesIn(null) } };
   const open = async (key: string): Promise<unknown> => {
     try {
       const sealed = await store.get(key);
@@ -80,15 +90,15 @@ async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<Loc
   if (!head) return copy;
   for (const id of Array.isArray(head.folders) ? head.folders.slice(0, DRIVE_LIMITS.folders + 1) : []) {
     if (typeof id !== "string") continue;
-    const entry = (await open(`${LOCAL}${me}:${id}`)) as { folder?: unknown; saved?: unknown; dated?: unknown } | null;
+    const entry = (await open(`${LOCAL}${me}:${id}`)) as { folder?: unknown; saved?: unknown; dates?: Partial<Dates> } | null;
     const folder = cleanFolder(entry?.folder);
-    if (folder) copy.folders.set(folder.id, { folder, saved: entry?.saved === true, dated: whole(entry?.dated) });
+    if (folder) copy.folders.set(folder.id, { folder, saved: entry?.saved === true, dates: datesIn(entry?.dates) });
   }
   for (const item of Array.isArray(head.removed) ? head.removed : []) {
-    if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "number") copy.removed.set(item[0], { at: item[1], dated: whole(item[2]) });
+    if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "number") copy.removed.set(item[0], { at: item[1], dates: datesIn(item[2]) });
   }
-  const s = head.settings as { at?: unknown; saved?: unknown; dated?: unknown } | null;
-  copy.settings = { ...cleanSettings(s), at: typeof s?.at === "number" ? s.at : 0, saved: s?.saved !== false, dated: whole(s?.dated) };
+  const s = head.settings as { at?: unknown; saved?: unknown; dates?: Partial<Dates> } | null;
+  copy.settings = { ...cleanSettings(s), at: typeof s?.at === "number" ? s.at : 0, saved: s?.saved !== false, dates: datesIn(s?.dates) };
   return copy;
 }
 
@@ -100,7 +110,7 @@ async function writeLocal(store: KeyValueStore, signer: NostrSigner, copy: Local
     if (entry) await store.set(`${LOCAL}${me}:${id}`, seal(entry));
   }
   for (const id of gone) await store.delete(`${LOCAL}${me}:${id}`).catch(() => {});
-  await store.set(LOCAL + me, seal({ folders: [...copy.folders.keys()], removed: [...copy.removed].map(([id, { at, dated }]) => [id, at, dated]), settings: copy.settings }));
+  await store.set(LOCAL + me, seal({ folders: [...copy.folders.keys()], removed: [...copy.removed].map(([id, { at, dates }]) => [id, at, dates]), settings: copy.settings }));
 }
 
 const accepted = (outcomes: RelayPublishOutcome[], of: number): boolean => countAcknowledgements(outcomes) >= Math.min(2, of);
@@ -122,23 +132,24 @@ async function flush(deps: { signer: NostrSigner; store: KeyValueStore; relays: 
   const { signer, store, relays } = deps;
   const now = deps.now ?? Date.now() / 1000;
   const changed: string[] = [];
-  // Each is dated here before it is sent: a relay may have taken it even where too few answered.
+  const send = async (id: string, body: unknown, at: number, dates: Dates): Promise<boolean> => {
+    const date = dateFor(now, at, dates);
+    const outcomes = await relays.publishAll(record(signer, id, body, date), 6000).catch(() => []);
+    // One relay's yes is enough to be dated after, also where too few took it to call it saved.
+    dates[countAcknowledgements(outcomes) > 0 ? "held" : "tried"] = date;
+    return accepted(outcomes, relays.relayUrls.length);
+  };
   for (const [id, entry] of copy.folders) {
     if (entry.saved) continue;
-    entry.dated = dateFor(now, { at: entry.folder.at, dated: entry.dated });
     changed.push(id);
-    entry.saved = accepted(await relays.publishAll(record(signer, id, { v: 1, folder: entry.folder }, entry.dated), 6000).catch(() => []), relays.relayUrls.length);
+    entry.saved = await send(id, { v: 1, folder: entry.folder }, entry.folder.at, entry.dates);
   }
   for (const [id, gone] of [...copy.removed]) {
     // A removal is a record too: it says the folder is gone, and when, so another device does not bring it back.
-    gone.dated = dateFor(now, gone);
-    const took = accepted(await relays.publishAll(record(signer, id, { v: 1, deleted: true, at: gone.at }, gone.dated), 6000).catch(() => []), relays.relayUrls.length);
-    if (took) copy.removed.delete(id);
+    if (await send(id, { v: 1, deleted: true, at: gone.at }, gone.at, gone.dates)) copy.removed.delete(id);
   }
-  if (!copy.settings.saved) {
-    copy.settings.dated = dateFor(now, copy.settings);
-    copy.settings.saved = accepted(await relays.publishAll(record(signer, "settings", { v: 1, settings: { autoPaySats: copy.settings.autoPaySats }, at: copy.settings.at }, copy.settings.dated), 6000).catch(() => []), relays.relayUrls.length);
-  }
+  const { settings } = copy;
+  if (!settings.saved) settings.saved = await send("settings", { v: 1, settings: { autoPaySats: settings.autoPaySats }, at: settings.at }, settings.at, settings.dates);
   await writeLocal(store, signer, copy, changed);
 }
 
@@ -159,6 +170,10 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
   const found = await relays.queryQuorum({ kinds: [DRIVE_KIND], authors: [me], limit: 500 }, 6000).catch(() => null);
   if (!found || found.respondedCount === 0) return state(local, true);
 
+  const seenAt = (dates: Dates, event: NostrEvent): Dates => {
+    dates.held = Math.max(dates.held, event.created_at);
+    return dates;
+  };
   // The newest record for each folder, among what relays hold.
   const newest = new Map<string, NostrEvent>();
   for (const event of found.outcomes.flatMap((o) => o.events)) {
@@ -179,14 +194,13 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
     }
     if (id === "settings") {
       const at = typeof body.at === "number" ? body.at : event.created_at;
-      const dated = Math.max(local.settings.dated, event.created_at);
-      if (local.settings.saved || at > local.settings.at) local.settings = { ...cleanSettings(body.settings), at, saved: true, dated };
-      else local.settings.dated = dated;
+      const dates = seenAt(local.settings.dates, event);
+      if (local.settings.saved || at > local.settings.at) local.settings = { ...cleanSettings(body.settings), at, saved: true, dates };
       continue;
     }
     const mine = local.folders.get(id);
-    if (mine && mine.dated < event.created_at) {
-      mine.dated = event.created_at;
+    if (mine && mine.dates.held < event.created_at) {
+      seenAt(mine.dates, event);
       changed.push(id);
     }
     if (body.deleted === true) {
@@ -203,7 +217,7 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
     if (!folder || folder.id !== id) continue;
     const gone = local.removed.get(id);
     if (gone && folder.at <= gone.at) {
-      gone.dated = Math.max(gone.dated, event.created_at);
+      seenAt(gone.dates, event);
       continue;
     }
     // Removed here, and changed on another device since: it stays, as what was added to it is known nowhere else.
@@ -211,7 +225,7 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
     // A folder changed here and not yet sent is kept, unless the relays' is newer still.
     if (mine && !mine.saved && mine.folder.at >= folder.at) continue;
     if (mine && mine.saved && mine.folder.at >= folder.at) continue;
-    local.folders.set(id, { folder, saved: true, dated: event.created_at });
+    local.folders.set(id, { folder, saved: true, dates: seenAt(datesIn(null), event) });
     changed.push(id);
   }
   // What this browser has that no relay does is sent again, whether it was never taken or a relay has since lost it.
@@ -236,23 +250,25 @@ export async function saveDrive(deps: { signer: NostrSigner; store: KeyValueStor
   const folders = (changes.save ?? []).map(cleanFolder);
   if (folders.some((folder) => !folder)) throw new Error("That is not a folder this drive can keep.");
   const local = await readLocal(store, signer);
+  const datesOf = (id: string): Dates => local.folders.get(id)?.dates ?? local.removed.get(id)?.dates ?? datesIn(null);
   const changed: string[] = [];
   const gone: string[] = [];
   for (const folder of folders as DriveFolder[]) {
-    local.folders.set(folder.id, { folder, saved: false, dated: local.folders.get(folder.id)?.dated ?? local.removed.get(folder.id)?.dated ?? 0 });
+    local.folders.set(folder.id, { folder, saved: false, dates: datesOf(folder.id) });
     local.removed.delete(folder.id);
     changed.push(folder.id);
   }
   for (const id of changes.remove ?? []) {
     if (typeof id !== "string" || !/^[0-9a-f]{16}$/u.test(id)) continue;
     const was = local.folders.get(id);
+    const dates = datesOf(id);
     local.folders.delete(id);
     // Later than its last change, which may be ahead of the clock after several in a row.
-    local.removed.set(id, { at: Math.max(Math.floor(now), (was?.folder.at ?? 0) + 1), dated: was?.dated ?? local.removed.get(id)?.dated ?? 0 });
+    local.removed.set(id, { at: Math.max(Math.floor(now), (was?.folder.at ?? 0) + 1), dates });
     gone.push(id);
   }
   if (local.folders.size > DRIVE_LIMITS.folders + 1) throw new Error("There are too many folders.");
-  if (changes.settings !== undefined) local.settings = { ...cleanSettings(changes.settings), at: Math.max(Math.floor(now), local.settings.at + 1), saved: false, dated: local.settings.dated };
+  if (changes.settings !== undefined) local.settings = { ...cleanSettings(changes.settings), at: Math.max(Math.floor(now), local.settings.at + 1), saved: false, dates: local.settings.dates };
   // First, here. From this line on, a crash or a dead relay loses nothing.
   await writeLocal(store, signer, local, changed, gone);
   await flush(deps, local);
