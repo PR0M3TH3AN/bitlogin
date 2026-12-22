@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · A payment is written down before the mint is asked
+
+- The ecash a payment is about to have made is sealed in this browser before the mint is asked for it, and let go once
+  it is kept. A payment that stopped half way is picked up at the next opening of the wallet, from what the mint signed.
+  Where it can't be written down, nothing is asked of the mint and nothing is paid.
+- A world's own VR payments do the same (`ecashBegun`, one more action a VR session may ask).
+
 ## Unreleased · No button for storage a browser won't give
 
 - "Stay signed in across worlds", and "Keep me signed in here", are shown only where a press can still change something.

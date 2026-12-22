@@ -75,7 +75,7 @@ export const VR_BUY_ACTIONS = ["payListing", "payProfile", "unlockAuth", "receip
  * by `vrDelete`, which fetches and checks every note it names.
  */
 export const VR_POST_ACTIONS = ["profileContent", "guestListFind", "guestListSign", "vrProposeCheck", "vrDelete"] as const;
-export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek", "ecashRoll", "driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "paySettingsLoad", "vrOff", "vrNotice", ...VR_BUY_ACTIONS, ...VR_POST_ACTIONS]);
+export const VR_ACTIONS: ReadonlySet<string> = new Set(["ecashLoad", "ecashPeek", "ecashRoll", "ecashBegun", "driveLoad", "drivePeek", "driveSave", "blossomAuth", "blossomServers", "paySettingsLoad", "vrOff", "vrNotice", ...VR_BUY_ACTIONS, ...VR_POST_ACTIONS]);
 
 /**
  * Of those, the two a VR session may ask only narrowly (cryptoWorker.ts holds them to this): the pay settings are
