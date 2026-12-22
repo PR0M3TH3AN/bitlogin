@@ -34,6 +34,8 @@ export interface MockMint {
   failPending(): void;
   /** How many payments are on their way now: begun, and not settled. */
   onItsWay(): number;
+  /** An invoice made elsewhere, which this mint can pay too. */
+  takes(invoice: string, sats: number): void;
   /** Every invoice the mint paid. */
   paid: string[];
   requests: string[];
@@ -177,6 +179,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
       for (const q of funding.values()) if (q.state === "UNPAID") q.state = "PAID";
     },
     onItsWay: () => onTheWay.size,
+    takes: (invoice, sats) => void invoices.set(invoice, sats),
     settlePending() {
       for (const [quote, secrets] of onTheWay) {
         const q = melts.get(quote)!;

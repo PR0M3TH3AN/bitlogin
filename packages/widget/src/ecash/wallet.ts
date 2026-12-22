@@ -577,17 +577,16 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
 
   /**
    * A payment the mint answered with a no because its proofs are held: whether it is certain that nothing was paid.
-   * Only where the mint says "unpaid" of this very payment, and no earlier one for the same invoice may still go: the
-   * proofs may be held by that one. Anything else, or no answer, isn't certain.
+   * Only where the mint says "unpaid" of this very payment, and no earlier one for the same invoice may still go, at
+   * this mint or another. Anything else, or a mint that doesn't answer, isn't certain.
    */
   async function neverTaken(err: unknown, quoted: PayQuote, quote: string): Promise<boolean> {
     const { MeltQuoteState, MintOperationError } = await lib();
     if (!quote || !store.begun || !(err instanceof MintOperationError) || !(err.code === 11002 || /pending/iu.test(err.message))) return false;
     const sure = async () => {
-      const wallet = await at(quoted.mint);
-      if ((await wallet.checkMeltQuoteBolt11(quote)).state !== MeltQuoteState.UNPAID) return false;
-      const others = (await store.begun!(forAccount(state.of))).flatMap((one) => (one.mint === quoted.mint && one.quote && one.quote !== quote ? [one.quote] : []));
-      const said = await Promise.all(others.map((other) => wallet.checkMeltQuoteBolt11(other)));
+      if ((await (await at(quoted.mint)).checkMeltQuoteBolt11(quote)).state !== MeltQuoteState.UNPAID) return false;
+      const others = (await store.begun!(forAccount(state.of))).filter((one) => one.quote && one.quote !== quote);
+      const said = await Promise.all(others.map(async (one) => (await at(one.mint)).checkMeltQuoteBolt11(one.quote!)));
       return !said.some((other) => other.request.toLowerCase() === quoted.invoice.toLowerCase());
     };
     return Promise.race([sure(), new Promise<false>((done) => setTimeout(() => done(false), ENDED_WAIT_MS))]).catch(() => false);

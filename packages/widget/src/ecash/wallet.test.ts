@@ -192,6 +192,28 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       expect([other.balance(), other.waiting()]).toEqual([8, 0]);
     });
 
+    it("the same invoice on its way at another mint isn't said to be unpaid, nor where that one doesn't answer", async () => {
+      for (const down of [false, true]) {
+        // Any mint pays any invoice: the other is told of this one.
+        const other = await startMockMint({ proofsFirst: true });
+        try {
+          const { store, wallet, invoice } = await cut(20, other);
+          await wallet.addMint(first.url);
+          const funding = await wallet.fund(first.url, 20);
+          first.payFunding(funding.quote);
+          expect(await wallet.claim(funding)).toBe(true);
+          first.nextMelt = "cut";
+          await expect(wallet.pay(await wallet.quote(first.invoice(10), first.url))).rejects.toMatchObject({ code: "mint" });
+          first.takes(invoice, 10);
+          if (down) await other.close();
+          const again = await unasked(store);
+          await expect(again.pay(await again.quote(invoice, first.url))).rejects.toMatchObject({ code: "mint" });
+        } finally {
+          if (!down) await other.close();
+        }
+      }
+    });
+
     it("no answer from the mint is never a no", async () => {
       const { wallet } = await cut(1000, mint);
       mint.nextMelt = "cut";

@@ -121,8 +121,9 @@ and on **Pay** the mint pays the invoice. The site then hears
   device leaves them out too. Each opening asks again: paid, the sats are gone and any change is fetched; unpaid, they
   are free. A plain payment settled this way leaves no line of history.
 - **"Nothing was paid" after the mint was asked** is said only where the mint refused the payment for proofs it holds,
-  says "unpaid" of that very payment, and knows no earlier one of this browser's for the same invoice. Anything else
-  stays "This may have been paid".
+  says "unpaid" of that very payment, and no earlier one of this browser's for the same invoice is known, each asked of
+  its own mint. Anything else stays "This may have been paid". A payment of that invoice begun on another device isn't
+  known here.
 
 ## EC5. Choosing a mint
 

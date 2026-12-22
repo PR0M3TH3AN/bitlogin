@@ -140,6 +140,9 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     const state = wallet.state();
     if (state.mints.length === 0 && !checking) return show("setup");
     $("ecash-total").textContent = wallet.balance().toLocaleString();
+    const waits = wallet.waiting();
+    $("ecash-waiting").hidden = waits === 0;
+    $("ecash-waiting").textContent = waits === 0 ? "" : `${sats(waits)} of these ${waits === 1 ? "waits" : "wait"} on an earlier payment. ${waits === 1 ? "It comes free, or counts" : "They come free, or count"} as spent, once the mint knows how it ended.`;
     holdWhileChecking();
     $("ecash-note").textContent = arrivedLine + (trouble
       ? troubleNote()
@@ -165,13 +168,6 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
           unsure.className = "seed";
           unsure.textContent = "Not checked with the mint just now: some of this may already be spent. It is checked again next time.";
           where.append(unsure);
-        }
-        const waits = wallet.waiting(mint);
-        if (waits > 0) {
-          const waiting = document.createElement("span");
-          waiting.className = "seed";
-          waiting.textContent = `${sats(waits)} of these ${waits === 1 ? "waits" : "wait"} on an earlier payment. ${waits === 1 ? "It comes free, or counts" : "They come free, or count"} as spent, once the mint knows how it ended. The mint is asked each time the wallet opens.`;
-          where.append(waiting);
         }
         const amount = document.createElement("span");
         amount.className = "sats";
