@@ -222,9 +222,15 @@ describe.skipIf(!playwright || !WORLD_DIST || !existsSync(join(WORLD_DIST, "app.
         const cy = "0c".repeat(32);
         const askGuests = async (o: Record<string, unknown>) => {
           await a.page.mouse.click(5, 5);
-          const opened = a.context.waitForEvent("page", { timeout: 60_000 });
           await a.page.evaluate((req) => void ((window as any).guestsAnswer = "waiting", (window as any).__nswpTest.signer().guests(req).then((got: unknown) => ((window as any).guestsAnswer = got))), o);
-          return opened;
+          // Where the question is, for the person: in a new window, or in the one BitLogin had open a moment before (the
+          // kit names its window, so the browser uses that one again and opens no second).
+          const asking = async () => {
+            for (const p of a.context.pages()) if (p !== a.page && (await p.locator("#guests-title").isVisible().catch(() => false))) return p;
+            return null;
+          };
+          await expect.poll(async () => !!(await asking()), { timeout: 60_000 }).toBe(true);
+          return (await asking())!;
         };
         let win: Awaited<ReturnType<typeof askGuests>>;
         const answerOf = async () => {
