@@ -153,10 +153,22 @@ async function flush(deps: { signer: NostrSigner; store: KeyValueStore; relays: 
   await writeLocal(store, signer, copy, changed);
 }
 
+/** What a record says, and when that change was made. `folder` is null for a removal, and for the settings. Null where it can't be read. */
+function saysOf(signer: NostrSigner, id: string, event: NostrEvent): { at: number; body: { settings?: unknown }; folder: DriveFolder | null } | null {
+  try {
+    const body = JSON.parse(signer.nip44Decrypt(signer.getPublicKey(), event.content)) as { folder?: unknown; deleted?: unknown; at?: unknown; settings?: unknown };
+    if (id === "settings" || body.deleted === true) return { at: typeof body.at === "number" ? body.at : event.created_at, body, folder: null };
+    const folder = cleanFolder(body.folder);
+    return folder && folder.id === id ? { at: folder.at, body, folder } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Open the drive: what relays hold, joined with what this browser holds.
- * For each folder the newer record wins. With no relay answering, the
- * browser's copy alone, and it says so. Never "empty" because relays were silent.
+ * For each folder the latest change wins, whichever relay or this browser
+ * holds it. With no relay answering, the browser's copy alone, and it says so. Never "empty" because relays were silent.
  */
 /** The browser's own copy, and nothing asked of relays: to show at once, marked as being checked. It writes nothing. */
 export async function peekDrive(deps: { signer: NostrSigner; store: KeyValueStore }): Promise<DriveState> {
@@ -174,62 +186,73 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
     dates.held = Math.max(dates.held, event.created_at);
     return dates;
   };
-  // The newest record for each folder, among what relays hold.
-  const newest = new Map<string, NostrEvent>();
+  // Every record relays hold of each folder: two relays may hold two, where one missed the other's.
+  const held = new Map<string, Map<string, NostrEvent>>();
   for (const event of found.outcomes.flatMap((o) => o.events)) {
     if (event.kind !== DRIVE_KIND || event.pubkey !== me || !verifyNostrEvent(event)) continue;
     const d = event.tags.find((tag) => tag[0] === "d")?.[1];
     if (typeof d !== "string" || !d.startsWith(DRIVE_D)) continue;
     const id = d.slice(DRIVE_D.length);
-    if (!newest.has(id) || newest.get(id)!.created_at < event.created_at) newest.set(id, event);
+    held.set(id, (held.get(id) ?? new Map<string, NostrEvent>()).set(event.id, event));
   }
   const changed: string[] = [];
   const dropped: string[] = [];
-  for (const [id, event] of newest) {
-    let body: { folder?: unknown; deleted?: unknown; at?: unknown; settings?: unknown };
-    try {
-      body = JSON.parse(signer.nip44Decrypt(me, event.content)) as typeof body;
-    } catch {
-      continue;
-    }
+  for (const [id, records] of held) {
+    const read = [...records.values()].map((event) => ({ event, says: saysOf(signer, id, event) })).sort((a, b) => b.event.created_at - a.event.created_at);
+    // The latest change made, not the record sent last: a change made earlier may be sent later. A new one is dated
+    // after every record seen.
+    const last = read[0]!.event;
+    const best = read.reduce((a, b) => (b.says && a.says && b.says.at > a.says.at ? b : a));
+    // The last one sent can't be read here: nothing is taken from it, and nothing is said over it.
+    if (!best.says) continue;
+    const { at, body, folder } = best.says;
+    // A relay holds an earlier change in a record of a later date: the latest is sent again, dated after that.
+    const behind = best.event !== last;
     if (id === "settings") {
-      const at = typeof body.at === "number" ? body.at : event.created_at;
-      const dates = seenAt(local.settings.dates, event);
-      if (local.settings.saved || at > local.settings.at) local.settings = { ...cleanSettings(body.settings), at, saved: true, dates };
+      const dates = seenAt(local.settings.dates, last);
+      if (local.settings.saved ? at >= local.settings.at : at > local.settings.at) local.settings = { ...cleanSettings(body.settings), at, saved: !behind, dates };
+      else local.settings.saved = false;
       continue;
     }
     const mine = local.folders.get(id);
-    if (mine && mine.dates.held < event.created_at) {
-      seenAt(mine.dates, event);
+    if (mine && mine.dates.held < last.created_at) {
+      seenAt(mine.dates, last);
       changed.push(id);
     }
-    if (body.deleted === true) {
-      const at = typeof body.at === "number" ? body.at : event.created_at;
+    if (!folder) {
+      const dates = seenAt(mine?.dates ?? local.removed.get(id)?.dates ?? datesIn(null), last);
+      local.removed.delete(id);
+      if (mine && mine.folder.at > at) {
+        // Changed here since: it stays, and is sent again.
+        mine.saved = false;
+        continue;
+      }
       // Removed on another device, and not changed here since: gone here too.
-      if (mine && (mine.saved || mine.folder.at <= at)) {
+      if (mine) {
         local.folders.delete(id);
         dropped.push(id);
       }
-      local.removed.delete(id);
+      if (behind) local.removed.set(id, { at, dates });
       continue;
     }
-    const folder = cleanFolder(body.folder);
-    if (!folder || folder.id !== id) continue;
     const gone = local.removed.get(id);
     if (gone && folder.at <= gone.at) {
-      seenAt(gone.dates, event);
+      seenAt(gone.dates, last);
       continue;
     }
     // Removed here, and changed on another device since: it stays, as what was added to it is known nowhere else.
     local.removed.delete(id);
-    // A folder changed here and not yet sent is kept, unless the relays' is newer still.
-    if (mine && !mine.saved && mine.folder.at >= folder.at) continue;
-    if (mine && mine.saved && mine.folder.at >= folder.at) continue;
-    local.folders.set(id, { folder, saved: true, dates: seenAt(datesIn(null), event) });
+    // A folder changed here is kept, unless the relays' is newer still. It is sent again where the relays that
+    // answered hold only an earlier one.
+    if (mine && mine.folder.at >= folder.at) {
+      if (behind || mine.folder.at > folder.at) mine.saved = false;
+      continue;
+    }
+    local.folders.set(id, { folder, saved: !behind, dates: seenAt(datesIn(null), last) });
     changed.push(id);
   }
   // What this browser has that no relay does is sent again, whether it was never taken or a relay has since lost it.
-  for (const [id, entry] of local.folders) if (!newest.has(id)) entry.saved = false;
+  for (const [id, entry] of local.folders) if (!held.has(id)) entry.saved = false;
   await writeLocal(store, signer, local, changed, dropped);
   await flush(deps, local);
   return state(local, false);

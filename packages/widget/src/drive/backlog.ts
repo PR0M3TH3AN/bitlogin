@@ -22,13 +22,15 @@ export async function prepareBacklogExport(session: { drive: FilesStore; getPubl
       const state = await files.open();
       if (state.offline || state.unsaved || JSON.stringify(files.servers()) !== JSON.stringify(servers))
         throw new Error("Check your Drive and review the export again.");
-      const drive = files.drive();
-      // Stage folder changes in memory. Persist the index together only after a successful upload.
-      const parent = drive.worldFolder(site);
-      const folder = drive.children(parent.id).find((f) => f.name === "Agents" && !f.world) ?? drive.createFolder(parent.id, "Agents");
-      if (folder.name !== "Agents" || folder.files.length >= DRIVE_LIMITS.filesPerFolder) throw new Error("Check your Agents folder.");
+      let agents = "";
       const file = await files.put(
-        folder.id,
+        // The folders are made in memory, and the index is saved together with the file only after a successful upload.
+        (drive) => {
+          const parent = drive.worldFolder(site);
+          const folder = drive.children(parent.id).find((f) => f.name === "Agents" && !f.world) ?? drive.createFolder(parent.id, "Agents");
+          if (folder.name !== "Agents" || folder.files.length >= DRIVE_LIMITS.filesPerFolder) throw new Error("Check your Agents folder.");
+          return (agents = folder.id);
+        },
         { name: req.name, type: req.name === "backlog.json" ? "application/json" : "text/markdown", bytes: req.bytes },
         { private: true }
       );
@@ -37,7 +39,7 @@ export async function prepareBacklogExport(session: { drive: FilesStore; getPubl
         saved.unsaved ||
         saved.offline ||
         !file.key ||
-        !saved.folders.some((f) => f.id === folder.id && f.files.some((x) => x.id === file.id && x.key === file.key && x.sha256 === file.sha256))
+        !saved.folders.some((f) => f.id === agents && f.files.some((x) => x.id === file.id && x.key === file.key && x.sha256 === file.sha256))
       )
         throw new Error("Drive sync incomplete. Check Files before retrying.");
       return { saved: { name: file.name, size: req.bytes.length, private: true } };
