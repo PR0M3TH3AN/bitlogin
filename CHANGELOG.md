@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A purchase that is paid finishes by itself
+
+- Purchases collects an order whose every part is paid, also where its listing was withdrawn or changed since. Where
+  finishing starts a provider's work, or that isn't known, it waits for "Finish", and says so first.
+- `UnlockClient` has `paidUp`, and `unlock` takes a listing's coordinate alone.
+
 ## Unreleased · Files: changes made in quick succession
 
 - Files dates each record of a folder, a removal and its settings after the one it replaces, so the last of several
