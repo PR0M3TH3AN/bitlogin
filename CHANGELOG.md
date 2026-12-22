@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A page that can't be loaded says so
+
+- Opening the wallet, your files or Purchases says so at once. Where part of BitLogin's page can't be loaded, or takes
+  over 12 seconds, it says that, with "Try again". The same for a site's question that needs one of them.
+
 ## Unreleased · The password form takes a login name
 
 - "Rotate password" has a login name that can be typed. It is filled in where it is known: since a sign-in on this page.

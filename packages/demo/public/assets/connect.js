@@ -195,7 +195,55 @@ const status = (text) => {
   $("status").textContent = text;
   // The press that reloads an out-of-date page goes with the line that says so, and with nothing else.
   $("reload-updated").hidden = true;
+  $("code-again").hidden = true;
 };
+/**
+ * The code of a page opened from here (the wallet, the files, purchases) is fetched when it is opened. What was on
+ * screen is put away first, so where that file didn't come nothing was left: an empty panel, with no limit and no word
+ * (2026-12-22). Now `opening` is on screen meanwhile, and a fetch that fails or takes long says so, with a press that
+ * asks for the file anew: a module that failed is remembered by its address, failed. One that comes late still opens.
+ */
+const CODE_SLOW_MS = 12_000;
+let codeTurn = 0;
+const pageCode = (load, what, opening, after = "") =>
+  new Promise((resolve) => {
+    const turn = ++codeTurn;
+    // Closed, gone elsewhere, or the site's question given up on: a file that still comes opens nothing.
+    const question = found;
+    let tries = 0;
+    let running = 0;
+    const over = () => turn !== codeTurn || found !== question;
+    const trouble = (words) => {
+      if (over()) return;
+      status(`${words} Check your connection, then try again. Nothing was changed.`);
+      $("code-again").hidden = false;
+      toClient({ t: "size", size: "tall" });
+    };
+    const go = () => {
+      status(opening);
+      running++;
+      const slow = setTimeout(() => trouble(`Opening ${what} is taking long.`), CODE_SLOW_MS);
+      load(tries++ === 0 ? "" : `?again=${tries}`).then(
+        (code) => {
+          clearTimeout(slow);
+          if (over()) return;
+          codeTurn++;
+          status(after);
+          resolve(code);
+        },
+        () => {
+          clearTimeout(slow);
+          if (--running === 0) trouble(`BitLogin couldn't load ${what}.`);
+        }
+      );
+    };
+    $("code-again").onclick = () => over() || go();
+    go();
+  });
+const walletCode = (opening, after) => pageCode((again) => import(`./ecash-ui.js${again}`), "your wallet", opening, after);
+const shopCode = (what, opening, after) => pageCode((again) => import(`./shop-ui.js${again}`), what, opening, after);
+const filesCode = (opening, after) =>
+  pageCode((again) => Promise.all([import(`./files-ui.js${again}`), import(`./files-menu.js${again}`)]).then(([ui, menu]) => ({ ...ui, ...menu })), "your files", opening, after);
 /** A press sooner than a person could have read the question was meant for the site, and is ignored. */
 const TOO_SOON_MS = 900;
 
@@ -1067,8 +1115,8 @@ const askPay = async () => {
   // A tip (docs/paying.md): the site named who it is for and how much, and no invoice. The wallet's screens find
   // the lightning address, show who it is for, and pay only an invoice for exactly that amount.
   const tip = question.ask.what === "tip" ? { sats: question.ask.sats, ...(question.ask.to ? { to: question.ask.to } : {}) } : null;
-  status(tip ? "A site is asking you to send a tip from your ecash wallet." : "A site is asking to be paid from your ecash wallet.");
-  const { openEcash } = await import("./ecash-ui.js");
+  const asking = tip ? "A site is asking you to send a tip from your ecash wallet." : "A site is asking to be paid from your ecash wallet.";
+  const { openEcash } = await walletCode(asking, asking);
   // The wallet is the signed-in account's: its session is taken up first.
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
@@ -1103,8 +1151,8 @@ const askBuy = async () => {
   if (!sameAccount()) return;
   const question = found;
   const answered = (result, done) => answerTo(question, result, done);
-  status("A site is asking you to buy something.");
-  const { openShop } = await import("./shop-ui.js");
+  const asking = "A site is asking you to buy something.";
+  const { openShop } = await shopCode("this purchase", asking, asking);
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
   if (found !== question) return;
@@ -1237,8 +1285,7 @@ const ownPayment = () => {
 };
 const showLibrary = async () => {
   $("account").hidden = true;
-  status("");
-  const { openLibrary } = await import("./shop-ui.js");
+  const { openLibrary } = await shopCode("Purchases", OWN_PAGES.library.opening);
   await openLibrary({ ...ownPayment(), worker: await theWorker(), pubkey: who.pubkey, resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
 };
 /**
@@ -1250,10 +1297,11 @@ const askFile = async () => {
   const question = found;
   const answered = (result, done) => answerTo(question, result, done);
   const saving = found.ask.what === "save";
-  status(saving ? "A site wants to save a file to your files." : "A site is asking you for a file.");
-  const { openFiles } = await import("./files-ui.js");
+  const asking = saving ? "A site wants to save a file to your files." : "A site is asking you for a file.";
+  const { openFiles } = await filesCode(asking, asking);
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
+  if (found !== question) return;
   await openFiles({
     worker: session,
     resize: (size) => toClient({ t: "size", size }),
@@ -1271,8 +1319,7 @@ const showFiles = async () => {
   clearFilesMenu();
   const account = who;
   $("account").hidden = true;
-  status("");
-  const { openFiles, createFilesMenu } = await import("./files-ui.js");
+  const { openFiles, createFilesMenu } = await filesCode(OWN_PAGES.files.opening);
   const session = await theWorker();
   if (who !== account) return;
   if (atOwnAddress && account?.pubkey) {
@@ -1288,8 +1335,7 @@ const showFiles = async () => {
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
 const showEcash = async (back) => {
   $("account").hidden = true;
-  status("");
-  const { openEcash } = await import("./ecash-ui.js");
+  const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
   await openEcash({ ...ownPayment(), worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
 };
 
@@ -1750,6 +1796,7 @@ async function showProfile() {
 }
 
 const showAccount = () => {
+  codeTurn++;
   syncOwnDoor("account");
   clearFilesMenu();
   closeEditor?.();
@@ -2003,9 +2050,9 @@ $("advanced").addEventListener("click", showAccount);
 /** What the person's own pages say when nobody is signed in, and when this browser is locked. */
 const OWN_PAGES = {
   profile: { open: showProfile, signIn: "Sign in first, then edit your public profile.", locked: "your public profile opens" },
-  files: { open: () => showFiles(), signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
-  wallet: { open: () => showEcash(), signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
-  library: { open: () => showLibrary(), signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
+  files: { open: () => showFiles(), opening: "Opening your files.", signIn: "Sign in first, below. Then open Files.", locked: "your files open" },
+  wallet: { open: () => showEcash(), opening: "Opening your wallet.", signIn: "Sign in first, below. Then open your wallet.", locked: "your wallet opens" },
+  library: { open: () => showLibrary(), opening: "Opening your purchases.", signIn: "Sign in first, below. Then open Purchases.", locked: "what you've bought opens" }
 };
 /**
  * Open one of the person's own pages, on this panel's own worker: taken up for the account signed in here, or, where
@@ -2024,6 +2071,9 @@ const openOwnPage = async (mode) => {
   }
   wantedOwn = mode;
   const page = OWN_PAGES[mode];
+  // Said before anything is waited for: who is signed in is read next, and the worker takes the session up.
+  codeTurn++;
+  if (page.opening) status(page.opening);
   who = await readWho();
   // A panel shown again, for the account its worker already took up, needn't take it up again: that would wait
   // behind whatever the worker is still reading (§SW19.8).
@@ -2232,6 +2282,7 @@ addEventListener("pagehide", () => found && insteadOfNo.has(found) && putAside()
 const hide = () => {
   clearBacklogReview();
   document.documentElement.dataset.panelHidden = "1";
+  codeTurn++;
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;
   holdingSizes = false;

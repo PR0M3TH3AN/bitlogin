@@ -80,6 +80,43 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     expect(again.balance()).toBe(8);
   });
 
+  it("a look at the browser's copy that answers late changes nothing: not before the wallet is read, nor after a payment (2026-12-22)", async () => {
+    const { store } = await funded(100);
+    const old = { ...(await store.load()), offline: true };
+    let answer = () => {};
+    const wallet = createEcashWallet({ ...store, peek: () => new Promise((done) => (answer = () => done(old))) });
+    const late = wallet.peek();
+    await wallet.open();
+    await wallet.pay(await wallet.quote(mint.invoice(40)));
+    const after = wallet.state();
+    expect(wallet.balance()).toBe(59);
+    answer();
+    expect(await late).toBeNull();
+    expect(wallet.state()).toBe(after);
+    expect(wallet.balance()).toBe(59);
+    expect(wallet.state().offline).toBe(false);
+    // What is held is what the mint takes.
+    await wallet.pay(await wallet.quote(mint.invoice(50)));
+    expect(wallet.balance()).toBe(8);
+
+    // Answered while the wallet is still being read: let go too.
+    let read = () => {};
+    const slow = createEcashWallet({ ...store, load: async () => (await new Promise<void>((done) => (read = done)), store.load()), peek: () => new Promise((done) => (answer = () => done(old))) });
+    const during = slow.peek();
+    const opening = slow.open();
+    answer();
+    expect(await during).toBeNull();
+    expect(slow.balance()).toBe(0);
+    read();
+    await opening;
+    expect(slow.balance()).toBe(8);
+
+    // In time, it is shown as before.
+    const first = createEcashWallet({ ...store, peek: async () => old });
+    expect(await first.peek()).toBe(old);
+    expect(first.balance()).toBe(100);
+  });
+
   it("will not pay more than it holds, and spends nothing trying", async () => {
     const { wallet } = await funded(20);
     const quote = await wallet.quote(mint.invoice(20));

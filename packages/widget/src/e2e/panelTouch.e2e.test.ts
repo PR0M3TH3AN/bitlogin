@@ -172,6 +172,27 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         const settings = profile.device ? pw.devices[profile.device]! : profile.custom!;
         const context = await browser.newContext({ ...settings });
         const page = await context.newPage();
+        // What the page said, for a wait that runs out: 2026-12-22, the wallet's did, and nobody knew what was on screen.
+        const heard: string[] = [];
+        const began = Date.now();
+        const hear = (what: string) => heard.push(`${((Date.now() - began) / 1000).toFixed(1)} ${what}`.slice(0, 240));
+        page.on("console", (m) => hear(`console ${m.type()}: ${m.text()}`));
+        page.on("pageerror", (e) => hear(`page error: ${e.message}`));
+        page.on("requestfailed", (r) => hear(`failed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
+        page.on("worker", (w) => (hear("worker started"), w.on("close", () => hear("worker ended"))));
+        /** What the panel shows now, what it told its client, and what was heard: thrown with the wait that ran out. */
+        const saying = async (error: unknown): Promise<never> => {
+          const at = page.frames().find((f) => f.url().includes("/connect/panel/"));
+          const read = at?.evaluate(() => ({
+            ready: document.readyState,
+            sections: Array.from(document.querySelectorAll<HTMLElement>("main > section")).filter((s) => s.offsetHeight > 0).map((s) => s.id),
+            wallet: Array.from(document.querySelectorAll<HTMLElement>("#ecash [data-ecash]")).filter((s) => s.offsetHeight > 0).map((s) => s.dataset.ecash),
+            text: document.querySelector<HTMLElement>("main")?.innerText.trim().slice(0, 400)
+          }));
+          const shown = await Promise.race([read ?? "no panel frame", sleep(5000).then(() => "the panel's page didn't answer in 5 s")]).catch(String);
+          const said = await page.evaluate(() => (window as any).said as { t: string }[]).then((all) => all.map((m) => m.t), String);
+          throw new Error(`${error instanceof Error ? error.message : String(error)}\nshown: ${JSON.stringify(shown)}\nsaid: ${JSON.stringify(said)}\nheard:\n${heard.slice(-40).join("\n")}`);
+        };
         const screen = settings.viewport;
         const box = placed(screen);
         found.frame = box;
@@ -339,7 +360,7 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         const walletShown = '[data-ecash="setup"], [data-ecash="home"]';
         const walletAsked = Date.now();
         frame = await open("wallet", false);
-        await panel.locator(`${walletShown}, #account:not([hidden])`).filter({ visible: true }).first().waitFor({ timeout: 90_000 });
+        await panel.locator(`${walletShown}, #account:not([hidden])`).filter({ visible: true }).first().waitFor({ timeout: 90_000 }).catch(saying);
         if (!(await panel.locator(walletShown).filter({ visible: true }).count())) await sleep(3000);
         if (!(await panel.locator(walletShown).filter({ visible: true }).count())) {
           found.walletStuckAt = (await frame.evaluate(() => ({ shown: Array.from(document.querySelectorAll("main > section:not([hidden]), main [id]:not([hidden])")).map((e) => e.id).filter(Boolean).slice(0, 12), status: document.getElementById("status")?.textContent?.trim().slice(0, 200) ?? "" })));
@@ -348,6 +369,63 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         found.walletMs = Date.now() - walletAsked;
         await sleep(1500);
         found.wallet = await frame.evaluate(survey);
+
+        // The code of a page that is opened doesn't come (2026-12-22): never an empty panel. It says so, and "Try again"
+        // asks for the file anew; one that only comes late still opens by itself. Once for each browser engine.
+        if (profile.name === "Android Chrome (Pixel 7)" || profile.name === "Safari (iPhone 14)") {
+          const line = panel.locator("#status");
+          const again = panel.locator("#code-again");
+          for (const [mode, file, shows, words] of [
+            ["wallet", "ecash-ui.js", walletShown, "BitLogin couldn't load your wallet."],
+            ["files", "files-ui.js", "#files", "BitLogin couldn't load your files."],
+            ["library", "shop-ui.js", "#library", "BitLogin couldn't load Purchases."]
+          ] as const) {
+            const asked: string[] = [];
+            const matches = (url: URL) => url.pathname.endsWith(`/assets/${file}`);
+            await page.route(matches, (route) => {
+              asked.push(new URL(route.request().url()).search);
+              return asked.length === 1 ? route.abort() : route.continue();
+            });
+            await open(mode, false);
+            await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+            expect(await line.textContent(), mode).toBe(`${words} Check your connection, then try again. Nothing was changed.`);
+            // Past the first moments, in which a press is held.
+            await sleep(1000);
+            await again.click();
+            await panel.locator(shows).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+            expect(await again.isVisible(), mode).toBe(false);
+            expect(await line.textContent(), mode).toBe("");
+            expect(asked, mode).toEqual(["", "?again=2"]);
+            await page.unroute(matches);
+          }
+          let letGo = () => {};
+          const held = new Promise<void>((done) => (letGo = done));
+          const slow = (url: URL) => url.pathname.endsWith("/assets/ecash-ui.js");
+          await page.route(slow, async (route) => (await held, route.continue()));
+          await open("wallet", false);
+          expect(await line.textContent()).toBe("Opening your wallet.");
+          await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
+          expect(await line.textContent()).toBe("Opening your wallet is taking long. Check your connection, then try again. Nothing was changed.");
+          letGo();
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+          expect(await again.isVisible()).toBe(false);
+          await page.unroute(slow);
+          // Closed by its client while the file was on its way: it opens nothing when it comes.
+          let late = () => {};
+          const kept = new Promise<void>((done) => (late = done));
+          await page.route(slow, async (route) => (await kept, route.continue()));
+          frame = await open("wallet", false);
+          const came = page.waitForResponse((r) => slow(new URL(r.url())), { timeout: 30_000 });
+          await page.evaluate(() => (window as any).say({ t: "hide" }));
+          await sleep(300);
+          late();
+          await came;
+          await sleep(1500);
+          expect(await frame.evaluate(() => ["ecash", "account", "code-again"].filter((id) => !document.getElementById(id)!.hidden))).toEqual([]);
+          await page.unroute(slow);
+          frame = await open("wallet", false);
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 90_000 }).catch(saying);
+        }
 
         // The lock: its settings, turned on, locked with Lock now, and the PIN asked in the account page.
         frame = await open("account", false);

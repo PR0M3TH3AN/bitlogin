@@ -765,7 +765,11 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
   /** Open the wallet. Throws where it can't be: the caller says why, and offers to try again. */
   const opening = async () => {
     // A module that failed to load is remembered by its address, failed: tried again, it is asked for anew.
-    lib ??= await import(tries++ === 0 ? "../vendor/bitlogin/bitlogin-ecash.js" : `../vendor/bitlogin/bitlogin-ecash.js?again=${tries}`);
+    // One that never comes is given up on after 20 seconds (2026-12-22), said as one that failed.
+    lib ??= await Promise.race([
+      import(tries++ === 0 ? "../vendor/bitlogin/bitlogin-ecash.js" : `../vendor/bitlogin/bitlogin-ecash.js?again=${tries}`),
+      new Promise((_done, no) => setTimeout(() => no(new Error("Importing a module script failed: no answer in 20 s")), 20_000))
+    ]);
     wallet = lib.createEcashWallet(worker.ecash);
     // The limit is the account's. Where it can't be read, the default stands: never "no limit" by accident.
     const readLimit = () =>
@@ -780,7 +784,9 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       limitSats = await limitRead;
     } else {
       // The wallet opened by the person: what this browser held is on screen at once, marked as being checked.
-      const peeked = await wallet.peek().catch(() => null);
+      // A read on this device: not waited for past five seconds, so one that hangs doesn't hold up the wallet itself,
+      // which has a minute of its own (2026-12-22: the two together were two minutes of "Opening your wallet.").
+      const peeked = await Promise.race([wallet.peek().catch(() => null), new Promise((done) => setTimeout(() => done(null), 5000))]);
       if (peeked && peeked.mints.length > 0) {
         checking = true;
         home();
