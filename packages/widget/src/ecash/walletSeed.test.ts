@@ -11,6 +11,8 @@ import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
 import { keepEcashTrial, loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
 import { ecashSeed } from "../worker/ecashSeed.js";
+import { ecashBegun } from "../worker/ecashBegun.js";
+import { ecashFunding } from "../worker/ecashFunding.js";
 import { readCounters } from "../worker/ecashLanes.js";
 import { createEcashWallet, type EcashStore } from "./wallet.js";
 import { startMockMint, type MockMint, type MockMintOptions } from "./mockMint.js";
@@ -48,6 +50,8 @@ function account(opts: { seed?: boolean; from?: Uint8Array } = {}) {
     load: () => loadEcash(deps),
     setMints: (m) => setEcashMints(deps, m),
     roll: (roll) => rollEcash(deps, roll),
+    funding: (change) => ecashFunding(deps, change),
+    begun: (change) => ecashBegun(deps, change),
     ...(opts.seed === false
       ? {}
       : {
@@ -95,6 +99,53 @@ describe("the wallet adds by the seed only at a mint that passed the trial", { t
     expect(await lanesUsed()).toBe(0);
     expect(await restorable(mint, seed)).toBe(0);
     expect(wallet.balance()).toBe(5);
+  });
+
+  it("knows whose it is after a mint's test, as before it: an invoice left open is still collected", async () => {
+    const mint = await mintWith();
+    const { store } = account();
+    const wallet = createEcashWallet(store, LOCKS);
+    await wallet.open();
+    const of = wallet.state().of;
+    expect(of).toMatch(/^[0-9a-f]{64}$/u);
+    await wallet.addMint(mint.url);
+    await add(wallet, mint, 4);
+    expect(await wallet.tryMint(mint.url)).toEqual({ outcome: "passed", cost: 0 });
+    expect(wallet.state().of).toBe(of);
+    const funding = await wallet.fund(mint.url, 50);
+    mint.payFunding(funding.quote);
+    await wallet.collect();
+    expect([wallet.balance(), wallet.arrived()]).toEqual([54, 50]);
+  });
+
+  it("a top-up made by the seed, whose page went while the mint gave its sats, is finished at the next opening, and nothing else is looked for", async () => {
+    const mint = await mintWith();
+    const { store } = account();
+    let lose = false;
+    const page: EcashStore = { ...store, roll: (roll, sealed) => (lose ? Promise.reject(new Error("closed")) : store.roll(roll, sealed)) };
+    const wallet = createEcashWallet(page, LOCKS);
+    await wallet.open();
+    await wallet.addMint(mint.url);
+    await add(wallet, mint, 4);
+    expect(await wallet.tryMint(mint.url)).toEqual({ outcome: "passed", cost: 0 });
+    await add(wallet, mint, 50);
+    const funding = await wallet.fund(mint.url, 1000);
+    mint.payFunding(funding.quote);
+    lose = true;
+    await expect(wallet.claim(funding)).rejects.toThrow();
+    expect(await store.begun!({}), "made by the seed: no note of it").toEqual([]);
+    const restores = () => mint.requests.filter((r) => /\/v1\/restore/u.test(r)).length;
+    const before = restores();
+    const again = createEcashWallet(store, LOCKS);
+    await again.open();
+    await again.mended();
+    expect([again.balance(), again.arrived()]).toEqual([1054, 1000]);
+    expect(restores() - before, "one look back in this browser's own lane").toBe(1);
+    expect(await store.funding!({})).toEqual([]);
+    await again.open();
+    await again.mended();
+    expect(restores() - before).toBe(1);
+    expect((await store.load()).tokens.flatMap((t) => t.proofs).reduce((n, p) => n + p.amount, 0)).toBe(1054);
   });
 
   it("passes a refusing mint at a press, keeps the sat, and from then adds what the key alone brings back", async () => {

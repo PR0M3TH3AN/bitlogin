@@ -39,6 +39,22 @@ const setup = () => {
 };
 
 describe("where an ecash wallet is kept (docs/ecash.md)", () => {
+  it.each([true, false])("says whose it is in every answer, relays answering: %s", async (up) => {
+    const deps = setup();
+    const of = deps.signer.getPublicKey();
+    // The mints are chosen with relays there: without one that is refused.
+    const answers = [await setEcashMints(deps, [MINT])];
+    deps.relays.up = up;
+    answers.push(
+      await loadEcash(deps),
+      await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("whose", 8)] }] }, (sealed) => expect(sealed.of).toBe(of)),
+      await keepEcashTrial(deps, { mint: MINT, keysetId: "00ad268c4d1f5826", outcome: "passed" }),
+      await loadEcash(deps),
+      await peekEcash(deps)
+    );
+    expect(answers.map((answer) => answer.of)).toEqual(answers.map(() => of));
+  });
+
   it("reads only the records that stand, where relays keep every record and deletion ever written", async () => {
     const deps = setup();
     // Relays that never honour a deletion: every record a payment replaced is still returned.
@@ -183,7 +199,7 @@ describe("where an ecash wallet is kept (docs/ecash.md)", () => {
 
   it("makes a wallet, keeps tokens on relays sealed to the account, and reads them back on another device", async () => {
     const deps = setup();
-    expect(await loadEcash(deps)).toEqual({ mints: [], tokens: [], offline: false, unsaved: false });
+    expect(await loadEcash(deps)).toEqual({ mints: [], tokens: [], offline: false, unsaved: false, of: deps.signer.getPublicKey() });
     expect((await setEcashMints(deps, [`${MINT}/`, MINT, "http://not-tls.example"])).mints).toEqual([MINT]);
     const after = await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("a", 64), proof("b", 8)] }], history: { direction: "in", amount: 72 } });
     expect(after.unsaved).toBe(false);

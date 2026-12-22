@@ -364,6 +364,137 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     await own.close();
   };
 
+  it("sats added by invoice arrive though the page was closed, or asleep, while it was paid", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+      await made(context);
+      const total = (page: Page) => page.locator("#ecash-total").textContent();
+      const asksFor = async (page: Page, sats: number) => {
+        await page.locator("#ecash-go-fund").click();
+        await page.locator("#ecash-fund-amount").fill(String(sats));
+        await page.locator('#ecash-fund-form button[type="submit"]').click();
+        await page.locator("#ecash-qr svg").waitFor();
+      };
+      // ---- Closed before it is paid.
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/#wallet`);
+      await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-mint").fill(mint.url);
+      await own.locator('#ecash-mint-form button[type="submit"]').click();
+      await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      await asksFor(own, 1000);
+      await own.getByText("You can leave this page. The sats arrive when you come back.").waitFor();
+      if (SHOTS) await own.screenshot({ path: join(SHOTS, "invoice-leave.png") });
+      await own.close();
+      mint.payAllFunding();
+      const back = await context.newPage();
+      await back.goto(`${signIn}/connect/#wallet`);
+      await back.locator("#ecash-note").filter({ hasText: /^1,000 sats arrived\. /u }).waitFor();
+      expect(await total(back)).toBe("1,000");
+      if (SHOTS) await back.screenshot({ path: join(SHOTS, "sats-arrived.png") });
+
+      // ---- Put to sleep with the invoice on screen, past its end by its own clock, and paid meanwhile.
+      await asksFor(back, 500);
+      const cdp = await context.newCDPSession(back);
+      await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+      mint.payAllFunding();
+      await new Promise((done) => setTimeout(done, 3000));
+      // Its network isn't there yet when it wakes: the first asking fails, and it is asked again.
+      let failing = true;
+      await context.route((url) => url.href.startsWith(mint.url), (route) => (failing ? route.abort() : route.continue()));
+      await cdp.send("Page.setWebLifecycleState", { state: "active" });
+      await back.waitForTimeout(3000);
+      failing = false;
+      await back.locator("#ecash-note").filter({ hasText: /^Added 500 sats/u }).waitFor();
+      expect(await total(back)).toBe("1,500");
+
+      // ---- Elsewhere in the wallet, with the page in the background: taken when it comes back to the front.
+      await asksFor(back, 200);
+      await back.locator("#ecash-back").click();
+      await back.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      mint.payAllFunding();
+      await back.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await back.locator("#ecash-note").filter({ hasText: /^200 sats arrived\. /u }).waitFor();
+      expect(await total(back)).toBe("1,700");
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 240_000);
+
+  it("back after an invoice's end, paid meanwhile, with two asking at once: never said to have run out, and added once", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      const own = await context.newPage();
+      // The page's clock can be put forward, and every word its two lines ever say is kept.
+      await own.addInitScript(() => {
+        const real = Date.now.bind(Date);
+        const w = window as any;
+        w.ahead = 0;
+        Date.now = () => real() + w.ahead;
+        w.said = [];
+        document.addEventListener("DOMContentLoaded", () => {
+          for (const id of ["ecash-fund-status", "ecash-note"]) {
+            const line = document.getElementById(id)!;
+            new MutationObserver(() => w.said.push(line.textContent)).observe(line, { childList: true, characterData: true, subtree: true });
+          }
+        });
+      });
+      await own.goto(`${signIn}/connect/#wallet`);
+      await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-mint").fill(mint.url);
+      await own.locator('#ecash-mint-form button[type="submit"]').click();
+      await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-go-fund").click();
+      await own.locator("#ecash-fund-amount").fill("1000");
+      await own.locator('#ecash-fund-form button[type="submit"]').click();
+      await own.locator("#ecash-qr svg").waitFor();
+
+      // Out of sight: the invoice screen asks nothing. Its look of a moment ago is let finish.
+      await own.evaluate(() => (document.documentElement.dataset.panelHidden = "1"));
+      await own.waitForTimeout(2000);
+      mint.payAllFunding();
+      // Back after its end. The page's own look goes first, and its answer is held while the screen asks too.
+      let go = () => {};
+      const answer = new Promise<void>((done) => (go = done));
+      let asked = 0;
+      const reached = new Promise<void>((there) => {
+        void context.route(/\/v1\/mint\/quote\/bolt11\/[^/]+$/u, async (route) => {
+          asked++;
+          there();
+          await answer;
+          await route.continue();
+        });
+      });
+      await own.evaluate(() => {
+        (window as any).ahead = 3600_000;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await reached;
+      await own.evaluate(() => delete document.documentElement.dataset.panelHidden);
+      await own.waitForTimeout(3500);
+      expect(asked, "the screen waits for the look under way").toBe(1);
+      expect(await own.locator('[data-ecash="fund"]').isVisible()).toBe(true);
+      go();
+      await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-note").filter({ hasText: /^Added 1,000 sats/u }).waitFor();
+      expect(await own.locator("#ecash-total").textContent()).toBe("1,000");
+      await own.waitForTimeout(2500);
+      const said: string[] = await own.evaluate(() => (window as any).said);
+      expect(said.filter((line) => /ran out|Nothing was added/u.test(line))).toEqual([]);
+      expect(said.filter((line) => /arrived/u.test(line)), "said as added, and not a second time as arrived").toEqual([]);
+      expect(await own.locator("#ecash-total").textContent()).toBe("1,000");
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 240_000);
+
   it("every part paid and the page closed before the receipt came: Purchases finishes it, and nothing more is paid", async () => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });

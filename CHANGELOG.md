@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · You can leave while an invoice for adding sats is paid
+
+- An invoice made to add sats is written down, sealed in this browser, before it is shown. Its sats are taken at the next
+  opening of the wallet, or when its page comes back to the front, and "1,000 sats arrived" is said. Where it can't be
+  written down, no invoice is shown. A VR session may ask one more action for it, `ecashFunding`.
+- Received and added ecash is written down before the mint is asked, as a payment is. A wallet's writes name their account.
+
 ## Unreleased · Purchases finishes an order whose parts are all paid
 
 - "Finish, nothing more to pay" is offered for it, whatever the wallet holds.

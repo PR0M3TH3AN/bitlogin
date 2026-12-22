@@ -25,6 +25,7 @@ import { WorkerClient } from "./worker/workerClient.js";
 import type { RankedMint } from "./ecash/mints.js";
 import type { SeedWorker } from "./ecash/seededMint.js";
 import type { BegunChange, EcashBegun } from "./worker/ecashBegun.js";
+import type { EcashFunding, FundingChange } from "./worker/ecashFunding.js";
 import type { PairOffer } from "./embedded/pair.js";
 import type { DriveSave, DriveState, RankedServer } from "./worker/driveStore.js";
 import type { KeptReceipt, ReceiptsState } from "./worker/receiptStore.js";
@@ -236,6 +237,8 @@ export interface HeadlessSigner {
     peek(): Promise<EcashState>;
     /** What a payment is about to ask a mint to make, written down first (worker/ecashBegun.ts). */
     begun(change: BegunChange): Promise<EcashBegun[]>;
+    /** Invoices made to add sats, written down before they are shown (worker/ecashFunding.ts). */
+    funding(change: FundingChange): Promise<EcashFunding[]>;
     /**
      * The seed's actions in the worker (docs/ecash-seed-counter.md): the worker keeps the seed and the counters, and
      * none of these hands out what unblinds a counter the page names.
@@ -715,6 +718,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       },
       async begun(change) {
         return (await client.ecashBegun(change)).begun;
+      },
+      async funding(change) {
+        return (await client.ecashFunding(change)).funding;
       },
       seed: {
         async lane(keysetId) {

@@ -88,6 +88,7 @@ import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/m
 import { keepReceipts, loadReceipts, peekReceipts } from "./receiptStore.js";
 import { loadPaySettings, savePaySettings } from "./paySettings.js";
 import { ecashBegun } from "./ecashBegun.js";
+import { ecashFunding } from "./ecashFunding.js";
 import { quickRelays } from "./quickRelays.js";
 import { isListSubject, listD, ownerListTemplate, resolveOwnerList, type ListScope } from "../embedded/guests.js";
 import { lightningAddressOfProfile } from "../pay/lightning.js";
@@ -4478,6 +4479,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       return action === "ecashPeek" ? await peekEcash(deps) : action === "drivePeek" ? await peekDrive(deps) : await peekReceipts(deps);
     }
 
+    case "ecashFunding":
+      return { funding: await ecashFunding({ signer: requireUnlocked().signer, store }, payload) };
+
     case "ecashBegun":
       return { begun: await ecashBegun({ signer: requireUnlocked().signer, store }, payload) };
 
@@ -4695,7 +4699,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
-  "ecashPeek", "ecashBegun", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
+  "ecashPeek", "ecashBegun", "ecashFunding", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",
   "vaultSetBinding", "vaultDelete", "vaultOfferCheck",

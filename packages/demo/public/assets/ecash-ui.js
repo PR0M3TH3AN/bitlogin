@@ -74,7 +74,22 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
   );
   /** Why the last opening failed, while the browser's copy is on screen: nothing that spends is offered meanwhile. */
   let trouble = "";
+  /** Sats that arrived for an invoice left open here, said on the wallet's first screen until the person moves on. */
+  let arrivedLine = "";
+  const sayArrived = () => {
+    const came = wallet?.arrived?.() ?? 0;
+    if (!came || finished || !active()) return;
+    arrivedLine = `${sats(came)} arrived. `;
+    if (current === "home") home();
+  };
+  /** Back on this page, from another app say: what was paid meanwhile is taken at once. */
+  const cameBack = () => {
+    if (document.visibilityState !== "visible" || finished || !active() || !wallet?.collect) return;
+    void wallet.collect().then(sayArrived).catch(() => {});
+  };
+  document.addEventListener("visibilitychange", cameBack);
   const show = (name) => {
+    if (current === "home" && name !== "home") arrivedLine = "";
     current = name;
     for (const view of views) view.hidden = view.dataset.ecash !== name;
     error("");
@@ -92,6 +107,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
   const finish = (result) => {
     if (finished) return;
     finished = true;
+    document.removeEventListener("visibilitychange", cameBack);
     stopPolling();
     if (active()) $("ecash").hidden = true;
     done(result);
@@ -125,7 +141,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     if (state.mints.length === 0 && !checking) return show("setup");
     $("ecash-total").textContent = wallet.balance().toLocaleString();
     holdWhileChecking();
-    $("ecash-note").textContent = trouble
+    $("ecash-note").textContent = arrivedLine + (trouble
       ? troubleNote()
       : checking
       ? "Checking with your relays. This is what this browser held last time."
@@ -133,7 +149,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
         ? `${sats(onlyHere())} ${onlyHere() === 1 ? "is" : "are"} kept only in this browser so far. No relay has confirmed ${onlyHere() === 1 ? "it" : "them"} yet. ${onlyHere() === 1 ? "It is" : "They are"} sent again each time the wallet opens. Until then, don't clear this site's data in this browser.${state.offline ? " No relay answered just now; this is the copy kept here, still yours to spend." : ""}`
         : state.offline
           ? "No relay answered, so this is the copy kept in this browser. It is still yours to spend."
-          : "Kept with your account, sealed so only you can read it.";
+          : "Kept with your account, sealed so only you can read it.");
     $("ecash-mints").replaceChildren(
       ...wallet.balances().map(({ mint, sats: held }) => {
         const row = document.createElement("li");
@@ -562,12 +578,9 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
         if (funding !== mine || asking) return;
         // A panel its client has hidden checks nothing: the next look, once it is shown again, will.
         if (document.documentElement.dataset.panelHidden) return;
-        if (mine.expiresAt && Date.now() / 1000 > mine.expiresAt) {
-          stopPolling();
-          $("ecash-fund-status").textContent = "This invoice ran out without being paid. Nothing was added.";
-          return;
-        }
         asking = true;
+        /** The mint said it is paid, and is being asked for the sats. */
+        let begun = false;
         try {
           // "Added" is said once the mint has issued the sats and they are sealed in this browser: from then on they
           // are kept, whatever relays do. Until two relays have them, the note says they are still being sent.
@@ -579,10 +592,29 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
             home();
             $("ecash-note").textContent = `Added ${sats(mine.amount)}. Sending to your relays.`;
           };
-          if (!(await wallet.claim(mine, added))) return;
+          const begins = async () => {
+            begun = true;
+            return () => {};
+          };
+          const claimed = await wallet.claimed(mine, added, begins);
+          // Being taken this moment, by another tab or by this page's own look on coming back: asked again, and nothing
+          // is said of it. Once it is taken, that is what the next asking hears.
+          if (claimed === "busy") return;
+          if (claimed === "unpaid") {
+            if (funding !== mine) return;
+            // Said only once the mint has: a page that slept past the end may have been paid meanwhile.
+            if (mine.expiresAt && Date.now() / 1000 > mine.expiresAt) {
+              stopPolling();
+              $("ecash-fund-status").textContent = "This invoice ran out without being paid. Nothing was added.";
+            } else $("ecash-fund-status").textContent = "Waiting for the payment.";
+            return;
+          }
           stopPolling();
           if (request) return void goOn();
           if (!stillHere()) return;
+          // Said below, as added: not a second time as arrived.
+          wallet.arrived();
+          arrivedLine = "";
           home();
           // Signed out here because this browser's BitLogin data was cleared, after the invoice was shown (2026-12-03):
           // these sats were sealed to the account and kept on its relays, never in this browser.
@@ -596,6 +628,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
           // to be kept (2026-12-03): the mint wasn't asked. The invoice stays on screen and is asked about again, so
           // signing in again claims it.
           if (err?.code === "signed-out") return void ($("ecash-fund-status").textContent = err.message);
+          // No answer about the invoice, as when a phone wakes before its network does: it is asked again.
+          if (!begun) return void (funding === mine && ($("ecash-fund-status").textContent = "Your mint isn't answering just now. It is asked again."));
           stopPolling();
           fail(err);
         } finally {
@@ -741,6 +775,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
           if (current === "home") home();
         })
         .catch(() => {});
+      void wallet.mended().then(sayArrived).catch(() => {});
       // Then each mint is asked whether what is held is unspent, behind the balance, which is redrawn if it changed.
       void wallet
         .check()

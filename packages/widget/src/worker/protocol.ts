@@ -644,6 +644,7 @@ export type WorkerNotification =
 export type { EcashState, EcashRoll } from "./ecashStore.js";
 import type { EcashState, EcashRoll } from "./ecashStore.js";
 import type { BegunChange, EcashBegun } from "./ecashBegun.js";
+import type { EcashFunding, FundingChange } from "./ecashFunding.js";
 import type { BlindedAt, FoundAt, KeysetGiven, SeededOutput } from "./ecashSeed.js";
 import type { LaneState } from "../ecash/seedLanes.js";
 import type { RankedMint } from "../ecash/mints.js";
@@ -881,6 +882,8 @@ export type WorkerActionMap = {
   ecashRoll: [EcashRoll, EcashState];
   /** What a payment is about to ask a mint to make, written down first (ecashBegun.ts). */
   ecashBegun: [BegunChange, { begun: EcashBegun[] }];
+  /** Invoices made to add sats, written down before they are shown (ecashFunding.ts). */
+  ecashFunding: [FundingChange, { funding: EcashFunding[] }];
   /** The mints people recommend (NIP-87), the user's own follows first. */
   ecashMints: [Record<string, never>, { mints: RankedMint[] }];
   logout: [Record<string, never>, Record<string, never>];

@@ -13,7 +13,7 @@ describe("what a payment is about to ask a mint to make", () => {
     await ecashBegun({ signer: mine, store }, { add: { ...note(1), quote: "q1" } });
     expect(await store.get(`bitlogin:ecash-begun:v1:${mine.getPublicKey()}`)).not.toContain("mint.example");
     expect(await ecashBegun({ signer: theirs, store }, {})).toEqual([]);
-    expect(await ecashBegun({ signer: mine, store, now: 1e10 }, {})).toEqual([{ ...note(1), quote: "q1" }]);
+    expect(await ecashBegun({ signer: mine, store, now: 1e10 }, {})).toEqual([{ ...note(1), quote: "q1", of: mine.getPublicKey() }]);
     expect(await ecashBegun({ signer: mine, store, now: 50 }, { looked: [{ id: note(1).id, empty: false }] })).toMatchObject([{ asked: 50 }]);
     expect(await ecashBegun({ signer: mine, store, now: 99 }, { looked: [{ id: note(1).id, empty: true }] })).toMatchObject([{ asked: 50 }]);
     expect(await ecashBegun({ signer: mine, store }, { done: [note(1).id] })).toEqual([]);
