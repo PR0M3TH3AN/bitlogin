@@ -1,3 +1,4 @@
+import type { PaidPart } from "./paidPart.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
@@ -283,6 +284,97 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     service.expire(stale.order);
     const now = readListing(service.listing({ d: "price-changed", priceSats: 200, seller: made.seller }).event, old.coordinate, services)!;
     expect(await client.resume(now)).toBeNull();
+  });
+
+  it("offers nothing to pay from an order whose check failed: its invoice may have been replaced already", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "check-fails", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    let failing = false;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer), {
+      fetch: async (url, init) => {
+        const answer = await fetch(url, init);
+        // The service did the work, a new invoice included, and its answer was lost or refused at the last step.
+        return failing && url.endsWith("/refresh") ? new Response(JSON.stringify({ error: { code: "storage_unavailable" } }), { status: 503 }) : answer;
+      }
+    });
+    const plan = await client.quote(listing);
+    service.expire(plan.order);
+    failing = true;
+    await expect(client.resume(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+    const now = service.orders.get(plan.order)!.legs.map((leg) => leg.paymentRequest);
+    expect(now).not.toEqual(plan.legs.map((leg) => leg.invoice));
+    // Everything counted as paid already: nothing is left to pay, so it goes on to be unlocked, check or no check.
+    failing = false;
+    for (const invoice of now) paid.add(invoice);
+    await client.refresh(listing, plan.order);
+    failing = true;
+    const whole = (await client.resume(listing, plan.order))!;
+    expect(whole.legs.every((leg) => leg.status === "settled")).toBe(true);
+    const done = await completePurchase({ client, listing, plan: whole, wait: async () => {}, pay: async () => { throw new Error("nothing is owed"); } });
+    expect(done.receipt.order).toBe(plan.order);
+  });
+
+  it("never offers a part it knows was paid again, whatever invoice it has now, and sends its proof with each check", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "paid-not-counted", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const sent: string[][] = [];
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer), {
+      fetch: async (url, init) => {
+        if (url.endsWith("/refresh")) sent.push((JSON.parse(String(init?.body)) as { preimages?: string[] }).preimages ?? []);
+        return fetch(url, init);
+      }
+    });
+    const plan = await client.quote(listing);
+    const proof = "5a".repeat(32);
+    const noted: PaidPart[] = [];
+    // The wallet pays the first part, and the service doesn't count it.
+    await expect(completePurchase({ client, listing, plan, wait: async () => {}, tries: 2, notePaid: async (part) => noted.push(part), pay: async () => ({ preimage: proof }) })).rejects.toMatchObject({ name: "PartPaidError" });
+    const fee = plan.legs.find((leg) => leg.role === "service")!;
+    expect(noted).toEqual([{ hash: fee.hash, role: "service", to: "", sats: fee.sats, proof }]);
+    // Asked for again, on the same invoice and on one that took its place: nothing is offered, and the proof goes along.
+    for (const replaced of [false, true]) {
+      if (replaced) service.expire(plan.order);
+      sent.length = 0;
+      await expect(client.resume(listing, plan.order, noted)).rejects.toMatchObject({ code: "service", message: expect.stringContaining(`already paid ${fee.sats} sats of this`) });
+      expect(sent).toEqual([[proof]]);
+    }
+    const now = service.orders.get(plan.order)!.legs.find((leg) => leg.role === "bitunlock")!;
+    expect(now.paymentRequest).not.toBe(fee.invoice);
+    // Without what was noted, the new invoice would have been offered: that is what this is for.
+    expect((await client.resume(listing, plan.order))!.legs.find((leg) => leg.role === "service")!.status).toBe("pending");
+    // Counted at last: the rest is paid, once, and nothing else.
+    paid.add(now.paymentRequest);
+    const later = (await client.resume(listing, plan.order, noted))!;
+    const payments: string[] = [];
+    sent.length = 0;
+    await completePurchase({ client, listing, plan: later, paid: noted, wait: async () => {}, pay: async (leg) => (payments.push(leg.role), paid.add(leg.invoice), {}) });
+    expect(payments).toEqual(["seller"]);
+    expect(sent[0]).toEqual([proof]);
+  });
+
+  it("notes a part as paid whenever the wallet knows: after the wait was over, and where the wallet's own copy couldn't be written", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "noted-late", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer));
+    const plan = await client.quote(listing);
+    const noted: PaidPart[] = [];
+    let answer = (_: { preimage: string }) => {};
+    const buy = (pay: () => Promise<{ preimage?: string }>) => completePurchase({ client, listing, plan, wait: async () => {}, payWaitMs: 20, notePaid: async (part) => noted.push(part), pay });
+    await expect(buy(() => new Promise((done) => (answer = done)))).rejects.toMatchObject({ code: "unclear" });
+    expect(noted).toEqual([]);
+    answer({ preimage: "6b".repeat(32) });
+    await expect.poll(() => noted.map((part) => part.proof)).toEqual(["6b".repeat(32)]);
+    await expect(buy(async () => { throw new EcashError("unsaved", "it was paid"); })).rejects.toMatchObject({ code: "unclear" });
+    expect(noted.map((part) => part.proof)).toEqual(["6b".repeat(32), ""]);
+    // Not known to be paid isn't noted as paid.
+    await expect(buy(async () => { throw new EcashError("mint", "no answer"); })).rejects.toMatchObject({ code: "unclear" });
+    expect(noted).toHaveLength(2);
   });
 
   it("takes up a purchase that stopped half way, and never pays a part twice", async () => {

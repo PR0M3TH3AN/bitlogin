@@ -131,7 +131,12 @@ export type PanelToClient =
    * its place (2026-12-09, D3 of docs/panel-on-phones-and-headsets.md). The client closes the panel now. Said only
    * once the window is open: a client that never hears it leaves the panel's plain screen up, which still works.
    */
-  | { t: "no-storage"; opened: true };
+  | { t: "no-storage"; opened: true }
+  /**
+   * Something here is under way that ends badly if the frame goes, shown or hidden; then that it is over. It says
+   * nothing of what. A frame that loads afresh is not busy until it says so.
+   */
+  | { t: "busy"; busy: boolean };
 
 export function panelMessage(message: PanelToClient | PanelHello): Record<string, unknown> {
   return { bitlogin: PANEL_PROTOCOL, v: PANEL_VERSION, ...message };
@@ -166,6 +171,7 @@ export function readPanelReply(data: unknown): PanelToClient | null {
   if (d.t === "close") return { t: "close", allowed: d.allowed === true };
   if (d.t === "gone" && (d.why === "signed-out" || d.why === "locked")) return { t: "gone", why: d.why };
   if (d.t === "no-storage" && d.opened === true) return { t: "no-storage", opened: true };
+  if (d.t === "busy" && typeof d.busy === "boolean") return { t: "busy", busy: d.busy };
   return null;
 }
 

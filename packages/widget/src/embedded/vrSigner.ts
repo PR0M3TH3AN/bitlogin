@@ -9,6 +9,7 @@ import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import type { HeadlessSigner } from "../headless.js";
 import type { PayQuote } from "../ecash/wallet.js";
 import type { Listing, UnlockService } from "../pay/listing.js";
+import type { PaidPart } from "../pay/paidPart.js";
 import type { Plan, UnlockClient } from "../pay/unlock.js";
 import { overPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { isLocalAddress } from "./permissions.js";
@@ -62,10 +63,10 @@ const host = (url: string) => {
 };
 
 type Confirming =
-  | { what: "pay"; id: string; quoted: unknown; sats: number; fee: number }
+  | { what: "pay"; id: string; quoted: PayQuote; sats: number; fee: number }
   | { what: "take"; id: string; token: string; sats: number; mint: string }
   | { what: "save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
-  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true; /** The order was kept from an earlier try. */ begun?: true }
+  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; paid?: PaidPart[]; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true; /** The order was kept from an earlier try. */ begun?: true }
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
   | { what: "delete"; id: string; ids: string[]; reason: string }
@@ -112,6 +113,8 @@ export function createVrHandler(deps: {
    * where the person turned "Tell worlds what I own" off). In VR the frame can't read that switch itself.
    */
   holds?: (listing: string) => boolean;
+  /** How long the wallet is waited for on one payment. `PAY_WAIT_MS`, unless a test says otherwise. */
+  payWaitMs?: number;
 }) {
   installVrGuard();
   type Wallet = ReturnType<typeof import("../ecash/wallet.js").createEcashWallet>;
@@ -258,11 +261,11 @@ export function createVrHandler(deps: {
     const w = await openWallet(h);
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
-    const settings = await h.pay.settings().catch(() => ({ orders: [] as { listing: string; service: string; order: string; key: string; title: string }[] }));
+    const settings = await h.pay.settings().catch(() => ({ orders: [] as { listing: string; service: string; order: string; key: string; title: string; paid?: PaidPart[] }[] }));
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
     let plan: Plan | null = null;
     try {
-      plan = open ? await client.resume(listing, open.order) : null;
+      plan = open ? await client.resume(listing, open.order, open.paid) : null;
       if (open && !plan) {
         await h.pay.dropOrder(open.order).catch(() => null);
         open = null;
@@ -299,7 +302,7 @@ export function createVrHandler(deps: {
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
     if (w.balance() < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(w.balance())}. Add sats, then ask again.`);
     const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
-    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const } : {}) };
+    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const, paid: open.paid ?? [] } : {}) };
     return deps.say({
       t: "confirm",
       id,
@@ -318,6 +321,34 @@ export function createVrHandler(deps: {
       lines: plan.legs.map((leg) => ({ role: leg.role, sats: leg.sats, paid: leg.status === "settled", ...(leg.label ? { label: leg.label } : {}) }))
     } as SignerReply);
   };
+  /** Paid, and only the wallet's own copy couldn't be written (ecash/wallet.ts). */
+  const unsaved = (err: unknown) => (err as { code?: unknown } | null)?.code === "unsaved";
+  /**
+   * The press on an invoice. Where the mint doesn't say whether it was paid, in time or at all, that is what is said:
+   * never the mint's own error, which reads as "nothing went". The payment itself goes on, and the phone is told if it
+   * was paid after all. Answered `refused` with words, the one answer today's kit shows the person words from.
+   */
+  const finishPay = async (h: HeadlessSigner, id: string, quoted: PayQuote) => {
+    const { answersWithin, NEVER_ASKED, PAY_WAIT_MS } = await import("../pay/unlock.js");
+    const w = await openWallet(h);
+    const work = w.pay(quoted);
+    try {
+      const paid = await answersWithin(work, deps.payWaitMs ?? PAY_WAIT_MS);
+      // What left the wallet, fee and all, as the wallet's own history says it.
+      tellPhone(h, paid.paid + paid.fee);
+      return deps.say({ t: "paid", id, ...(paid.preimage ? { preimage: paid.preimage } : {}) } as SignerReply);
+    } catch (err) {
+      const code = String((err as { code?: unknown } | null)?.code ?? "");
+      if (NEVER_ASKED.includes(code)) throw err;
+      // Paid, and only the wallet's own copy couldn't be written: the world hears that it was paid.
+      if (unsaved(err)) {
+        tellPhone(h, quoted.amount);
+        return deps.say({ t: "paid", id } as SignerReply);
+      }
+      work.then((paid) => tellPhone(h, paid.paid + paid.fee), (after) => unsaved(after) && tellPhone(h, quoted.amount));
+      return refuse(id, "Your mint didn't say whether this was paid. Check your wallet in a few minutes before you pay it again.");
+    }
+  };
   /** The press on a purchase: the order written down first, each part paid, the receipt kept, then the world told. */
   const finishBuy = async (h: HeadlessSigner, id: string, c: Extract<Confirming, { what: "buy" }>) => {
     // Held already, bought elsewhere: nothing is bought again, and the world is shown nothing of it.
@@ -332,16 +363,25 @@ export function createVrHandler(deps: {
       return refuse(id, "This purchase couldn't be written down first, so nothing was paid. Ask again.");
     }
     let spent = 0;
+    /** Whether the purchase has ended, one way or another: a payment that arrives later is told to the phone by itself. */
+    let over = false;
     try {
       const bought = await completePurchase({
+        ...(deps.payWaitMs ? { payWaitMs: deps.payWaitMs } : {}),
         client,
         listing,
         plan,
+        paid: c.paid ?? [],
+        notePaid: (part) => h.pay.notePaid(plan.order, part),
         pay: async (leg) => {
           const quoted = c.quotes.get(leg.hash) ?? (await w.quote(leg.invoice));
           if (quoted.amount !== leg.sats) throw new Error("A part of the payment plan changed. Nothing more was spent.");
-          const paid = await w.pay(quoted as never);
-          spent += paid.paid + paid.fee;
+          const paid = await w.pay(quoted as never).catch((err: unknown) => {
+            if (unsaved(err)) tellPhone(h, leg.sats);
+            throw err;
+          });
+          if (over) tellPhone(h, paid.paid + paid.fee);
+          else spent += paid.paid + paid.fee;
           return paid;
         }
       });
@@ -352,7 +392,10 @@ export function createVrHandler(deps: {
       if (!deps.tookReceipt?.(bought.receipt.event, listing.coordinate)) return refuse(id, "It is paid, and its receipt is kept with your account. Ask again from the world.");
       return deps.say({ t: "bought", id, receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) } as SignerReply);
     } catch (err) {
+      over = true;
       tellPhone(h, spent);
+      // What was noted as paid goes to the account's relays now, for another device.
+      void h.pay.settings().catch(() => null);
       const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string } };
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
       if (e?.name === "PartPaidError" && e.cause_?.code === "withdrawn") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
@@ -510,10 +553,7 @@ export function createVrHandler(deps: {
         const c = gate.answer(ask.confirm, ask.yes);
         if (!c) return refuse(ask.id, "Nothing was done.");
         if (c.what === "pay") {
-          const paid = await (await openWallet(h)).pay(c.quoted as never);
-          // What left the wallet, fee and all, as the wallet's own history says it.
-          tellPhone(h, paid.paid + paid.fee);
-          return deps.say({ t: "paid", id: ask.id, ...(paid.preimage ? { preimage: paid.preimage } : {}) } as SignerReply);
+          return await finishPay(h, ask.id, c.quoted);
         }
         if (c.what === "buy") return await finishBuy(h, ask.id, c);
         if (c.what === "delete") {

@@ -7,10 +7,40 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Nothing is offered to be paid until an unfinished order was checked
+
+- Where the selling service can't say how an unfinished purchase stands, BitLogin says it couldn't be checked and to try
+  again, and offers no Pay. Its invoice may have been replaced meanwhile, and the new one could have been paid as well.
+- Each part the wallet says was paid is kept with the order, with its proof of payment. The proof goes with every later
+  check, and a part that isn't counted yet is said to be paid already, and never offered again under a new invoice.
+
+## Unreleased · In VR, a payment nobody knows the end of is said to be that
+
+- An invoice paid inside VR is waited for 90 seconds, as a purchase is. Where the mint doesn't say whether it was paid,
+  the person is told so, and to check their wallet before paying it again. The mint's own error isn't shown for it.
+- One that turns out to have been paid later is told to the phone.
+
+## Unreleased · A payment goes on when the panel is put away
+
+- A purchase being paid when BitLogin's panel is hidden is finished behind it, and its receipt is kept. The site is told
+  "unconfirmed", and has the receipt when it next asks.
+- The panel tells the page showing it `busy` while something is under way, and when it is over (docs/sign-in-window.md
+  §SW19.8). A client that keeps the panel can wait for that before it lets the frame go.
+- A tip or an invoice that couldn't be paid is answered "no" when the panel was put away meanwhile. Where the mint
+  doesn't say whether it was paid, within 90 seconds, the person is told so, and to check their wallet before paying
+  again, and the site isn't told "no". The payment is followed for up to five minutes, so that its change is kept, and
+  the site is told if it turns out to have been paid.
+
 ## Unreleased · A purchase is kept until its payment is known
 
 - Where a mint gives no clear answer to a payment, the purchase stays under Purchases as not finished, in the panel and
   the headset's own way, and the site is told it is unconfirmed.
+
+## Unreleased · A press is no longer lost to a redraw
+
+- A name, a list or an offer that arrives while a button is held waits until the press is over. Before, the button was
+  replaced under the finger, and the press did nothing.
+- A button in focus keeps the focus when the widget is drawn again by itself.
 
 ## Unreleased · A part already paid is never asked for again
 

@@ -224,6 +224,77 @@ let profileLoaded = Promise.resolve();
 let profile = null;
 /** The one worker this page talks to. Where the lock is on, it is the one that was unlocked. */
 let worker = null;
+/** Questions that have had their answer. */
+const over = new WeakSet();
+/** What is being paid for now, from the press until it is over: a site's question, or a payment of the person's own. */
+const moneyOut = new Set();
+/** What a question's site is told, in place of "no", if it is put away once money may have gone for it. */
+const insteadOfNo = new WeakMap();
+/** Tips and invoices whose payment ended with nobody knowing whether it went: putting them away is not a "no". */
+const neverKnown = new WeakSet();
+/**
+ * The client is told that something here is under way, and when it is over, so it doesn't let this frame go meanwhile:
+ * never what, or how much. "Over" is said a moment late, so that an answer just posted is read while its sender is here.
+ */
+const BUSY_OVER_MS = 1000;
+let saidBusy = false;
+const sayBusy = () => {
+  const busy = moneyOut.size > 0;
+  if (busy === saidBusy) return;
+  if (busy) {
+    saidBusy = true;
+    return toClient({ t: "busy", busy: true });
+  }
+  setTimeout(() => {
+    if (moneyOut.size || !saidBusy) return;
+    saidBusy = false;
+    toClient({ t: "busy", busy: false });
+  }, BUSY_OVER_MS);
+};
+const moneyGoes = (what) => {
+  moneyOut.add(what);
+  sayBusy();
+};
+const moneyOver = (what) => {
+  moneyOut.delete(what);
+  afterMoney();
+  sayBusy();
+};
+/**
+ * One payment by the wallet, followed until the wallet itself is done with it. A screen stops waiting sooner, and its
+ * site may have its answer: but the change is only in the mint's own, so until it is kept the worker and this frame are
+ * needed. Five minutes from the press at most.
+ */
+const SETTLE_MS = 5 * 60_000;
+const settling = (work) => {
+  const what = {};
+  moneyGoes(what);
+  const timer = setTimeout(() => moneyOver(what), SETTLE_MS);
+  const settled = () => {
+    clearTimeout(timer);
+    moneyOver(what);
+  };
+  work.then(settled, settled);
+  return work;
+};
+/** Workers let go while a payment was using one: ended when no payment is. */
+const lettingGo = new Set();
+const afterMoney = () => {
+  if (moneyOut.size) return;
+  for (const session of lettingGo) session.destroy();
+  lettingGo.clear();
+};
+/**
+ * The question on screen is put away with no press on it: "no", unless money may have gone, which is never "no". A
+ * tip or an invoice being paid has nothing true to say yet: it is left to hear how it ends.
+ */
+const putAside = () => {
+  if (!found?.ask || finished || over.has(found)) return;
+  const said = insteadOfNo.get(found) ?? null;
+  if ((moneyOut.has(found) || neverKnown.has(found)) && !said) return;
+  over.add(found);
+  void found.answer(said).catch(() => false);
+};
 const theWorker = async () => {
   if (worker) return worker;
   const made = await createHeadlessSigner(relays);
@@ -246,7 +317,8 @@ const endWorker = (session) => {
     preparing = null;
     restoredFor = "";
   }
-  session.destroy();
+  if (moneyOut.size) lettingGo.add(session);
+  else session.destroy();
 };
 /** What this panel says when this browser's BitLogin data was cleared under it (2026-12-03). */
 const CLEARED = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
@@ -260,7 +332,7 @@ const clearedHere = (from) => {
   restoredFor = "";
   who = null;
   startOver();
-  if (found?.ask && !finished) void found.answer(null).catch(() => false);
+  putAside();
   finished = true;
   if (document.documentElement.dataset.panelHidden) return;
   // The wallet open, perhaps with an invoice being paid: it stays, so what it has in hand is still claimed and kept.
@@ -471,6 +543,7 @@ const askApp = () => {
 const sameAccount = () => {
   if (who.pubkey === found.askedAs) return true;
   status("That site is signed in as a different account from the one signed in here. Sign out of it there, or sign in here as that account, and ask again.");
+  over.add(found);
   void found.answer(null);
   toClient({ t: "size", size: "menu" });
   return false;
@@ -485,7 +558,16 @@ const clearBacklogReview = () => {
     button.onclick = null;
   }
 };
-const answered = async (result, done) => {
+/**
+ * Answers `question`, once. A client keeps this panel between openings, and a payment may end after it is put away.
+ */
+const answerTo = async (question, result, done) => {
+  if (over.has(question)) return moneyOver(question);
+  over.add(question);
+  // Over only once the answer is given: the client may let this frame go when it hears so.
+  const giving = question.answer(result).catch(() => false).finally(() => moneyOver(question));
+  // Put away meanwhile: answered with nothing drawn.
+  if (found !== question) return void (await giving);
   clearBacklogReview();
   $("confirm").hidden = true;
   $("look").hidden = true;
@@ -494,11 +576,10 @@ const answered = async (result, done) => {
   $("files").hidden = true;
   $("shop").hidden = true;
   $("guests").hidden = true;
-  const responding = found;
-  const ok = await responding.answer(result).catch(() => false);
-  if (found !== responding) return;
+  const ok = await giving;
+  if (found !== question) return;
   status(result === null ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
-  setTimeout(() => { if (found === responding) leave(ok && result !== null); }, result === null ? 0 : 700);
+  setTimeout(() => { if (found === question) leave(ok && result !== null); }, result === null ? 0 : 700);
 };
 /**
  * A figure in a look, drawn by BitLogin's own code from the parts, never a picture a world sent (docs/look-signed-once.md):
@@ -528,6 +609,8 @@ const lookFigure = (parts) => {
  */
 const askLook = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const event = found.ask.event;
   const next = readLookNote(event);
   if (!next) return void answered(null);
@@ -635,6 +718,8 @@ const offerServer = (card, files) => {
  */
 const askItem = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const asked = found.ask;
   const words = describeItem(asked.event.tags, asked.files);
   const d = asked.event.tags.find((t) => t[0] === "d")?.[1] ?? "";
@@ -692,6 +777,8 @@ const askItem = async () => {
  */
 const askPostOrFollow = () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const asked = found.ask;
   const words = asked.what === "post" ? describeAsked(asked.event) : describeFollow(asked, (hex) => encodeNpub(hex));
   $("confirm-title").textContent = words.title;
@@ -738,6 +825,8 @@ const UNSEAL_WORDS = {
 };
 const askUnseal = () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const asked = found.ask;
   const [title, warning] = UNSEAL_WORDS[asked.kind];
   $("confirm-title").textContent = title;
@@ -764,6 +853,8 @@ const askUnseal = () => {
 // Review a frozen request on BitLogin's own page. No checkbox or standing grant.
 const askBacklog = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const frame = found;
   const req = frame.ask.request;
   const active = () => !finished && frame === found && who?.pubkey === req.owner;
@@ -879,6 +970,8 @@ const askBacklog = async () => {
 
 const askSign = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const event = found.ask.event;
   // A profile is replaced whole, so what is shown is what would change, against the one relays hold now. Where
   // that can't be read in a few seconds, the whole new one is shown, and a line says so.
@@ -927,9 +1020,11 @@ const askSign = async () => {
  */
 const askPay = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   // A tip (docs/paying.md): the site named who it is for and how much, and no invoice. The wallet's screens find
   // the lightning address, show who it is for, and pay only an invoice for exactly that amount.
-  const tip = found.ask.what === "tip" ? { sats: found.ask.sats, ...(found.ask.to ? { to: found.ask.to } : {}) } : null;
+  const tip = question.ask.what === "tip" ? { sats: question.ask.sats, ...(question.ask.to ? { to: question.ask.to } : {}) } : null;
   status(tip ? "A site is asking you to send a tip from your ecash wallet." : "A site is asking to be paid from your ecash wallet.");
   const { openEcash } = await import("./ecash-ui.js");
   // The wallet is the signed-in account's: its session is taken up first.
@@ -937,12 +1032,23 @@ const askPay = async () => {
   if (!session) return void answered(null);
   // Their own name goes in the note with a tip, where they have one: relays are given a moment to say.
   if (tip) await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
+  if (found !== question) return;
   await openEcash({
     worker: session,
     // Only the name in their own public profile: never the name they sign in by, which is theirs alone.
     name: profile?.name || "",
     resize: (size) => toClient({ t: "size", size }),
-    request: tip ? { site: found.site, tip } : { site: found.site, invoice: found.ask.invoice },
+    request: tip ? { site: question.site, tip } : { site: question.site, invoice: question.ask.invoice },
+    active: () => found === question,
+    settling,
+    paying: (on, unclear) => {
+      if (unclear) neverKnown.add(question);
+      else neverKnown.delete(question);
+      if (on) moneyGoes(question);
+      else moneyOver(question);
+    },
+    // Nobody knows whether it was paid: its site hears nothing, since "no" may not be true.
+    closed: () => leave(),
     done: (paid) => void answered(!paid ? null : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
   });
 };
@@ -952,15 +1058,19 @@ const askPay = async () => {
  */
 const askBuy = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   status("A site is asking you to buy something.");
   const { openShop } = await import("./shop-ui.js");
   const session = await prepare().catch(() => null);
   if (!session) return void answered(null);
+  if (found !== question) return;
+  const buyer = who.pubkey;
   await openShop({
     worker: session,
-    pubkey: who.pubkey,
+    pubkey: buyer,
     resize: (size) => toClient({ t: "size", size }),
-    request: { site: found.site, listing: found.ask.listing },
+    request: { site: question.site, listing: question.ask.listing },
     // "Try again" starts from a new worker, so whatever was wrong with this one isn't met again.
     again: () => {
       endWorker(session);
@@ -970,10 +1080,28 @@ const askBuy = async () => {
     client: inPanel && client ? client : "",
     // The wallet, to add sats, and then back to this purchase: the site keeps waiting for its answer meanwhile.
     openWallet: (back) => void showEcash(back),
-    done: (result) =>
-      void (result?.unconfirmed
+    active: () => found === question,
+    settling,
+    // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
+    // question left open would be answered "no" by the next one this site asks.
+    paying: (on, order) => {
+      if (order) insteadOfNo.set(question, { unconfirmed: order });
+      else insteadOfNo.delete(question);
+      if (on) moneyGoes(question);
+      else moneyOver(question);
+    },
+    done: (result) => {
+      // Told "unconfirmed" when it was put away, and bought after all: its signer is handed the receipt, for `have`.
+      if (over.has(question) && result?.receipt)
+        void import("./shop-ui.js")
+          .then(({ receiptsFor }) => receiptsFor(session, buyer, question.site, { always: true }))
+          .then((held) => held.length && question.hold(held))
+          .catch(() => {})
+          .finally(() => moneyOver(question));
+      else void (result?.unconfirmed
         ? answered({ unconfirmed: result.unconfirmed }, "The site was told this was paid and has no receipt yet, so it won't ask you to pay again.")
-        : answered(result ? { bought: result } : null, "Done. The site has your receipt."))
+        : answered(result ? { bought: result } : null, "Done. The site has your receipt."));
+    }
   });
 };
 /**
@@ -984,6 +1112,8 @@ const askBuy = async () => {
  */
 const askGuests = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const { world, list, change, key } = found.ask;
   const scope = scopeOf(change);
   const error = (text) => {
@@ -1055,11 +1185,17 @@ const askGuests = async () => {
 };
 
 /** What the person has bought, opened on its own, from the account page. */
+/** For a payment of the person's own, with no site asking: its worker isn't ended under it, nor its page reloaded. */
+const ownPayment = () => {
+  const what = {};
+  const mine = showing;
+  return { active: () => mine === showing, settling, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
+};
 const showLibrary = async () => {
   $("account").hidden = true;
   status("");
   const { openLibrary } = await import("./shop-ui.js");
-  await openLibrary({ worker: await theWorker(), pubkey: who.pubkey, resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
+  await openLibrary({ ...ownPayment(), worker: await theWorker(), pubkey: who.pubkey, resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
 };
 /**
  * A site offered a file to be saved, or asked for one (docs/files.md). The person's own file browser is shown. The
@@ -1067,6 +1203,8 @@ const showLibrary = async () => {
  */
 const askFile = async () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   const saving = found.ask.what === "save";
   status(saving ? "A site wants to save a file to your files." : "A site is asking you for a file.");
   const { openFiles } = await import("./files-ui.js");
@@ -1108,11 +1246,13 @@ const showEcash = async (back) => {
   $("account").hidden = true;
   status("");
   const { openEcash } = await import("./ecash-ui.js");
-  await openEcash({ worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
+  await openEcash({ ...ownPayment(), worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
 };
 
 const askWallet = () => {
   if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
   $("wallet-site").textContent = found.site;
   announce("A site is asking to use a wallet.");
   toClient({ t: "size", size: "tall" });
@@ -2043,13 +2183,15 @@ const shown = () => {
 /** The account this panel's worker has taken up, so a showing again needn't take it up anew. */
 let restoredFor = "";
 const letWorkerGo = () => endWorker(worker);
+// This page closed or left while a payment is under way: its site is told what is true, not left to take silence for "no".
+addEventListener("pagehide", () => found && insteadOfNo.has(found) && putAside());
 const hide = () => {
   clearBacklogReview();
   document.documentElement.dataset.panelHidden = "1";
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;
   holdingSizes = false;
-  if (found?.ask && !finished) void found.answer(null).catch(() => false);
+  putAside();
   finished = true;
   found = null;
   for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account", "no-storage"]) $(id).hidden = true;
@@ -2213,7 +2355,7 @@ if (inPanel) {
       const mine = ++showing;
       void outOfDate().then(async (stale) => {
         if (mine !== showing) return;
-        if (stale && bringUpToDate(control.mode, control.world)) return;
+        if (stale && !moneyOut.size && bringUpToDate(control.mode, control.world)) return;
         const until = performance.now() + READY_WAIT_MS;
         try {
           await Promise.race([route(control.mode, control.world), new Promise((done) => setTimeout(done, READY_WAIT_MS))]);

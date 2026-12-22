@@ -53,6 +53,31 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     expect(await loadPaySettings(deps)).toEqual({ limitSats: 1000, orders: [], unsaved: false });
   });
 
+  it("keeps each part of a purchase the wallet says was paid, with its proof, until the purchase is let go", async () => {
+    const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() };
+    const order = { listing: `30078:${"cd".repeat(32)}:season pass`, order: "order_0123456789abcdef", key: "k".repeat(32), service: "https://api.bitunlock.network", title: "Season pass", via: "", client: "" };
+    const fee = { hash: "aa".repeat(32), role: "service" as const, to: "", sats: 20, proof: "11".repeat(32) };
+    const share = { hash: "bb".repeat(32), role: "share" as const, to: "ee".repeat(32), sats: 30, proof: "" };
+    await savePaySettings({ ...deps, now: 100 }, { addOrder: order });
+    await savePaySettings({ ...deps, now: 101 }, { paidPart: { order: order.order, part: fee } });
+    const said = await savePaySettings({ ...deps, now: 102 }, { paidPart: { order: order.order, part: share } });
+    expect(said).toMatchObject({ unsaved: true, orders: [{ paid: [fee, share] }] });
+    // Written here at once, and on the relays the next time the settings are read: another device has it then.
+    expect((await loadPaySettings({ ...deps, store: new InMemoryKeyValueStore() })).orders[0]!.paid).toBeUndefined();
+    expect((await loadPaySettings(deps)).orders[0]!.paid).toEqual([fee, share]);
+    expect((await loadPaySettings({ ...deps, store: new InMemoryKeyValueStore() })).orders[0]!.paid).toEqual([fee, share]);
+    // The same order kept again, as each press of Pay does, keeps them; a proof heard of later is added to its part.
+    await savePaySettings({ ...deps, now: 103 }, { addOrder: order });
+    await savePaySettings({ ...deps, now: 104 }, { paidPart: { order: order.order, part: { ...share, proof: "22".repeat(32) } } });
+    await savePaySettings({ ...deps, now: 105 }, { paidPart: { order: order.order, part: { ...fee, proof: "" } } });
+    expect((await loadPaySettings(deps)).orders[0]!.paid).toEqual([fee, { ...share, proof: "22".repeat(32) }]);
+    // Let go, a payment heard of late doesn't bring it back.
+    await savePaySettings({ ...deps, now: 106 }, { removeOrder: order.order });
+    expect((await savePaySettings({ ...deps, now: 107 }, { paidPart: { order: order.order, part: fee } })).orders).toEqual([]);
+    expect((await loadPaySettings(deps)).orders).toEqual([]);
+    for (const part of [null, { ...fee, hash: "x" }, { ...fee, role: "me" }, { ...fee, sats: 0 }, { ...fee, sats: 1.5 }]) await expect(savePaySettings(deps, { paidPart: { order: order.order, part } })).rejects.toThrow();
+  });
+
   it("keeps a purchase begun, before anything is paid, and lets it go when it is finished", async () => {
     const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() };
     const listing = `30078:${"cd".repeat(32)}:season pass`;

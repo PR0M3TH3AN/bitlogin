@@ -27,6 +27,7 @@ import type { SeedWorker } from "./ecash/seededMint.js";
 import type { PairOffer } from "./embedded/pair.js";
 import type { DriveSave, DriveState, RankedServer } from "./worker/driveStore.js";
 import type { KeptReceipt, ReceiptsState } from "./worker/receiptStore.js";
+import type { PaidPart } from "./pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
 import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
@@ -211,6 +212,8 @@ export interface HeadlessSigner {
     /** Remember a purchase begun, before its first payment; and let one go, once it is finished or can't be. */
     keepOrder(order: Omit<OpenOrder, "at">): Promise<PaySettings>;
     dropOrder(order: string): Promise<PaySettings>;
+    /** A part of a kept order was paid: its proof goes with every later check, and it is never paid again. */
+    notePaid(order: string, part: PaidPart): Promise<PaySettings>;
   };
   /**
    * The account's ecash wallet (docs/ecash.md), for BitLogin's own pages: what it holds, its mints, and the
@@ -644,6 +647,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       async dropOrder(order) {
         await requirePubkey();
         return client.paySettingsSave({ removeOrder: order });
+      },
+      async notePaid(order, part) {
+        await requirePubkey();
+        return client.paySettingsSave({ paidPart: { order, part } });
       }
     },
     drive: {

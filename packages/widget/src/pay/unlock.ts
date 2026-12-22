@@ -14,6 +14,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
+import { type PaidPart, samePart } from "./paidPart.js";
 import { cleanShareLabel, SHARE_PLACE, splitPrice } from "./shares.js";
 
 /**
@@ -181,9 +182,11 @@ export interface UnlockClient {
    * An unfinished order for this listing, where there is one: so a purchase begun before is taken up again, and
    * never a second order made beside it. `order` is one BitLogin kept the id of; without it the service is asked
    * for one with money in it, begun anywhere. A part whose invoice ran out unpaid comes back with a new one.
+   * `paid` is what the wallet says was paid of it: its proofs go with the check, and a part that still isn't counted
+   * throws, so that it is never offered to be paid again, under a new invoice or the same one.
    * Null only where the service says there is none: where it can't be asked, this throws, and nothing is quoted.
    */
-  resume(listing: Listing, order?: string): Promise<Plan | null>;
+  resume(listing: Listing, order?: string, paid?: readonly PaidPart[]): Promise<Plan | null>;
   /** On a test service only: settle one pretend payment, in place of a wallet paying it. */
   settle(hash: string): Promise<void>;
   /** Ask the service to look again at what was paid. Proofs of payment are offered where the wallet gave them. */
@@ -287,7 +290,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const response = await fetcher(`${service.endpoint}/sandbox/v1/payments/${hash}/settle`, { method: "POST", credentials: "omit", referrerPolicy: "no-referrer", headers: { accept: "application/json", authorization: `Bearer ${session.token}`, "x-bitunlock-sandbox-session": session.sessionId } }).catch(() => null);
       if (!response?.ok) throw new PurchaseError("service", "The test service didn't settle that pretend payment.");
     },
-    async resume(listing, kept) {
+    async resume(listing, kept, paid = []) {
       if (kept && ORDER.test(kept)) {
         // One BitLogin kept the id of. Whatever state it is in short of finished, it is the order: asked about again,
         // so that what was paid is counted and a part whose invoice ran out is given a new one.
@@ -296,12 +299,19 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         if (order.orderId !== kept || typeof order.state !== "string") return unchecked();
         if (OVER.includes(order.state)) return null;
         if (!OPEN.includes(order.state)) return unchecked();
+        let plan: Plan;
         try {
-          return await client.refresh(listing, kept);
+          plan = await client.refresh(listing, kept, paid.map((part) => part.proof));
         } catch (err) {
           if (err instanceof PurchaseError && err.code === "withdrawn") throw err;
-          return readPlan(order.paymentPlan, want(listing));
+          // The order's own copy only says what was counted before. A part it shows as unpaid may have been paid, and
+          // its invoice may have been replaced even though the refresh failed: paying from here could charge twice.
+          const last = readPlan(order.paymentPlan, want(listing));
+          return last.legs.every((leg) => leg.status === "settled") ? last : unchecked(err);
         }
+        const uncounted = plan.legs.filter((leg) => leg.status !== "settled" && paid.some((part) => samePart(leg, part))).reduce((sum, leg) => sum + leg.sats, 0);
+        if (uncounted > 0) throw new PurchaseError("service", `You've already paid ${uncounted.toLocaleString("en-US")} sats of this, and the seller's service hasn't counted it yet. Don't pay for it again: nothing was paid just now, and the purchase is kept under Purchases. Try again in a few minutes.`);
+        return plan;
       }
       // Begun somewhere else: BitUnlock's own checkout, another device, or here with its id lost. The service names
       // the one order the buyer can still finish, one with money in it first.
@@ -371,7 +381,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
 }
 
 /** What the wallet says when the mint was never asked to pay: nothing can have gone. */
-const NEVER_ASKED = ["no-wallet", "not-enough", "bad-input"];
+export const NEVER_ASKED: readonly string[] = ["no-wallet", "not-enough", "bad-input"];
 /**
  * The wallet stopped without knowing whether the mint paid (no answer, or "not yet"). That is not "nothing was paid":
  * the payment may still arrive, so the order must be kept, or asking again would make a second one beside it.
@@ -382,8 +392,8 @@ const notKnown = (err: unknown): boolean => (err as { name?: unknown } | null)?.
  * How long the wallet is waited for on one part. A mint may hold a payment for a minute, and the site itself waits five:
  * past this it isn't known whether it was paid, and the person is told so instead of being left at "Paying".
  */
-const PAY_WAIT_MS = 90_000;
-const answersWithin = <T>(work: Promise<T>, ms: number): Promise<T> =>
+export const PAY_WAIT_MS = 90_000;
+export const answersWithin = <T>(work: Promise<T>, ms: number): Promise<T> =>
   new Promise<T>((done, fail) => {
     const timer = setTimeout(() => fail(unclear()), ms);
     work.then(done, fail).finally(() => clearTimeout(timer));
@@ -401,6 +411,9 @@ export async function completePurchase(input: {
   listing: Listing;
   plan: Plan;
   pay(leg: PlanLeg): Promise<{ preimage?: string | null }>;
+  /** What was paid of this order before, whose proofs go with every check; and told of each part the wallet says is paid. */
+  paid?: readonly PaidPart[];
+  notePaid?(part: PaidPart): Promise<unknown>;
   /** Told as it goes: which part is being paid, then that it is being unlocked. */
   progress?(step: { paying: PlanLeg } | { unlocking: true }): void;
   wait?(ms: number): Promise<void>;
@@ -413,8 +426,12 @@ export async function completePurchase(input: {
   const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const coordinate = cleanCoordinate(listing.coordinate);
   let plan = input.plan;
-  const proofs: string[] = [];
+  const proofs: string[] = (input.paid ?? []).map((part) => part.proof).filter(Boolean);
   let paidSats = 0;
+  /** Written down at once, with its proof: the page may be closed before the service has counted it. */
+  const note = async (leg: PlanLeg, proof: unknown) => {
+    await input.notePaid?.({ hash: leg.hash, role: leg.role, to: leg.to ?? "", sats: leg.sats, proof: typeof proof === "string" && HEX64.test(proof) ? proof : "" }).catch(() => {});
+  };
   try {
     return await run();
   } catch (err) {
@@ -434,7 +451,17 @@ export async function completePurchase(input: {
     if (leg.status === "settled") continue;
     if (leg.status === "expired") throw new PurchaseError("expired", "This offer ran out before it was paid. Ask again from the site for a new one.");
     input.progress?.({ paying: leg });
-    const paid = await answersWithin(input.pay(leg), input.payWaitMs ?? PAY_WAIT_MS).catch((err: unknown) => {
+    const paying = leg;
+    // Noted whenever the wallet knows, even after the screen has stopped waiting. "unsaved" is paid too: only the
+    // wallet's own copy couldn't be written.
+    const work = input.pay(paying).then(
+      async (done) => (await note(paying, done.preimage), done),
+      async (err: unknown) => {
+        if ((err as { code?: unknown } | null)?.code === "unsaved") await note(paying, "");
+        throw err;
+      }
+    );
+    const paid = await answersWithin(work, input.payWaitMs ?? PAY_WAIT_MS).catch((err: unknown) => {
       throw notKnown(err) ? unclear() : err;
     });
     paidSats += leg.sats;

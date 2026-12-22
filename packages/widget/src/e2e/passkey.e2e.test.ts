@@ -3536,6 +3536,105 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
     240_000
   );
 
+  /**
+   * Someone holds a button for a tenth of a second or so, and a redraw in that time replaced it: no click was sent, and
+   * someone who had pressed "Sign out" was still signed in (heldPress.ts). The redraw here is the account list's own.
+   */
+  it(
+    "a press held while the widget is drawn again still lands: an account's row, Sign out, Sign in, and the space bar",
+    async () => {
+      const browser = await playwright!.chromium.launch();
+      try {
+        const page = await (await browser.newContext()).newPage();
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("WebAuthn.enable");
+        await cdp.send("WebAuthn.addVirtualAuthenticator", {
+          options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true }
+        });
+        await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
+        const widget = page.locator("bitlogin-auth");
+        const signedInAs = async () => (await page.evaluate(() => (window as any).bitlogin?.activeSession()))?.publicKey ?? null;
+        const create = async () => {
+          await widget.locator('[data-action="toggle-more"]').waitFor({ timeout: 30_000 });
+          if ((await widget.locator('[data-action="goto-passkey"]').count()) === 0) await widget.locator('[data-action="toggle-more"]').click();
+          await widget.locator('[data-action="goto-passkey"]').click();
+          await widget.locator('[data-action="passkey-register"]').click();
+          await widget.locator('[data-action="passkey-new"]').click();
+          await completeRecoveryCeremony(widget);
+          await widget.locator(".who .pubkey").waitFor({ timeout: 60_000 });
+          return (await signedInAs())!;
+        };
+        /** The account list is read again and found changed, so the screen is drawn again. */
+        const readAgain = () =>
+          widget.evaluate(async (el: any) => {
+            el.accounts = [];
+            await el.refreshAccounts();
+            return el.accounts.length as number;
+          });
+        /** Held by `down` and `up`, with a redraw due in between: the button is still the one that was pressed. */
+        const heldThrough = async (selector: string, down: () => Promise<void>, up: () => Promise<void>) => {
+          await page.waitForTimeout(200); // the press before this one is over, and holds nothing back
+          const button = await widget.locator(selector).elementHandle();
+          await readAgain(); // whatever the worker was still doing is done
+          expect(await button!.evaluate((el) => el.isConnected), "the redraw is a real one").toBe(false);
+          const from = Date.now();
+          await down();
+          // Found once it is held: the one that was pressed, whatever was drawn again before that.
+          const now = await widget.locator(selector).elementHandle();
+          expect(await readAgain()).toBeGreaterThan(0);
+          await page.waitForTimeout(Math.max(0, 150 - (Date.now() - from)));
+          const kept = await now!.evaluate((el) => el.isConnected);
+          await up();
+          expect(kept, `${selector} was replaced while it was held`).toBe(true);
+        };
+        const byMouse = async (selector: string) => {
+          // The accounts screen reads its list as it opens and may be drawn again for it: that is over first, and then the
+          // button is found, scrolled to and measured in one step, so nothing can replace it in between.
+          const box = await widget.evaluate(async (el, wanted) => {
+            await (el as any).refreshAccounts();
+            const button = el.shadowRoot!.querySelector(wanted)!;
+            button.scrollIntoView({ block: "center", behavior: "instant" });
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return { x, y, width, height };
+          }, selector);
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await heldThrough(selector, () => page.mouse.down(), () => page.mouse.up());
+        };
+
+        const first = await create();
+        await widget.locator('[data-action="goto-accounts"]').click();
+        await widget.locator('[data-action="account-add"]').click();
+        await create();
+        await widget.locator('[data-action="goto-accounts"]', { hasText: "Switch account" }).waitFor({ timeout: 30_000 });
+        await widget.locator('[data-action="goto-accounts"]').click();
+
+        await byMouse(`button.account-row[data-account="${first}"]`);
+        await widget.locator(".who .pubkey", { hasText: encodeNpub(first) }).waitFor({ timeout: 30_000 });
+        expect(await signedInAs()).toBe(first);
+
+        await byMouse('[data-action="logout"]');
+        await widget.locator('[data-action="goto-login"]').waitFor({ timeout: 30_000 });
+        expect(await signedInAs()).toBeNull();
+
+        await byMouse('[data-action="goto-login"]');
+        await widget.locator('form[data-form="login"]').waitFor({ timeout: 30_000 });
+        await widget.locator('.icon-back[data-action="goto-welcome"]').click();
+
+        // By keyboard: the button in focus is in focus again after a redraw, and the space bar's press lands too.
+        const inFocus = () => widget.evaluate((el) => (el.shadowRoot!.activeElement as HTMLElement | null)?.dataset.action ?? null);
+        await widget.locator('[data-action="goto-create"]').focus();
+        await heldThrough('[data-action="goto-create"]', () => page.keyboard.down("Space"), async () => {
+          expect(await inFocus()).toBe("goto-create");
+          await page.keyboard.up("Space");
+        });
+        await widget.locator('form[data-form="create-name"]').waitFor({ timeout: 30_000 });
+      } finally {
+        await browser.close();
+      }
+    },
+    240_000
+  );
+
   it(
     "several accounts are kept on one device, and switched between with no password (account-switching.md)",
     async () => {
@@ -5118,8 +5217,32 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await widget.locator(".pubkey").waitFor({ timeout: 90_000 });
 
           // Sign-in: filled the way a password manager fills, then submitted.
+          // This wait ran out once in Firefox (2026-12-21) with nothing to say why: a failure now says what was on screen
+          // and which presses arrived.
+          const pressedAt = Date.now();
+          const state = () =>
+            widget.evaluate((el) => {
+              const root = el.shadowRoot ?? el;
+              return {
+                text: (root.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
+                buttons: Array.from(root.querySelectorAll<HTMLButtonElement>("[data-action]")).map((b) => `${b.dataset.action}${b.disabled ? " (disabled)" : ""}`),
+                signedIn: Boolean(root.querySelector(".pubkey"))
+              };
+            });
+          await widget.evaluate((el) => {
+            const seen: string[] = ((window as any).signOutSeen = []);
+            const from = performance.now();
+            const note = (what: string) => seen.push(`${Math.round(performance.now() - from)}ms ${what}`);
+            for (const type of ["pointerdown", "pointerup", "click"]) {
+              el.addEventListener(type, (e) => note(`${type} on ${((e.composedPath()[0] as Element)?.closest?.("[data-action]") as HTMLElement | null)?.dataset.action ?? "no button"}`), true);
+            }
+            el.addEventListener("bitlogin-logout", () => note("bitlogin-logout"));
+          });
           await widget.locator('[data-action="logout"]').click();
-          await widget.locator('[data-action="goto-login"]').click();
+          await widget.locator('[data-action="goto-login"]').click().catch(async (err: unknown) => {
+            console.log(`SIGNOUT-STATE ${engine} failed after ${Date.now() - pressedAt}ms`, JSON.stringify({ ...(await state()), seen: await page.evaluate(() => (window as any).signOutSeen), errors }));
+            throw err;
+          });
           expect((await fieldsOf("login")).map(({ autocomplete, type, readOnly, visible }) => ({ autocomplete, type, readOnly, visible }))).toEqual([
             { autocomplete: "username", type: "text", readOnly: false, visible: true },
             { autocomplete: "current-password", type: "password", readOnly: false, visible: true }

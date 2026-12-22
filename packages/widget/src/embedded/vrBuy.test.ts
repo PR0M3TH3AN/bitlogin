@@ -13,6 +13,7 @@ import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { readReceipt, receiptGood, type UnlockService } from "../pay/listing.js";
+import type { PaidPart } from "../pay/paidPart.js";
 import { SIGNER_ONLY_ACTIONS, VR_ACTIONS, VR_BUY_ACTIONS, VR_POST_ACTIONS, vrNarrow } from "../worker/handoff.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { SignerReply } from "./policy.js";
@@ -61,7 +62,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
   });
 
   /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
-  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean } = {}) => {
+  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean; payWaitMs?: number } = {}) => {
     const SITE = o.site ?? "https://w1.bitblocks.network";
     const signer = new NostrSigner(generatePrivateKey());
     const me = signer.getPublicKey();
@@ -80,7 +81,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const services = o.services ?? [{ endpoint: unlock.url, pubkey: unlock.pubkey }];
     const listed = new Map<string, NostrEvent>();
     const kept: { event: NostrEvent; title: string; via: string }[] = [];
-    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string }[] = [];
+    const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string; paid?: PaidPart[] }[] = [];
     const notices: number[] = [];
     const shownNotices: string[] = [];
     const said: Record<string, any>[] = [];
@@ -116,6 +117,10 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         settings: async () => ({ limitSats: o.limitSats ?? 1000, orders: [...orders] }),
         // As the account keeps them (paySettings.ts): a newer one for the same listing takes the older one's place.
         keepOrder: async (order: (typeof orders)[number]) => void orders.splice(0, orders.length, ...orders.filter((kept) => !(kept.listing === order.listing && kept.service === order.service)), order),
+        notePaid: async (order: string, part: PaidPart) => {
+          const held = orders.find((kept) => kept.order === order);
+          if (held) held.paid = [...(held.paid ?? []), part];
+        },
         dropOrder: async (order: string) => void orders.splice(0, orders.length, ...orders.filter((kept) => kept.order !== order))
       }
     } as unknown as HeadlessSigner;
@@ -128,6 +133,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
       ...(o.showsElsewhere !== undefined ? { showsElsewhere: () => o.showsElsewhere! } : {}),
       ...(o.holds !== undefined ? { holds: () => o.holds! } : {}),
+      ...(o.payWaitMs !== undefined ? { payWaitMs: o.payWaitMs } : {}),
       tookReceipt: (event, listing) => {
         const receipt = readReceipt(event, services);
         if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -201,17 +207,16 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(said.t).toBe("refused");
     expect(said.words).toContain("didn't say whether this was paid");
     expect(f.orders.map((order) => order.listing)).toEqual([listing]);
-    // Its invoices run out, and the service can't say yet whether they were paid: asked again and pressed, nothing is
-    // paid, and the order is still the one kept. Let go here, the next ask would have made a second.
+    // Its invoices run out, and the service can't say yet whether they were paid: asked again, nothing is offered to be
+    // paid (2026-12-21: BitUnlock may already have replaced an invoice when it answers so, and paying the new one could
+    // charge twice), and the order is still the one kept. Let go here, the next ask would have made a second.
     const kept = f.orders[0]!.order;
     unlock.expire(kept);
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
       /\/refresh$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? new Response(JSON.stringify({ error: { code: "payment_adapter_unavailable" } }), { status: 503 }) : reached(input, init)) as typeof fetch;
     const paidBefore = mint.paid.length;
-    const again = await f.ask({ t: "buy", listing });
-    expect(again.t).toBe("confirm");
-    await pressGuard();
-    expect((await f.ask({ t: "confirmed", confirm: again.confirm, yes: true }).finally(() => (globalThis.fetch = reached))).t).toBe("refused");
+    const again = await f.ask({ t: "buy", listing }).finally(() => (globalThis.fetch = reached));
+    expect(again).toMatchObject({ t: "refused", words: expect.stringContaining("couldn't be checked") });
     expect(mint.paid.length).toBe(paidBefore);
     expect(f.orders.map((order) => order.order)).toEqual([kept]);
   });
@@ -317,6 +322,75 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     // With no limit set, the larger one is put to the press.
     const free = await frame(3000, { limitSats: 0 });
     expect(await free.ask({ t: "pay", invoice: mint.invoice(1001) })).toMatchObject({ t: "confirm", what: "pay", sats: 1001 });
+  }, 60_000);
+
+  it("says a payment nobody knows the end of isn't known, stops waiting in time, and tells the phone if it was paid after all", async () => {
+    const UNKNOWN = "Your mint didn't say whether this was paid. Check your wallet in a few minutes before you pay it again.";
+    const f = await frame(3000, { payWaitMs: 1500 });
+    const reached = globalThis.fetch;
+    /** The next question to the mint to pay goes through `how`; everything else is answered as ever. */
+    const melting = (how: (go: () => Promise<Response>) => Promise<Response>) =>
+      (globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const go = () => reached(input, init);
+        return /\/melt\/bolt11$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? how(go) : go();
+      }) as typeof fetch);
+    const press = async (message: Record<string, unknown>) => {
+      const put = await f.ask(message);
+      expect(put.t).toBe("confirm");
+      await pressGuard();
+      return f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+    };
+    try {
+      // ---- The mint's answer comes after the wait: the invoice is paid, and the phone hears so.
+      let answer = () => {};
+      const held = () => new Promise<void>((done) => (answer = done));
+      let gate = held();
+      const late = async (go: () => Promise<Response>) => (await gate, go());
+      melting(late);
+      const invoice = mint.invoice(400);
+      expect(await press({ t: "pay", invoice })).toMatchObject({ t: "refused", words: UNKNOWN });
+      expect(mint.paid).not.toContain(invoice);
+      expect(f.notices).toEqual([]);
+      answer();
+      await expect.poll(() => f.notices, { timeout: 20_000 }).toEqual([401]);
+      expect(mint.paid).toContain(invoice);
+
+      // ---- A purchase's part the same: its order is kept, and what was paid late is told by itself.
+      gate = held();
+      const listing = f.sell(`late-${Date.now()}`, 600);
+      const said = await press({ t: "buy", listing });
+      expect(said.t).toBe("refused");
+      expect(said.words).toContain("didn't say whether this was paid");
+      expect(f.orders.map((order) => order.listing)).toEqual([listing]);
+      expect(f.notices).toHaveLength(1);
+      answer();
+      await expect.poll(() => f.notices.length, { timeout: 20_000 }).toBe(2);
+      expect(f.notices[1]).toBeGreaterThan(0);
+
+      // ---- Paid late, and the wallet's own copy can't be written: the phone hears of it all the same.
+      const roll = f.store.roll;
+      gate = held();
+      melting(async (go) => {
+        await gate;
+        f.store.roll = async () => {
+          throw new Error("no room");
+        };
+        return go();
+      });
+      expect(await press({ t: "pay", invoice: mint.invoice(30) })).toMatchObject({ t: "refused", words: UNKNOWN });
+      expect(f.notices).toHaveLength(2);
+      answer();
+      await expect.poll(() => f.notices.slice(2), { timeout: 20_000 }).toEqual([30]);
+      f.store.roll = roll;
+
+      // ---- The line to the mint is lost: said the same way, never as the mint's own error.
+      melting(async () => {
+        throw new TypeError("network");
+      });
+      expect(await press({ t: "walletSend", invoice: mint.invoice(20) })).toMatchObject({ t: "refused", words: UNKNOWN });
+    } finally {
+      globalThis.fetch = reached;
+    }
   }, 60_000);
 
   it("puts a note the world proposes in BitLogin's own words, and signs it only at the press, exactly as put", async () => {
@@ -426,6 +500,9 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const known = (key: string) => key === "aa".repeat(32);
     expect(vrNarrow("paySettingsSave", { addOrder: { order: "o" } }, known)).toBe(true);
     expect(vrNarrow("paySettingsSave", { removeOrder: "o" }, known)).toBe(true);
+    expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" } }, known)).toBe(true);
+    expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" }, limitSats: 0 }, known)).toBe(false);
+    expect(vrNarrow("paySettingsSave", { paidPart: { order: "o" }, removeOrder: "o" }, known)).toBe(false);
     for (const bad of [{ limitSats: 0 }, { limitSats: 0, addOrder: { order: "o" } }, { addOrder: { order: "o" }, removeOrder: "o" }, {}, null]) expect(vrNarrow("paySettingsSave", bad, known), JSON.stringify(bad)).toBe(false);
     expect(vrNarrow("nip44Decrypt", { peerPublicKey: "aa".repeat(32), payload: "x" }, known)).toBe(true);
     expect(vrNarrow("nip44Decrypt", { peerPublicKey: "bb".repeat(32), payload: "x" }, known)).toBe(false);

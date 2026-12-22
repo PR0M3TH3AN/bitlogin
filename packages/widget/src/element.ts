@@ -36,6 +36,7 @@ import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
 import { isSignInAddress, SIGN_IN_ADDRESSES } from "./embedded/permissions.js";
 import { BitrelayEnroll, type EnrollView } from "./bitrelayEnroll.js";
+import { type HeldPress, keepFocus, watchPresses } from "./heldPress.js";
 import { MAKE_CODE_MS, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./embedded/pairQr.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
@@ -122,6 +123,7 @@ export class BitLoginAuthElement extends HTMLElement {
   private busy = false;
   /** Log out was pressed, and the worker hasn't answered yet. */
   private signingOut = false;
+  private presses: HeldPress | null = null;
   private errorMessage: string | undefined;
   /**
    * The relays that may hold the account didn't all answer (RelaysSlowError, 2026-11-26): the words, the same press
@@ -291,7 +293,7 @@ export class BitLoginAuthElement extends HTMLElement {
         memory: (set) => this.worker.bitrelayMemory(set ? { memory: set } : {}),
         now: () => Date.now(),
         changed: () => {
-          if (this.screen === "dashboard") this.render();
+          this.renderBehind("dashboard");
         }
       });
       const enroll = this.bitrelay;
@@ -421,12 +423,14 @@ export class BitLoginAuthElement extends HTMLElement {
         (vr) => {
           if (vr && !this.phoneFirst) {
             this.phoneFirst = true;
-            if (this.screen === "welcome" || this.screen === "login") this.render();
+            this.renderBehind("welcome", "login");
           }
         },
         () => undefined
       );
     }
+    this.presses?.stop();
+    this.presses = watchPresses(this.root, window);
     this.root.addEventListener("click", (e) => this.onClick(e));
     this.root.addEventListener("submit", (e) => this.onSubmit(e));
     this.root.addEventListener("change", (e) => void this.onFileChange(e));
@@ -454,6 +458,8 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   disconnectedCallback(): void {
+    this.presses?.stop();
+    this.presses = null;
     this.stopPhone();
     if (this.lockWatch !== null) clearInterval(this.lockWatch);
     this.lockWatch = null;
@@ -601,10 +607,9 @@ export class BitLoginAuthElement extends HTMLElement {
     } catch {
       this.accounts = [];
     }
-    // Drawn again only if the list changed: a redraw under a press that is half made loses the press (the button is
-    // replaced between pressing and letting go), and this runs just after the page opens, when a press is likeliest.
+    // Drawn again only if the list changed: this runs just after the page opens, when a press is likeliest.
     if (JSON.stringify(this.accounts) === before) return;
-    if (this.screen === "welcome" || this.screen === "accounts" || this.screen === "dashboard") this.render();
+    this.renderBehind("welcome", "accounts", "dashboard");
   }
 
   /** The account in hand is no longer the one signed in here: the host is told, and nothing of it is left. */
@@ -2751,7 +2756,7 @@ export class BitLoginAuthElement extends HTMLElement {
       this.errorMessage = err instanceof Error ? err.message : String(err);
     }
     this.replicaHealthBusy = null;
-    if (this.screen === "health") this.render();
+    this.renderBehind("health");
   }
 
   /** Re-sends both signed capsules to every vault relay, then checks again.
@@ -2863,6 +2868,19 @@ export class BitLoginAuthElement extends HTMLElement {
     this.render();
   }
 
+  /**
+   * A redraw nobody pressed for, on these screens only: it waits for a press in hand, which it would lose
+   * (heldPress.ts), and the button in focus stays in focus. Never for a screen that asks for a yes to something: a
+   * question that has changed is drawn at once, and a press on the old one is lost (heldPress.test.ts keeps the list).
+   */
+  private renderBehind(...screens: Screen[]): void {
+    const draw = () => {
+      if (screens.includes(this.screen)) keepFocus(this.root, () => this.render());
+    };
+    if (this.presses) this.presses.redraw(draw);
+    else draw();
+  }
+
   private render(): void {
     const successOverlay = this.pendingSuccessLabel ? this.renderSuccessOverlay(this.pendingSuccessLabel) : "";
     this.root.innerHTML = `<div class="card">${this.renderScreen()}${successOverlay}</div>`;
@@ -2948,7 +2966,7 @@ export class BitLoginAuthElement extends HTMLElement {
       if (this.session?.publicKey !== pubkey) return;
       this.profile = { pubkey, found };
       if (found?.name || found?.picture) tellBrowser(pubkey, { name: found.name || this.shownName(pubkey), picture: found.picture });
-      if (found && this.screen === "dashboard") this.render();
+      if (found) this.renderBehind("dashboard");
     } catch {
       // No relay answered, or the worker is locked: the key is shown without a name, and it is asked again
       // the next time someone signs in.

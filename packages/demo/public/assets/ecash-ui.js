@@ -14,6 +14,13 @@ const host = (url) => {
 };
 /** A press sooner than a person could have read the amount is ignored, as Allow is. */
 const TOO_SOON_MS = 900;
+/** How long the mint is waited for on one payment, as a purchase waits (pay/unlock.ts): past it, it isn't known. */
+const PAY_WAIT_MS = 90_000;
+const answersWithin = (work, ms) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error("The mint took too long to answer.")), ms);
+    work.then(done, failed).finally(() => clearTimeout(timer));
+  });
 
 let lib = null;
 /** How often the wallet's code has been asked for: after a failure, under a new address (see `opening`). */
@@ -27,9 +34,10 @@ let wallet = null;
  *   name     the name in their own profile, for the note that goes with a tip, where they have one
  *   request  where a site asked to be paid: { site, invoice }, or to send a tip: { site, tip: { to?, sats } }.
  *            Then `done` is called once, with the answer.
+ *   closed   () => void: a request is put away with nothing said, since whether it was paid isn't known
  *   done     ({ invoice, preimage? } | null) for a request; () for the wallet opened on its own, when Back is pressed at home
  */
-export async function openEcash({ worker, name = "", resize, request, done }) {
+export async function openEcash({ worker, name = "", resize, request, done, closed = () => {}, active = () => true, paying = () => {}, settling = (work) => work }) {
   if (request) request = { ...request };
   /** A local copy of BitLogin may ask a lightning address on this machine. The real address never does. */
   const local = /^(?:localhost|127(?:\.[0-9]{1,3}){3}|10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})$/u.test(location.hostname);
@@ -85,7 +93,7 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     if (finished) return;
     finished = true;
     stopPolling();
-    $("ecash").hidden = true;
+    if (active()) $("ecash").hidden = true;
     done(result);
   };
 
@@ -340,6 +348,8 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
   /** What it costs, before anything is spent: for a site's request, or an invoice pasted here. */
   let quoted = null;
   let askedAt = 0;
+  /** What "Don't pay" does once the payment has ended without the person hearing it was paid: it is "Close" then. */
+  let closing = null;
   const review = async (invoice) => {
     try {
       quoted = await wallet.quote(invoice);
@@ -352,6 +362,9 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     // the amount the site named: the mint's reading of the invoice has to agree.
     if (request && over(quoted.amount)) return overLimit(quoted.amount);
     if (request?.tip && quoted.amount !== request.tip.sats) return stop("That lightning address answered with an invoice for a different amount. Nothing was spent.");
+    // Put away while it was being looked up.
+    if (!active()) return;
+    closing = null;
     const need = quoted.amount + quoted.feeReserve;
     const have = wallet.balance(quoted.mint);
     $("ecash-confirm-title").textContent = request?.tip ? "Send this tip?" : request ? "Pay this site?" : "Pay this invoice?";
@@ -367,6 +380,7 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     $("ecash-note-name").checked = tipTo?.named !== false;
     $("ecash-note-name").disabled = false;
     $("ecash-pay-no").textContent = request?.tip ? "Don't send" : "Don't pay";
+    $("ecash-pay-no").disabled = false;
     $("ecash-pay-amount").textContent = quoted.amount.toLocaleString();
     $("ecash-pay-fee").textContent = sats(quoted.feeReserve);
     $("ecash-pay-mint").textContent = host(quoted.mint);
@@ -387,19 +401,86 @@ export async function openEcash({ worker, name = "", resize, request, done }) {
     if (!quoted || performance.now() - askedAt < TOO_SOON_MS) return;
     $("ecash-pay-yes").disabled = true;
     $("ecash-pay-yes").textContent = "Paying…";
-    try {
-      const result = await wallet.pay(quoted);
+    // Not refused, and no other invoice asked for, from here on.
+    $("ecash-pay-no").disabled = true;
+    $("ecash-note-name").disabled = true;
+    const mine = quoted;
+    paying(true);
+    const work = settling(wallet.pay(mine));
+    const answer = (result) => ({ invoice: mine.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) });
+    const showPaid = (result) => {
       show("done");
       $("ecash-done-text").textContent = `Paid ${sats(result.paid)}${result.fee > 0 ? `, and ${sats(result.fee)} in fees` : ""}. You have ${sats(wallet.balance())} left.`;
-      if (request) return setTimeout(() => finish({ invoice: quoted.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) }), 1200);
+      if (request) return setTimeout(() => finish(answer(result)), 1200);
       $("ecash-nav").hidden = false;
+    };
+    /** Over, with nothing left to press but Close. */
+    const ended = (title, words, close) => {
+      $("ecash-confirm-title").textContent = title;
+      $("ecash-pay-yes").hidden = true;
+      $("ecash-pay-no").textContent = "Close";
+      $("ecash-pay-no").disabled = false;
+      closing = close;
+      error(words);
+    };
+    /** Paid, and only the wallet's own copy couldn't be written: its site hears so whether or not Close is pressed. */
+    const paidUnsaved = (err) => {
+      ended("It was paid", err.message, request ? () => finish(answer({})) : home);
+      if (request) setTimeout(() => finish(answer({})), 6000);
+    };
+    /** The mint was never asked: nothing can have gone. */
+    const never = (err) => ["no-wallet", "not-enough", "bad-input"].includes(err?.code);
+    /** Known after all, once the screen had stopped waiting: put on that screen if it is still up, and its site told. */
+    const late = (result, err) => {
+      const paid = !!result || err?.code === "unsaved";
+      if (!paid && !never(err)) return;
+      const told = paid ? answer(result ?? {}) : null;
+      if (finished) return void (request && done(told));
+      if (!active()) return void (request && finish(told));
+      // The person's own payment, closed: the wallet is on another of its screens.
+      if (!closing || current !== "confirm") return void (current === "home" && home());
+      closing = null;
+      if (result) return void showPaid(result);
+      if (paid) return paidUnsaved(err);
+      ended("It wasn't paid", err.message, () => (request ? finish(null) : home()));
+    };
+    try {
+      const result = await answersWithin(work, PAY_WAIT_MS);
+      if (!request) paying(false);
+      // Put away meanwhile: its site is told, and nothing is drawn.
+      if (!active()) return void (request && finish(answer(result)));
+      showPaid(result);
     } catch (err) {
-      $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(quoted.amount)}`;
-      $("ecash-pay-yes").disabled = false;
-      fail(err);
+      const paid = err?.code === "unsaved";
+      if (request && !active() && (paid || never(err))) return finish(paid ? answer({}) : null);
+      if (!paid || !request) paying(false, !paid && !never(err));
+      if (paid) return void (active() && paidUnsaved(err));
+      if (never(err)) {
+        if (!active()) return;
+        $("ecash-pay-no").disabled = false;
+        $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(mine.amount)}`;
+        $("ecash-pay-yes").disabled = false;
+        $("ecash-note-name").disabled = false;
+        return fail(err);
+      }
+      // Not known. Nothing here is refused or tried again now: sent again, a tip has a new invoice, and both could be paid.
+      if (active())
+        ended(
+          request?.tip ? "This tip may have been sent" : "This may have been paid",
+          `Your mint didn't say whether it was paid. Check your wallet in a few minutes before you ${request?.tip ? "send it" : "pay"} again.`,
+          !request
+            ? home
+            : () => {
+                if (finished) return;
+                finished = true;
+                $("ecash").hidden = true;
+                closed();
+              }
+        );
+      work.then((result) => late(result), (after) => late(null, after));
     }
   };
-  $("ecash-pay-no").onclick = () => (request ? finish(null) : home());
+  $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish(null) : home());
   $("ecash-pay-fund").onclick = () => show("fund");
 
   /** Add a mint, once it has answered as one, and go on to what the person came for. */
