@@ -204,26 +204,56 @@ const status = (text) => {
  * asks for the file anew: a module that failed is remembered by its address, failed. One that comes late still opens.
  */
 const CODE_SLOW_MS = 12_000;
+/**
+ * Each page's code, and the address it is asked for at: moved on where that one failed, or is still not here when the
+ * person tries again; kept, for every later opening, at the one that first came. So a page that failed once doesn't
+ * say so again at its next opening, and there is one copy of what it keeps.
+ */
+const CODE = {
+  wallet: { load: (again) => import(`./ecash-ui.js${again}`), at: 1, last: 1, came: false },
+  shop: { load: (again) => import(`./shop-ui.js${again}`), at: 1, last: 1, came: false },
+  files: { load: (again) => Promise.all([import(`./files-ui.js${again}`), import(`./files-menu.js${again}`)]).then(([ui, menu]) => ({ ...ui, ...menu })), at: 1, last: 1, came: false }
+};
+const moveOn = (page, from) => {
+  if (!page.came && page.at === from) page.at = ++page.last;
+};
+const codeOf = async (page) => {
+  const at = page.at;
+  try {
+    const code = await page.load(at === 1 ? "" : `?again=${at}`);
+    if (!page.came) Object.assign(page, { at, came: true });
+    return code;
+  } catch (error) {
+    moveOn(page, at);
+    throw error;
+  }
+};
 let codeTurn = 0;
-const pageCode = (load, what, opening, after = "") =>
+const pageCode = (page, what, opening, after = "") =>
   new Promise((resolve) => {
     const turn = ++codeTurn;
     // Closed, gone elsewhere, or the site's question given up on: a file that still comes opens nothing.
     const question = found;
-    let tries = 0;
-    let running = 0;
+    let latest = 0;
     const over = () => turn !== codeTurn || found !== question;
-    const trouble = (words) => {
-      if (over()) return;
-      status(`${words} Check your connection, then try again. Nothing was changed.`);
-      $("code-again").hidden = false;
-      toClient({ t: "size", size: "tall" });
-    };
     const go = () => {
+      const mine = ++latest;
+      const asked = page.at;
+      // Only the latest try speaks: an earlier one that fails says nothing, and one that comes after all still opens.
+      const trouble = (words) => {
+        if (over() || mine !== latest) return;
+        status(`${words} Check your connection, then try again. Nothing was changed.`);
+        $("code-again").onclick = () => {
+          if (over()) return;
+          moveOn(page, asked);
+          go();
+        };
+        $("code-again").hidden = false;
+        toClient({ t: "size", size: "tall" });
+      };
       status(opening);
-      running++;
       const slow = setTimeout(() => trouble(`Opening ${what} is taking long.`), CODE_SLOW_MS);
-      load(tries++ === 0 ? "" : `?again=${tries}`).then(
+      codeOf(page).then(
         (code) => {
           clearTimeout(slow);
           if (over()) return;
@@ -233,17 +263,15 @@ const pageCode = (load, what, opening, after = "") =>
         },
         () => {
           clearTimeout(slow);
-          if (--running === 0) trouble(`BitLogin couldn't load ${what}.`);
+          trouble(`BitLogin couldn't load ${what}.`);
         }
       );
     };
-    $("code-again").onclick = () => over() || go();
     go();
   });
-const walletCode = (opening, after) => pageCode((again) => import(`./ecash-ui.js${again}`), "your wallet", opening, after);
-const shopCode = (what, opening, after) => pageCode((again) => import(`./shop-ui.js${again}`), what, opening, after);
-const filesCode = (opening, after) =>
-  pageCode((again) => Promise.all([import(`./files-ui.js${again}`), import(`./files-menu.js${again}`)]).then(([ui, menu]) => ({ ...ui, ...menu })), "your files", opening, after);
+const walletCode = (opening, after) => pageCode(CODE.wallet, "your wallet", opening, after);
+const shopCode = (what, opening, after) => pageCode(CODE.shop, what, opening, after);
+const filesCode = (opening, after) => pageCode(CODE.files, "your files", opening, after);
 /** A press sooner than a person could have read the question was meant for the site, and is ignored. */
 const TOO_SOON_MS = 900;
 
@@ -1185,7 +1213,7 @@ const askBuy = async () => {
     done: (result) => {
       // Told "unconfirmed" when it was put away, and bought after all: its signer is handed the receipt, for `have`.
       if (over.has(question) && result?.receipt)
-        void import("./shop-ui.js")
+        void codeOf(CODE.shop)
           .then(({ receiptsFor }) => receiptsFor(session, buyer, question.site, { always: true }))
           .then((held) => held.length && question.hold(held))
           .catch(() => {})
@@ -1368,7 +1396,7 @@ const handOverReceipts = () => {
   if (who.pubkey !== found.askedAs) return;
   const forSite = found;
   void prepare()
-    .then(async (session) => (await import("./shop-ui.js")).receiptsFor(session, who.pubkey, forSite.site, { always: true }))
+    .then(async (session) => (await codeOf(CODE.shop)).receiptsFor(session, who.pubkey, forSite.site, { always: true }))
     .then((held) => held.length && forSite.hold(held))
     .catch(() => {});
 };
@@ -2000,7 +2028,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     const remember = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
     // What they bought from this site (docs/paying.md) is looked up while the key is handed over, so the site's
     // signer can say "they have this" with no question. Only this site's own listings, and only if they let it.
-    const receipts = import("./shop-ui.js")
+    const receipts = codeOf(CODE.shop)
       .then(({ receiptsFor }) => receiptsFor(session, who.pubkey, found.site))
       .catch(() => []);
     const ok = await found.grant(session, who.name, remember, asFamily, withMore);

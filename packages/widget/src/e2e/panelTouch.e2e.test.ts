@@ -396,6 +396,14 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
             expect(await again.isVisible(), mode).toBe(false);
             expect(await line.textContent(), mode).toBe("");
             expect(asked, mode).toEqual(["", "?again=2"]);
+            // Closed and opened again in the same visit: the file that came is used, and nothing is said.
+            await page.evaluate(() => (window as any).say({ t: "hide" }));
+            await sleep(300);
+            expect(await panel.locator(shows).filter({ visible: true }).count(), mode).toBe(0);
+            await page.evaluate((m) => (window as any).say({ t: "show", mode: m }), mode);
+            await panel.locator(shows).filter({ visible: true }).first().or(again.filter({ visible: true })).first().waitFor({ timeout: 60_000 }).catch(saying);
+            expect(await again.isVisible(), `${mode}, opened again`).toBe(false);
+            expect(asked, `${mode}, opened again`).toEqual(["", "?again=2"]);
             await page.unroute(matches);
           }
           let letGo = () => {};
@@ -407,6 +415,26 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
           await again.waitFor({ state: "visible", timeout: 30_000 }).catch(saying);
           expect(await line.textContent()).toBe("Opening your wallet is taking long. Check your connection, then try again. Nothing was changed.");
           letGo();
+          await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
+          expect(await again.isVisible()).toBe(false);
+          await page.unroute(slow);
+          // The first hangs, and the second is refused: said, though the first is still on its way. That one still opens.
+          let first = () => {};
+          const hanging = new Promise<void>((done) => (first = done));
+          const tried: string[] = [];
+          await page.route(slow, async (route) => {
+            tried.push(new URL(route.request().url()).search);
+            if (tried.length > 1) return route.abort();
+            await hanging;
+            return route.continue();
+          });
+          await open("wallet", false);
+          await line.filter({ hasText: "Opening your wallet is taking long." }).waitFor({ timeout: 30_000 }).catch(saying);
+          await again.click();
+          await line.filter({ hasText: "BitLogin couldn't load your wallet." }).waitFor({ timeout: 10_000 }).catch(saying);
+          expect(await again.isVisible()).toBe(true);
+          expect(tried).toEqual(["", "?again=2"]);
+          first();
           await panel.locator(walletShown).filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(saying);
           expect(await again.isVisible()).toBe(false);
           await page.unroute(slow);
