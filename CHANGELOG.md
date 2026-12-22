@@ -14,6 +14,10 @@ would plausibly want. Newest first.
   written down, no invoice is shown. A VR session may ask one more action for it, `ecashFunding`.
 - Received and added ecash is written down before the mint is asked, as a payment is. A wallet's writes name their account.
 
+## Unreleased · Purchases finishes an order whose parts are all paid
+
+- "Finish, nothing more to pay" is offered for it, whatever the wallet holds.
+
 ## Unreleased · A payment is written down before the mint is asked
 
 - The ecash a payment is about to have made is sealed in this browser before the mint is asked for it, and let go once
