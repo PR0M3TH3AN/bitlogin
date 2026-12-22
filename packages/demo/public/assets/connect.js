@@ -1881,7 +1881,7 @@ const choose = async () => {
       name.textContent = account.name || "An account with no name";
       const key = document.createElement("span");
       key.className = "connect-key";
-      key.textContent = `${account.npub.slice(0, 14)}…${account.npub.slice(-6)}${account.active ? " · signed in now" : ""}`;
+      key.textContent = `${account.npub.slice(0, 14)}…${account.npub.slice(-6)}${account.active || account.pubkey === who?.pubkey ? " · signed in now" : ""}`;
       text.append(name, key);
       row.append(pic, text);
       row.addEventListener("click", () => switchTo(account.pubkey));

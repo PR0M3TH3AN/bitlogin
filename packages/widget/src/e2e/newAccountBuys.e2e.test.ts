@@ -738,7 +738,13 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     const opened = context.waitForEvent("page");
     await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
     const view = await opened;
-    if (notAs) await view.locator(`#accounts button:not([data-pubkey="${notAs}"])`).click();
+    if (notAs) {
+      const row = view.locator(`#accounts button:not([data-pubkey="${notAs}"])`);
+      await row.waitFor();
+      expect(await view.locator("#accounts button").filter({ hasText: "signed in now" }).count(), "one is marked").toBe(1);
+      expect(await row.innerText()).toContain("signed in now");
+      await row.click();
+    }
     await view.locator("#shop-yes").waitFor({ state: "visible" });
     let answer = () => {};
     const gate = new Promise<void>((done) => (answer = done));
