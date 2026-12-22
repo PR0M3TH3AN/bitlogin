@@ -190,8 +190,16 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await expect.poll(() => frame().locator("#ecash-confirm-title").textContent(), { timeout: 60_000 }).toBe("This may have been paid");
         expect(await frame().locator("#ecash-error").textContent()).toBe("Your mint didn't say whether it was paid. Check your wallet in a few minutes before you pay again.");
         expect(await frame().locator("#ecash-pay-yes").isVisible()).toBe(false);
+        await picture("unclear");
+        // Close goes back to the wallet, which says so under the balance. Nothing was paid a second time.
+        expect(await frame().locator("#ecash-pay-no").textContent()).toBe("Close");
+        await frame().locator("#ecash-pay-no").click();
+        await screen("home");
+        await waiting.waitFor({ state: "visible", timeout: 60_000 });
+        expect(mint.onItsWay()).toBe(1);
+        expect(mint.paid).toEqual([]);
 
-        // ---- Opened again: said under the balance.
+        // ---- Opened again: still said.
         await open("wallet");
         await screen("home");
         await waiting.waitFor({ state: "visible", timeout: 60_000 });
