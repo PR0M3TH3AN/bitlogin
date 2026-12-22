@@ -17,6 +17,8 @@ would plausibly want. Newest first.
 - Copies are topped up by themselves, once, for someone who stays signed in.
 - Nothing new is written to relay.mostr.pub or nostr-pub.wellorder.net. An account is still looked for there, last.
 - A relay that asks for a sign-in before it takes a login record gets one, as the record's own key, once.
+- The signer answers `state` with an Allow only once it is kept, so `remembered` and `until` no longer change a moment
+  after `unlocked` is first true.
 
 ## Unreleased · A purchase that is paid finishes by itself
 

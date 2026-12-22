@@ -3069,6 +3069,18 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const browser = await playwright!.chromium.launch();
       try {
         const context = await browser.newContext();
+        // An Allow is kept slowly here, on purpose: a world that asks in between is told of it only once "remembered" is
+        // known, never of a yes that still changes (2026-12-22: `unlocked: true, remembered: false`, one run in many).
+        await context.addInitScript(() => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          for (const proto of [Worker.prototype, MessagePort.prototype] as { postMessage: (...args: any[]) => void }[]) {
+            const post = proto.postMessage;
+            proto.postMessage = function (this: unknown, ...args: any[]) {
+              if (args[0]?.action === "signerKeep") return void setTimeout(() => post.apply(this, args), 1500);
+              return post.apply(this, args);
+            };
+          }
+        });
         await context.route(/^https:\/\/[a-z]+\.saves-[ab]\.example\//u, (route) =>
           route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: sitePage })
         );
