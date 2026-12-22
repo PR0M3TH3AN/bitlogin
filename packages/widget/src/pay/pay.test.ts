@@ -342,6 +342,8 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     const plan = await client.quote(listing);
     const stops = (code: "mint" | "not-paid" | "unsaved" | "not-enough") => completePurchase({ client, listing, plan, wait: async () => {}, pay: async () => { throw new EcashError(code, "the wallet's words"); } });
     for (const code of ["mint", "not-paid", "unsaved"] as const) await expect(stops(code), code).rejects.toMatchObject({ name: "PurchaseError", code: "unclear" });
+    // Held open and never answered: it isn't waited for without end.
+    await expect(completePurchase({ client, listing, plan, wait: async () => {}, payWaitMs: 20, pay: () => new Promise(() => {}) })).rejects.toMatchObject({ code: "unclear" });
     // The mint was never asked: nothing can have gone, and the wallet's own words are said.
     await expect(stops("not-enough")).rejects.toMatchObject({ name: "EcashError", code: "not-enough" });
     // Kept, the order is taken up again while the payment is on its way: the same invoices, which can't be paid twice.

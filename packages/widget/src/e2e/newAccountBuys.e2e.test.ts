@@ -12,8 +12,9 @@ import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, FrameLocator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { startMockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -72,6 +73,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
   let relays: MockRelay[] = [];
   let relayUrls = "";
   let unlock: MockUnlock;
+  /** The service BitLogin's pages are told of: `unlock`, but where a test pays with a stand-in mint. */
+  let selling: MockUnlock;
   let signIn = "";
   let world = "";
   let shell = "";
@@ -93,12 +96,13 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
     relayUrls = relays.map((r) => r.url).join(",");
     unlock = await startMockUnlock({ invoice: () => "", paid: () => false }, { sandbox: true });
+    selling = unlock;
     signIn = await listen("localhost", async (path) => {
       const relative = path.endsWith("/") ? `${path}index.html` : path;
       const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
       if (!existsSync(file)) return null;
       let body: Buffer | string = await readFile(file);
-      if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayUrls}" data-discovery-relays="${relayUrls}" data-listing-relays="${relayUrls}" data-unlock-service="${unlock.named}">`);
+      if (["/connect/index.html", "/connect/panel/index.html", "/signer/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayUrls}" data-discovery-relays="${relayUrls}" data-listing-relays="${relayUrls}" data-unlock-service="${selling.named}">`);
       return { type: MIME[extname(file)] ?? "application/octet-stream", body };
     });
     world = await freshWorld();
@@ -342,6 +346,115 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     await page.evaluate(() => (window as any).hidePanel());
     return page;
   };
+
+  it.each(["the panel", "BitLogin's window"] as const)("a mint that doesn't say whether it paid, in %s: the purchase is kept, a second press makes no second order, and a late payment is counted", async (where) => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const shellTab = await made(context);
+
+      // ---- A wallet with 2000 pretend sats, on BitLogin's own page.
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/#wallet`);
+      await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-mint").fill(mint.url);
+      await own.locator('#ecash-mint-form button[type="submit"]').click();
+      await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-go-fund").click();
+      await own.locator("#ecash-fund-amount").fill("2000");
+      await own.locator('#ecash-fund-form button[type="submit"]').click();
+      await own.locator("#ecash-qr svg").waitFor();
+      mint.payAllFunding();
+      await own.locator("#ecash-note").filter({ hasText: /^Added 2,?000 sats/u }).waitFor();
+      await own.close();
+
+      // ---- A world that asks to buy, in the shell or in a tab of its own.
+      const lamp = shop.listing({ d: "a-lamp", priceSats: 500, title: "A lamp" });
+      await publish(lamp.event);
+      const at = await freshWorld();
+      const inPanel = where === "the panel";
+      const page = inPanel ? shellTab : await context.newPage();
+      if (inPanel) await page.evaluate((to) => (window as any).goTo(to), at);
+      else await page.goto(`${at}/`);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+      const answer = async (id: string, settled: boolean) =>
+        (await inWorld().waitForFunction(({ i, s }) => (window as any).heard.find((m: any) => m.id === i && (m.t !== "asking") === s), { i: id, s: settled })).jsonValue() as Promise<Record<string, any>>;
+      /** Asks, and gives BitLogin's own page for it, with the purchase open. */
+      const ask = async (id: string): Promise<Page | FrameLocator> => {
+        await inWorld().evaluate(({ i, l }) => (window as any).ask(i, { t: "buy", listing: l }), { i: id, l: lamp.coordinate });
+        await answer(id, false);
+        let view: Page | FrameLocator;
+        if (inPanel) {
+          await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+          view = page.frameLocator("#panel");
+        } else {
+          const opened = context.waitForEvent("page");
+          await page.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
+          view = await opened;
+        }
+        await view.locator('[data-shop="confirm"], [data-shop="done"]').filter({ visible: true }).first().waitFor();
+        return view;
+      };
+      /** Past the first 0.9 s, in which a press is ignored. */
+      const press = async (view: Page | FrameLocator, id: string) => {
+        await view.locator(id).waitFor({ state: "visible" });
+        await page.waitForTimeout(1200);
+        await view.locator(id).click();
+      };
+      const orders = () => [...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate);
+      /** Pays, is told it isn't known, closes: and the world hears "unconfirmed", with the order, never "no". */
+      const paysUnclear = async (id: string) => {
+        const view = await ask(id);
+        await press(view, "#shop-yes");
+        await view.locator("#shop-done").filter({ hasText: "Your mint didn't say whether this was paid. Don't pay for it again now." }).waitFor({ timeout: 120_000 });
+        expect(await view.locator("#shop-again").isVisible(), "nothing offers to try again").toBe(false);
+        if (SHOTS) await view.locator("#shop").screenshot({ path: join(SHOTS, `unclear-${inPanel ? "panel" : "window"}-${id}.png`) });
+        await press(view, "#shop-close");
+        expect(await answer(id, true)).toMatchObject({ t: "unconfirmed", order: orders()[0]!.orderId });
+        if (inPanel) {
+          await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"));
+          await page.evaluate(() => (window as any).hidePanel());
+        } else await expect.poll(() => (view as Page).isClosed(), { timeout: 30_000 }).toBe(true);
+      };
+
+      // ---- The first payment gets no answer: the line held open in the panel, dropped in the window.
+      mint.nextMelt = inPanel ? "silent" : "cut";
+      await paysUnclear("b1");
+      expect(orders()).toHaveLength(1);
+      expect(mint.paid, "still on its way").toEqual([]);
+
+      // ---- Asked for again, and pressed again, while it is on its way: the same order, and nothing more is paid.
+      await paysUnclear("b2");
+      expect(orders(), "no second order").toHaveLength(1);
+      expect(shop.requests.filter((r) => r === "POST /v1/quotes"), "no second one was asked for").toHaveLength(1);
+      expect(mint.paid).toEqual([]);
+
+      // ---- It arrives late. Purchases lists it as not finished, counts it, and asks for the rest alone.
+      mint.settlePending();
+      expect(mint.paid).toHaveLength(1);
+      const later = await context.newPage();
+      await later.goto(`${signIn}/connect/#purchases`);
+      await later.locator("#library-open li").filter({ hasText: "A lamp" }).getByRole("button", { name: "Finish" }).click();
+      await later.locator("#shop-yes").filter({ hasText: "that is left" }).waitFor({ state: "visible" });
+      await press(later, "#shop-yes");
+      await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor({ timeout: 60_000 });
+      await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
+
+      // ---- One order, each of its parts paid once.
+      expect(orders().map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort()).toEqual(orders()[0]!.legs.map((leg) => leg.paymentRequest).sort());
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 420_000);
 
   describe("one question after another, on one page", () => {
     let browser: Browser;

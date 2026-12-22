@@ -196,6 +196,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
   let wallet;
   let listing;
   let client;
+  let begunBefore = false;
   try {
     await load();
     const services = servicesKnown();
@@ -272,6 +273,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     // one that is open, and never a second charge for a part that was paid.
     const settings = await settingsSoon;
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
+    begunBefore = !!open;
     let plan = null;
     try {
       plan = open ? await client.resume(listing, open.order) : null;
@@ -423,7 +425,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     };
   } catch (err) {
     const known = err?.code === "sold" || err?.code === "plan" || err?.code === "service";
-    stop(known ? err.message : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
+    stop(known ? err.message : begunBefore ? "The purchase couldn't be opened. Nothing was spent just now, and anything you paid before still counts." : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
   }
 }
 

@@ -22,8 +22,14 @@ export interface MockMint {
   payFunding(quote: string): void;
   /** Mark every funding quote paid. */
   payAllFunding(): void;
-  /** What happens to the next payment: "pay" it, "refuse" it untouched, or take the ecash and then fail to answer. */
-  nextMelt: "pay" | "refuse" | "take-then-fail";
+  /**
+   * What happens to the next payment: "pay" it, "refuse" it untouched, or take the ecash and then fail to answer.
+   * "silent" and "cut": begun, and not known: the line is held open with no answer, or dropped. It stays on its way,
+   * its ecash held, until `settlePending`.
+   */
+  nextMelt: "pay" | "refuse" | "take-then-fail" | "silent" | "cut";
+  /** Every payment still on its way arrives. */
+  settlePending(): void;
   /** Every invoice the mint paid. */
   paid: string[];
   requests: string[];
@@ -87,7 +93,10 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
   const spent = new Set<string>();
   const funding = new Map<string, { amount: number; state: "UNPAID" | "PAID" | "ISSUED"; request: string }>();
   const invoices = new Map<string, number>();
-  const melts = new Map<string, { request: string; amount: number; fee_reserve: number; state: "UNPAID" | "PAID" }>();
+  const melts = new Map<string, { request: string; amount: number; fee_reserve: number; state: "UNPAID" | "PENDING" | "PAID" }>();
+  /** Payments on their way, by quote: the ecash given for each, held until they arrive. */
+  const onTheWay = new Map<string, string[]>();
+  const held = (secret: string): boolean => [...onTheWay.values()].some((secrets) => secrets.includes(secret));
   /** Every output it has signed, by its blinded message: what restore hands back. */
   const signed = new Map<string, { amount: number; id: string; C_: string }>();
   /**
@@ -127,6 +136,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     for (const input of inputs) {
       const expected = Y(input.secret).multiply(BigInt(`0x${hex(priv(input.amount, input.id ?? active().id))}`)).toHex(true);
       if (expected !== input.C) throw new Error("a proof is not this mint's");
+      if (held(input.secret)) throw new Error("Proofs are pending.");
       if (spent.has(input.secret) || seen.has(input.secret)) throw new Error("Token already spent.");
       seen.add(input.secret);
       sum += Number(input.amount);
@@ -156,6 +166,15 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     },
     payAllFunding() {
       for (const q of funding.values()) if (q.state === "UNPAID") q.state = "PAID";
+    },
+    settlePending() {
+      for (const [quote, secrets] of onTheWay) {
+        const q = melts.get(quote)!;
+        q.state = "PAID";
+        for (const secret of secrets) spent.add(secret);
+        mint.paid.push(q.request);
+      }
+      onTheWay.clear();
     },
     signedCount: () => signed.size,
     refusedCount: () => refused,
@@ -231,11 +250,19 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     if (method === "POST" && path === "/v1/melt/bolt11") {
       const q = melts.get(body.quote);
       if (!q || q.state !== "UNPAID") throw new Error("quote not payable");
+      // One invoice is paid once, whichever quote asks: on its way or paid already, it is refused.
+      if ([...melts.values()].some((other) => other !== q && other.request === q.request && other.state !== "UNPAID")) throw new Error("That invoice is already paid, or on its way.");
       const how = mint.nextMelt;
       mint.nextMelt = "pay";
       if (how === "refuse") throw new Error("Lightning payment failed.");
       const given = body.inputs.reduce((sum: number, i: any) => sum + Number(i.amount), 0);
       if (given < q.amount + q.fee_reserve) throw new Error("not enough inputs");
+      if (how === "silent" || how === "cut") {
+        if (body.inputs.some((i: any) => held(i.secret) || spent.has(i.secret))) throw new Error("Proofs are pending.");
+        onTheWay.set(body.quote, body.inputs.map((i: any) => i.secret));
+        q.state = "PENDING";
+        throw Object.assign(new Error("no answer"), { silence: how });
+      }
       fresh(body.outputs);
       take(body.inputs);
       q.state = "PAID";
@@ -252,7 +279,8 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     }
     if (method === "POST" && path === "/v1/checkstate") {
       const bySecretY = new Map([...spent].map((secret) => [Y(secret).toHex(true), true]));
-      return { states: body.Ys.map((y: string) => ({ Y: y, state: bySecretY.has(y) ? "SPENT" : "UNSPENT", witness: null })) };
+      const pendingY = new Set([...onTheWay.values()].flat().map((secret) => Y(secret).toHex(true)));
+      return { states: body.Ys.map((y: string) => ({ Y: y, state: bySecretY.has(y) ? "SPENT" : pendingY.has(y) ? "PENDING" : "UNSPENT", witness: null })) };
     }
     throw Object.assign(new Error("not found"), { status: 404 });
   };
@@ -276,6 +304,8 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
         const out = handle(req.method ?? "GET", path, body);
         res.writeHead(200, { "content-type": "application/json", ...cors }).end(JSON.stringify(out));
       } catch (err) {
+        const silence = (err as { silence?: string }).silence;
+        if (silence) return void (silence === "cut" && req.socket.destroy());
         res.writeHead((err as { status?: number }).status ?? 400, { "content-type": "application/json", ...cors }).end(JSON.stringify({ detail: (err as Error).message, code: (err as { code?: number }).code ?? 11000 }));
       }
     });
