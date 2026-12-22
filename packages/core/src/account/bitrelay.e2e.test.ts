@@ -61,6 +61,9 @@ describe("BitRelay in the shipped list", () => {
     const uncounted = ["wss://bit"];
     expect(await checkAddressFree({ urls, uncounted, read: read({ "wss://bit": "answered", "wss://a": "answered", "wss://b": "not-asked", "wss://c": "not-asked" }) })).toEqual({ state: "unchecked", why: "too-few", answered: 1, of: 3 });
     expect(await checkAddressFree({ urls, uncounted, read: read({ "wss://bit": "not-asked", "wss://a": "answered", "wss://b": "answered", "wss://c": "not-asked" }) })).toEqual({ state: "free", writeUrls: ["wss://a", "wss://b"] });
+    // Connected and silent: nothing hangs on it, and nothing is written over what it may hold. A counted one still stops it.
+    expect(await checkAddressFree({ urls, uncounted, read: read({ "wss://bit": "slow", "wss://a": "answered", "wss://b": "answered", "wss://c": "answered" }) })).toEqual({ state: "free", writeUrls: ["wss://a", "wss://b", "wss://c"] });
+    expect(await checkAddressFree({ urls, uncounted, read: read({ "wss://bit": "slow", "wss://a": "slow", "wss://b": "answered", "wss://c": "answered" }) })).toMatchObject({ state: "unchecked", why: "slow" });
     expect(await checkAddressFree({ urls: ["wss://bit"], uncounted, read: read({ "wss://bit": "answered" }) })).toMatchObject({ state: "unchecked" });
     expect(await checkAddressFree({ urls, uncounted, read: read({ "wss://bit": "answered" }, true) })).toMatchObject({ state: "taken" });
   });

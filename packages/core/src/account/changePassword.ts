@@ -89,7 +89,9 @@ export async function changePassword(
   );
   const oldLocatorPublicKey = getPublicKeyHex(oldKeys.locatorPrivateKey);
 
+  const uncounted = [...UNCOUNTED_VAULT_RELAYS, ...(params.uncounted ?? [])];
   const readPool = new RelayPool(params.vaultRelayUrls, {
+    extras: uncounted,
     authPrivateKey: oldKeys.locatorPrivateKey,
   });
   let readResult;
@@ -138,13 +140,12 @@ export async function changePassword(
   // like an unchecked registration would.
   // As at registration (freeAddress.ts, 2026-11-25): the new password's address is free only where a quorum answered
   // "nothing here" and no relay that connected was left unfinished; the new capsule goes only to those.
-  const uncounted = [...UNCOUNTED_VAULT_RELAYS, ...(params.uncounted ?? [])];
   const free = await checkAddressFree({
     urls: params.vaultRelayUrls,
     uncounted,
     timeoutMs: params.timeoutMs,
     read: async (urls, timeoutMs) => {
-      const newLocatorCheckPool = new RelayPool(urls, { authPrivateKey: newKeys.locatorPrivateKey });
+      const newLocatorCheckPool = new RelayPool(urls, { authPrivateKey: newKeys.locatorPrivateKey, extras: uncounted });
       try {
         return await readCredentialCapsule(newLocatorCheckPool, newLocatorPublicKey, newKeys.capsuleKey, timeoutMs);
       } finally {
@@ -198,6 +199,7 @@ export async function changePassword(
 
   // Only the relays that answered "nothing here" at the new address.
   const newPool = new RelayPool(newCredentialRelayUrls, {
+    extras: uncounted,
     authPrivateKey: newKeys.locatorPrivateKey,
   });
   const newCredentialPublish = await publishAndVerify(
@@ -222,8 +224,7 @@ export async function changePassword(
   // strictly safer end state.
   if (!newCredentialPublish.success) {
     throw new RegistrationFailedError(
-      "The new credential capsule did not reach the required relay acknowledgement and readback quorum. " +
-        "Your existing password still works; nothing was changed. Please retry.",
+      "Your password wasn't changed: too few relays kept the new one. Your existing password still works. Please retry.",
     );
   }
 
@@ -239,7 +240,9 @@ export async function changePassword(
     createdAt: now,
   });
 
+  // Every relay given its whole time here, an extra copy too: where this doesn't arrive, the old password still works.
   const oldPool = new RelayPool([...new Set([...params.vaultRelayUrls, ...(params.alsoEndedAt ?? [])])], {
+    extras: [],
     authPrivateKey: oldKeys.locatorPrivateKey,
   });
   const [tombstoneOutcomes, deletionOutcomes] = await Promise.all([

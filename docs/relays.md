@@ -17,6 +17,10 @@ None of them promises to keep anything (spec §19.4).
   keeps a record. When we ask whether a name is free, its "nothing here"
   isn't counted. A record it does hold is believed like any relay's, since
   every record is verified.
+- Where it connects and doesn't answer, it is given two seconds more than the
+  others, and no new sign-in copy is written there: a stalled BitRelay stops no
+  sign-up, password change or recovery. The same holds for a relay of one's
+  own. The marker that ends an old password still gets the whole wait.
 - It may ask for a sign-in before it takes a login record. It is signed in to
   as **the record's own key**, never the person's, and sent the record once
   more, once only. Only code that still holds that key can do it: sign-up,

@@ -17,6 +17,9 @@ would plausibly want. Newest first.
 - Copies are topped up by themselves, once, for someone who stays signed in.
 - Nothing new is written to relay.mostr.pub or nostr-pub.wellorder.net. An account is still looked for there, last.
 - A relay that asks for a sign-in before it takes a login record gets one, as the record's own key, once.
+- A relay that is only an extra copy (BitRelay, a relay of one's own) and stalls no longer stops a new account, a password
+  change or a recovery. It isn't written to then, and is waited for only a moment longer than the rest (`RelayPool`'s
+  `extras`).
 - The signer answers `state` with an Allow only once it is kept, so `remembered` and `until` no longer change a moment
   after `unlocked` is first true.
 

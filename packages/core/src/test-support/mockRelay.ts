@@ -51,6 +51,8 @@ export class MockRelay {
   public refusePublishDTags: Set<string> = new Set();
   /** When true, every connection is refused at the handshake: a relay that is down, or unreachable. */
   public refuseConnections = false;
+  /** When true, a connection is taken and nothing on it is ever answered: a relay that has stalled. */
+  public stalled = false;
   /** Milliseconds before EOSE is sent: a relay that connects and answers slowly. */
   public eoseDelayMs = 0;
   /**
@@ -94,6 +96,7 @@ export class MockRelay {
     const challenge = `challenge-${this.port}`;
     let signedIn = "";
     socket.on("message", (raw) => {
+      if (this.stalled) return;
       let msg: unknown;
       try {
         msg = JSON.parse(String(raw));
