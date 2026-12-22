@@ -163,6 +163,18 @@ export function createVrHandler(deps: {
     underWay.set(what, { over, until: Date.now() + SIGN_OUT_WAIT_MS + SIGN_OUT_SAVE_MS });
     return answered;
   };
+  /** Sats a paid invoice bought, being added: a sign-out waits for it too, and it is never refused, as it is paid. */
+  const adding = async (): Promise<() => void> => {
+    const end = signingOut ? null : await paymentBegins();
+    const what = {};
+    let added = () => {};
+    underWay.set(what, { over: new Promise<void>((done) => (added = done)), until: Date.now() + SIGN_OUT_WAIT_MS + SIGN_OUT_SAVE_MS });
+    return () => {
+      underWay.delete(what);
+      added();
+      end?.();
+    };
+  };
   /** The phone is told what left the wallet, after the world: it never slows the answer, and blocks nothing. */
   const tellPhone = (h: HeadlessSigner, spent: number) => {
     if (spent <= 0) return;
@@ -574,7 +586,7 @@ export function createVrHandler(deps: {
           const w = await openWallet(h);
           const funding = fundings.get(ask.quote);
           if (!funding) return refuse(ask.id);
-          const claimed = await w.claim(funding);
+          const claimed = await w.claim(funding, undefined, adding);
           if (claimed) fundings.delete(ask.quote);
           return deps.say({ ...walletState(w), id: ask.id, claimed } as SignerReply);
         }

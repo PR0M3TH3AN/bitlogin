@@ -277,7 +277,14 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     if (!trialMint || performance.now() - trialAt < TOO_SOON_MS) return;
     $("ecash-trial-yes").disabled = true;
     $("ecash-trial-yes").textContent = "Testing…";
+    let begun = false;
     try {
+      if (!(await hold())) {
+        $("ecash-trial-yes").textContent = "Test this mint";
+        return error("You're signing out, so nothing was tested. Sign in again to test it.");
+      }
+      begun = true;
+      paying(true);
       const result = await wallet.tryMint(trialMint);
       if (result.outcome === "passed") seeded.add(trialMint);
       home();
@@ -291,6 +298,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       $("ecash-trial-yes").disabled = false;
       $("ecash-trial-yes").textContent = "Test this mint";
       fail(err);
+    } finally {
+      if (begun) paying(false);
     }
   };
   $("ecash-go-restore").onclick = () => {
@@ -598,9 +607,12 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
             home();
             $("ecash-note").textContent = `Added ${sats(mine.amount)}. Sending to your relays.`;
           };
+          // Paid already: it is added even where a sign-out is waiting, which waits for this too where it can.
           const begins = async () => {
             begun = true;
-            return () => {};
+            await hold();
+            paying(true);
+            return () => paying(false);
           };
           const claimed = await wallet.claimed(mine, added, begins);
           // Being taken this moment, by another tab or by this page's own look on coming back: asked again, and nothing
@@ -661,7 +673,12 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     e.preventDefault();
     busy(e.target, true);
     error("");
+    let begun = false;
     try {
+      // A sign-out waits for this, as for a payment, and lets no new one begin.
+      if (!(await hold())) return error("You're signing out, so nothing was taken from the token. Sign in again to receive it.");
+      begun = true;
+      paying(true);
       const got = await wallet.receive($("ecash-token").value);
       $("ecash-token").value = "";
       home();
@@ -669,6 +686,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     } catch (err) {
       fail(err);
     } finally {
+      if (begun) paying(false);
       busy(e.target, false);
     }
   };

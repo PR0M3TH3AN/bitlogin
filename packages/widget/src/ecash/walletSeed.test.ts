@@ -118,6 +118,28 @@ describe("the wallet adds by the seed only at a mint that passed the trial", { t
     expect([wallet.balance(), wallet.arrived()]).toEqual([54, 50]);
   });
 
+  it("names its account when it keeps sats added by the seed, and what Restore finds", async () => {
+    const mint = await mintWith();
+    const first = account();
+    const named = (store: EcashStore, names: unknown[]): EcashStore => ({ ...store, roll: (roll, sealed) => (names.push(roll.of), store.roll(roll, sealed)) });
+    const added: unknown[] = [];
+    const wallet = createEcashWallet(named(first.store, added), LOCKS);
+    await wallet.open();
+    await wallet.addMint(mint.url);
+    await add(wallet, mint, 4);
+    expect(await wallet.tryMint(mint.url)).toEqual({ outcome: "passed", cost: 0 });
+    added.length = 0;
+    await add(wallet, mint, 13);
+    expect(added).toEqual([wallet.state().of]);
+    const fresh = account({ from: first.seed });
+    const found: unknown[] = [];
+    const again = createEcashWallet(named(fresh.store, found), LOCKS);
+    await again.open();
+    await again.addMint(mint.url);
+    expect((await again.restore()).found).toBe(14);
+    expect(found).toEqual([again.state().of]);
+  });
+
   it("a top-up made by the seed, whose page went while the mint gave its sats, is finished at the next opening, and nothing else is looked for", async () => {
     const mint = await mintWith();
     const { store } = account();
