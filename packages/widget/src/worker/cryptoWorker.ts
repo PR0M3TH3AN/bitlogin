@@ -86,7 +86,7 @@ import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS,
 import { buildRoomPass, newestProfile, profileFromMetadata, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
 import { keepReceipts, loadReceipts, peekReceipts } from "./receiptStore.js";
-import { loadPaySettings, savePaySettings, sendUnsent } from "./paySettings.js";
+import { loadPaySettings, nothingUnsent, savePaySettings, sendUnsent } from "./paySettings.js";
 import { ecashBegun } from "./ecashBegun.js";
 import { ecashFunding } from "./ecashFunding.js";
 import { quickRelays } from "./quickRelays.js";
@@ -4247,6 +4247,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "receiptsKeep": {
       const { signer } = requireUnlocked();
       requireSignInAddress();
+      // Looked at before their relay list is: a sign-out waits for this, and with nothing to send it has no relay to ask.
+      const unsentOnly = action === "paySettingsLoad" && (payload as { unsentOnly?: unknown }).unsentOnly === true;
+      const settled = unsentOnly ? await nothingUnsent({ signer, store }) : null;
+      if (settled) return settled;
       const me = signer.getPublicKey();
       const finderUrls = [...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
       let mine: string[] = session.relays;
@@ -4269,7 +4273,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const pool = action === "receiptsLoad" || action === "receiptsKeep" ? quick(relayUrlsHere) : storePool(relayUrlsHere);
       try {
         const deps = { signer, store, relays: pool };
-        if (action === "paySettingsLoad") return await ((payload as { unsentOnly?: unknown }).unsentOnly === true ? sendUnsent(deps) : loadPaySettings(deps));
+        if (action === "paySettingsLoad") return await (unsentOnly ? sendUnsent(deps) : loadPaySettings(deps));
         if (action === "paySettingsSave") return await savePaySettings(deps, payload);
         return action === "receiptsLoad" ? await loadReceipts(deps) : await keepReceipts(deps, (payload as { receipts?: unknown }).receipts);
       } finally {
