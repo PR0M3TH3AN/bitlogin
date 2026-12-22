@@ -3,7 +3,9 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
-import { loadPaySettings, PAY_SETTINGS_D, savePaySettings, sendUnsent, type PaySettingsRelays, OPEN_ORDERS_MOST } from "./paySettings.js";
+import { laneFor } from "./lanes.js";
+import { loadPaySettings, PAY_SETTINGS_D, nothingUnsent, savePaySettings, sendUnsent, type PaySettingsRelays, OPEN_ORDERS_MOST } from "./paySettings.js";
+import { LaneQueue } from "./serialQueue.js";
 
 function fakeRelays() {
   const events = new Map<string, NostrEvent>();
@@ -116,6 +118,9 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     await savePaySettings({ signer: first, store, relays }, { addOrder: order("order_kept-0000001") });
     await savePaySettings({ signer: first, store, relays }, { triedPart: { order: "order_kept-0000001", part: tried("c", "q1") } });
     relays.up = true;
+    // Told without a relay, or their list of them, being asked: a sign-out just after opening waits for this answer.
+    expect(await nothingUnsent({ signer: first, store })).toBeNull();
+    expect(await nothingUnsent({ signer: second, store })).toMatchObject({ orders: [], unsaved: false });
     expect((await sendUnsent({ signer: second, store, relays })).orders).toEqual([]);
     expect(relays.events.size).toBe(0);
     expect((await sendUnsent({ signer: first, store, relays })).unsaved).toBe(false);
@@ -125,6 +130,49 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     // Nothing unsent any more: no relay is asked.
     relays.queryQuorum = () => Promise.reject(new Error("asked"));
     expect((await sendUnsent({ signer: first, store, relays })).orders).toHaveLength(1);
+  });
+
+  it("an entry that can't be read, or doesn't say it was sent, counts as unsent; another account's never does", async () => {
+    const [store, relays] = [new InMemoryKeyValueStore(), fakeRelays()];
+    const [first, second] = [new NostrSigner(generatePrivateKey()), new NostrSigner(generatePrivateKey())];
+    const at = "bitlogin:pay-settings:v1:" + first.getPublicKey();
+    const older = first.nip44Encrypt(first.getPublicKey(), JSON.stringify({ limitSats: 10_000, at: 100 }));
+    for (const entry of ["not sealed at all", first.nip44Encrypt(first.getPublicKey(), "{}"), older]) {
+      await store.set(at, entry);
+      expect(await nothingUnsent({ signer: first, store })).toBeNull();
+      expect(await nothingUnsent({ signer: second, store })).toMatchObject({ orders: [], unsaved: false });
+    }
+    expect(await nothingUnsent({ signer: first, store: { ...store, get: () => Promise.reject(new Error("closed")) } as never })).toBeNull();
+    // The older version's, which never said whether it was sent: sent now, whole.
+    expect(await sendUnsent({ signer: first, store, relays })).toMatchObject({ limitSats: 10_000, unsaved: false });
+    expect((await loadPaySettings({ signer: first, store: new InMemoryKeyValueStore(), relays })).limitSats).toBe(10_000);
+    expect(await nothingUnsent({ signer: first, store })).toMatchObject({ limitSats: 10_000 });
+  });
+
+  it("a sign-out waits for what is unsent to be sent, and for no relay where nothing is", async () => {
+    const [signer, store, relays] = [new NostrSigner(generatePrivateKey()), new InMemoryKeyValueStore(), fakeRelays()];
+    relays.up = false;
+    await savePaySettings({ signer, store, relays }, { addOrder: order("order_kept-0000001") });
+    relays.up = true;
+    const [read, sent] = [relays.queryQuorum.bind(relays), relays.publishAll.bind(relays)];
+    let answer = () => {};
+    const slow = new Promise<void>((done) => (answer = done));
+    const said: string[] = [];
+    relays.queryQuorum = async (...args: Parameters<typeof read>) => (said.push("asked"), await slow, read(...args));
+    relays.publishAll = async (...args: Parameters<typeof sent>) => (said.push("sent"), sent(...args));
+    const queue = new LaneQueue();
+    const open = async () => {
+      const opening = queue.run(laneFor("paySettingsLoad"), async () => (await nothingUnsent({ signer, store })) ?? sendUnsent({ signer, store, relays }));
+      await Promise.all([opening, queue.run(laneFor("logout"), async () => said.push("signed out"))]);
+    };
+    const first = open();
+    await expect.poll(() => said).toEqual(["asked"]);
+    answer();
+    await first;
+    expect(said).toEqual(["asked", "sent", "signed out"]);
+    said.length = 0;
+    await open();
+    expect(said).toEqual(["signed out"]);
   });
 
   it("adds what was tried here to newer settings from another device, and brings back no order with nothing in it", async () => {

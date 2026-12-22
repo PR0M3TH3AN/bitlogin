@@ -90,6 +90,34 @@ function rememberSeen(seenIds: Set<string>, id: string): void {
   seenIds.add(id);
 }
 
+/**
+ * How many connections are opened from here at a time. Brave lets one site hold thirty, across its pages and workers,
+ * and refuses the next at once (measured 2026-12-22). A place is free only once the relay has answered the close, so a
+ * pool opened right after another was closed counts beside it. Past this many, a connection waits for one to close; it
+ * waits only so long, since what holds them may be meant to stay open.
+ */
+export const CONNECTIONS_MOST = 28;
+const ROOM_WAIT_MS = 3000;
+const held = new Set<WebSocketLike>();
+const waitingForRoom: (() => void)[] = [];
+const letGo = (socket: WebSocketLike): void => {
+  if (held.delete(socket)) waitingForRoom.shift()?.();
+};
+const roomSoon = (): Promise<void> =>
+  new Promise((resolve) => {
+    const go = () => {
+      clearTimeout(timer);
+      const at = waitingForRoom.indexOf(go);
+      if (at >= 0) waitingForRoom.splice(at, 1);
+      resolve();
+    };
+    const timer = setTimeout(go, ROOM_WAIT_MS);
+    waitingForRoom.push(go);
+  });
+
+/** The connection was refused before it opened: nothing was asked or sent on it, so it may be tried afresh. */
+export class RelayRefusedError extends Error {}
+
 export class RelayConnection {
   readonly url: string;
   private ws: WebSocketLike | null = null;
@@ -131,10 +159,20 @@ export class RelayConnection {
 
   async connect(): Promise<void> {
     if (this.connectPromise) return this.connectPromise;
-    this.connectPromise = new Promise<void>((resolve, reject) => {
+    if (held.size < CONNECTIONS_MOST) return (this.connectPromise = this.open());
+    const waiting: Promise<void> = roomSoon().then(() => {
+      if (this.connectPromise !== waiting) throw new Error(`Closed before it connected to relay ${this.url}`);
+      return this.open();
+    });
+    return (this.connectPromise = waiting);
+  }
+
+  private open(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       const Ctor = webSocketCtor();
       const socket = new Ctor(this.url);
       this.ws = socket;
+      held.add(socket);
       const timer = setTimeout(() => {
         reject(new Error(`Timed out connecting to relay ${this.url}`));
       }, this.connectTimeoutMs);
@@ -152,16 +190,21 @@ export class RelayConnection {
       });
       socket.addEventListener("error", () => {
         clearTimeout(timer);
-        reject(new Error(`WebSocket error connecting to relay ${this.url}`));
+        // Not every engine says "close" after a refusal: the place is free, and the next connect starts afresh.
+        if (socket.readyState !== socket.OPEN) {
+          letGo(socket);
+          if (this.ws === socket) this.connectPromise = null;
+        }
+        reject(new RelayRefusedError(`WebSocket error connecting to relay ${this.url}`));
       });
       socket.addEventListener("close", () => {
+        letGo(socket);
         this.connectPromise = null;
       });
       socket.addEventListener("message", (ev: MessageEvent) => {
         this.handleMessage(String(ev.data));
       });
     });
-    return this.connectPromise;
   }
 
   close(): void {
@@ -170,6 +213,20 @@ export class RelayConnection {
     this.connectPromise = null;
     this.subs.clear();
     this.pendingPublishes.clear();
+  }
+
+  /** Closed, and waited for until the relay has answered the close, `mostMs` at most: its place is free only then. */
+  async closeAndWait(mostMs = 1000): Promise<void> {
+    const socket = this.ws;
+    const gone =
+      socket && socket.readyState !== socket.CLOSED
+        ? new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, mostMs);
+            socket.addEventListener("close", () => (clearTimeout(timer), resolve()));
+          })
+        : null;
+    this.close();
+    await gone;
   }
 
   private send(payload: unknown): void {

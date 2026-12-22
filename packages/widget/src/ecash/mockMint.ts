@@ -47,6 +47,8 @@ export interface MockMint {
 export interface MockMintOptions {
   /** Sign an output it has signed before, instead of refusing the whole request. Off by default. */
   signsAgain?: boolean;
+  /** What it says to an output it has signed before, in place of its usual words and code: by the refusal, from 1. */
+  refusesWith?: (n: number) => { detail: string; code: number };
   /** Not say it supports restore or deterministic secrets (NUT-09, NUT-13), and not restore. */
   noRestore?: boolean;
   /** List NUT-09 and NUT-12 but not NUT-13, as cdk does (testnut, 2026-11-25): 13 is the wallet's own, not the mint's. */
@@ -112,7 +114,8 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     for (const output of outputs) {
       if (signed.has(output.B_) || seen.has(output.B_)) {
         refused++;
-        throw Object.assign(new Error("Blinded message of output already signed"), { code: 10002 });
+        const said = options.refusesWith?.(refused) ?? { detail: "Blinded message of output already signed", code: 10002 };
+        throw Object.assign(new Error(said.detail), { code: said.code });
       }
       seen.add(output.B_);
     }
