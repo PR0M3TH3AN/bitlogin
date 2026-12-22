@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Files: changes made in quick succession
+
+- Files dates each record of a folder, a removal and its settings after the one it replaces, so the last of several
+  quick changes is the one relays keep. A folder removed with no relay answering, and changed on another device since,
+  is kept.
+
 ## Unreleased · Switching accounts finishes a payment first
 
 - Choosing another account, or adding one, while BitLogin is paying in any of its tabs, windows or panels says
