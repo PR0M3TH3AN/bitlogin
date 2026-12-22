@@ -795,6 +795,9 @@ export class WorkerClient {
   blossomServers(ranked = false) {
     return this.call("blossomServers", ranked ? { ranked: true } : {});
   }
+  ecashBegun(change: WorkerActionMap["ecashBegun"][0]) {
+    return this.call("ecashBegun", change);
+  }
   ecashPeek() {
     return this.call("ecashPeek", {});
   }

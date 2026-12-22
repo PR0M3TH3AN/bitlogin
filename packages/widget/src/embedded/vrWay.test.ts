@@ -141,7 +141,8 @@ describe("VR way in the hand-off and the worker", () => {
     const { SIGNER_ONLY_ACTIONS, VR_ACTIONS } = await import("../worker/handoff.js");
     // Beside the wallet's and files': what buying takes (two of them held narrowly in the worker), and what a proposed
     // note and a world owner's lists take (vrBuy.test.ts).
-    expect([...VR_ACTIONS].sort()).toEqual(["blossomAuth", "blossomServers", "driveLoad", "drivePeek", "driveSave", "ecashLoad", "ecashPeek", "ecashRoll", "guestListFind", "guestListSign", "nip44Decrypt", "payListing", "payProfile", "paySettingsLoad", "paySettingsSave", "profileContent", "receiptsKeep", "receiptsLoad", "unlockAuth", "vrDelete", "vrNotice", "vrOff", "vrProposeCheck"]);
+    // `ecashBegun` (2026-12-21): a payment made in VR is written down before the mint is asked, as any other is.
+    expect([...VR_ACTIONS].sort()).toEqual(["blossomAuth", "blossomServers", "driveLoad", "drivePeek", "driveSave", "ecashBegun", "ecashLoad", "ecashPeek", "ecashRoll", "guestListFind", "guestListSign", "nip44Decrypt", "payListing", "payProfile", "paySettingsLoad", "paySettingsSave", "profileContent", "receiptsKeep", "receiptsLoad", "unlockAuth", "vrDelete", "vrNotice", "vrOff", "vrProposeCheck"]);
     for (const never of ["ecashSetMints", "blossomSetServers", "nip44Encrypt", "nip04Decrypt", "exportIdentity", "changePassword", "vaultRevealNwc", "takeBack", "handoffExport", "buildRecoveryExport", "pairAnswer"]) expect(VR_ACTIONS.has(never), never).toBe(false);
     for (const a of VR_ACTIONS) expect(SIGNER_ONLY_ACTIONS.has(a), a).toBe(false);
     const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");

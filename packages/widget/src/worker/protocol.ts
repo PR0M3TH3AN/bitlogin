@@ -643,6 +643,7 @@ export type WorkerNotification =
 // ---- An ecash wallet kept with the account (docs/ecash.md; worker/ecashStore.ts) ----
 export type { EcashState, EcashRoll } from "./ecashStore.js";
 import type { EcashState, EcashRoll } from "./ecashStore.js";
+import type { BegunChange, EcashBegun } from "./ecashBegun.js";
 import type { BlindedAt, FoundAt, KeysetGiven, SeededOutput } from "./ecashSeed.js";
 import type { LaneState } from "../ecash/seedLanes.js";
 import type { RankedMint } from "../ecash/mints.js";
@@ -878,6 +879,8 @@ export type WorkerActionMap = {
   /** Keep a mint keyset's trial with the wallet record (docs/ecash-seed-counter.md, rule 4). */
   ecashKeepTrial: [{ trial: { mint: string; keysetId: string; outcome: "passed" | "failed" } }, EcashState];
   ecashRoll: [EcashRoll, EcashState];
+  /** What a payment is about to ask a mint to make, written down first (ecashBegun.ts). */
+  ecashBegun: [BegunChange, { begun: EcashBegun[] }];
   /** The mints people recommend (NIP-87), the user's own follows first. */
   ecashMints: [Record<string, never>, { mints: RankedMint[] }];
   logout: [Record<string, never>, Record<string, never>];
