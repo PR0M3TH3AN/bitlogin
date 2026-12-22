@@ -7,7 +7,7 @@
  * Stand-in relays, BitUnlock's API stood in with pretend sats, and a throwaway account.
  */
 import { createServer, type Server } from "node:http";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1438,6 +1438,18 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
           e.stopImmediatePropagation();
           w.held.push(e);
         });
+        // In a site's signer: each time it asks its window how the question stands, and when that was answered.
+        if (!location.pathname.startsWith("/signer/")) return;
+        w.asked = [];
+        const wait = window.setTimeout.bind(window);
+        w.setTimeout = (run: any, ms?: number, ...rest: any[]) => {
+          if (ms === 700) w.asked.push({ at: performance.now(), answered: null, how: null });
+          return wait(run, ms, ...rest);
+        };
+        window.addEventListener("message", (e) => {
+          const last = w.asked.at(-1);
+          if (e.origin === location.origin && e.data?.t === "there" && last && last.answered === null) Object.assign(last, { answered: Math.round(performance.now() - last.at), how: e.data.how });
+        });
       });
       const page = await made(context);
       await fundWallet(context, mint);
@@ -1510,15 +1522,19 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
 
       // ---- Put away while it pays: held up, and told why. Once the wait is over with no word from the mint, it isn't.
       // The one before is settled first, so this one is really on its way: the mint says so.
-      mint.settlePending();
-      expect(mint.onItsWay()).toBe(0);
+      // BITLOGIN_TRIAL=as-before leaves out both that and the slow panel, as this case was until 2026-12-22.
+      const asBefore = process.env.BITLOGIN_TRIAL === "as-before";
+      if (!asBefore) {
+        mint.settlePending();
+        expect(mint.onItsWay()).toBe(0);
+      }
       mint.nextMelt = "silent";
       await pressed();
-      await expect.poll(() => mint.onItsWay(), { timeout: 5000 }).toBe(1);
+      if (!asBefore) await expect.poll(() => mint.onItsWay(), { timeout: 5000 }).toBe(1);
       await putAway();
       // The panel is slow: it hears nothing for a second and a half after it is first asked. It still holds the next up.
       const slow = page.frames().find((f) => f.url().includes("/connect/panel/"))!;
-      await slow.evaluate(() => {
+      if (!asBefore) await slow.evaluate(() => {
         const w = window as any;
         w.asleep = true;
         const wakes = setInterval(() => {
@@ -1530,8 +1546,22 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
           }, 1500);
         }, 20);
       });
+      /** What the paying screen says, how many payments the mint has on their way, and how each question went. */
+      const seen = async () => ({
+        title: await slow.evaluate(() => document.getElementById("ecash-confirm-title")?.textContent),
+        error: await slow.evaluate(() => document.getElementById("ecash-error")?.textContent),
+        onItsWay: mint.onItsWay(),
+        asked: await page.frames().find((f) => f.url().includes("/signer/") && f.parentFrame() === inWorld())!.evaluate(() => (window as any).asked.map(({ answered, how }: any) => ({ answered, how })))
+      });
+      const atFirst = await seen();
       await asks("early", 11);
-      await expect.poll(() => heard("early"), { timeout: 10_000 }).toEqual([{ t: "refused", why: "open", words: "A payment is still on its way. Try again in a moment." }]);
+      const early = await expect
+        .poll(() => heard("early"), { timeout: 10_000 })
+        .toEqual([{ t: "refused", why: "open", words: "A payment is still on its way. Try again in a moment." }])
+        .then(() => null, (error: unknown) => ({ error }));
+      const how = JSON.stringify({ early: early ? "red" : "green", before: atFirst, after: await seen() });
+      if (process.env.BITLOGIN_TIMES) await appendFile(process.env.BITLOGIN_TIMES, `${how}\n`);
+      if (early) throw new Error(`The next question was not held up. ${how}`, { cause: early.error });
       expect(await kinds("one")).toEqual(["asking"]);
       await page.waitForTimeout(95_000);
       await nextIsPut();

@@ -198,7 +198,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   /** Asked of the window itself: a browser calls a crashed one open, and a panel put away is kept by its client. Null: no answer. */
   const listening = new Set<(source: MessageEventSource, nonce: string, how: HowItStands) => void>();
-  const howItStands = (): Promise<HowItStands | null> => firstOf(asksOf(standing()), askedOnce);
+  const howItStands = (): Promise<HowItStands | null> => firstOf(() => asksOf(standing()), askedOnce);
   const askedOnce = (): Promise<HowItStands | null> =>
     new Promise((done) => {
       const [shownIn, nonce] = [pending?.shownIn as Window | undefined, pending?.shownAs];

@@ -29,13 +29,13 @@ export const THERE_MS = 700;
  * it is asked four times. One after another, each with its own THERE_MS: a page held up once uses up only one.
  */
 export const asksOf = (q: Standing | null): number => (q?.begun ? 4 : 1);
-/** The first answer of up to `times` tries, or null where none came. */
-export const firstOf = async <T>(times: number, ask: () => Promise<T | null>): Promise<T | null> => {
-  for (let i = 0; i < times; i++) {
-    const said = await ask();
-    if (said !== null) return said;
-  }
-  return null;
+/** The first answer of up to `times` tries, or null. Counted anew after each: it may be pressed during the first. */
+export const firstOf = async <T>(times: () => number, ask: () => Promise<T | null>): Promise<T | null> => {
+  let said: T | null;
+  let tries = 0;
+  do said = await ask();
+  while (said === null && ++tries < times());
+  return said;
 };
 /** For a page whose client doesn't know these reasons, and shows words where it is given some. */
 export const OPEN_WORDS = "Finish what's open in BitLogin first.";

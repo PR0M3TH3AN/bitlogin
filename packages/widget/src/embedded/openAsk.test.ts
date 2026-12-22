@@ -42,13 +42,23 @@ describe("one question of a page at a time", () => {
     expect(asksOf(null)).toBe(1);
     expect(asksOf(asked())).toBe(1);
     const slow = answers(3);
-    expect(await firstOf(asksOf(asked({ begun: true })), slow.ask)).toBe("paying");
+    expect(await firstOf(() => asksOf(asked({ begun: true })), slow.ask)).toBe("paying");
     const gone = answers(Infinity);
-    expect(await firstOf(asksOf(asked({ begun: true })), gone.ask)).toBeNull();
+    expect(await firstOf(() => asksOf(asked({ begun: true })), gone.ask)).toBeNull();
     expect(gone.asked()).toBe(4);
     const quick = answers(0);
-    await firstOf(4, quick.ask);
+    await firstOf(() => 4, quick.ask);
     expect(quick.asked()).toBe(1);
+  });
+  it("pressed while the first try gets no answer, it is asked four times all the same", async () => {
+    const q = asked();
+    let tries = 0;
+    const silent = async () => {
+      if (++tries === 1) q.begun = true;
+      return null;
+    };
+    expect(await firstOf(() => asksOf(q), silent)).toBeNull();
+    expect(tries).toBe(4);
   });
   it("is asked and answered between BitLogin's window and its signer, for one site", () => {
     const begin = { t: "begin" as const, nonce: "abc123", world: "https://w.example" };
