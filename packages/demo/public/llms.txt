@@ -7,7 +7,27 @@
 > plus a NIP-07-compatible `window.nostr` provider that any static site can
 > drop in with one script tag.
 
-## Integrate in one snippet
+## Two ways to integrate
+
+1. **BitLogin's own window** (`bitlogin-client.js`): the person signs in at
+   bitlogin.network, and your site is allowed only what it asked for. No
+   password or key is ever typed into your page. Start here unless you need
+   the form inside your own page. Docs: docs/sign-in-window.md.
+2. **The `<bitlogin-auth>` element**, below: the whole sign-in form inside
+   your own page.
+
+```js
+import { createBitLoginClient } from "./vendor/bitlogin/bitlogin-client.js";
+
+const bitlogin = createBitLoginClient({
+  at: "https://bitlogin.network",
+  permissions: { name: "My app", sign: [1, 7] }
+});
+await bitlogin.ready();                    // already allowed? then state().signedIn is true
+button.onclick = () => bitlogin.signIn();  // from a press: it opens the window
+```
+
+## The element in one snippet
 
 ```html
 <script type="module" src="/vendor/bitlogin/bitlogin.js"></script>
