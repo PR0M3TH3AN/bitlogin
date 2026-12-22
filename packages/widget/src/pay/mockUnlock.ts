@@ -184,6 +184,9 @@ export async function startMockUnlock(
   const look = (order: Order, reissue = false) => {
     for (const leg of order.legs) {
       if (leg.status === "pending" && (sandbox ? settled.has(leg.paymentHash) : wallet.paid(leg.paymentRequest))) leg.status = "settled";
+      // As the real one does when it is asked to look again: a run-out invoice still on the order is checked before it
+      // is replaced, and one that was paid is counted.
+      if (leg.status === "expired" && reissue && !sandbox && wallet.paid(leg.paymentRequest)) leg.status = "settled";
       // Asked about again: an unpaid part whose invoice ran out is given a new one. A settled part never is.
       if (leg.status === "expired" && reissue) Object.assign(leg, { status: "pending", paymentHash: hex(), expiresAt: now() + 600 }, {}), (leg.paymentRequest = request(leg.amountSats, leg.paymentHash));
     }

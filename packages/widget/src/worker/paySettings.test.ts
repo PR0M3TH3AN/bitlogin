@@ -71,6 +71,13 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     await savePaySettings({ ...deps, now: 104 }, { paidPart: { order: order.order, part: { ...share, proof: "22".repeat(32) } } });
     await savePaySettings({ ...deps, now: 105 }, { paidPart: { order: order.order, part: { ...fee, proof: "" } } });
     expect((await loadPaySettings(deps)).orders[0]!.paid).toEqual([fee, { ...share, proof: "22".repeat(32) }]);
+    // What a mint was about to be asked to pay, the same way: and refused where it couldn't be asked about later.
+    const tried = { hash: "cc".repeat(32), role: "seller" as const, to: "", sats: 400, mint: "https://mint.example/Bitcoin", quote: "q-1" };
+    await savePaySettings({ ...deps, now: 105.1 }, { triedPart: { order: order.order, part: tried } });
+    await savePaySettings({ ...deps, now: 105.2 }, { addOrder: order });
+    expect((await loadPaySettings(deps)).orders[0]!.tried).toEqual([tried]);
+    for (const part of [null, { ...tried, mint: "" }, { ...tried, mint: "mint.example" }, { ...tried, quote: "" }, { ...tried, quote: "a/b" }]) await expect(savePaySettings(deps, { triedPart: { order: order.order, part } })).rejects.toThrow();
+    await expect(savePaySettings(deps, { triedPart: { order: "order_aaaaaaaaaaaaaaaa", part: tried } })).rejects.toThrow();
     // Let go, a payment heard of late doesn't bring it back.
     await savePaySettings({ ...deps, now: 106 }, { removeOrder: order.order });
     expect((await savePaySettings({ ...deps, now: 107 }, { paidPart: { order: order.order, part: fee } })).orders).toEqual([]);

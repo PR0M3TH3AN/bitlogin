@@ -7,6 +7,15 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · The mint is asked before an unfinished order is checked again
+
+- Before a mint is asked to pay a part of a purchase, which mint and its own id for the payment are kept with the order.
+  When the purchase is taken up again, that mint is asked first how the payment ended.
+- While it is still being sent, or the mint can't say, the order is only read: no invoice is replaced and no Pay is
+  offered. The site hears "unconfirmed". Once the mint says it was paid, its proof is kept and goes with the check.
+- Where money went and isn't counted yet, the person is told which seller to write to.
+- A purchase isn't begun where what was bought before can't be read.
+
 ## Unreleased · Nothing is offered to be paid until an unfinished order was checked
 
 - Where the selling service can't say how an unfinished purchase stands, BitLogin says it couldn't be checked and to try

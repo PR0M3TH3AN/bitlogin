@@ -204,6 +204,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
   let listing;
   let client;
   let begunBefore = false;
+  let begunOrder = "";
+  let sellerSoon = null;
   try {
     await load();
     const services = servicesKnown();
@@ -212,11 +214,13 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const keys = { pubkey, auth: (req) => worker.pay.auth(req), open: (from, sealed) => worker.nip44Decrypt(from, sealed) };
     const clients = services.map((service) => ({ service, client: lib.createUnlockClient(service, keys) }));
     const policiesSoon = Promise.all(clients.map(({ client: c }) => c.policy().catch(() => null)));
-    const settingsSoon = worker.pay.settings().catch(() => ({ orders: [] }));
+    // What was begun, and what a mint was asked to pay of it. Unread, nothing is sold: it could be paid for twice.
+    const settingsSoon = worker.pay.settings();
+    settingsSoon.catch(() => null);
     const testRelays = local ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : [];
     const foundSoon = policiesSoon.then((policies) => worker.pay.listing(request.listing, [...testRelays, ...policies.flatMap((policy) => policy?.relays ?? [])]));
     foundSoon.catch(() => null);
-    const sellerSoon = worker.pay.profile(lib.sellerOf(request.listing)).catch(() => ({ name: "" }));
+    sellerSoon = worker.pay.profile(lib.sellerOf(request.listing)).catch(() => ({ name: "" }));
     // The receipts first: something already held is never charged for again.
     const mine = await kept(worker, pubkey);
     const held = lib.bestReceipt(mine.receipts.filter((item) => item.receipt.listing === request.listing).map((item) => item.receipt), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
@@ -284,8 +288,15 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
     begunBefore = !!open;
     let plan = null;
+    let known = { paid: [], open: [] };
     try {
-      plan = open ? await client.resume(listing, open.order, open.paid) : null;
+      if (open) {
+        begunOrder = open.order;
+        // What became of a payment nobody knew the end of is asked of the mint before the service is asked to look
+        // again: its look may put a new invoice in the place of one whose payment is still on its way.
+        known = await lib.whatBecame(open, { ask: (mint, quote) => (wallet ? wallet.ended(mint, quote) : Promise.resolve({ state: "unknown" })), notePaid: (part) => worker.pay.notePaid(begunOrder, part) });
+        plan = await client.resume(listing, begunOrder, known);
+      }
       // The order it kept is finished or gone: it is let go, and the service is asked whether it knows of another.
       if (open && !plan) {
         await worker.pay.dropOrder(open.order).catch(() => null);
@@ -404,13 +415,17 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
           client,
           listing,
           plan,
-          paid: open?.paid ?? [],
+          paid: known.paid,
           notePaid: (part) => worker.pay.notePaid(plan.order, part),
           progress: (step) => working("paying" in step ? `Paying ${sats(step.paying.sats)} ${step.paying.role === "seller" ? "to the seller" : step.paying.role === "service" ? `to ${host(listing.service.endpoint)}` : step.paying.role === "share" ? `for the ${step.paying.label}` : "to another party"}.` : "Paid. Fetching your receipt."),
           pay: async (leg) => {
             if (pretend) return client.settle(leg.hash).then(() => ({}));
             const quoted = quotes.get(leg.hash) ?? (await wallet.quote(leg.invoice));
             if (quoted.amount !== leg.sats) throw new lib.PurchaseError("plan", "A part of the payment plan changed. Nothing more was spent.");
+            // Which mint, and its own id for the payment: written down before it is asked, or it isn't asked at all.
+            await worker.pay.noteTried(plan.order, lib.triedPart(leg, quoted)).catch(() => {
+              throw new lib.PurchaseError("plan", "This payment couldn't be written down first, so it wasn't made.");
+            });
             return settling(wallet.pay(quoted));
           }
         });
@@ -446,6 +461,13 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       }
     };
   } catch (err) {
+    if (err?.code === "uncounted") {
+      // Money went toward it, or may have: the site hears that, never "no". And there is somebody to turn to.
+      moneyMoved = { order: begunOrder, paidSats: err.sats };
+      const npub = lib.encodeNpub(lib.sellerOf(request.listing));
+      const seller = (await sellerSoon)?.name || `${npub.slice(0, 11)}…${npub.slice(-6)}`;
+      return stop(`${err.message} If it stays like this, write to the seller, ${seller}.`, true);
+    }
     const known = err?.code === "sold" || err?.code === "plan" || err?.code === "service";
     stop(known ? err.message : begunBefore ? "The purchase couldn't be opened. Nothing was spent just now, and anything you paid before still counts." : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
   }

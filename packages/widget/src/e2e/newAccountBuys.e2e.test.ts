@@ -500,8 +500,18 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       expect(orders()).toHaveLength(1);
       expect(mint.paid, "still on its way").toEqual([]);
 
-      // ---- Asked for again, and pressed again, while it is on its way: the same order, and nothing more is paid.
-      await paysUnclear("b2");
+      // ---- Asked for again while it is on its way, its invoice run out: the mint is asked first, so the service isn't
+      // asked to look, no invoice is replaced, and nothing is offered. The world hears that it isn't known, never "no".
+      shop.expire(orders()[0]!.orderId);
+      const before = shop.requests.length;
+      const waiting = await ask("b2");
+      await waiting.locator("#shop-done").filter({ hasText: "Your mint is still sending a payment of" }).waitFor({ timeout: 60_000 });
+      expect(await waiting.locator("#shop-yes").isVisible()).toBe(false);
+      expect(await waiting.locator("#shop-done").innerText()).toContain("write to the seller");
+      expect(shop.requests.slice(before).some((r) => r.endsWith("/refresh"))).toBe(false);
+      await press(waiting, "#shop-close");
+      expect(await answer("b2", true)).toMatchObject({ t: "unconfirmed", order: orders()[0]!.orderId });
+      if (inPanel) await page.evaluate(() => (window as any).hidePanel());
       expect(orders(), "no second order").toHaveLength(1);
       expect(shop.requests.filter((r) => r === "POST /v1/quotes"), "no second one was asked for").toHaveLength(1);
       expect(mint.paid).toEqual([]);

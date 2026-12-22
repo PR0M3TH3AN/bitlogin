@@ -14,7 +14,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
-import { type PaidPart, samePart } from "./paidPart.js";
+import { type PaidPart, samePart, type TriedPart } from "./paidPart.js";
 import { cleanShareLabel, SHARE_PLACE, splitPrice } from "./shares.js";
 
 /**
@@ -33,10 +33,12 @@ export class PartPaidError extends Error {
 
 export class PurchaseError extends Error {
   constructor(
-    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear",
+    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear" | "uncounted",
     message: string,
     /** The service's own word for why it refused, where it gave one. Never shown: it picks the words that are. */
-    public readonly serviceCode = ""
+    public readonly serviceCode = "",
+    /** For `uncounted`: the sats that went, or may have, toward a purchase the service hasn't counted them in. */
+    public readonly sats = 0
   ) {
     super(message);
     this.name = "PurchaseError";
@@ -182,11 +184,13 @@ export interface UnlockClient {
    * An unfinished order for this listing, where there is one: so a purchase begun before is taken up again, and
    * never a second order made beside it. `order` is one BitLogin kept the id of; without it the service is asked
    * for one with money in it, begun anywhere. A part whose invoice ran out unpaid comes back with a new one.
-   * `paid` is what the wallet says was paid of it: its proofs go with the check, and a part that still isn't counted
+   * `known.open` are the parts whose payment nobody knows the end of (paidPart.ts `whatBecame`): with any, the order is
+   * only read, never refreshed, and this throws unless the service had counted them all.
+   * `known.paid` is what the wallet says was paid of it: its proofs go with the check, and a part that still isn't counted
    * throws, so that it is never offered to be paid again, under a new invoice or the same one.
    * Null only where the service says there is none: where it can't be asked, this throws, and nothing is quoted.
    */
-  resume(listing: Listing, order?: string, paid?: readonly PaidPart[]): Promise<Plan | null>;
+  resume(listing: Listing, order?: string, known?: { paid: readonly PaidPart[]; open: readonly { part: TriedPart; pending: boolean }[] }): Promise<Plan | null>;
   /** On a test service only: settle one pretend payment, in place of a wallet paying it. */
   settle(hash: string): Promise<void>;
   /** Ask the service to look again at what was paid. Proofs of payment are offered where the wallet gave them. */
@@ -290,7 +294,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const response = await fetcher(`${service.endpoint}/sandbox/v1/payments/${hash}/settle`, { method: "POST", credentials: "omit", referrerPolicy: "no-referrer", headers: { accept: "application/json", authorization: `Bearer ${session.token}`, "x-bitunlock-sandbox-session": session.sessionId } }).catch(() => null);
       if (!response?.ok) throw new PurchaseError("service", "The test service didn't settle that pretend payment.");
     },
-    async resume(listing, kept, paid = []) {
+    async resume(listing, kept, { paid, open } = { paid: [], open: [] }) {
       if (kept && ORDER.test(kept)) {
         // One BitLogin kept the id of. Whatever state it is in short of finished, it is the order: asked about again,
         // so that what was paid is counted and a part whose invoice ran out is given a new one.
@@ -299,6 +303,16 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         if (order.orderId !== kept || typeof order.state !== "string") return unchecked();
         if (OVER.includes(order.state)) return null;
         if (!OPEN.includes(order.state)) return unchecked();
+        if (open.length > 0) {
+          const seen = readPlan(order.paymentPlan, want(listing));
+          const waiting = open.filter(({ part }) => !seen.legs.some((leg) => leg.status === "settled" && samePart(leg, part)));
+          if (waiting.length > 0) {
+            const went = waiting.reduce((total, { part }) => total + part.sats, 0);
+            const sum = went.toLocaleString("en-US");
+            const why = waiting.some(({ pending }) => pending) ? `Your mint is still sending a payment of ${sum} sats for this` : `Your mint couldn't say whether a payment of ${sum} sats for this went through`;
+            throw new PurchaseError("uncounted", `${why}. Don't pay for it again: nothing was paid just now, and the purchase is kept under Purchases. Try again in a few minutes.`, "", went);
+          }
+        }
         let plan: Plan;
         try {
           plan = await client.refresh(listing, kept, paid.map((part) => part.proof));
@@ -310,7 +324,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
           return last.legs.every((leg) => leg.status === "settled") ? last : unchecked(err);
         }
         const uncounted = plan.legs.filter((leg) => leg.status !== "settled" && paid.some((part) => samePart(leg, part))).reduce((sum, leg) => sum + leg.sats, 0);
-        if (uncounted > 0) throw new PurchaseError("service", `You've already paid ${uncounted.toLocaleString("en-US")} sats of this, and the seller's service hasn't counted it yet. Don't pay for it again: nothing was paid just now, and the purchase is kept under Purchases. Try again in a few minutes.`);
+        if (uncounted > 0) throw new PurchaseError("uncounted", `You've already paid ${uncounted.toLocaleString("en-US")} sats of this, and the seller's service hasn't counted it yet. Don't pay for it again: nothing was paid just now, and the purchase is kept under Purchases. Try again in a few minutes.`, "", uncounted);
         return plan;
       }
       // Begun somewhere else: BitUnlock's own checkout, another device, or here with its id lost. The service names

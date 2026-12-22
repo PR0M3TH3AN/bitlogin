@@ -9,7 +9,7 @@ import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import type { HeadlessSigner } from "../headless.js";
 import type { PayQuote } from "../ecash/wallet.js";
 import type { Listing, UnlockService } from "../pay/listing.js";
-import type { PaidPart } from "../pay/paidPart.js";
+import { type PaidPart, triedPart, whatBecame } from "../pay/paidPart.js";
 import type { Plan, UnlockClient } from "../pay/unlock.js";
 import { overPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { isLocalAddress } from "./permissions.js";
@@ -261,11 +261,17 @@ export function createVrHandler(deps: {
     const w = await openWallet(h);
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
-    const settings = await h.pay.settings().catch(() => ({ orders: [] as { listing: string; service: string; order: string; key: string; title: string; paid?: PaidPart[] }[] }));
+    // Unread, nothing is sold: what was begun, or paid of it, could be paid for twice.
+    const settings = await h.pay.settings();
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
     let plan: Plan | null = null;
+    let known: Awaited<ReturnType<typeof whatBecame>> = { paid: [], open: [] };
     try {
-      plan = open ? await client.resume(listing, open.order, open.paid) : null;
+      if (open) {
+        const at = open;
+        known = await whatBecame(at, { ask: (mint, quote) => w.ended(mint, quote), notePaid: (part) => h.pay.notePaid(at.order, part) });
+        plan = await client.resume(listing, at.order, known);
+      }
       if (open && !plan) {
         await h.pay.dropOrder(open.order).catch(() => null);
         open = null;
@@ -302,7 +308,7 @@ export function createVrHandler(deps: {
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
     if (w.balance() < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(w.balance())}. Add sats, then ask again.`);
     const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
-    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const, paid: open.paid ?? [] } : {}) };
+    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const, paid: known.paid } : {}) };
     return deps.say({
       t: "confirm",
       id,
@@ -376,6 +382,9 @@ export function createVrHandler(deps: {
         pay: async (leg) => {
           const quoted = c.quotes.get(leg.hash) ?? (await w.quote(leg.invoice));
           if (quoted.amount !== leg.sats) throw new Error("A part of the payment plan changed. Nothing more was spent.");
+          await h.pay.noteTried(plan.order, triedPart(leg, quoted)).catch(() => {
+            throw new Error("This payment couldn't be written down first, so it wasn't made.");
+          });
           const paid = await w.pay(quoted as never).catch((err: unknown) => {
             if (unsaved(err)) tellPhone(h, leg.sats);
             throw err;
