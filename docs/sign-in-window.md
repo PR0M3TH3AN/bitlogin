@@ -1504,6 +1504,8 @@ site is signed in as, shows it, and brings back the answer.
 - **A window counts as open** only if it said hello and still answers its
   signer (`there`): a browser calls a crashed window open. One that was
   blocked, closed, crashed or loaded with something else holds nothing up.
+  It has 0.7 s to answer. Once it was pressed it is asked four times in a
+  row before it counts as gone: it may only be slow, with money on its way.
   Nor does a panel its client put away and kept, but while money is still on
   its way: then the words are "A payment is still on its way. Try again in a
   moment."

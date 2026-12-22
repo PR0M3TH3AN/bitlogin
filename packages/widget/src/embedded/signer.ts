@@ -27,7 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
-import { heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
+import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
 import { isListAsked } from "./guests.js";
@@ -198,7 +198,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   /** Asked of the window itself: a browser calls a crashed one open, and a panel put away is kept by its client. Null: no answer. */
   const listening = new Set<(source: MessageEventSource, nonce: string, how: HowItStands) => void>();
-  const howItStands = (): Promise<HowItStands | null> =>
+  const howItStands = (): Promise<HowItStands | null> => firstOf(asksOf(standing()), askedOnce);
+  const askedOnce = (): Promise<HowItStands | null> =>
     new Promise((done) => {
       const [shownIn, nonce] = [pending?.shownIn as Window | undefined, pending?.shownAs];
       if (!shownIn || !nonce) return done(null);

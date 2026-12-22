@@ -1512,6 +1512,20 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
       mint.nextMelt = "silent";
       await pressed();
       await putAway();
+      // The panel is slow: it hears nothing for a second and a half after it is first asked. It still holds the next up.
+      const slow = page.frames().find((f) => f.url().includes("/connect/panel/"))!;
+      await slow.evaluate(() => {
+        const w = window as any;
+        w.asleep = true;
+        const wakes = setInterval(() => {
+          if (!w.held.length) return;
+          clearInterval(wakes);
+          setTimeout(() => {
+            w.asleep = false;
+            for (const e of w.held.splice(0)) window.dispatchEvent(new MessageEvent("message", { data: e.data, origin: e.origin, source: e.source }));
+          }, 1500);
+        }, 20);
+      });
       await asks("early", 11);
       await expect.poll(() => heard("early"), { timeout: 10_000 }).toEqual([{ t: "refused", why: "open", words: "A payment is still on its way. Try again in a moment." }]);
       expect(await kinds("one")).toEqual(["asking"]);

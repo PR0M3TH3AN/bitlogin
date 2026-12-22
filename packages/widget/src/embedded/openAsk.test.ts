@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BEGIN_WITHIN_MS, heldUpWords, holdsUp, mayBegin, unclear, waitsOn, type Standing } from "./openAsk.js";
+import { asksOf, BEGIN_WITHIN_MS, firstOf, heldUpWords, holdsUp, mayBegin, unclear, waitsOn, type Standing } from "./openAsk.js";
 import { handoffMessage, PROTOCOL_VERSION, readHandoffMessage, readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 
 const signerRequest = (m: object) => ({ nswp: SIGNER_PROTOCOL, v: PROTOCOL_VERSION, ...m });
@@ -33,6 +33,22 @@ describe("one question of a page at a time", () => {
     expect(heldUpWords("paying")).toBe("A payment is still on its way. Try again in a moment.");
     expect(heldUpWords("gone")).toBeNull();
     expect(heldUpWords(null)).toBeNull();
+  });
+  it("pressed, one that is slow to answer is asked again before it counts as gone; before the press it is asked once", async () => {
+    const answers = (after: number) => {
+      let asked = 0;
+      return { ask: async () => (++asked > after ? ("paying" as const) : null), asked: () => asked };
+    };
+    expect(asksOf(null)).toBe(1);
+    expect(asksOf(asked())).toBe(1);
+    const slow = answers(3);
+    expect(await firstOf(asksOf(asked({ begun: true })), slow.ask)).toBe("paying");
+    const gone = answers(Infinity);
+    expect(await firstOf(asksOf(asked({ begun: true })), gone.ask)).toBeNull();
+    expect(gone.asked()).toBe(4);
+    const quick = answers(0);
+    await firstOf(4, quick.ask);
+    expect(quick.asked()).toBe(1);
   });
   it("is asked and answered between BitLogin's window and its signer, for one site", () => {
     const begin = { t: "begin" as const, nonce: "abc123", world: "https://w.example" };

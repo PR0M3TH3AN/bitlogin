@@ -24,6 +24,19 @@ const isShown = (q: Standing): boolean => !!q.shownIn && q.shownIn.closed !== tr
 export const BEGIN_WAIT_MS = 15_000;
 /** How long BitLogin's window has to say it is there. A press on a page opens a window for only a moment after it. */
 export const THERE_MS = 700;
+/**
+ * How often it is asked before it counts as gone. Once pressed, money may be on its way in a window that is only slow:
+ * it is asked four times. One after another, each with its own THERE_MS: a page held up once uses up only one.
+ */
+export const asksOf = (q: Standing | null): number => (q?.begun ? 4 : 1);
+/** The first answer of up to `times` tries, or null where none came. */
+export const firstOf = async <T>(times: number, ask: () => Promise<T | null>): Promise<T | null> => {
+  for (let i = 0; i < times; i++) {
+    const said = await ask();
+    if (said !== null) return said;
+  }
+  return null;
+};
 /** For a page whose client doesn't know these reasons, and shows words where it is given some. */
 export const OPEN_WORDS = "Finish what's open in BitLogin first.";
 /** The panel was put away while it pays: there is nothing on screen to finish. */
