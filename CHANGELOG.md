@@ -7,6 +7,17 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Signing out finishes a payment first
+
+- Signing out while BitLogin is paying, in any of its tabs, windows or panels in this browser, says "Finishing your
+  payment, then signing you out." and does so: after 90 seconds at most, and then up to 10 more to send what is left to
+  finish to the account's relays. No new payment begins meanwhile. With nothing being paid, signing out is as before.
+- In VR a world's own sign-out, and a change of account elsewhere, wait for that frame's payment the same way.
+- BitLogin's own window or tab asks before it is closed while a payment is going, in the browser's own words.
+- An unfinished purchase this browser couldn't send to its account's relays is sent at that account's next sign-in here.
+  Newer settings from another device no longer replace what was noted here as paid, or as asked of a mint: it is added.
+- Browser data cleared, and a site taken back on another device, wait for nothing.
+
 ## Unreleased · No button for storage a browser won't give
 
 - "Stay signed in across worlds", and "Keep me signed in here", are shown only where a press can still change something.

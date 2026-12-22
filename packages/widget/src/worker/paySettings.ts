@@ -100,6 +100,38 @@ async function send(deps: Deps, kept: Kept): Promise<boolean> {
   return countAcknowledgements(await relays.publishAll(record, 5000).catch(() => [])) >= Math.min(2, relays.relayUrls.length);
 }
 
+/**
+ * The newer settings, with every part this browser noted as paid, or as asked of a mint, that they don't have. An order
+ * they no longer name is kept only where a part of it was: money may be in it, and a finished one is let go when it is
+ * next looked at. Null where there is nothing to add.
+ */
+function withMoneyNotes(newer: Kept, unsent: Kept): Kept | null {
+  let added = false;
+  const orders = newer.orders.map((order) => {
+    const mine = unsent.orders.find((o) => o.order === order.order);
+    if (!mine) return order;
+    const paid = cleanPaidParts([...(mine.paid ?? []), ...(order.paid ?? [])]);
+    const tried = cleanTriedParts([...(mine.tried ?? []), ...(order.tried ?? [])]);
+    if (paid.length === (order.paid ?? []).length && tried.length === (order.tried ?? []).length) return order;
+    added = true;
+    return { ...order, ...(paid.length ? { paid } : {}), ...(tried.length ? { tried } : {}) };
+  });
+  const lost = unsent.orders.filter((o) => ((o.paid?.length ?? 0) > 0 || (o.tried?.length ?? 0) > 0) && !newer.orders.some((n) => n.order === o.order));
+  if (!added && lost.length === 0) return null;
+  return { ...newer, orders: [...lost, ...orders].slice(-OPEN_ORDERS_MOST) };
+}
+
+/**
+ * At a sign-in: what this browser kept for this account and never got to its relays is sent now (a sign-out during a
+ * payment, or with no connection). Each account's copy is under its own key and sealed to it, so no other account's is
+ * ever read or sent. With nothing unsent, no relay is asked anything.
+ */
+export async function sendUnsent(deps: Deps): Promise<PaySettings> {
+  const local = await readLocal(deps);
+  if (local && !local.saved) return loadPaySettings(deps);
+  return { limitSats: local?.limitSats ?? PAY_LIMIT.default, orders: local?.orders ?? [], unsaved: false };
+}
+
 /** Read the settings: the newer of what this browser holds and what relays hold. Never slower than a few seconds. */
 export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
   const { signer, relays } = deps;
@@ -119,7 +151,10 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
       theirs = null;
     }
     if (theirs && (!local || theirs.at > local.at)) {
-      local = theirs;
+      // Theirs is newer, and this browser holds what was never sent: what was paid, or may have been, is added to it.
+      const unsent = local && !local.saved ? withMoneyNotes(theirs, local) : null;
+      local = unsent ? { ...unsent, at: Math.max(deps.now ?? Date.now() / 1000, theirs.at + 1), saved: false } : theirs;
+      if (unsent) local.saved = await send(deps, local);
       await writeLocal(deps, local);
     } else if (local && (!local.saved || !theirs)) {
       // This browser's is the newer, or no relay has one: it is sent again.

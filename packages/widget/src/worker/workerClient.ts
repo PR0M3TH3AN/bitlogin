@@ -861,8 +861,8 @@ export class WorkerClient {
   unlockAuth(payload: WorkerActionMap["unlockAuth"][0]) {
     return this.call("unlockAuth", payload);
   }
-  paySettingsLoad() {
-    return this.call("paySettingsLoad", {});
+  paySettingsLoad(unsentOnly = false) {
+    return this.call("paySettingsLoad", unsentOnly ? { unsentOnly: true } : {});
   }
   paySettingsSave(change: WorkerActionMap["paySettingsSave"][0]) {
     return this.call("paySettingsSave", change);

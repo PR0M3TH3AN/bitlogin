@@ -3,7 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
-import { loadPaySettings, PAY_SETTINGS_D, savePaySettings, type PaySettingsRelays } from "./paySettings.js";
+import { loadPaySettings, PAY_SETTINGS_D, savePaySettings, sendUnsent, type PaySettingsRelays } from "./paySettings.js";
 
 function fakeRelays() {
   const events = new Map<string, NostrEvent>();
@@ -104,5 +104,43 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     for (const bad of [{ addOrder: { ...order, order: "nope" } }, { addOrder: { ...order, listing: "x" } }, { addOrder: { ...order, key: "short" } }, { addOrder: { ...order, service: "not an address" } }, { addOrder: null }]) {
       await expect(savePaySettings(deps, bad)).rejects.toThrow();
     }
+  });
+
+  const order = (name: string) => ({ order: name, listing: `30078:${"cd".repeat(32)}:${name}`, key: "k".repeat(32), service: "https://api.bitunlock.network", title: name, via: "", client: "" });
+  const tried = (hash: string, quote: string) => ({ hash: hash.repeat(64), role: "seller" as const, to: "", sats: 500, mint: "https://mint.example", quote, at: 1 });
+
+  it("at a sign-in, sends what this account left unsent here, and never another account's", async () => {
+    const [store, relays] = [new InMemoryKeyValueStore(), fakeRelays()];
+    const [first, second] = [new NostrSigner(generatePrivateKey()), new NostrSigner(generatePrivateKey())];
+    relays.up = false;
+    await savePaySettings({ signer: first, store, relays }, { addOrder: order("order_kept-0000001") });
+    await savePaySettings({ signer: first, store, relays }, { triedPart: { order: "order_kept-0000001", part: tried("c", "q1") } });
+    relays.up = true;
+    expect((await sendUnsent({ signer: second, store, relays })).orders).toEqual([]);
+    expect(relays.events.size).toBe(0);
+    expect((await sendUnsent({ signer: first, store, relays })).unsaved).toBe(false);
+    expect([...relays.events.values()].map((event) => event.pubkey)).toEqual([first.getPublicKey()]);
+    const elsewhere = await loadPaySettings({ signer: first, store: new InMemoryKeyValueStore(), relays });
+    expect(elsewhere.orders[0]!.tried!.map((part) => part.quote)).toEqual(["q1"]);
+    // Nothing unsent any more: no relay is asked.
+    relays.queryQuorum = () => Promise.reject(new Error("asked"));
+    expect((await sendUnsent({ signer: first, store, relays })).orders).toHaveLength(1);
+  });
+
+  it("adds what was tried here to newer settings from another device, and brings back no order with nothing in it", async () => {
+    const [signer, relays] = [new NostrSigner(generatePrivateKey()), fakeRelays()];
+    const [here, there] = [{ signer, store: new InMemoryKeyValueStore(), relays }, { signer, store: new InMemoryKeyValueStore(), relays }];
+    const at = Date.now() / 1000;
+    await savePaySettings({ ...here, now: at - 100 }, { addOrder: order("order_both-0000001") });
+    relays.up = false;
+    await savePaySettings({ ...here, now: at - 90 }, { triedPart: { order: "order_both-0000001", part: tried("c", "q1") } });
+    await savePaySettings({ ...here, now: at - 80 }, { addOrder: order("order_empty-000001") });
+    relays.up = true;
+    await loadPaySettings(there);
+    await savePaySettings({ ...there, now: at - 10 }, { limitSats: 10_000 });
+    const joined = await sendUnsent(here);
+    expect(joined.limitSats).toBe(10_000);
+    expect(joined.orders.map((o) => [o.order, o.tried?.map((part) => part.quote)])).toEqual([["order_both-0000001", ["q1"]]]);
+    expect((await loadPaySettings({ ...there, store: new InMemoryKeyValueStore() })).orders[0]!.tried).toHaveLength(1);
   });
 });

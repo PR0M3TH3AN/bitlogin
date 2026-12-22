@@ -483,7 +483,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         // up again, and the world told unasked. A grant kept for this site stays what it was.
         // In the same worker (2026-12-16): a panel or window may be mid-conversation with this frame, its Allow sealed to
         // a hello key that lives in the worker. Let go with it, the Allow could never be opened (SW19 hung there).
-        if (news?.account === true) return void again(true).then(() => say(state()));
+        // And only once this frame's own payment is over: its change is kept by the account that paid (paymentGate.ts).
+        if (news?.account === true) return void vrHandler.paymentsOver().then(() => again(true)).then(() => say(state()));
         if (news?.site !== site) return;
         void again().then(() => say(state()));
       };
@@ -564,6 +565,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     await remember();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "lock") {
+      // A payment this frame is making is finished first (paymentGate.ts).
+      await vrHandler.paymentsOver();
       await lock();
       return say(state(ask.id));
     }

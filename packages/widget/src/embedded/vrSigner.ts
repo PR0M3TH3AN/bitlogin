@@ -19,6 +19,7 @@ import { deletionTargets, keepMoneyFields, VR_OWN_PAGE } from "./vrPost.js";
 import { VR_LISTS, VR_SHOWS_BOUGHT_ELSEWHERE } from "./vrWay.js";
 import { applyChange, isListAsked, keepersOf, readOwnerList, scopeOf, type GuestChange, type ListScope } from "./guests.js";
 import { createConfirmGate, createVrFetchGuard, refuseOtherWays } from "./vrWay.js";
+import { paymentBegins, SIGN_OUT_SAVE_MS, SIGN_OUT_WAIT_MS } from "../paymentGate.js";
 
 /** What a VR ask is refused with where it can't be done here: the plain words a world can show. */
 export const VR_REFUSED = "Do this on BitLogin's own page.";
@@ -139,8 +140,35 @@ export function createVrHandler(deps: {
     limit = { sats: await h.pay.settings().then((s) => s.limitSats).catch(() => PAY_LIMIT.default), at: Date.now() };
     return limit.sats;
   };
+  /**
+   * The payments under way in this frame, and when each stops being waited for: a sign-out waits for them, here and in
+   * every other of BitLogin's pages (paymentGate.ts), and lets no new one begin.
+   */
+  /** What the phone is being told: signing out lets the worker go, which would lose it. */
+  const telling = new Set<Promise<void>>();
+  const underWay = new Map<object, { over: Promise<void>; until: number }>();
+  let signingOut = 0;
+  const SIGNING_OUT = "You're signing out of BitLogin, so nothing was paid. Sign in again to pay.";
+  /** Run a payment as one: `seen` is given each of the wallet's own, which may outlast the answer the world is given. */
+  const asPayment = async (id: string, run: (seen: <T>(work: Promise<T>) => Promise<T>) => Promise<void>): Promise<void> => {
+    const end = signingOut ? null : await paymentBegins();
+    if (!end || signingOut) return end?.(), refuse(id, SIGNING_OUT);
+    const works: Promise<unknown>[] = [];
+    const what = {};
+    const answered = run((work) => (works.push(work), work));
+    const over = answered.catch(() => undefined).then(() => Promise.allSettled(works)).then(() => Promise.allSettled([...telling])).then(() => {
+      underWay.delete(what);
+      end();
+    });
+    underWay.set(what, { over, until: Date.now() + SIGN_OUT_WAIT_MS + SIGN_OUT_SAVE_MS });
+    return answered;
+  };
   /** The phone is told what left the wallet, after the world: it never slows the answer, and blocks nothing. */
-  const tellPhone = (h: HeadlessSigner, spent: number) => spent > 0 && setTimeout(() => void h.vrNotice(spent).catch(() => {}), 0);
+  const tellPhone = (h: HeadlessSigner, spent: number) => {
+    if (spent <= 0) return;
+    const told: Promise<void> = new Promise<void>((done) => setTimeout(done, 0)).then(async () => void (await h.vrNotice(spent))).catch(() => {}).finally(() => telling.delete(told));
+    telling.add(told);
+  };
 
   const openWallet = async (h: HeadlessSigner): Promise<Wallet> => {
     const { createEcashWallet } = await import("../ecash/wallet.js");
@@ -334,10 +362,10 @@ export function createVrHandler(deps: {
    * never the mint's own error, which reads as "nothing went". The payment itself goes on, and the phone is told if it
    * was paid after all. Answered `refused` with words, the one answer today's kit shows the person words from.
    */
-  const finishPay = async (h: HeadlessSigner, id: string, quoted: PayQuote) => {
+  const finishPay = (h: HeadlessSigner, id: string, quoted: PayQuote) => asPayment(id, async (seen) => {
     const { answersWithin, NEVER_ASKED, PAY_WAIT_MS } = await import("../pay/unlock.js");
     const w = await openWallet(h);
-    const work = w.pay(quoted);
+    const work = seen(w.pay(quoted));
     try {
       const paid = await answersWithin(work, deps.payWaitMs ?? PAY_WAIT_MS);
       // What left the wallet, fee and all, as the wallet's own history says it.
@@ -354,11 +382,14 @@ export function createVrHandler(deps: {
       work.then((paid) => tellPhone(h, paid.paid + paid.fee), (after) => unsaved(after) && tellPhone(h, quoted.amount));
       return refuse(id, "Your mint didn't say whether this was paid. Check your wallet in a few minutes before you pay it again.");
     }
-  };
+  });
   /** The press on a purchase: the order written down first, each part paid, the receipt kept, then the world told. */
   const finishBuy = async (h: HeadlessSigner, id: string, c: Extract<Confirming, { what: "buy" }>) => {
     // Held already, bought elsewhere: nothing is bought again, and the world is shown nothing of it.
     if (c.held) return refuse(id);
+    return asPayment(id, (seen) => buyIt(h, id, c, seen));
+  };
+  const buyIt = async (h: HeadlessSigner, id: string, c: Extract<Confirming, { what: "buy" }>, seen: <T>(work: Promise<T>) => Promise<T>) => {
     const { completePurchase } = await import("../pay/unlock.js");
     const { listing, plan, client } = c;
     const site = deps.site();
@@ -385,7 +416,7 @@ export function createVrHandler(deps: {
           await h.pay.noteTried(plan.order, triedPart(leg, quoted)).catch(() => {
             throw new Error("This payment couldn't be written down first, so it wasn't made.");
           });
-          const paid = await w.pay(quoted as never).catch((err: unknown) => {
+          const paid = await seen(w.pay(quoted as never)).catch((err: unknown) => {
             if (unsaved(err)) tellPhone(h, leg.sats);
             throw err;
           });
@@ -504,6 +535,20 @@ export function createVrHandler(deps: {
   };
 
   return {
+    /** Once this frame's payments are over, or have been waited for long enough. None begins meanwhile. */
+    async paymentsOver(): Promise<void> {
+      if (underWay.size === 0) return;
+      signingOut++;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const all = [...underWay.values()];
+        const late = new Promise<void>((done) => (timer = setTimeout(done, Math.max(0, Math.max(...all.map((one) => one.until)) - Date.now()))));
+        await Promise.race([Promise.all(all.map((one) => one.over)), late]);
+      } finally {
+        clearTimeout(timer);
+        signingOut--;
+      }
+    },
     /** Forget what this frame held for VR way: the person turned it off, or the grant went. */
     reset() {
       wallet = null;

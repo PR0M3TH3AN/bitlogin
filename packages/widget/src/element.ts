@@ -11,6 +11,7 @@ import { encodeNpub } from "@bitlogin/core/nostr";
 import { tellBrowser } from "./browserTold.js";
 import { randomUniformInt } from "@bitlogin/core/crypto/random";
 import { WorkerClient } from "./worker/workerClient.js";
+import { afterPayments } from "./paymentGate.js";
 import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
 import { readConfigFromElement } from "./config.js";
 import { WIDGET_STYLES } from "./styles.js";
@@ -123,6 +124,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private busy = false;
   /** Log out was pressed, and the worker hasn't answered yet. */
   private signingOut = false;
+  /** Signing out waits for a payment under way in this browser, in any of BitLogin's pages (paymentGate.ts). */
+  private finishingPayment = false;
   private presses: HeldPress | null = null;
   private errorMessage: string | undefined;
   /**
@@ -557,6 +560,10 @@ export class BitLoginAuthElement extends HTMLElement {
     this.goto("create-name");
   }
 
+  private signingOutWords(): string {
+    return this.finishingPayment ? "Finishing your payment, then signing you out." : "Signing out…";
+  }
+
   async logout(): Promise<void> {
     if (this.altSigner) {
       // Thin sessions persist nothing (§LM7). A NIP-46 session additionally
@@ -581,13 +588,21 @@ export class BitLoginAuthElement extends HTMLElement {
     this.signingOut = true;
     this.render();
     try {
-      await this.worker.logout();
+      await afterPayments(() => this.worker.logout(), {
+        waiting: () => {
+          this.finishingPayment = true;
+          this.render();
+        },
+        save: () => this.worker.paySettingsLoad()
+      });
     } catch (err) {
       // Said, with the button back: the press isn't left looking stuck.
       this.signingOut = false;
+      this.finishingPayment = false;
       return this.fail(err);
     }
     this.signingOut = false;
+    this.finishingPayment = false;
     this.session = null;
     this.passkeySession = false;
     this.phraseRebuildsIdentity = false;
@@ -1031,6 +1046,8 @@ export class BitLoginAuthElement extends HTMLElement {
         }
       })
     );
+    // What a sign-out during a payment left unsent for this account goes to its relays now (worker/paySettings.ts).
+    if (this.session && !this.altSigner) void this.worker.paySettingsLoad(true).catch(() => undefined);
   }
 
   private noteSignerClaim(claimed: boolean): void {
@@ -3603,7 +3620,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <div class="divider"></div>
           ${accountActions}
           ${method === "bitlogin" ? this.renderLockButtons() : ""}
-          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? '<span class="spinner"></span>Signing out…' : "Log out"}</button>
+          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Log out"}</button>
         `;
       }
 
@@ -3636,7 +3653,7 @@ export class BitLoginAuthElement extends HTMLElement {
             </button>
           </form>
           <p class="small">The PIN opens only what this browser kept. It is not your password, and it is never sent anywhere.</p>
-          <button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? "Signing out…" : "Forgot it? Sign out of this browser, and sign in again"}</button>
+          <button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? this.signingOutWords() : "Forgot it? Sign out of this browser, and sign in again"}</button>
         `;
 
       case "lock-settings": {
@@ -3832,7 +3849,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${
             this.revealNeedsProof
               ? `<div class="notice warn" data-reveal-needs-proof>To show your private key here, prove it's you first: sign out, sign in again, and come back to this screen within five minutes. That way someone who finds this open can't read your key.</div>
-                <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? '<span class="spinner"></span>Signing out…' : "Sign out now"}</button>`
+                <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Sign out now"}</button>`
               : ""
           }
           ${
