@@ -94,9 +94,9 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
     async () => {
       const browser = await playwright!.chromium.launch();
       const errors: string[] = [];
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await context.newPage();
       try {
-        const context = await browser.newContext({ serviceWorkers: "block" });
-        const page = await context.newPage();
         page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
         await page.goto(`${shell.origin}/`);
         const frame = () => page.frameLocator("#panel");
@@ -186,8 +186,10 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         mint.nextMelt = "cut";
         await pressable();
         await frame().locator("#ecash-pay-yes").click();
-        await screen("done");
-        expect(await frame().locator('[data-ecash="done"]').textContent()).toContain("This may have been paid");
+        // It stays on the screen that asked, which says so and has nothing left to press but Close.
+        await expect.poll(() => frame().locator("#ecash-confirm-title").textContent(), { timeout: 60_000 }).toBe("This may have been paid");
+        expect(await frame().locator("#ecash-error").textContent()).toBe("Your mint didn't say whether it was paid. Check your wallet in a few minutes before you pay again.");
+        expect(await frame().locator("#ecash-pay-yes").isVisible()).toBe(false);
 
         // ---- Opened again: said under the balance.
         await open("wallet");
@@ -227,6 +229,13 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await expect.poll(async () => (await total())?.trim(), { timeout: 60_000 }).toBe("8");
         await expect.poll(() => waiting.isVisible(), { timeout: 10_000 }).toBe(false);
         expect(errors).toEqual([]);
+      } catch (err) {
+        // What the panel showed when it went wrong, beside the reason.
+        const shown = await page.frameLocator("#panel").locator("body").innerText({ timeout: 5000 }).catch(() => "nothing that could be read");
+        if (SHOTS) await page.screenshot({ path: join(SHOTS, "wallet-failed.png") }).catch(() => undefined);
+        const e = err as Error;
+        e.message += ` | The panel showed: ${shown.replace(/\s+/gu, " ").slice(0, 800)} | Page errors: ${errors.join("; ") || "none"}`;
+        throw e;
       } finally {
         await browser.close();
       }
