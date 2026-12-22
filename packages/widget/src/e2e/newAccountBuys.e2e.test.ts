@@ -1509,8 +1509,12 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
       await nextIsPut();
 
       // ---- Put away while it pays: held up, and told why. Once the wait is over with no word from the mint, it isn't.
+      // The one before is settled first, so this one is really on its way: the mint says so.
+      mint.settlePending();
+      expect(mint.onItsWay()).toBe(0);
       mint.nextMelt = "silent";
       await pressed();
+      await expect.poll(() => mint.onItsWay(), { timeout: 5000 }).toBe(1);
       await putAway();
       // The panel is slow: it hears nothing for a second and a half after it is first asked. It still holds the next up.
       const slow = page.frames().find((f) => f.url().includes("/connect/panel/"))!;
