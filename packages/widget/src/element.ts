@@ -36,7 +36,7 @@ import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
 import { isSignInAddress, SIGN_IN_ADDRESSES } from "./embedded/permissions.js";
 import { BitrelayEnroll, type EnrollView } from "./bitrelayEnroll.js";
-import { type HeldPress, watchPresses } from "./heldPress.js";
+import { type HeldPress, keepFocus, watchPresses } from "./heldPress.js";
 import { MAKE_CODE_MS, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./embedded/pairQr.js";
 
 /** A passkey's failure, with which stores work where the browser keeps none of its own (passkeyStoresLine). */
@@ -2868,10 +2868,14 @@ export class BitLoginAuthElement extends HTMLElement {
     this.render();
   }
 
-  /** A redraw nobody pressed for, on these screens only: it waits for a press in hand, which it would lose (heldPress.ts). */
+  /**
+   * A redraw nobody pressed for, on these screens only: it waits for a press in hand, which it would lose
+   * (heldPress.ts), and the button in focus stays in focus. Never for a screen that asks for a yes to something: a
+   * question that has changed is drawn at once, and a press on the old one is lost (heldPress.test.ts keeps the list).
+   */
   private renderBehind(...screens: Screen[]): void {
     const draw = () => {
-      if (screens.includes(this.screen)) this.render();
+      if (screens.includes(this.screen)) keepFocus(this.root, () => this.render());
     };
     if (this.presses) this.presses.redraw(draw);
     else draw();

@@ -11,6 +11,7 @@ would plausibly want. Newest first.
 
 - A name, a list or an offer that arrives while a button is held waits until the press is over. Before, the button was
   replaced under the finger, and the press did nothing.
+- A button in focus keeps the focus when the widget is drawn again by itself.
 
 ## Unreleased · A part already paid is never asked for again
 
