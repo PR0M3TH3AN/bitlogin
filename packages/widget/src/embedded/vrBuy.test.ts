@@ -200,6 +200,19 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(said.t).toBe("refused");
     expect(said.words).toContain("didn't say whether this was paid");
     expect(f.orders.map((order) => order.listing)).toEqual([listing]);
+    // Its invoices run out, and the service can't say yet whether they were paid: asked again and pressed, nothing is
+    // paid, and the order is still the one kept. Let go here, the next ask would have made a second.
+    const kept = f.orders[0]!.order;
+    unlock.expire(kept);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      /\/refresh$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? new Response(JSON.stringify({ error: { code: "payment_adapter_unavailable" } }), { status: 503 }) : reached(input, init)) as typeof fetch;
+    const paidBefore = mint.paid.length;
+    const again = await f.ask({ t: "buy", listing });
+    expect(again.t).toBe("confirm");
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: again.confirm, yes: true }).finally(() => (globalThis.fetch = reached))).t).toBe("refused");
+    expect(mint.paid.length).toBe(paidBefore);
+    expect(f.orders.map((order) => order.order)).toEqual([kept]);
   });
 
   it("a no buys nothing, and with the switch off a world can't find out what was bought elsewhere: it is asked as if not held, and the press buys and shows nothing", async () => {

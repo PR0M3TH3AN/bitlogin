@@ -281,6 +281,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       if (open && !plan) {
         await worker.pay.dropOrder(open.order).catch(() => null);
         open = null;
+        begunBefore = false;
       }
       // One begun elsewhere, with money in it, is finished here and never paid for twice.
       plan ??= await client.resume(listing);
@@ -418,8 +419,9 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
           moneyMoved = { order: plan.order, paidSats: owed };
           return stop(err.message);
         }
-        // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept.
-        if (plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
+        // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
+        // is one kept from an earlier try: what became of that payment may still not be known.
+        if (!begunBefore && plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
         stop(err?.message || "That didn't work, and nothing was paid.");
       }
     };

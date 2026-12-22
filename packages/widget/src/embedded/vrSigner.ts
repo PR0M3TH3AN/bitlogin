@@ -65,7 +65,7 @@ type Confirming =
   | { what: "pay"; id: string; quoted: unknown; sats: number; fee: number }
   | { what: "take"; id: string; token: string; sats: number; mint: string }
   | { what: "save"; id: string; name: string; type: string; bytes: Uint8Array; private: boolean }
-  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true }
+  | { what: "buy"; id: string; listing: Listing; plan: Plan; client: UnlockClient; key: string; quotes: Map<string, PayQuote>; /** Held already, bought elsewhere: the press buys nothing and shows nothing. */ held?: true; /** The order was kept from an earlier try. */ begun?: true }
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
   | { what: "delete"; id: string; ids: string[]; reason: string }
@@ -299,7 +299,7 @@ export function createVrHandler(deps: {
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
     if (w.balance() < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(w.balance())}. Add sats, then ask again.`);
     const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
-    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}) };
+    const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const } : {}) };
     return deps.say({
       t: "confirm",
       id,
@@ -360,8 +360,9 @@ export function createVrHandler(deps: {
       if (e?.code === "receipt" || e?.code === "delivery") return refuse(id, `${e.message} It is kept under Purchases on BitLogin's own page as not finished.`);
       // Not known to be paid, and not known not to be: the order is kept (unlock.ts, "unclear").
       if (e?.code === "unclear") return refuse(id, String(e.message).slice(0, 300));
-      // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept.
-      if (plan.legs.every((leg) => leg.status !== "settled")) await h.pay.dropOrder(plan.order).catch(() => null);
+      // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
+      // is one kept from an earlier try: what became of that payment may still not be known.
+      if (!c.begun && plan.legs.every((leg) => leg.status !== "settled")) await h.pay.dropOrder(plan.order).catch(() => null);
       return refuse(id, String(e?.message || "That didn't work, and nothing was paid.").slice(0, 300));
     }
   };
