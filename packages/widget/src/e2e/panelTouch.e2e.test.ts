@@ -172,6 +172,27 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         const settings = profile.device ? pw.devices[profile.device]! : profile.custom!;
         const context = await browser.newContext({ ...settings });
         const page = await context.newPage();
+        // What the page said, for a wait that runs out: 2026-12-22, the wallet's did, and nobody knew what was on screen.
+        const heard: string[] = [];
+        const began = Date.now();
+        const hear = (what: string) => heard.push(`${((Date.now() - began) / 1000).toFixed(1)} ${what}`.slice(0, 240));
+        page.on("console", (m) => hear(`console ${m.type()}: ${m.text()}`));
+        page.on("pageerror", (e) => hear(`page error: ${e.message}`));
+        page.on("requestfailed", (r) => hear(`failed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
+        page.on("worker", (w) => (hear("worker started"), w.on("close", () => hear("worker ended"))));
+        /** What the panel shows now, what it told its client, and what was heard: thrown with the wait that ran out. */
+        const saying = async (error: unknown): Promise<never> => {
+          const at = page.frames().find((f) => f.url().includes("/connect/panel/"));
+          const read = at?.evaluate(() => ({
+            ready: document.readyState,
+            sections: Array.from(document.querySelectorAll<HTMLElement>("main > section")).filter((s) => s.offsetHeight > 0).map((s) => s.id),
+            wallet: Array.from(document.querySelectorAll<HTMLElement>("#ecash [data-ecash]")).filter((s) => s.offsetHeight > 0).map((s) => s.dataset.ecash),
+            text: document.querySelector<HTMLElement>("main")?.innerText.trim().slice(0, 400)
+          }));
+          const shown = await Promise.race([read ?? "no panel frame", sleep(5000).then(() => "the panel's page didn't answer in 5 s")]).catch(String);
+          const said = await page.evaluate(() => (window as any).said as { t: string }[]).then((all) => all.map((m) => m.t), String);
+          throw new Error(`${error instanceof Error ? error.message : String(error)}\nshown: ${JSON.stringify(shown)}\nsaid: ${JSON.stringify(said)}\nheard:\n${heard.slice(-40).join("\n")}`);
+        };
         const screen = settings.viewport;
         const box = placed(screen);
         found.frame = box;
@@ -339,7 +360,7 @@ describe.skipIf(!playwright)("the panel on phones and a headset's flat browser",
         const walletShown = '[data-ecash="setup"], [data-ecash="home"]';
         const walletAsked = Date.now();
         frame = await open("wallet", false);
-        await panel.locator(`${walletShown}, #account:not([hidden])`).filter({ visible: true }).first().waitFor({ timeout: 90_000 });
+        await panel.locator(`${walletShown}, #account:not([hidden])`).filter({ visible: true }).first().waitFor({ timeout: 90_000 }).catch(saying);
         if (!(await panel.locator(walletShown).filter({ visible: true }).count())) await sleep(3000);
         if (!(await panel.locator(walletShown).filter({ visible: true }).count())) {
           found.walletStuckAt = (await frame.evaluate(() => ({ shown: Array.from(document.querySelectorAll("main > section:not([hidden]), main [id]:not([hidden])")).map((e) => e.id).filter(Boolean).slice(0, 12), status: document.getElementById("status")?.textContent?.trim().slice(0, 200) ?? "" })));
