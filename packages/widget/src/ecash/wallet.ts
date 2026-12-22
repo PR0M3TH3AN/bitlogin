@@ -804,7 +804,14 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       } catch (err) {
         // Where it stopped is unknown from here: the mint is asked what is spent, and nothing is dropped on a guess.
         await reconcile();
-        throw mintError(err);
+        if (err instanceof EcashError) throw err;
+        // Every end says what became of the sat, as far as the mint says it.
+        const tested = (once ?? proof) as EcashProof;
+        const { CheckStateEnum } = await lib();
+        const [now] = await wallet.checkProofsStates([tested as never]).catch(() => []);
+        const said = String((err as Error)?.message || "no answer").slice(0, 160);
+        const sat = now?.state === CheckStateEnum.UNSPENT ? "Your sat is still in your wallet." : now?.state !== CheckStateEnum.SPENT ? "It hasn't said what became of the sat it was tested with." : once ? "The sat it was tested with was spent." : "Its answer about the sat was lost: restoring from your mints can find it.";
+        throw new EcashError("mint", `The test didn't finish: the mint said "${said}". ${sat}`);
       }
       if (result.outcome === "not-tried") return { outcome: "not-tried", why: result.why, cost: 0 };
       // Failed: the proof the trial ended with is spent, and that sat is gone, said once in the history.

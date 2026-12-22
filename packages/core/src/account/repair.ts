@@ -5,7 +5,7 @@
  * to republish a known-good event indiscriminately, so no relay is ever
  * clobbered with a stale copy.
  */
-import { RelayPool, countAcknowledgements } from "../nostr/pool.js";
+import { FEW_AT_ONCE, RelayPool, countAcknowledgements } from "../nostr/pool.js";
 import { findTagValue, type NostrEvent } from "../nostr/event.js";
 
 /**
@@ -16,7 +16,7 @@ import { findTagValue, type NostrEvent } from "../nostr/event.js";
  */
 export async function relaysToRepair(relayUrls: string[], event: NostrEvent, timeoutMs?: number): Promise<{ ok: string[]; heldBack: Map<string, string> }> {
   const d = findTagValue(event, "d") ?? "";
-  const pool = new RelayPool(relayUrls);
+  const pool = new RelayPool(relayUrls, { atOnce: FEW_AT_ONCE });
   try {
     const quorum = await pool.queryQuorum({ kinds: [event.kind], authors: [event.pubkey], "#d": [d], limit: 5 }, timeoutMs);
     const ok: string[] = [];
@@ -48,11 +48,10 @@ export async function repairReplicas(
   // The credential capsule only where it can't replace another record (relaysToRepair); the recovery capsule, whose
   // address is this account's alone, everywhere.
   const targets = await relaysToRepair(pool.relayUrls, credentialEvent, timeoutMs);
-  const credentialPool = new RelayPool(targets.ok);
-  const [credentialOutcomes, recoveryOutcomes] = await Promise.all([
-    targets.ok.length ? credentialPool.publishAll(credentialEvent, timeoutMs).finally(() => credentialPool.closeAll()) : Promise.resolve([]),
-    pool.publishAll(recoveryEvent, timeoutMs)
-  ]);
+  const credentialPool = new RelayPool(targets.ok, { atOnce: FEW_AT_ONCE });
+  // One after the other: a connection refused for being one too many is a copy lost (health.ts).
+  const credentialOutcomes = targets.ok.length ? await credentialPool.publishAll(credentialEvent, timeoutMs).finally(() => credentialPool.closeAll()) : [];
+  const recoveryOutcomes = await pool.publishAll(recoveryEvent, timeoutMs);
   return {
     credentialAcknowledgedCount: countAcknowledgements(credentialOutcomes),
     recoveryAcknowledgedCount: countAcknowledgements(recoveryOutcomes),
@@ -95,7 +94,7 @@ export async function rebroadcastCapsules(params: {
     to: string[] = relayUrls,
   ): Promise<Map<string, RelayPublishReply>> => {
     if (to.length === 0) return new Map();
-    const pool = new RelayPool(to);
+    const pool = new RelayPool(to, { atOnce: FEW_AT_ONCE });
     try {
       const outcomes = await pool.publishAll(event, params.timeoutMs);
       return new Map(
@@ -110,10 +109,9 @@ export async function rebroadcastCapsules(params: {
   };
   // The credential capsule only where it can't replace another record (relaysToRepair).
   const targets = await relaysToRepair(relayUrls, params.credentialEvent, params.timeoutMs);
-  const [credentialSent, recovery] = await Promise.all([
-    publish(params.credentialEvent, targets.ok),
-    publish(params.recoveryEvent),
-  ]);
+  // One after the other: a connection refused for being one too many is a copy lost (health.ts).
+  const credentialSent = await publish(params.credentialEvent, targets.ok);
+  const recovery = await publish(params.recoveryEvent);
   const credential = new Map(credentialSent);
   for (const [relayUrl, why] of targets.heldBack) credential.set(relayUrl, { ok: false, message: why });
   const noReply: RelayPublishReply = { ok: false, message: "no reply" };
