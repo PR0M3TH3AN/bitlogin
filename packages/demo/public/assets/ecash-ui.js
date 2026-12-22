@@ -400,8 +400,13 @@ export async function openEcash({ worker, name = "", resize, request, done, acti
       if (request) return setTimeout(() => finish({ invoice: quoted.invoice, ...(result.preimage ? { preimage: result.preimage } : {}) }), 1200);
       $("ecash-nav").hidden = false;
     } catch (err) {
-      paying(false);
-      if (!active()) return;
+      // The mint was never asked: nothing can have gone. Anything else isn't known, and is never said to be a "no".
+      const never = ["no-wallet", "not-enough", "bad-input"].includes(err?.code);
+      if (!active()) {
+        if (request && never) return finish(null);
+        return paying(false, !never);
+      }
+      paying(false, !never);
       $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(quoted.amount)}`;
       $("ecash-pay-yes").disabled = false;
       fail(err);

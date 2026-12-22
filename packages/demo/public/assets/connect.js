@@ -230,9 +230,35 @@ const over = new WeakSet();
 const moneyOut = new Set();
 /** What a question's site is told, in place of "no", if it is put away once money may have gone for it. */
 const insteadOfNo = new WeakMap();
+/** Tips and invoices whose payment ended with nobody knowing whether it went: putting them away is not a "no". */
+const neverKnown = new WeakSet();
+/**
+ * The client is told that something here is under way, and when it is over, so it doesn't let this frame go meanwhile:
+ * never what, or how much. "Over" is said a moment late, so that an answer just posted is read while its sender is here.
+ */
+const BUSY_OVER_MS = 1000;
+let saidBusy = false;
+const sayBusy = () => {
+  const busy = moneyOut.size > 0;
+  if (busy === saidBusy) return;
+  if (busy) {
+    saidBusy = true;
+    return toClient({ t: "busy", busy: true });
+  }
+  setTimeout(() => {
+    if (moneyOut.size || !saidBusy) return;
+    saidBusy = false;
+    toClient({ t: "busy", busy: false });
+  }, BUSY_OVER_MS);
+};
+const moneyGoes = (what) => {
+  moneyOut.add(what);
+  sayBusy();
+};
 const moneyOver = (what) => {
   moneyOut.delete(what);
   afterMoney();
+  sayBusy();
 };
 /** Workers let go while a payment was using one: ended when no payment is. */
 const lettingGo = new Set();
@@ -248,7 +274,7 @@ const afterMoney = () => {
 const putAside = () => {
   if (!found?.ask || finished || over.has(found)) return;
   const said = insteadOfNo.get(found) ?? null;
-  if (moneyOut.has(found) && !said) return;
+  if ((moneyOut.has(found) || neverKnown.has(found)) && !said) return;
   over.add(found);
   void found.answer(said).catch(() => false);
 };
@@ -519,11 +545,12 @@ const clearBacklogReview = () => {
  * Answers `question`, once. A client keeps this panel between openings, and a payment may end after it is put away.
  */
 const answerTo = async (question, result, done) => {
-  moneyOver(question);
-  if (over.has(question)) return;
+  if (over.has(question)) return moneyOver(question);
   over.add(question);
+  // Over only once the answer is given: the client may let this frame go when it hears so.
+  const giving = question.answer(result).catch(() => false).finally(() => moneyOver(question));
   // Put away meanwhile: answered with nothing drawn.
-  if (found !== question) return void (await question.answer(result).catch(() => false));
+  if (found !== question) return void (await giving);
   clearBacklogReview();
   $("confirm").hidden = true;
   $("look").hidden = true;
@@ -532,7 +559,7 @@ const answerTo = async (question, result, done) => {
   $("files").hidden = true;
   $("shop").hidden = true;
   $("guests").hidden = true;
-  const ok = await question.answer(result).catch(() => false);
+  const ok = await giving;
   if (found !== question) return;
   status(result === null ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
   setTimeout(() => { if (found === question) leave(ok && result !== null); }, result === null ? 0 : 700);
@@ -996,7 +1023,12 @@ const askPay = async () => {
     resize: (size) => toClient({ t: "size", size }),
     request: tip ? { site: question.site, tip } : { site: question.site, invoice: question.ask.invoice },
     active: () => found === question,
-    paying: (on) => (on ? moneyOut.add(question) : moneyOver(question)),
+    paying: (on, unclear) => {
+      if (unclear) neverKnown.add(question);
+      else neverKnown.delete(question);
+      if (on) moneyGoes(question);
+      else moneyOver(question);
+    },
     done: (paid) => void answered(!paid ? null : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
   });
 };
@@ -1034,7 +1066,7 @@ const askBuy = async () => {
     paying: (on, order) => {
       if (order) insteadOfNo.set(question, { unconfirmed: order });
       else insteadOfNo.delete(question);
-      if (on) moneyOut.add(question);
+      if (on) moneyGoes(question);
       else moneyOver(question);
     },
     done: (result) => {
@@ -1136,7 +1168,7 @@ const askGuests = async () => {
 const ownPayment = () => {
   const what = {};
   const mine = showing;
-  return { active: () => mine === showing, paying: (on) => (on ? void moneyOut.add(what) : moneyOver(what)) };
+  return { active: () => mine === showing, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
 };
 const showLibrary = async () => {
   $("account").hidden = true;

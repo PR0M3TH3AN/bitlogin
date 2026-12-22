@@ -1367,6 +1367,14 @@ loading it anew each time (docs/panel-speed-2026-11-23.md). It then says:
 They are taken only from the page that said `hello`, at its exact origin,
 and from the panel's own parent window. Anything else is ignored.
 
+The panel says `{ t: "busy", busy: true }` in the same envelope when
+something starts that would end badly if its frame went, such as a payment,
+and `{ t: "busy", busy: false }` about a second after it is over and its
+answer is given. Shown or hidden, only when it changes, and never what it
+is. A client may keep a hidden busy frame for a while when its visitor goes
+to another place, and sets its own limit: a frame that ends badly never
+says it is over. One that says `ready` again starts as not busy.
+
 **The contract: what a hidden panel may and may not do.** The panel holds
 the visitor's session in its worker, exactly as an open panel does.
 Keeping it changes nothing about how long that session lasts.

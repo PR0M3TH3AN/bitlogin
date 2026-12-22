@@ -490,6 +490,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         expect(await panel.locator("#shop-title").textContent()).toBe(title);
       };
       const putAway = () => page.evaluate(() => (window as any).hidePanel());
+      /** What the panel told the page showing it about being under way, since it was last shown. */
+      const busy = () => page.evaluate(() => (window as any).said.filter((m: any) => m.t === "busy").map(({ bitlogin: _b, v: _v, ...rest }: any) => rest));
       const order = (title: string) => [...shop.orders.values()].filter((o) => o.productCoordinate === things[title]!.coordinate);
       /** Each payment waits at the mint's door until it is let through. */
       let letThrough = () => {};
@@ -514,12 +516,14 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await putAway();
       expect((await heard("q1", true)).t).toBe("refused");
       expect(mint.paid).toEqual([]);
+      expect(await busy()).toEqual([]);
 
       // ---- While paying: "unconfirmed", said at once. It is then paid, and its world can be told it has it.
       await ask("q2", "A lamp");
       await pay();
       await putAway();
       expect(await heard("q2", true)).toMatchObject({ t: "unconfirmed", order: order("A lamp").at(-1)!.orderId });
+      expect(await busy(), "said at the press, and not over yet").toEqual([{ t: "busy", busy: true }]);
       letThrough();
       await expect.poll(() => order("A lamp").at(-1)!.state, { timeout: 60_000 }).toBe("fulfilled");
       let n = 0;
@@ -533,6 +537,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
           { timeout: 30_000, interval: 1000 }
         )
         .toBe("receipt");
+      await expect.poll(busy, { timeout: 30_000 }).toEqual([{ t: "busy", busy: true }, { t: "busy", busy: false }]);
 
       // ---- While paying, and then the next question.
       await enter();
