@@ -128,6 +128,8 @@ const ENDED_WAIT_MS = 10_000;
 
 export function createEcashWallet(store: EcashStore, options: { locks?: boolean; /** For a test: the time, in seconds, and how long one mint is waited for about its notes. */ now?: () => number; mendWaitMs?: number } = {}) {
   let state: EcashState = { mints: [], tokens: [], offline: false, unsaved: false };
+  /** How often `open` has begun: a `peek` that answers after one began is let go. */
+  let opens = 0;
   const wallets = new Map<string, Promise<CashuWallet>>();
   const at = (mint: string): Promise<CashuWallet> => {
     let wallet = wallets.get(mint);
@@ -561,6 +563,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
      * The mints can be asked afterwards, with `check()`, so the balance is on screen first.
      */
     async open(o: { check?: boolean } = {}): Promise<EcashState> {
+      opens++;
       state = await store.load();
       if (!state.offline && o.check !== false) await reconcile();
       // What a payment left half done is looked into behind: a mint that answers at once is in this balance, and one
@@ -575,7 +578,12 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     /** What the browser holds, shown at once while `open` reads relays. Nothing is spent or written from it. */
     async peek(): Promise<EcashState | null> {
       if (!store.peek) return null;
-      state = await store.peek();
+      // One that answers late (2026-12-22) changes nothing: once `open` has begun, or anything else put its own state
+      // here, this older copy would come over it. Null then, as where nothing is held.
+      const [before, began] = [state, opens];
+      const held = await store.peek();
+      if (state !== before || opens !== began) return null;
+      state = held;
       return state;
     },
     /** Ask every mint whether what this wallet holds is still unspent, and put right what isn't. */

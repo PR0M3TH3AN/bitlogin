@@ -1239,6 +1239,35 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
         return invoice;
       };
 
+      // ---- Closed while the wallet's own code was still on its way (2026-12-22): a no, and when the file comes after
+      // all it opens nothing, asks nothing and pays nothing. First here, as the panel fetches that file once.
+      let bring = () => {};
+      let fetching = 0;
+      const late = new Promise<void>((done) => (bring = done));
+      await context.route("**/assets/ecash-ui.js*", async (route) => {
+        fetching++;
+        await late;
+        await route.continue();
+      });
+      at = await freshWorld();
+      await page.evaluate((to) => (window as any).goTo(to), at);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+      await inWorld().evaluate((i) => (window as any).ask("p", { t: "pay", invoice: i }), mint.invoice(40));
+      await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking"]);
+      await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+      await expect.poll(() => fetching, { timeout: 60_000 }).toBe(1);
+      expect(await panel.locator("#status").textContent()).toBe("A site is asking to be paid from your ecash wallet.");
+      await putAway();
+      await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "refused"]);
+      const came = page.waitForResponse((r) => r.url().includes("/assets/ecash-ui.js"), { timeout: 30_000 });
+      bring();
+      await came;
+      await page.waitForTimeout(2000);
+      expect(await panel.locator("#ecash").evaluate((el) => (el as HTMLElement).hidden)).toBe(true);
+      expect(await heard("p")).toEqual(["asking", "refused"]);
+      expect([waiting, mint.paid.length]).toEqual([0, 0]);
+
       // ---- Hidden, and the mint was never asked: a plain no, and busy is over.
       await pressed();
       await putAway();

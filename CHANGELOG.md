@@ -30,6 +30,11 @@ would plausibly want. Newest first.
 - The signer answers `state` with an Allow only once it is kept, so `remembered` and `until` no longer change a moment
   after `unlocked` is first true.
 
+## Unreleased · A page that can't be loaded says so
+
+- Opening the wallet, your files or Purchases says so at once. Where part of BitLogin's page can't be loaded, or takes
+  over 12 seconds, it says that, with "Try again". The same for a site's question that needs one of them.
+
 ## Unreleased · The password form takes a login name
 
 - "Rotate password" has a login name that can be typed. It is filled in where it is known: since a sign-in on this page.

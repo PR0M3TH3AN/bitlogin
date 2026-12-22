@@ -31,6 +31,8 @@ export interface FilesOptions {
 
 export function createFiles(store: FilesStore, options: FilesOptions = {}) {
   let state: DriveState = { folders: [], settings: { autoPaySats: 0 }, offline: false, unsaved: false };
+  /** How often `open` has begun: a `peek` that answers after one began is let go. */
+  let opens = 0;
   let drive: Drive = createDrive([]);
   let servers: string[] = [];
   /** Whether the account's own server list was read from a relay that answered. Until it is, it is never replaced. */
@@ -61,6 +63,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
      * the servers people use by `rank`, where one is chosen.
      */
     async open(o: { servers?: boolean } = {}): Promise<DriveState> {
+      opens++;
       state = await store.load();
       drive = createDrive(state.folders);
       if (o.servers !== false) await this.loadServers();
@@ -81,7 +84,12 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     /** What the browser holds, shown at once while `open` reads relays. Nothing is written from it. */
     async peek(): Promise<DriveState | null> {
       if (!store.peek) return null;
-      state = await store.peek();
+      // One that answers late (2026-12-22) changes nothing: once `open` has begun, or anything else put its own state
+      // here, this older copy would come over it. Null then, as where nothing is held.
+      const [before, began] = [state, opens];
+      const held = await store.peek();
+      if (state !== before || opens !== began) return null;
+      state = held;
       drive = createDrive(state.folders);
       return state;
     },

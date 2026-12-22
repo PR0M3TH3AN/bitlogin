@@ -153,6 +153,26 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     expect(files.usage()).toEqual([{ server: one.url, bytes: pub.size + priv.size, files: 2 }]);
   });
 
+  it("a look at the browser's copy that answers late changes nothing (2026-12-22)", async () => {
+    const { files: earlier, store } = await open();
+    await earlier.newFolder(earlier.ROOT, "Old");
+    const old = { ...(await store.load()), offline: true };
+    let answer = () => {};
+    const files = createFiles({ ...store, peek: () => new Promise((done) => (answer = () => done(old))) });
+    const late = files.peek();
+    await files.open();
+    await files.newFolder(files.ROOT, "New");
+    const after = files.state();
+    answer();
+    expect(await late).toBeNull();
+    expect(files.state()).toBe(after);
+    expect(files.state().offline).toBe(false);
+    expect(files.drive().children(files.ROOT).map((f) => f.name).sort()).toEqual(["New", "Old"]);
+    const inTime = createFiles({ ...store, peek: async () => old });
+    expect(await inTime.peek()).toBe(old);
+    expect(inTime.drive().children(inTime.ROOT).map((f) => f.name)).toEqual(["Old"]);
+  });
+
   it("is still there on another device, private key and all", async () => {
     const { files, store } = await open();
     const docs = await files.newFolder(files.ROOT, "Documents");
