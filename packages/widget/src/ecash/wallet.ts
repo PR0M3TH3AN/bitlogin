@@ -17,6 +17,7 @@
  * is opened.
  */
 import type { PaymentEnd } from "../pay/paidPart.js";
+import { paymentBegins } from "../paymentGate.js";
 import { cleanInvoice, cleanMint, sumProofs, type EcashProof, type EcashToken } from "./nip60.js";
 import type { EcashRoll, EcashState } from "../worker/ecashStore.js";
 import type { SeedWorker } from "./seededMint.js";
@@ -387,6 +388,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     return locks.request(`bitlogin:ecash-funding:${funding.quote}`, { ifAvailable: true }, (lock) => (lock ? run() : ("busy" as const)));
   }
   async function claimNow(funding: FundQuote, added?: () => void, begins?: () => Promise<() => void>): Promise<Claimed> {
+    const mine = forAccount(state.of);
     let over: (() => void) | undefined;
     try {
       const { MintQuoteState } = await lib();
@@ -441,8 +443,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         state = await store.roll({ ...account, destroy: [], keep: [{ mint: funding.mint, proofs }], history: { direction: "in", amount: sumProofs(proofs) } }, sealed);
         return "added" as const;
       };
-      // Made by the seed, they can be restored from it, by the account whose seed it was.
-      if (minted) return await keep(minted, {});
+      // Made by the seed: where another account is signed in by now they are left, and its own finds them from it.
+      if (minted) return await keep(minted, mine);
       // Written down first, as a payment is. Where it can't be (signed out by clearing, a moment ago), it is asked for
       // all the same: the invoice is paid, and what the mint makes is kept as it was before.
       const asked = await wallet.prepareMint("bolt11", funding.amount, checked);
@@ -469,6 +471,12 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     const free = open.filter((one) => !claiming.has(one.quote));
     await Promise.all([...new Set(free.map((one) => one.mint))].map((mint) => collectAt(free.filter((one) => one.mint === mint)).catch(() => undefined)));
   }
+  /** A sign-out or a switch waits for sats being taken, as for a payment. Where one is already waiting, none are begun. */
+  const unlessLeaving = async (): Promise<() => void> => {
+    const over = await paymentBegins();
+    if (!over) throw new EcashError("mint", "Signing out: this invoice is asked about again at the next opening.");
+    return over;
+  };
   async function collectAt(open: EcashFunding[]): Promise<void> {
     // The account may be changed while a mint is being waited for.
     const mine = forAccount(open[0]!.of);
@@ -478,7 +486,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), Math.max(0, until - Date.now()))));
       // One still on its way past the limit finishes by itself, and is counted then.
-      const asking = claimOnce(one).then((claimed) => (claimed === "added" && (arrivedSats += one.amount), claimed));
+      const asking = claimOnce(one, undefined, unlessLeaving).then((claimed) => (claimed === "added" && (arrivedSats += one.amount), claimed));
       const said = await Promise.race([asking.catch(() => null), late]);
       clearTimeout(timer);
       if (said === "unpaid") {
@@ -686,6 +694,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     async restore(): Promise<{ found: number; mints: { mint: string; sats: number; trouble?: string; skipped?: number }[] }> {
       const parts = seedParts();
       if (!parts) throw new EcashError("no-wallet", "This wallet can't use a seed here.");
+      // Another account may be signed in before the last mint has answered: what is found is this one's.
+      const account = forAccount(state.of);
       const { restoreFromMint } = await import("./seedRestore.js");
       const mints: { mint: string; sats: number; trouble?: string; skipped?: number }[] = [];
       for (const mint of state.mints) {
@@ -708,7 +718,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           const restored = await restoreFromMint({ wallet, seed: parts, highest: (id) => known.get(id) ?? {} });
           const held = new Set(proofsAt(mint).map((p) => p.secret));
           const fresh = plain(restored.proofs).filter((p) => !held.has(p.secret));
-          if (fresh.length) state = await store.roll({ destroy: [], keep: [{ mint, proofs: fresh }], history: { direction: "in", amount: sumProofs(fresh) } });
+          if (fresh.length) state = await store.roll({ ...account, destroy: [], keep: [{ mint, proofs: fresh }], history: { direction: "in", amount: sumProofs(fresh) } });
           // This browser's own lane in each keyset, past what the mint has signed in it: the worker moves it, under its
           // lock, never back and never to another lane.
           for (const [id, lanes] of Object.entries(restored.next)) {

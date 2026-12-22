@@ -6,6 +6,32 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Switching accounts finishes a payment first
+
+- Choosing another account, or adding one, while BitLogin is paying in any of its tabs, windows or panels says
+  "Finishing your payment, then switching you." and does so, as signing out does. `switchAccount` and `addAccount` of the
+  headless signer take a `waiting` callback, told when there is a payment to wait for.
+- Signing out and switching wait for sats being received or added as for a payment.
+- The account list marks the one signed in now, also in a window just opened.
+
+## Unreleased · "Lock now" during a payment asks first
+
+- With a payment going, "Lock now" says "A payment is still going. It will be finished after you unlock.", with "Lock
+  now" and "Wait". "Lock now" locks at once, as ever; "Wait" locks by itself once the payment is over, after 90 seconds
+  at most. Too many wrong PINs lock at once, with no question.
+- Purchases no longer lists as not finished one whose receipt is there.
+
+## Unreleased · Signing out finishes a payment first
+
+- Signing out while BitLogin is paying, in any of its tabs, windows or panels in this browser, says "Finishing your
+  payment, then signing you out." and does so: after 90 seconds at most, and then up to 10 more to send what is left to
+  finish to the account's relays. No new payment begins meanwhile. With nothing being paid, signing out is as before.
+- In VR a world's own sign-out, and a change of account elsewhere, wait for that frame's payment the same way.
+- BitLogin's own window or tab asks before it is closed while a payment is going, in the browser's own words.
+- An unfinished purchase this browser couldn't send to its account's relays is sent at that account's next sign-in here.
+  Newer settings from another device no longer replace what was noted here as paid, or as asked of a mint: it is added.
+- Of more than 20 unfinished purchases, the oldest with nothing paid is let go first, not simply the oldest.
+- Browser data cleared, and a site taken back on another device, wait for nothing.
 
 ## Unreleased · The backup check and re-send reach every relay
 

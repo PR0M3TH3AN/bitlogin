@@ -54,6 +54,7 @@ import {
   askStorageAccess,
   askStorageHandle,
   grantedStorageHandle,
+  paymentBegins,
   storageAccessState
 } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
@@ -251,13 +252,48 @@ const sayBusy = () => {
     toClient({ t: "busy", busy: false });
   }, BUSY_OVER_MS);
 };
+/**
+ * Held from before money goes until a moment after it is over, so a sign-out in any of BitLogin's pages waits for it
+ * (paymentGate.ts). One hold for this page, however many payments. False where a sign-out is waiting: nothing is paid.
+ */
+const HOLD_OVER_MS = 2500;
+let endHold = null;
+let holdSoonOver = null;
+const holdPayment = async () => {
+  clearTimeout(holdSoonOver);
+  if (endHold) return true;
+  const end = await paymentBegins();
+  if (!end) return false;
+  if (endHold) end();
+  else endHold = end;
+  return true;
+};
+/** Late, so that what was paid for is shown and its site has its answer before a sign-out lets this frame go. */
+const holdOver = () => {
+  clearTimeout(holdSoonOver);
+  holdSoonOver = setTimeout(() => {
+    if (moneyOut.size) return;
+    endHold?.();
+    endHold = null;
+  }, HOLD_OVER_MS);
+};
+/** BitLogin's own window or tab, closed while money is going: the browser asks first, in its own words, only then. */
+const askBeforeLeaving = (e) => e.preventDefault();
+const guardLeaving = () => {
+  if (inPanel) return;
+  if (moneyOut.size) addEventListener("beforeunload", askBeforeLeaving);
+  else removeEventListener("beforeunload", askBeforeLeaving);
+};
 const moneyGoes = (what) => {
   moneyOut.add(what);
+  guardLeaving();
   sayBusy();
 };
 const moneyOver = (what) => {
   moneyOut.delete(what);
+  guardLeaving();
   afterMoney();
+  if (!moneyOut.size) holdOver();
   sayBusy();
 };
 /**
@@ -1041,6 +1077,7 @@ const askPay = async () => {
     request: tip ? { site: question.site, tip } : { site: question.site, invoice: question.ask.invoice },
     active: () => found === question,
     settling,
+    hold: holdPayment,
     paying: (on, unclear) => {
       if (unclear) neverKnown.add(question);
       else neverKnown.delete(question);
@@ -1082,6 +1119,7 @@ const askBuy = async () => {
     openWallet: (back) => void showEcash(back),
     active: () => found === question,
     settling,
+    hold: holdPayment,
     // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
@@ -1189,7 +1227,7 @@ const askGuests = async () => {
 const ownPayment = () => {
   const what = {};
   const mine = showing;
-  return { active: () => mine === showing, settling, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
+  return { active: () => mine === showing, settling, hold: holdPayment, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
 };
 const showLibrary = async () => {
   $("account").hidden = true;
@@ -1843,7 +1881,7 @@ const choose = async () => {
       name.textContent = account.name || "An account with no name";
       const key = document.createElement("span");
       key.className = "connect-key";
-      key.textContent = `${account.npub.slice(0, 14)}…${account.npub.slice(-6)}${account.active ? " · signed in now" : ""}`;
+      key.textContent = `${account.npub.slice(0, 14)}…${account.npub.slice(-6)}${account.active || account.pubkey === who?.pubkey ? " · signed in now" : ""}`;
       text.append(name, key);
       row.append(pic, text);
       row.addEventListener("click", () => switchTo(account.pubkey));
@@ -1861,7 +1899,7 @@ const switchTo = async (pubkey) => {
   status("Switching.");
   let result = null;
   try {
-    result = await (await theWorker()).switchAccount(pubkey);
+    result = await (await theWorker()).switchAccount(pubkey, () => status("Finishing your payment, then switching you."));
   } catch {
     result = null;
   }
@@ -1884,7 +1922,7 @@ const switchTo = async (pubkey) => {
 const addAccount = async () => {
   $("choose").hidden = true;
   try {
-    await (await theWorker()).addAccount();
+    await (await theWorker()).addAccount(() => status("Finishing your payment, then switching you."));
   } catch {
     return status(`That didn't work. Close this ${here} and try again.`);
   }

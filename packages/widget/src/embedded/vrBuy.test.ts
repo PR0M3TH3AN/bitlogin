@@ -157,7 +157,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       listed.set(made.coordinate, made.event);
       return made.coordinate;
     };
-    return { ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer };
+    return { ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
   };
 
   it("buys only at the press on its own confirm: the price as BitLogin read it, the order written first, the receipt kept, the phone told", async () => {
@@ -432,6 +432,36 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       globalThis.fetch = reached;
     }
   }, 60_000);
+
+  it("a sign-out waits for the payment under way in this frame, and none begins meanwhile", async () => {
+    const f = await frame(3000);
+    const reached = globalThis.fetch;
+    let answer = () => {};
+    const gate = new Promise<void>((done) => (answer = done));
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (/\/melt\/bolt11$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname)) await gate;
+      return reached(input, init);
+    }) as typeof fetch;
+    try {
+      // Nothing being paid: at once.
+      await f.handler.paymentsOver();
+      const [first, second] = [await f.ask({ t: "pay", invoice: mint.invoice(400) }), await f.ask({ t: "pay", invoice: mint.invoice(50) })];
+      await pressGuard();
+      const paying = f.ask({ t: "confirmed", confirm: first.confirm, yes: true });
+      await new Promise((done) => setTimeout(done, 100));
+      let over = false;
+      const out = f.handler.paymentsOver().then(() => (over = true));
+      expect(await f.ask({ t: "confirmed", confirm: second.confirm, yes: true })).toMatchObject({ t: "refused", words: "You're signing out of BitLogin, so nothing was paid. Sign in again to pay." });
+      expect(over).toBe(false);
+      answer();
+      expect((await paying).t).toBe("paid");
+      await out;
+      expect(f.notices).toEqual([401]);
+    } finally {
+      answer();
+      globalThis.fetch = reached;
+    }
+  }, 30_000);
 
   it("puts a note the world proposes in BitLogin's own words, and signs it only at the press, exactly as put", async () => {
     const f = await frame(0);

@@ -11,6 +11,7 @@ import { encodeNpub } from "@bitlogin/core/nostr";
 import { tellBrowser } from "./browserTold.js";
 import { randomUniformInt } from "@bitlogin/core/crypto/random";
 import { WorkerClient } from "./worker/workerClient.js";
+import { afterPayments, paymentGoing } from "./paymentGate.js";
 import { createElementRoutedProvider, type Nip07Provider } from "./provider.js";
 import { readConfigFromElement } from "./config.js";
 import { WIDGET_STYLES } from "./styles.js";
@@ -123,6 +124,12 @@ export class BitLoginAuthElement extends HTMLElement {
   private busy = false;
   /** Log out was pressed, and the worker hasn't answered yet. */
   private signingOut = false;
+  /** Signing out waits for a payment under way in this browser, in any of BitLogin's pages (paymentGate.ts). */
+  private finishingPayment = false;
+  /** Another account was chosen while a payment is going: it is finished first. */
+  private switchWaits = false;
+  /** "Lock now" pressed during a payment: asked whether to wait for it, then waiting. */
+  private lockAsks: "" | "asked" | "waiting" = "";
   private presses: HeldPress | null = null;
   private errorMessage: string | undefined;
   /**
@@ -557,6 +564,10 @@ export class BitLoginAuthElement extends HTMLElement {
     this.goto("create-name");
   }
 
+  private signingOutWords(): string {
+    return this.finishingPayment ? "Finishing your payment, then signing you out." : "Signing out…";
+  }
+
   async logout(): Promise<void> {
     if (this.altSigner) {
       // Thin sessions persist nothing (§LM7). A NIP-46 session additionally
@@ -581,13 +592,21 @@ export class BitLoginAuthElement extends HTMLElement {
     this.signingOut = true;
     this.render();
     try {
-      await this.worker.logout();
+      await afterPayments(() => this.worker.logout(), {
+        waiting: () => {
+          this.finishingPayment = true;
+          this.render();
+        },
+        save: () => this.worker.paySettingsLoad()
+      });
     } catch (err) {
       // Said, with the button back: the press isn't left looking stuck.
       this.signingOut = false;
+      this.finishingPayment = false;
       return this.fail(err);
     }
     this.signingOut = false;
+    this.finishingPayment = false;
     this.session = null;
     this.passkeySession = false;
     this.phraseRebuildsIdentity = false;
@@ -635,10 +654,11 @@ export class BitLoginAuthElement extends HTMLElement {
    */
   async switchAccount(pubkey: string): Promise<void> {
     if (!pubkey || this.altSigner || pubkey === this.session?.publicKey) return this.goto(this.session ? "dashboard" : "welcome");
+    if (this.switchWaits) return;
     this.errorMessage = undefined;
     let result;
     try {
-      result = await this.worker.accountsSwitch(pubkey);
+      result = await this.switchAfterPayments(() => this.worker.accountsSwitch(pubkey));
     } catch {
       this.errorMessage = "That account could not be opened here.";
       return this.render();
@@ -661,9 +681,29 @@ export class BitLoginAuthElement extends HTMLElement {
     void this.refreshAccounts();
   }
 
+  /** As a sign-out does (paymentGate.ts): a payment in any of BitLogin's pages is finished first, and that is said. */
+  private async switchAfterPayments<T>(change: () => Promise<T>): Promise<T> {
+    try {
+      return await afterPayments(change, {
+        waiting: () => {
+          this.switchWaits = true;
+          this.render();
+        },
+        save: () => this.worker.paySettingsLoad()
+      });
+    } finally {
+      this.switchWaits = false;
+    }
+  }
+
+  private renderSwitchWaits(): string {
+    return this.switchWaits ? `<p role="status"><span class="spinner"></span>Finishing your payment, then switching you.</p>` : "";
+  }
+
   /** Make room to sign in as another account. Everyone kept here stays kept. */
   private async addAccount(): Promise<void> {
-    await this.worker.accountsAdd();
+    if (this.switchWaits) return;
+    await this.switchAfterPayments(() => this.worker.accountsAdd());
     this.endSession();
     this.goto("welcome");
     void this.refreshAccounts();
@@ -690,7 +730,7 @@ export class BitLoginAuthElement extends HTMLElement {
         return account.active
           ? `<div class="account-row current" data-account="${escapeHtml(account.pubkey)}">${row}<span class="small">Signed in</span></div>`
           : `<div class="account-line">
-               <button class="account-row" type="button" data-action="account-switch" data-pubkey="${escapeHtml(account.pubkey)}" data-account="${escapeHtml(account.pubkey)}">${row}</button>
+               <button class="account-row" type="button" data-action="account-switch" data-pubkey="${escapeHtml(account.pubkey)}" data-account="${escapeHtml(account.pubkey)}" ${this.switchWaits ? "disabled" : ""}>${row}</button>
                ${others ? "" : `<button class="link" type="button" data-action="account-remove" data-pubkey="${escapeHtml(account.pubkey)}">Remove from this device</button>`}
              </div>`;
       })
@@ -1031,6 +1071,8 @@ export class BitLoginAuthElement extends HTMLElement {
         }
       })
     );
+    // What a sign-out during a payment left unsent for this account goes to its relays now (worker/paySettings.ts).
+    if (this.session && !this.altSigner) void this.worker.paySettingsLoad(true).catch(() => undefined);
   }
 
   private noteSignerClaim(claimed: boolean): void {
@@ -1534,6 +1576,10 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.refreshAccounts();
       case "lock-now":
         return this.lockNowPressed();
+      case "lock-now-anyway":
+        return this.lockHere();
+      case "lock-now-wait":
+        return this.lockAfterPayment();
       case "goto-lock-settings":
         this.lockNote = "";
         this.goto("lock-settings");
@@ -2343,6 +2389,7 @@ export class BitLoginAuthElement extends HTMLElement {
   /** The session is gone from memory and sealed at rest: say so to the host, and ask to unlock. */
   private showLocked(): void {
     const had = Boolean(this.session);
+    this.lockAsks = "";
     this.session = null;
     clearActiveSession(this);
     this.releaseSigner();
@@ -2363,9 +2410,29 @@ export class BitLoginAuthElement extends HTMLElement {
     }
   }
 
+  /**
+   * "Lock now" wipes the account's key at once, everywhere. During a payment that stops it half way, to be finished after
+   * the unlock, so it is asked first (the orchestrator, 2026-12-21). Too many wrong PINs ask nothing, and wait for nothing.
+   */
   private async lockNowPressed(): Promise<void> {
-    this.lock = await this.worker.lockNow();
+    if (!(await paymentGoing())) return this.lockHere();
+    this.lockAsks = "asked";
+    this.render();
+  }
+
+  private async lockHere(): Promise<void> {
+    this.lockAsks = "";
+    // Locked meanwhile from another of BitLogin's pages: that is what was asked for.
+    this.lock = await this.worker.lockNow().catch(() => this.worker.lockStatus());
     this.showLocked();
+  }
+
+  private async lockAfterPayment(): Promise<void> {
+    this.lockAsks = "waiting";
+    this.render();
+    await afterPayments(async () => {
+      if (this.lockAsks === "waiting" && this.session) await this.lockHere();
+    }, { save: () => this.worker.paySettingsLoad() });
   }
 
   /** What an unlock came back with: in, wrong with tries left, or removed. */
@@ -2460,6 +2527,13 @@ export class BitLoginAuthElement extends HTMLElement {
 
   private renderLockButtons(): string {
     if (!this.lock) return "";
+    if (this.lock.on && this.lockAsks === "asked")
+      return `<p role="status">A payment is still going. It will be finished after you unlock.</p>
+         <button class="secondary" type="button" data-action="lock-now-anyway">Lock now</button>
+         <button class="secondary" type="button" data-action="lock-now-wait">Wait</button>`;
+    if (this.lock.on && this.lockAsks === "waiting")
+      return `<p role="status">Your payment is being finished first. Then BitLogin locks.</p>
+         <button class="secondary" type="button" data-action="lock-now-anyway">Lock now</button>`;
     return this.lock.on
       ? `<button class="secondary" type="button" data-action="lock-now">Lock now</button>
          <button class="secondary" type="button" data-action="goto-lock-settings">Lock settings</button>`
@@ -3603,7 +3677,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <div class="divider"></div>
           ${accountActions}
           ${method === "bitlogin" ? this.renderLockButtons() : ""}
-          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? '<span class="spinner"></span>Signing out…' : "Log out"}</button>
+          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Log out"}</button>
         `;
       }
 
@@ -3612,8 +3686,9 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderScreenHead("Accounts on this device", "goto-dashboard")}
           <p class="sub">Each is a separate account, with its own password and recovery phrase. Switching needs no password: they are kept on this device.</p>
           ${this.renderError()}
+          ${this.renderSwitchWaits()}
           <div class="account-list">${this.renderAccountRows(false)}</div>
-          <button class="secondary" type="button" data-action="account-add">Add another account</button>
+          <button class="secondary" type="button" data-action="account-add" ${this.switchWaits ? "disabled" : ""}>Add another account</button>
           <p class="small">To remove the account that is signed in, log out of it.</p>
         `;
 
@@ -3636,7 +3711,7 @@ export class BitLoginAuthElement extends HTMLElement {
             </button>
           </form>
           <p class="small">The PIN opens only what this browser kept. It is not your password, and it is never sent anywhere.</p>
-          <button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? "Signing out…" : "Forgot it? Sign out of this browser, and sign in again"}</button>
+          <button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? this.signingOutWords() : "Forgot it? Sign out of this browser, and sign in again"}</button>
         `;
 
       case "lock-settings": {
@@ -3832,7 +3907,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${
             this.revealNeedsProof
               ? `<div class="notice warn" data-reveal-needs-proof>To show your private key here, prove it's you first: sign out, sign in again, and come back to this screen within five minutes. That way someone who finds this open can't read your key.</div>
-                <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? '<span class="spinner"></span>Signing out…' : "Sign out now"}</button>`
+                <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Sign out now"}</button>`
               : ""
           }
           ${

@@ -18,6 +18,7 @@
  * Deploy `cryptoWorker.js` and the shared chunks alongside the headless build,
  * exactly as for `bitlogin.js` — the worker is where the keys live.
  */
+import { afterPayments } from "./paymentGate.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import type { AppPermissions } from "./embedded/permissions.js";
 import type { Profile } from "./embedded/profile.js";
@@ -91,9 +92,12 @@ export interface HeadlessSigner {
    * its session. `locked` means the optional lock must be opened first
    * (`lockOpen`); null means it is no longer kept here.
    */
-  switchAccount(pubkey: string): Promise<{ pubkey: string } | { locked: true } | null>;
-  /** Make room to sign in as another account: nobody is signed in, and everyone kept stays kept. */
-  addAccount(): Promise<void>;
+  switchAccount(pubkey: string, waiting?: () => void): Promise<{ pubkey: string } | { locked: true } | null>;
+  /**
+   * Make room to sign in as another account: nobody is signed in, and everyone kept stays kept. This and a switch wait
+   * for a payment that is going, as a sign-out does; `waiting` is told when there is one.
+   */
+  addAccount(waiting?: () => void): Promise<void>;
   /** Whether a session is unlocked and ready to sign. */
   isUnlocked(): Promise<boolean>;
   /** The signed-in public key (hex). Rejects if no session is unlocked. */
@@ -500,14 +504,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async accounts() {
       return (await client.accountsList()).accounts;
     },
-    async switchAccount(to) {
-      const res = await client.accountsSwitch(to);
+    async switchAccount(to, waiting) {
+      const res = await afterPayments(() => client.accountsSwitch(to), { waiting, save: () => client.paySettingsLoad() });
       if (res.locked) return { locked: true };
       pubkey = res.restored && res.everydayPublicKey ? res.everydayPublicKey : null;
       return pubkey ? { pubkey } : null;
     },
-    async addAccount() {
-      await client.accountsAdd();
+    async addAccount(waiting) {
+      await afterPayments(() => client.accountsAdd(), { waiting, save: () => client.paySettingsLoad() });
       pubkey = null;
     },
     async isUnlocked() {

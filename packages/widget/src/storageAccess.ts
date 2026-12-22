@@ -22,6 +22,8 @@ export interface StorageHandle {
   /** A method too: a channel to BitLogin's own pages and frames on that storage. */
   BroadcastChannel?(name: string): BroadcastChannel;
   indexedDB?: IDBFactory;
+  /** The locks shared by BitLogin's own pages and frames on that storage (paymentGate.ts). */
+  locks?: LockManager;
 }
 
 type AccessDocument = Document & {

@@ -155,7 +155,7 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   settling    (work) => work: each payment the wallet makes, so that it is seen through after this stops waiting
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, active = () => true, paying = () => {}, settling = (work) => work, client: shownBy = "" }, lookedAtService = false) {
+export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, settling = (work) => work, client: shownBy = "" }, lookedAtService = false) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
@@ -183,7 +183,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     finished = true;
     $("shop").hidden = true;
     if (again) again();
-    else void openShop({ worker, pubkey, resize, request, done, openWallet, active, paying, settling, client: shownBy }, lookedAtService);
+    else void openShop({ worker, pubkey, resize, request, done, openWallet, active, paying, hold, settling, client: shownBy }, lookedAtService);
   };
   const working = (text) => {
     if (!active()) return;
@@ -275,7 +275,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
       if (!active()) return;
       $("shop").hidden = true;
-      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, settling, client: shownBy }, true);
+      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, hold, settling, client: shownBy }, true);
     }
 
     if (!pretend) {
@@ -397,18 +397,21 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, settling, client: shownBy }, lookedAtService));
+      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, hold, settling, client: shownBy }, lookedAtService));
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
       $("shop-yes").disabled = true;
       working("Paying.");
+      // A sign-out waits for a payment, and lets no new one begin.
+      if (!(await hold())) return stop("You're signing out, so nothing was paid. Sign in again to pay.", true);
       try {
         // The order is kept with the account before a sat moves: its id, and the key it was asked with. If that
         // can't be written down, nothing is paid.
         try {
           await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey });
         } catch {
+          paying(false);
           return stop("This purchase couldn't be written down first, so nothing was paid.", true);
         }
         paying(true, { order: plan.order, paidSats: owed || plan.totalSats });
@@ -475,7 +478,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
 }
 
 /** What the person has bought, opened on its own from the account page. */
-export async function openLibrary({ worker, pubkey, resize, done, active, paying, settling }) {
+export async function openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling }) {
   $("library").hidden = false;
   $("library-list").replaceChildren();
   $("library-open").replaceChildren();
@@ -544,8 +547,11 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
       }
       const fresh = rows.filter((row) => !mine.receipts.some((item) => item.receipt.event.id === row.receipt.event.id));
       if (fresh.length) {
+        // One begun here is named as it was when it was begun.
+        const begun = (await settingsRead).orders;
+        const named = (row) => begun.find((order) => order.order === row.receipt.order);
         mine = await worker.pay
-          .keep(fresh.map((row) => ({ event: row.receipt.event, title: "", via: "" })))
+          .keep(fresh.map((row) => ({ event: row.receipt.event, title: named(row)?.title ?? "", via: named(row)?.via ?? "" })))
           .then(() => kept(worker, pubkey))
           .catch(() => mine);
       }
@@ -553,9 +559,15 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
     }
     // Purchases begun and not finished: shown as that, each with one press to finish it. Never as bought.
     const settings = await settingsRead;
-    $("library-open-row").hidden = settings.orders.length === 0;
+    // One whose own receipt is here was finished after all (locked, or closed, before its receipt was kept): let go.
+    const over = settings.orders.filter((order) => mine.receipts.some((item) => item.receipt.order === order.order));
+    const open = settings.orders.filter((order) => !over.includes(order));
+    void (async () => {
+      for (const order of over) await worker.pay.dropOrder(order.order).catch(() => null);
+    })();
+    $("library-open-row").hidden = open.length === 0;
     $("library-open").replaceChildren(
-      ...settings.orders.map((order) => {
+      ...open.map((order) => {
         const row = document.createElement("li");
         const what = document.createElement("span");
         what.className = "library-what";
@@ -570,10 +582,10 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
         go.textContent = "Finish";
         go.onclick = () => {
           $("library").hidden = true;
-          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, settling, done: () => {
+          void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, hold, settling, done: () => {
             paying?.(false);
             if (active && !active()) return;
-            void openLibrary({ worker, pubkey, resize, done, active, paying, settling });
+            void openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling });
           } });
         };
         row.append(what, go);
