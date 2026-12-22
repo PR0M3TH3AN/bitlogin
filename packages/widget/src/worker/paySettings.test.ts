@@ -72,7 +72,7 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     await savePaySettings({ ...deps, now: 105 }, { paidPart: { order: order.order, part: { ...fee, proof: "" } } });
     expect((await loadPaySettings(deps)).orders[0]!.paid).toEqual([fee, { ...share, proof: "22".repeat(32) }]);
     // What a mint was about to be asked to pay, the same way: and refused where it couldn't be asked about later.
-    const tried = { hash: "cc".repeat(32), role: "seller" as const, to: "", sats: 400, mint: "https://mint.example/Bitcoin", quote: "q-1" };
+    const tried = { hash: "cc".repeat(32), role: "seller" as const, to: "", sats: 400, mint: "https://mint.example/Bitcoin", quote: "q-1", at: 1_800_000_000 };
     await savePaySettings({ ...deps, now: 105.1 }, { triedPart: { order: order.order, part: tried } });
     await savePaySettings({ ...deps, now: 105.2 }, { addOrder: order });
     expect((await loadPaySettings(deps)).orders[0]!.tried).toEqual([tried]);

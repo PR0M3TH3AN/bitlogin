@@ -383,6 +383,10 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(free).toEqual({ paid: [], open: [] });
     expect((await client.resume(listing, plan.order, free))!.legs.every((leg) => leg.status === "pending")).toBe(true);
     expect(invoices()).not.toEqual(before);
+    // "Not paid" within the first minute isn't the end of it: a request cut off may still be on its way to the mint.
+    const early = (now: number) => whatBecame({ tried: [{ ...tried, at: 1_800_000_000 }] }, { ask: async () => ({ state: "unpaid" }), notePaid: async () => {}, now });
+    for (const now of [1_800_000_000, 1_800_000_059, 1_799_999_990]) expect((await early(now)).open).toMatchObject([{ pending: false }]);
+    expect(await early(1_800_000_060)).toEqual({ paid: [], open: [] });
     // A part known to be paid isn't asked about again.
     expect(await whatBecame({ paid: noted, tried: [tried] }, { ask: async () => { throw new Error("asked"); }, notePaid: async () => {} })).toEqual({ paid: noted, open: [] });
   });
