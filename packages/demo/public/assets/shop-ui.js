@@ -379,7 +379,8 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     );
     $("shop-service").textContent = host(listing.service.endpoint);
     $("shop-lasts").textContent = listing.termSeconds ? `It lasts ${span(listing.termSeconds)}.` : "The receipt says how long it lasts.";
-    const short = !pretend && (quotes.size === 0 || have < owed + fees);
+    // With every part paid there is nothing to quote and nothing to hold: it is only finished.
+    const short = !pretend && owed > 0 && (quotes.size === 0 || have < owed + fees);
     $("shop-short").hidden = !short;
     $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
     $("shop-yes").hidden = short;
