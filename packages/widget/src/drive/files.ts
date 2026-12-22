@@ -38,11 +38,38 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
   /** Whether the account's own server list was read from a relay that answered. Until it is, it is never replaced. */
   let serversRead = false;
   let ranked: RankedServer[] = [];
+  /** Whether a relay has answered for the folders here. Until one has, a top folder that isn't known isn't taken for an empty one. */
+  let answered = false;
+  const UNREAD = "Your folders couldn't be read from your relays, so nothing was changed. Try again when they answer.";
 
+  /** The folders as they are now, before a change: another tab or device may have changed them since. */
+  const reread = async (): Promise<void> => {
+    const known = drive.folders().filter((f) => f.at > 0);
+    const read = await store.load();
+    // No relay answered, and the browser's own copy lacks a folder shown here: a change made on it would leave that out.
+    if (read.offline && known.some((f) => !read.folders.some((held) => held.id === f.id))) throw new DriveError(UNREAD);
+    opens++;
+    state = read;
+    answered ||= !state.offline;
+    drive = createDrive(state.folders);
+  };
   const persist = async (): Promise<void> => {
     const changes = drive.takeChanges();
     if (changes.save.length === 0 && changes.remove.length === 0) return;
     state = await store.save({ save: changes.save, remove: changes.remove });
+  };
+  let last: Promise<unknown> = Promise.resolve();
+  /** Make one change and save it, on the folders as they are now: a save carries whole folders. One after another. */
+  const change = <T>(make: () => T): Promise<T> => {
+    const mine = last.then(async () => {
+      await reread();
+      const made = make();
+      if (!answered && !state.folders.some((f) => f.id === ROOT) && drive.folder(ROOT).at > 0) throw new DriveError(UNREAD);
+      await persist();
+      return made;
+    });
+    last = mine.catch(() => {});
+    return mine;
   };
   /** Pay a server's invoice, within what the person allowed, or ask them. The proof of payment, or null. */
   const pay = (server: string) => async (invoice: string): Promise<string | null> => {
@@ -65,6 +92,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     async open(o: { servers?: boolean } = {}): Promise<DriveState> {
       opens++;
       state = await store.load();
+      answered ||= !state.offline;
       drive = createDrive(state.folders);
       if (o.servers !== false) await this.loadServers();
       return state;
@@ -123,11 +151,16 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       state = await store.save({ settings: { autoPaySats: sats } });
     },
 
-    /** Save a file into a folder: sealed first if private, uploaded to the first server, and to a second where there is one. */
-    async put(folderId: string, file: { name: string; type: string; bytes: Uint8Array }, how: { private: boolean }): Promise<DriveFile> {
+    /**
+     * Save a file into a folder: sealed first if private, uploaded to the first server, and to a second where there is
+     * one. The folder by its id, or found (or made) in the Drive as it is when the file is added: asked before the
+     * upload too, so that one that can't be used is refused first.
+     */
+    async put(into: string | ((drive: Drive) => string), file: { name: string; type: string; bytes: Uint8Array }, how: { private: boolean }): Promise<DriveFile> {
       if (servers.length === 0) throw new DriveError("Choose a file server first.");
       if (file.bytes.length > DRIVE_LIMITS.fileBytes) throw new DriveError("That file is larger than 50 MB, which is the most this can save.");
-      drive.folder(folderId);
+      const folderIn = (): string => (typeof into === "string" ? into : into(drive));
+      drive.folder(folderIn());
       const sealed = how.private ? await sealFile(file.bytes) : null;
       const body = sealed ? sealed.sealed : file.bytes;
       const sha256 = await sha256Hex(body);
@@ -147,9 +180,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
         }
       }
       if (held.length === 0) throw last instanceof Error ? last : new BlossomError("refused", "No server would take the file.");
-      const added = drive.addFile(folderId, { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) });
-      await persist();
-      return added;
+      return change(() => drive.addFile(folderIn(), { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) }));
     },
     /** A file's bytes, as its owner saved them: fetched from whichever of its servers still has it, checked, and opened. */
     async get(fileId: string): Promise<{ name: string; type: string; bytes: Uint8Array }> {
@@ -171,32 +202,23 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       return file.key ? null : `${file.servers[0]}/${file.sha256}`;
     },
     async newFolder(parent: string, name: string): Promise<DriveFolder> {
-      const made = drive.createFolder(parent, name);
-      await persist();
-      return made;
+      return change(() => drive.createFolder(parent, name));
     },
     async worldFolder(origin: string): Promise<DriveFolder> {
-      const found = drive.worldFolder(origin);
-      await persist();
-      return found;
+      return change(() => drive.worldFolder(origin));
     },
     async rename(target: { file: string } | { folder: string }, name: string): Promise<void> {
-      "file" in target ? drive.renameFile(target.file, name) : drive.renameFolder(target.folder, name);
-      await persist();
+      await change(() => ("file" in target ? drive.renameFile(target.file, name) : drive.renameFolder(target.folder, name)));
     },
     async move(target: { file: string } | { folder: string }, to: string): Promise<void> {
-      "file" in target ? drive.moveFile(target.file, to) : drive.moveFolder(target.folder, to);
-      await persist();
+      await change(() => ("file" in target ? drive.moveFile(target.file, to) : drive.moveFolder(target.folder, to)));
     },
     async copy(fileId: string, to: string): Promise<DriveFile> {
-      const copy = drive.copyFile(fileId, to);
-      await persist();
-      return copy;
+      return change(() => drive.copyFile(fileId, to));
     },
     /** Remove a file or a folder. The index first, so it is gone for the person; then the bytes, from their servers. */
     async remove(target: { file: string } | { folder: string }): Promise<void> {
-      const blobs = "file" in target ? [drive.deleteFile(target.file)].filter((blob): blob is DriveFile => !!blob) : drive.deleteFolder(target.folder);
-      await persist();
+      const blobs = await change(() => ("file" in target ? [drive.deleteFile(target.file)].filter((blob): blob is DriveFile => !!blob) : drive.deleteFolder(target.folder)));
       await forget(blobs);
     },
     usage: () => drive.usage(),

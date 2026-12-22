@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Files changes start from the folders as they are now
+
+- `createFiles`: each change reads the folders first, and changes are made one after another. With no relay answering it
+  is made on the browser's own copy and sent later, as before. `put` also takes a function that finds or makes the folder.
+- Of several copies of a folder, on relays and in the browser, the one changed last is taken, whenever each was sent. It
+  is sent again to relays where an earlier one has the later date.
+
 ## Unreleased · What a site has signed is counted in one place
 
 - The count of a site's notes, reactions and passes is kept before they are signed, for every site.

@@ -238,6 +238,115 @@ describe("where a person's file index is kept (docs/files.md)", () => {
     expect(names(await loadDrive({ ...deps, store: new InMemoryKeyValueStore() }))).toEqual(["Archive", "C"]);
   });
 
+  /** Two relays that each hold their own record: `takes` says which of them a record reaches. */
+  function twoRelays() {
+    const held = [new Map<string, NostrEvent>(), new Map<string, NostrEvent>()];
+    const self = {
+      takes: [true, true],
+      relayUrls: ["wss://a.example", "wss://b.example"],
+      queryQuorum: async () => ({ outcomes: held.map((events) => ({ events: [...events.values()] })), respondedCount: 2 }),
+      publishAll: async (event: NostrEvent) =>
+        self.relayUrls.map((relayUrl, i) => {
+          const d = event.tags[0]![1]!;
+          if (self.takes[i] && (held[i]!.get(d)?.created_at ?? 0) < event.created_at) held[i]!.set(d, event);
+          return { relayUrl, result: { ok: self.takes[i], message: "" } };
+        }) as RelayPublishOutcome[]
+    };
+    return self as typeof self & DriveRelays;
+  }
+  /** A folder "A" both relays hold, then changed at 2000 ("Older") and at 3000 ("Newer"); one relay each, the older sent last. */
+  async function twoStates() {
+    const signer = new NostrSigner(generatePrivateKey());
+    const relays = twoRelays();
+    const drive = createDrive([], () => 1000);
+    const a = drive.createFolder(ROOT, "A");
+    const here = new InMemoryKeyValueStore();
+    await saveDrive({ signer, relays, store: here, now: 1000 }, drive.takeChanges());
+    const change = async (at: number, how: (d: ReturnType<typeof createDrive>) => void, takes: boolean[], sentAt: number, store: InMemoryKeyValueStore) => {
+      relays.takes = [true, true];
+      const next = createDrive((await loadDrive({ signer, relays, store, now: 1000 })).folders, () => at);
+      how(next);
+      return async () => {
+        relays.takes = takes;
+        await saveDrive({ signer, relays, store, now: sentAt }, next.takeChanges());
+        relays.takes = [true, true];
+      };
+    };
+    return { signer, relays, a, here, change };
+  }
+
+  it("takes the latest change of a folder, whichever relay or this browser holds it, and whenever it was sent", async () => {
+    for (const mine of ["none", "older", "newest"] as const) {
+      const { signer, relays, a, here, change } = await twoStates();
+      const sendNewer = await change(3000, (d) => d.renameFolder(a.id, "Newer"), [true, false], 3000, new InMemoryKeyValueStore());
+      const sendOlder = await change(2000, (d) => d.renameFolder(a.id, "Older"), [false, true], 5000, new InMemoryKeyValueStore());
+      const keepMine = await change(mine === "older" ? 2500 : 4000, (d) => d.renameFolder(a.id, "Mine"), [false, false], 4000, here);
+      await sendNewer();
+      await sendOlder();
+      if (mine !== "none") await keepMine();
+      const wanted = mine === "newest" ? ["Mine"] : ["Newer"];
+      const seen = await loadDrive({ signer, relays, store: here, now: 6000 });
+      expect(names(seen), mine).toEqual(wanted);
+      expect(seen.unsaved, mine).toBe(false);
+      // Both relays hold it now, so another device takes the same whichever of them it asks.
+      for (const event of (await relays.queryQuorum({}, 0)).outcomes.map((o) => o.events[0]!)) expect(JSON.parse(signer.nip44Decrypt(signer.getPublicKey(), event.content)).folder.name, mine).toBe(wanted[0]);
+    }
+  });
+
+  it("keeps a change relays took before, where those that answer hold an earlier one or an earlier removal", async () => {
+    for (const how of ["rename", "remove"] as const) {
+      const { signer, relays, a, here, change } = await twoStates();
+      const sendOlder = await change(2000, (d) => (how === "rename" ? d.renameFolder(a.id, "Older") : d.deleteFolder(a.id)), [true, true], how === "rename" ? 5000 : 2000, new InMemoryKeyValueStore());
+      const sendMine = await change(3000, (d) => d.renameFolder(a.id, "Mine"), [true, true], 1500, here);
+      await sendMine();
+      await sendOlder();
+      if (how === "remove") {
+        // Sent late: dated after the change made here.
+        const event = signer.signEvent({ kind: DRIVE_KIND, created_at: 5000, tags: [["d", `bitlogin-drive:${a.id}`]], content: signer.nip44Encrypt(signer.getPublicKey(), JSON.stringify({ v: 1, deleted: true, at: 2000 })) });
+        await relays.publishAll(event, 0);
+      }
+      expect(names(await loadDrive({ signer, relays, store: here, now: 6000 })), how).toEqual(["Mine"]);
+      expect(names(await loadDrive({ signer, relays, store: new InMemoryKeyValueStore(), now: 6001 })), how).toEqual(["Mine"]);
+    }
+  });
+
+  it("a removal later than another relay's copy holds, and that copy is replaced", async () => {
+    const { signer, relays, a, here, change } = await twoStates();
+    const remove = await change(3000, (d) => d.deleteFolder(a.id), [true, false], 3000, new InMemoryKeyValueStore());
+    const sendOlder = await change(2000, (d) => d.renameFolder(a.id, "Older"), [false, true], 5000, new InMemoryKeyValueStore());
+    await remove();
+    await sendOlder();
+    const seen = await loadDrive({ signer, relays, store: here, now: 6000 });
+    expect(names(seen)).toEqual([]);
+    expect(seen.unsaved).toBe(false);
+    for (const event of (await relays.queryQuorum({}, 0)).outcomes.map((o) => o.events[0]!)) expect(JSON.parse(signer.nip44Decrypt(signer.getPublicKey(), event.content))).toMatchObject({ deleted: true });
+  });
+
+  it("takes the latest settings too, though an earlier choice was sent after them", async () => {
+    const { signer, relays, here } = await twoStates();
+    const store = new InMemoryKeyValueStore();
+    relays.takes = [false, false];
+    await saveDrive({ signer, relays, store, now: 2000 }, { settings: { autoPaySats: 20 } });
+    relays.takes = [true, false];
+    await saveDrive({ signer, relays, store: new InMemoryKeyValueStore(), now: 3000 }, { settings: { autoPaySats: 30 } });
+    // The earlier choice, sent at 5000 to the other relay alone.
+    const event = signer.signEvent({ kind: DRIVE_KIND, created_at: 5000, tags: [["d", "bitlogin-drive:settings"]], content: signer.nip44Encrypt(signer.getPublicKey(), JSON.stringify({ v: 1, settings: { autoPaySats: 20 }, at: 2000 })) });
+    relays.takes = [false, true];
+    await relays.publishAll(event, 0);
+    relays.takes = [true, true];
+    for (const at of [store, here, new InMemoryKeyValueStore()]) expect((await loadDrive({ signer, relays, store: at, now: 6000 })).settings).toEqual({ autoPaySats: 30 });
+  });
+
+  it("leaves a record it can't read as it is", async () => {
+    const { signer, relays, a, here } = await twoStates();
+    const event = signer.signEvent({ kind: DRIVE_KIND, created_at: 5000, tags: [["d", `bitlogin-drive:${a.id}`]], content: "unreadable" });
+    relays.takes = [false, true];
+    await relays.publishAll(event, 0);
+    relays.takes = [true, true];
+    expect(names(await loadDrive({ signer, relays, store: here, now: 6000 }))).toEqual(["A"]);
+    expect((await relays.queryQuorum({}, 0)).outcomes[1]!.events[0]!.id).toBe(event.id);
+  });
+
   it("keeps the most a server may be paid without asking, and refuses what is not a folder", async () => {
     const deps = setup();
     expect((await saveDrive(deps, { settings: { autoPaySats: 50 } })).settings).toEqual({ autoPaySats: 50 });
