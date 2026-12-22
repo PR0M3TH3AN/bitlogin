@@ -607,13 +607,18 @@ So the signer remembers. When a hand-off is accepted, the worker keeps a
   begin its counts again.
   - **Passes** are counted apart: two a minute and ten an hour for a site that
     was allowed; ten and 120 for the signed-in account and a guest, as walking
-    between worlds under one address asks for one at each load.
+    between worlds under one address asks for one at each load. The two
+    are separate counts: a site that is allowed begins the count of what it was
+    allowed.
   - **A refusal says why**: `why: "slow"` for a note or a pass asked too often,
     and `why: "unsaved"`, with words to show, where the browser couldn't write
     the count of a permission that outlives the page. A site allowed for one
     visit is counted in memory, and goes on.
   - **A turn frees itself**: the browser gives it back when its frame closes or
     its worker stops, and one not given in two seconds is gone on without.
+  - **Only times of the last hour count**, and none more than five seconds ahead
+    of the clock. What a frame remembers and what the browser holds are joined,
+    each signature once.
   - **A list with nothing in the last hour is deleted**, at BitLogin's next
     start, whenever a count is written, and as an account signs out or is
     removed.

@@ -37,23 +37,39 @@ export const COUNT_TURN_MS = 2000;
 const lockName = (key: string) => `bitlogin:count:${key}`;
 const HOUR_MS = 3_600_000;
 
-const times = (value: unknown, most: number): number[] => (Array.isArray(value) ? value.filter((t): t is number => typeof t === "number" && Number.isFinite(t)).slice(-most) : []);
+/** A time further ahead than this is a clock's that was wrong when it was written, and has been put right. */
+const AHEAD_MS = 5000;
+
+/** The times in a list that still count: of the last hour, and not ahead of the clock. */
+const recent = (value: unknown, now: number): number[] =>
+  Array.isArray(value) ? value.filter((t): t is number => typeof t === "number" && Number.isFinite(t) && now - t < HOUR_MS && t - now <= AHEAD_MS) : [];
+/** Everything in either list, once: a time both hold is the same signature. */
+const joined = (a: readonly number[], b: readonly number[]): number[] => {
+  const left = [...a];
+  const more = b.filter((t) => {
+    const at = left.indexOf(t);
+    if (at < 0) return true;
+    left.splice(at, 1);
+    return false;
+  });
+  return [...a, ...more].sort((x, y) => x - y);
+};
 
 export async function takeKeptCount(o: KeptCount): Promise<CountAnswer> {
   const take = async (): Promise<CountAnswer> => {
-    let already = o.memory.get(o.key) ?? [];
+    const now = o.now();
+    let already = recent(o.memory.get(o.key), now);
     if (o.write) {
       try {
-        // Read each time: another frame of the site may have counted since. The longer stands, so a count this browser
-        // couldn't write isn't forgotten while the page is open.
-        const kept = times(JSON.parse((await o.store.get(o.key)) ?? "[]"), o.limits.hourly);
-        if (kept.length >= already.length) already = kept;
+        // Read each time: another frame of the site may have counted since. What this worker counted and the browser
+        // couldn't write isn't forgotten either, while the page is open.
+        already = joined(recent(JSON.parse((await o.store.get(o.key)) ?? "[]"), now), already);
       } catch {
         /* nothing readable: what this worker counted */
       }
     }
     const gate = createSignGate(o.limits, already);
-    if (!gate.take(o.now())) return "slow";
+    if (!gate.take(now)) return "slow";
     const counted = gate.times();
     if (o.write) {
       const put = () => o.store.set(o.key, JSON.stringify(counted)).then(() => true, () => false);
@@ -82,13 +98,13 @@ export async function takeKeptCount(o: KeptCount): Promise<CountAnswer> {
  * One being taken just now is left for the next time.
  */
 export async function sweepCounts(o: { store: { keys(prefix: string): Promise<string[]>; get(key: string): Promise<string | null | undefined>; delete(key: string): Promise<void> }; prefix: string; memory: Map<string, number[]>; now: () => number; locks?: CountLocks | undefined }): Promise<void> {
-  const over = (list: number[]) => !list.some((t) => o.now() - t < HOUR_MS);
+  const over = (list: unknown) => recent(list, o.now()).length === 0;
   for (const [key, list] of o.memory) if (over(list)) o.memory.delete(key);
   for (const key of await o.store.keys(o.prefix).catch(() => [])) {
     const look = async () => {
-      let list: number[] = [];
+      let list: unknown = [];
       try {
-        list = times(JSON.parse((await o.store.get(key)) ?? "[]"), Infinity);
+        list = JSON.parse((await o.store.get(key)) ?? "[]");
       } catch {
         /* not a list: nothing to keep */
       }

@@ -2124,7 +2124,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!limits || (session.site && session.site !== site)) throw new Error("refused");
       const outlives = await outlivesPage(site);
       const where = session.family && inFamily(site, session.family) ? session.family : site;
-      return { answer: await countFor(`${what}:${where}`, what === "pass" && (session.visitor || session.guest) ? VISITOR_PASSES : limits, outlives, outlives) };
+      // The passes of the account signed in here, and of a guest, have their own number and their own count: a site
+      // allowed later begins the count of what it was allowed.
+      const unasked = what === "pass" && (session.visitor || session.guest);
+      return { answer: await countFor(`${unasked ? "visitor-pass" : what}:${where}`, unasked ? VISITOR_PASSES : limits, outlives, outlives) };
     }
 
     // Signing out of a site that was allowed as one of a family signs out of the family: otherwise its next page

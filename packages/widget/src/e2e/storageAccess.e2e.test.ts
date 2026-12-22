@@ -376,6 +376,17 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         expect(Date.now() - began, "the test itself took over a minute").toBeLessThan(60_000);
         expect(more, again).toEqual([expect.objectContaining({ t: "refused", why: "slow" }), expect.objectContaining({ t: "refused", why: "slow" })]);
       }
+      // Then allowed, by the person: what it was allowed has a count of its own, two passes a minute.
+      const popup = context.waitForEvent("page", { timeout: 60_000 });
+      await page.mouse.click(5, 5);
+      expect(await page.evaluate(() => (window as any).openBitLogin())).toBe(true);
+      const win = await popup;
+      await win.locator("#allow").waitFor({ state: "visible", timeout: 60_000 });
+      await win.waitForTimeout(1200);
+      await win.locator("#allow").click();
+      await page.waitForFunction(() => (window as any).replies.some((r: { t: string; remembered?: boolean; id?: string }) => r.t === "state" && r.remembered === true && !r.id), undefined, { timeout: 60_000 });
+      const allowed = [await pass(), await pass(), await pass()];
+      expect(allowed.map((r) => r.t)).toEqual(["signed", "signed", "refused"]);
     } finally {
       await browser.close();
     }
