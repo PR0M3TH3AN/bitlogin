@@ -160,6 +160,15 @@ export async function downloadBlob(server: string, sha256: string, sign?: Blosso
   return bytes;
 }
 
+/** Whether a server says for certain that it hasn't these bytes (BUD-01). False too where it can't be asked. */
+export async function lacksBlob(server: string, sha256: string): Promise<boolean> {
+  try {
+    return (await request(`${server}/${sha256}`, { method: "HEAD" })).status === 404;
+  } catch {
+    return false;
+  }
+}
+
 /** Ask a server to delete a blob (BUD-12). True if it is gone from there. */
 export async function deleteBlob(server: string, sha256: string, sign: BlossomSigner): Promise<boolean> {
   try {

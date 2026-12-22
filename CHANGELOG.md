@@ -10,6 +10,15 @@ would plausibly want. Newest first.
 
 - The next payment uses the others, and the page says how many wait where the rest isn't enough.
 
+## Unreleased · Files changes start from the folders as they are now
+
+- `createFiles`: each change reads the folders first, and changes are made one after another. With no relay answering it
+  is made on the browser's own copy and sent later, as before. `put` also takes a function that finds or makes the folder.
+- Of several copies of a folder, on relays and in the browser, the one changed last is taken, whenever each was sent. It
+  is sent again to relays where an earlier one has the later date.
+- Tabs of one browser make changes in turn. `FilesStore` takes an optional `pubkey` for it.
+- `put` tries its change before it uploads, and deletes what it sent where the change is refused afterwards.
+
 ## Unreleased · One question at a time
 
 - A question put to the person is finished before the next one of the same page. `pay`, `tip`, `buy` and the others take

@@ -166,6 +166,8 @@ export interface HeadlessSigner {
     servers(ranked?: boolean): Promise<{ mine: string[]; ranked: RankedServer[] }>;
     /** The browser's own copy of the folders, asking no relay: to show at once, marked as being checked. */
     peek(): Promise<DriveState>;
+    /** Whose Drive it is. */
+    pubkey(): Promise<string>;
     setServers(servers: string[]): Promise<string[]>;
   };
   /** The words of the account's newest profile note on relays, or null; and whether any relay answered. */
@@ -675,6 +677,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       }
     },
     drive: {
+      pubkey: () => requirePubkey(),
       async load() {
         await requirePubkey();
         return client.driveLoad();

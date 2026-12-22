@@ -1,5 +1,5 @@
 import { prepareBacklogExport } from "./backlog.js";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
@@ -12,27 +12,31 @@ import { startMockBlossom, type MockBlossom } from "./mockBlossom.js";
 const text = (s: string) => new TextEncoder().encode(s);
 const read = (b: Uint8Array) => new TextDecoder().decode(b);
 
-function storeFor(signer: NostrSigner, mine: string[]) {
+function storeFor(signer: NostrSigner, mine: string[], silent = { on: false }) {
   const events = new Map<string, NostrEvent>();
   const relays = {
     relayUrls: ["wss://a.example", "wss://b.example"],
     async queryQuorum(filter: NostrFilter) {
+      if (silent.on) return { outcomes: [], respondedCount: 0 };
       return { outcomes: [{ events: [...events.values()].filter((e) => (filter.kinds ?? []).includes(e.kind)) }], respondedCount: 2 };
     },
     async publishAll(event: NostrEvent) {
-      events.set(event.tags.find((t) => t[0] === "d")?.[1] ?? event.id, event);
-      return this.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: true, message: "" } })) as RelayPublishOutcome[];
+      if (!silent.on) events.set(event.tags.find((t) => t[0] === "d")?.[1] ?? event.id, event);
+      return this.relayUrls.map((relayUrl) => ({ relayUrl, result: { ok: !silent.on, message: "" } })) as RelayPublishOutcome[];
     }
   } as DriveRelays;
-  const deps = { signer, store: new InMemoryKeyValueStore(), relays };
-  const store: FilesStore = {
+  /** Files as another browser of the same account has them: the same relays, its own storage. */
+  const elsewhere = () => storeOn({ signer, store: new InMemoryKeyValueStore(), relays });
+  const storeOn = (deps: Parameters<typeof loadDrive>[0]): FilesStore => ({
     load: () => loadDrive(deps),
     save: (changes) => saveDrive(deps, changes),
+    pubkey: async () => signer.getPublicKey(),
     auth: async (verb, server, sha256) => blossomAuth(signer, { verb, server, sha256 }),
     servers: async () => ({ mine, ranked: [] }),
     setServers: async (servers) => (mine = servers)
-  };
-  return store;
+  });
+  const kept = new InMemoryKeyValueStore();
+  return Object.assign(storeOn({ signer, store: kept, relays }), { elsewhere, silent, forgetHere: () => (kept as unknown as { map: Map<string, unknown> }).map.clear() });
 }
 
 describe("a person's files on Blossom servers (docs/files.md)", () => {
@@ -171,6 +175,257 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     const inTime = createFiles({ ...store, peek: async () => old });
     expect(await inTime.peek()).toBe(old);
     expect(inTime.drive().children(inTime.ROOT).map((f) => f.name)).toEqual(["Old"]);
+  });
+
+  const namesIn = (files: { drive(): { children(id: string): { name: string }[]; folder(id: string): { files: { name: string }[] } }; ROOT: string }) =>
+    [...files.drive().children(files.ROOT), ...files.drive().folder(files.ROOT).files].map((f) => f.name).sort();
+  const reopened = async (store: FilesStore) => {
+    const files = createFiles(store);
+    await files.open();
+    return files;
+  };
+  const note = (name: string) => ({ name, type: "text/plain", bytes: text(name) });
+
+  it("a change starts from the folders as they are now: what another tab or device added stays", async () => {
+    const { files, store } = await open();
+    const mine = await files.put(files.ROOT, note("mine.txt"), { private: true });
+    // Another tab shares this browser's storage; another device has its own.
+    for (const [who, there] of [["tab", await reopened(store)], ["device", await reopened(store.elsewhere())]] as const) {
+      await there.put(there.ROOT, note(`${who}.txt`), { private: true });
+      await files.rename({ file: mine.id }, `renamed-${who}.txt`);
+      expect(namesIn(await reopened(store.elsewhere())), who).toContain(`${who}.txt`);
+      expect(namesIn(files), who).toContain(`${who}.txt`);
+    }
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["device.txt", "renamed-device.txt", "tab.txt"]);
+  });
+
+  it("what was deleted on another device isn't brought back by a change here", async () => {
+    const { files, store } = await open();
+    const gone = await files.put(files.ROOT, note("gone.txt"), { private: true });
+    const folder = await files.newFolder(files.ROOT, "Gone");
+    const there = await reopened(store.elsewhere());
+    await there.remove({ file: gone.id });
+    await there.remove({ folder: folder.id });
+    await files.put(files.ROOT, note("new.txt"), { private: true });
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["new.txt"]);
+    await expect(files.rename({ folder: folder.id }, "Back")).rejects.toThrow(/no longer there/u);
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["new.txt"]);
+  });
+
+  it("several changes asked at once are all kept, also where relays are slow", async () => {
+    const { store } = await open();
+    const load = async () => {
+      const read = await store.load();
+      await new Promise((done) => setTimeout(done, 20));
+      return read;
+    };
+    const slow = await reopened({ ...store, load });
+    const refused = slow.newFolder("ab".repeat(8), "Nowhere");
+    const made = Promise.all(["A", "B", "C"].map((name) => slow.newFolder(slow.ROOT, name)));
+    const put = slow.put(slow.ROOT, note("d.txt"), { private: true });
+    // One that can't be made stops none of the others.
+    await expect(refused).rejects.toThrow(/no longer there/u);
+    await Promise.all([made, put]);
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["A", "B", "C", "d.txt"]);
+    expect(namesIn(slow)).toEqual(["A", "B", "C", "d.txt"]);
+  });
+
+  it("with no relay answering a change is kept here and sent later, on top of what was there", async () => {
+    const { files, store } = await open();
+    await files.put(files.ROOT, note("old.txt"), { private: true });
+    store.silent.on = true;
+    await files.newFolder(files.ROOT, "Later");
+    await files.put(files.ROOT, note("new.txt"), { private: true });
+    expect(files.state().unsaved).toBe(true);
+    expect(namesIn(files)).toEqual(["Later", "new.txt", "old.txt"]);
+    store.silent.on = false;
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["old.txt"]);
+    expect((await reopened(store)).state().unsaved).toBe(false);
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["Later", "new.txt", "old.txt"]);
+    // A new account's first folder, with relays silent from the start.
+    const first = storeFor(new NostrSigner(generatePrivateKey()), [one.url], { on: true });
+    const fresh = await reopened(first);
+    await fresh.newFolder(fresh.ROOT, "First");
+    expect(namesIn(fresh)).toEqual(["First"]);
+  });
+
+  it("with no relay answering and the browser's copy gone, the folders shown stay and nothing is written", async () => {
+    const { files, store } = await open();
+    await files.put(files.ROOT, note("old.txt"), { private: true });
+    store.silent.on = true;
+    store.forgetHere();
+    await expect(files.newFolder(files.ROOT, "New")).rejects.toThrow(/nothing was changed/u);
+    expect(namesIn(files)).toEqual(["old.txt"]);
+    store.silent.on = false;
+    expect(namesIn(await reopened(store))).toEqual(["old.txt"]);
+  });
+
+  it("in a browser that has never read the top folder, silent relays aren't taken for an empty one", async () => {
+    const { files, store } = await open();
+    await files.put(files.ROOT, note("old.txt"), { private: true });
+    store.silent.on = true;
+    const other = store.elsewhere();
+    const fresh = await reopened(other);
+    await fresh.newFolder(fresh.ROOT, "Later");
+    await expect(fresh.put(fresh.ROOT, note("new.txt"), { private: true })).rejects.toThrow(/nothing was changed/u);
+    store.silent.on = false;
+    await fresh.put(fresh.ROOT, note("new.txt"), { private: true });
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["Later", "new.txt", "old.txt"]);
+  });
+
+  /** Runs `then` once, when the server has taken an upload and the change that names it is about to read the folders. */
+  const onceSent = (store: FilesStore, then: () => Promise<unknown>) => {
+    const load = store.load;
+    const before = one.requests.length;
+    store.load = async () => {
+      if (one.requests.slice(before).includes("PUT /upload")) {
+        store.load = load;
+        await then();
+      }
+      return load();
+    };
+  };
+  const sentTo = (server: MockBlossom, since: number) => server.requests.slice(since).filter((r) => r.startsWith("PUT"));
+
+  it("a change that can't be made is refused before anything is sent or paid", async () => {
+    const { files, store } = await open();
+    const folder = await files.newFolder(files.ROOT, "Gone");
+    await (await reopened(store.elsewhere())).remove({ folder: folder.id });
+    const before = one.requests.length;
+    for (const how of [{ private: true }, { private: false }]) await expect(files.put(folder.id, note("big.mp4"), how)).rejects.toThrow(/no longer there/u);
+    store.silent.on = true;
+    store.forgetHere();
+    await expect((await reopened(store.elsewhere())).put("root", note("big.mp4"), { private: false })).rejects.toThrow(/nothing was changed/u);
+    expect(sentTo(one, before)).toEqual([]);
+  });
+
+  it("a folder removed elsewhere while a file goes up leaves no bytes behind, on either server", async () => {
+    const { files, store } = await open([one.url, two.url]);
+    for (const how of [{ private: true }, { private: false }]) {
+      const folder = await files.newFolder(files.ROOT, "Here");
+      let sent = 0;
+      onceSent(store, async () => {
+        sent = one.blobs.size + two.blobs.size;
+        const there = await reopened(store.elsewhere());
+        await there.remove({ folder: folder.id });
+      });
+      await expect(files.put(folder.id, note("new.txt"), how)).rejects.toThrow(/no longer there/u);
+      expect(sent, "it was sent").toBe(2);
+      expect([one.blobs.size, two.blobs.size]).toEqual([0, 0]);
+      expect(namesIn(files)).toEqual([]);
+    }
+  });
+
+  it("the same bytes under another name stay, and so do those the server had before, or whose change may have been saved", async () => {
+    const { files, store } = await open();
+    const sha256 = await sha256Hex(text("same.txt"));
+    const there = await reopened(store.elsewhere());
+    const refused = async (meanwhile: () => Promise<unknown>) => {
+      const folder = await files.newFolder(files.ROOT, "Here");
+      onceSent(store, async () => {
+        await there.open();
+        await there.remove({ folder: folder.id });
+        await meanwhile();
+      });
+      await expect(files.put(folder.id, note("same.txt"), { private: false })).rejects.toThrow(/no longer there/u);
+    };
+    // Another device saves the same public file while this one is on its way.
+    let twin = "";
+    await refused(async () => (twin = (await there.put(there.ROOT, note("same.txt"), { private: false })).id));
+    expect(one.blobs.has(sha256)).toBe(true);
+    await there.remove({ file: twin });
+    expect(one.blobs.size).toBe(0);
+    // Put there by another app: nothing in the folders names it, and it isn't this change's to delete.
+    one.blobs.set(sha256, { bytes: Buffer.from("same.txt"), type: "text/plain", owner: await store.pubkey!() });
+    await refused(async () => {});
+    expect(one.blobs.has(sha256)).toBe(true);
+    one.blobs.clear();
+    // Handed over to be saved, and no answer came.
+    const save = store.save;
+    store.save = async (changes) => {
+      await save(changes);
+      throw new Error("no answer");
+    };
+    await expect(files.put(files.ROOT, note("same.txt"), { private: false })).rejects.toThrow("no answer");
+    store.save = save;
+    expect(one.blobs.has(sha256)).toBe(true);
+    expect(namesIn(await reopened(store.elsewhere()))).toEqual(["same.txt"]);
+  });
+
+  it("relays that fall silent while a file goes up: sealed bytes are deleted, public ones may be named elsewhere by now", async () => {
+    for (const how of [{ private: true }, { private: false }]) {
+      const { files, store } = await open();
+      await files.put(files.ROOT, note("old.txt"), { private: true });
+      onceSent(store, async () => {
+        store.silent.on = true;
+        store.forgetHere();
+      });
+      await expect(files.put(files.ROOT, note("new.txt"), how)).rejects.toThrow(/nothing was changed/u);
+      expect(one.blobs.size, String(how.private)).toBe(how.private ? 1 : 2);
+      expect(namesIn(files)).toEqual(["old.txt"]);
+      one.blobs.clear();
+    }
+  });
+
+  describe("two tabs of one browser", () => {
+    /** One lock for each name, in the order asked, as browsers have them. */
+    const locks = () => {
+      const held = new Map<string, Promise<unknown>>();
+      return {
+        request: (name: string, o: { signal?: AbortSignal }, work: () => Promise<unknown>) => {
+          const before = held.get(name) ?? Promise.resolve();
+          const given = new Promise<void>((go, stop) => {
+            o.signal?.addEventListener("abort", () => stop(o.signal!.reason));
+            void before.then(() => go());
+          });
+          const mine = given.then(work);
+          held.set(name, Promise.allSettled([before, mine]));
+          return mine;
+        }
+      };
+    };
+    const slowly = async (store: FilesStore) => {
+      const load = async () => {
+        const read = await store.load();
+        await new Promise((done) => setTimeout(done, 20));
+        return read;
+      };
+      return reopened({ ...store, load });
+    };
+    it("take turns: both changes stay, though both were asked while the other was reading", async () => {
+      vi.stubGlobal("navigator", { locks: locks() });
+      try {
+        const { store } = await open();
+        const [left, right] = [await slowly(store), await slowly(store)];
+        await Promise.all([left.put(left.ROOT, note("left.txt"), { private: true }), right.put(right.ROOT, note("right.txt"), { private: true }), left.newFolder(left.ROOT, "Left")]);
+        expect(namesIn(await reopened(store.elsewhere()))).toEqual(["Left", "left.txt", "right.txt"]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+    it("where the other never ends, a change is refused after a while and nothing is changed", async () => {
+      const all = locks();
+      vi.stubGlobal("navigator", { locks: all });
+      const wait = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(new Error("timeout")), 30);
+        return stop.signal;
+      });
+      try {
+        const { files, store } = await open();
+        void all.request(`bitlogin:drive:${await store.pubkey!()}`, {}, () => new Promise(() => {}));
+        const before = one.requests.length;
+        await expect(files.put(files.ROOT, note("new.txt"), { private: true })).rejects.toThrow(/being changed in another tab/u);
+        expect(sentTo(one, before)).toEqual([]);
+        expect(namesIn(await reopened(store.elsewhere()))).toEqual([]);
+        // Another account's changes don't wait for it.
+        const other = await open();
+        await other.files.newFolder(other.files.ROOT, "Free");
+      } finally {
+        wait.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   it("is still there on another device, private key and all", async () => {
