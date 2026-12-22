@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getEncodedToken, normalizeProofAmounts } from "@cashu/cashu-ts";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
@@ -131,6 +131,65 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       const two = await cut(20);
       const other = await unasked(two.store);
       await expect(other.pay(await other.quote(two.invoice))).rejects.toMatchObject({ code: "mint" });
+    });
+
+    /** The page goes away with the payment on its way, having heard nothing. Opened again an hour later. */
+    const leftOnItsWay = async () => {
+      const { store, events, signer, wallet } = await funded(20, first);
+      const quoted = await wallet.quote(first.invoice(10));
+      const quote = (quoted.quote as { quote: string }).quote;
+      /** What the browser had written down of this payment when the mint was asked to make it. */
+      let written: unknown[] = [];
+      const reached = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (new URL(String(input instanceof Request ? input.url : input)).pathname === "/v1/melt/bolt11") written = (await store.begun!({})).filter((one) => one.quote === quote);
+        return reached(input, init);
+      }) as typeof fetch;
+      const before = first.onItsWay();
+      first.nextMelt = "silent";
+      void wallet.pay(quoted).catch(() => {});
+      await vi.waitFor(() => expect(first.onItsWay()).toBe(before + 1)).finally(() => (globalThis.fetch = reached));
+      const reopen = async (at: EcashStore = store) => {
+        const again = createEcashWallet(at, { now: () => Date.now() / 1000 + 3600 });
+        await again.open();
+        await again.mended();
+        return again;
+      };
+      return { store, events, signer, quote, written, reopen };
+    };
+
+    it("the page gone while it is on its way: written down before it left, and it settles both ways once opened again", async () => {
+      for (const paid of [true, false]) {
+        const { store, quote, written, reopen } = await leftOnItsWay();
+        expect(written).toHaveLength(1);
+        // Hours later and still on its way: opened twice, it says the same, and nothing is let go.
+        for (let i = 0; i < 2; i++) {
+          const again = await reopen();
+          expect([again.balance(), again.waiting()]).toEqual([20, 12]);
+          expect((await again.ended(first.url, quote)).state).toBe("pending");
+          await expect(again.pay(await again.quote(first.invoice(10)))).rejects.toMatchObject({ code: "not-enough" });
+        }
+        expect((await store.begun!({})).map((one) => one.quote)).toContain(quote);
+        if (paid) first.settlePending();
+        else first.failPending();
+        const after = await reopen();
+        expect([after.balance(), after.waiting()]).toEqual([paid ? 8 : 20, 0]);
+        expect((await after.ended(first.url, quote)).state).toBe(paid ? "paid" : "unpaid");
+        if (!paid) await after.pay(await after.quote(first.invoice(10)));
+      }
+    });
+
+    it("another device leaves them out too, and where it hadn't asked yet, it says nothing of the first payment", async () => {
+      const { events, signer } = await leftOnItsWay();
+      const second = storeFor(signer);
+      for (const event of events.values()) second.events.set(event.id, event);
+      const other = await unasked(second.store);
+      const quoted = await other.quote(first.invoice(10));
+      await expect(other.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again." });
+      expect([other.balance(), other.waiting()]).toEqual([20, 12]);
+      first.settlePending();
+      await other.check();
+      expect([other.balance(), other.waiting()]).toEqual([8, 0]);
     });
 
     it("no answer from the mint is never a no", async () => {

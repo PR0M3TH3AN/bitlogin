@@ -166,6 +166,13 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
           unsure.textContent = "Not checked with the mint just now: some of this may already be spent. It is checked again next time.";
           where.append(unsure);
         }
+        const waits = wallet.waiting(mint);
+        if (waits > 0) {
+          const waiting = document.createElement("span");
+          waiting.className = "seed";
+          waiting.textContent = `${sats(waits)} of these ${waits === 1 ? "waits" : "wait"} on an earlier payment. ${waits === 1 ? "It comes free, or counts" : "They come free, or count"} as spent, once the mint knows how it ended. The mint is asked each time the wallet opens.`;
+          where.append(waiting);
+        }
         const amount = document.createElement("span");
         amount.className = "sats";
         amount.textContent = held.toLocaleString();

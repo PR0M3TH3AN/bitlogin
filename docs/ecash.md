@@ -116,6 +116,10 @@ and on **Pay** the mint pays the invoice. The site then hears
 - **Sats waiting on an earlier payment** are left out of the next one. A mint holds the proofs of a payment whose end
   isn't known; they stay in the balance, and come free or are found spent when the mint is next asked. Where the rest
   isn't enough, the mint is asked once more, and then the page says how many wait.
+- **The page may go away while a payment is on its way.** The mint's id for the payment, and what its change is made of,
+  are written down in this browser before the payment is sent. Which proofs are held is asked of the mint, so another
+  device leaves them out too. Each opening asks again: paid, the sats are gone and any change is fetched; unpaid, they
+  are free. A plain payment settled this way leaves no line of history.
 - **"Nothing was paid" after the mint was asked** is said only where the mint refused the payment for proofs it holds,
   says "unpaid" of that very payment, and knows no earlier one of this browser's for the same invoice. Anything else
   stays "This may have been paid".

@@ -30,6 +30,8 @@ export interface MockMint {
   nextMelt: "pay" | "refuse" | "take-then-fail" | "silent" | "cut";
   /** Every payment still on its way arrives. */
   settlePending(): void;
+  /** Every payment still on its way comes back unpaid: what it held is free again. */
+  failPending(): void;
   /** How many payments are on their way now: begun, and not settled. */
   onItsWay(): number;
   /** Every invoice the mint paid. */
@@ -182,6 +184,10 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
         for (const secret of secrets) spent.add(secret);
         mint.paid.push(q.request);
       }
+      onTheWay.clear();
+    },
+    failPending() {
+      for (const quote of onTheWay.keys()) melts.get(quote)!.state = "UNPAID";
       onTheWay.clear();
     },
     signedCount: () => signed.size,
