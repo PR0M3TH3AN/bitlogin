@@ -400,6 +400,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     }
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
     const have = pretend ? 0 : wallet.balance();
+    const waits = pretend ? 0 : wallet.waiting();
     const mint = quotes.size ? [...quotes.values()][0].mint : "";
     const line = (label, value) => {
       const row = document.createElement("div");
@@ -443,9 +444,9 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     $("shop-service").textContent = host(listing.service.endpoint);
     $("shop-lasts").textContent = listing.termSeconds ? `It lasts ${span(listing.termSeconds)}.` : "The receipt says how long it lasts.";
     // With every part paid there is nothing to quote and nothing to hold: it is only finished.
-    const short = !pretend && owed > 0 && (quotes.size === 0 || have < owed + fees);
+    const short = !pretend && owed > 0 && (quotes.size === 0 || have - waits < owed + fees);
     $("shop-short").hidden = !short;
-    $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
+    $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : have >= owed + fees ? `This needs up to ${sats(owed + fees)}. You hold ${sats(have)}, but ${sats(waits)} of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended. Then ask again.` : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
     // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
     const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;

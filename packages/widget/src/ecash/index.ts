@@ -3,7 +3,7 @@
  * `bitlogin-ecash.js` and loaded only where a wallet is opened: it brings the
  * Cashu protocol with it, which nothing else needs.
  */
-export { createEcashWallet, EcashError, type EcashStore, type EcashWalletApi, type FundQuote, type PayQuote } from "./wallet.js";
+export { createEcashWallet, EcashError, shortWords, type EcashStore, type EcashWalletApi, type FundQuote, type PayQuote } from "./wallet.js";
 export { cleanInvoice, cleanMint } from "./nip60.js";
 export { NO_SEED_HERE, RESTORE_GAP } from "./seedLanes.js";
 export { renderQrSvg } from "../qr.js";

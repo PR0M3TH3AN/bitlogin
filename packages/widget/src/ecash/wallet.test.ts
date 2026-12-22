@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getEncodedToken, normalizeProofAmounts } from "@cashu/cashu-ts";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
@@ -38,15 +38,15 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
   });
   afterAll(() => mint.close());
 
-  const funded = async (sats: number) => {
+  const funded = async (sats: number, at: MockMint = mint) => {
     const signer = new NostrSigner(generatePrivateKey());
     const { store, events } = storeFor(signer);
     const wallet = createEcashWallet(store);
     await wallet.open();
-    await wallet.addMint(mint.url);
-    const funding = await wallet.fund(mint.url, sats);
+    await wallet.addMint(at.url);
+    const funding = await wallet.fund(at.url, sats);
     expect(await wallet.claim(funding)).toBe(false);
-    mint.payFunding(funding.quote);
+    at.payFunding(funding.quote);
     expect(await wallet.claim(funding)).toBe(true);
     return { wallet, store, events, signer };
   };
@@ -58,6 +58,168 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     const other = createEcashWallet(store);
     await other.open();
     expect(other.balance()).toBe(100);
+  });
+
+  describe("sats waiting on a payment whose end isn't known", () => {
+    /** Told by the mint which proofs it holds, and refused for them first. */
+    let first: MockMint;
+    beforeAll(async () => {
+      first = await startMockMint({ proofsFirst: true });
+    });
+    afterAll(() => first.close());
+    const cut = async (sats: number, at = first) => {
+      const { store } = await funded(sats, at);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      const invoice = at.invoice(10);
+      const quoted = await wallet.quote(invoice);
+      at.nextMelt = "cut";
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "mint" });
+      return { store, wallet, invoice, quoted };
+    };
+    /** Opened with no mint asked yet, so it knows of nothing that waits. With 8 of 20 sats free, 12 always take some that do. */
+    const unasked = async (store: EcashStore) => {
+      const wallet = createEcashWallet(store);
+      await wallet.open({ check: false });
+      return wallet;
+    };
+
+    it("the next payment is made with others, here and once opened again, and none is lost from the wallet", async () => {
+      const { store, wallet } = await cut(1000);
+      expect(wallet.waiting(first.url)).toBe(12);
+      expect(wallet.balance()).toBe(1000);
+      const next = first.invoice(10);
+      await wallet.pay(await wallet.quote(next));
+      expect(first.paid).toContain(next);
+      expect(wallet.balance()).toBe(989);
+      const again = createEcashWallet(store);
+      await again.open();
+      expect(again.waiting()).toBe(12);
+      await again.pay(await again.quote(first.invoice(300)));
+      expect(again.balance()).toBe(688);
+      first.settlePending();
+      await again.check();
+      expect([again.waiting(), again.balance()]).toEqual([0, 676]);
+    });
+
+    it("too few left: it says how many wait, asks the mint nothing it would refuse, and asks again what waits", async () => {
+      const { wallet } = await cut(20);
+      const quoted = await wallet.quote(first.invoice(10));
+      const before = first.requests.filter((r) => r === "POST /v1/melt/bolt11").length;
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "not-enough", message: "This needs up to 12 sats. You hold 20 at that mint, but 12 of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended." });
+      expect(first.requests.filter((r) => r === "POST /v1/melt/bolt11").length).toBe(before);
+      first.settlePending();
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "not-enough", message: "This needs up to 12 sats, and you hold 8 at that mint." });
+    });
+
+    it("refused for them: nothing was paid is said only where the mint says so of this payment, and it can be tried again", async () => {
+      const { store } = await cut(20);
+      const wallet = await unasked(store);
+      const quoted = await wallet.quote(first.invoice(10));
+      await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "refused" });
+      expect(first.paid).not.toContain(quoted.invoice);
+      const more = await wallet.fund(first.url, 100);
+      first.payFunding(more.quote);
+      expect(await wallet.claim(more)).toBe(true);
+      await wallet.pay(quoted);
+      expect(first.paid).toContain(quoted.invoice);
+    });
+
+    it("the same payment sent again, or its invoice in another, isn't said to be unpaid", async () => {
+      const one = await cut(20);
+      await expect((await unasked(one.store)).pay(one.quoted)).rejects.toMatchObject({ code: "mint" });
+      const two = await cut(20);
+      const other = await unasked(two.store);
+      await expect(other.pay(await other.quote(two.invoice))).rejects.toMatchObject({ code: "mint" });
+    });
+
+    /** The page goes away with the payment on its way, having heard nothing. Opened again an hour later. */
+    const leftOnItsWay = async () => {
+      const { store, events, signer, wallet } = await funded(20, first);
+      const quoted = await wallet.quote(first.invoice(10));
+      const quote = (quoted.quote as { quote: string }).quote;
+      /** What the browser had written down of this payment when the mint was asked to make it. */
+      let written: unknown[] = [];
+      const reached = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (new URL(String(input instanceof Request ? input.url : input)).pathname === "/v1/melt/bolt11") written = (await store.begun!({})).filter((one) => one.quote === quote);
+        return reached(input, init);
+      }) as typeof fetch;
+      const before = first.onItsWay();
+      first.nextMelt = "silent";
+      void wallet.pay(quoted).catch(() => {});
+      await vi.waitFor(() => expect(first.onItsWay()).toBe(before + 1)).finally(() => (globalThis.fetch = reached));
+      const reopen = async (at: EcashStore = store) => {
+        const again = createEcashWallet(at, { now: () => Date.now() / 1000 + 3600 });
+        await again.open();
+        await again.mended();
+        return again;
+      };
+      return { store, events, signer, quote, written, reopen };
+    };
+
+    it("the page gone while it is on its way: written down before it left, and it settles both ways once opened again", async () => {
+      for (const paid of [true, false]) {
+        const { store, quote, written, reopen } = await leftOnItsWay();
+        expect(written).toHaveLength(1);
+        // Hours later and still on its way: opened twice, it says the same, and nothing is let go.
+        for (let i = 0; i < 2; i++) {
+          const again = await reopen();
+          expect([again.balance(), again.waiting()]).toEqual([20, 12]);
+          expect((await again.ended(first.url, quote)).state).toBe("pending");
+          await expect(again.pay(await again.quote(first.invoice(10)))).rejects.toMatchObject({ code: "not-enough" });
+        }
+        expect((await store.begun!({})).map((one) => one.quote)).toContain(quote);
+        if (paid) first.settlePending();
+        else first.failPending();
+        const after = await reopen();
+        expect([after.balance(), after.waiting()]).toEqual([paid ? 8 : 20, 0]);
+        expect((await after.ended(first.url, quote)).state).toBe(paid ? "paid" : "unpaid");
+        if (!paid) await after.pay(await after.quote(first.invoice(10)));
+      }
+    });
+
+    it("another device leaves them out too, and where it hadn't asked yet, it says nothing of the first payment", async () => {
+      const { events, signer } = await leftOnItsWay();
+      const second = storeFor(signer);
+      for (const event of events.values()) second.events.set(event.id, event);
+      const other = await unasked(second.store);
+      const quoted = await other.quote(first.invoice(10));
+      await expect(other.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again." });
+      expect([other.balance(), other.waiting()]).toEqual([20, 12]);
+      first.settlePending();
+      await other.check();
+      expect([other.balance(), other.waiting()]).toEqual([8, 0]);
+    });
+
+    it("the same invoice on its way at another mint isn't said to be unpaid, nor where that one doesn't answer", async () => {
+      for (const down of [false, true]) {
+        // Any mint pays any invoice: the other is told of this one.
+        const other = await startMockMint({ proofsFirst: true });
+        try {
+          const { store, wallet, invoice } = await cut(20, other);
+          await wallet.addMint(first.url);
+          const funding = await wallet.fund(first.url, 20);
+          first.payFunding(funding.quote);
+          expect(await wallet.claim(funding)).toBe(true);
+          first.nextMelt = "cut";
+          await expect(wallet.pay(await wallet.quote(first.invoice(10), first.url))).rejects.toMatchObject({ code: "mint" });
+          first.takes(invoice, 10);
+          if (down) await other.close();
+          const again = await unasked(store);
+          await expect(again.pay(await again.quote(invoice, first.url))).rejects.toMatchObject({ code: "mint" });
+        } finally {
+          if (!down) await other.close();
+        }
+      }
+    });
+
+    it("no answer from the mint is never a no", async () => {
+      const { wallet } = await cut(1000, mint);
+      mint.nextMelt = "cut";
+      await expect(wallet.pay(await wallet.quote(mint.invoice(10)))).rejects.toMatchObject({ code: "mint" });
+      mint.settlePending();
+    });
   });
 
   it("pays an invoice: the sats leave, the change comes back, and the rest is still spendable", async () => {

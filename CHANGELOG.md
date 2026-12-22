@@ -6,6 +6,10 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The wallet leaves out sats that wait on an earlier payment
+
+- The next payment uses the others, and the page says how many wait where the rest isn't enough.
+
 ## Unreleased · Files changes start from the folders as they are now
 
 - `createFiles`: each change reads the folders first, and changes are made one after another. With no relay answering it

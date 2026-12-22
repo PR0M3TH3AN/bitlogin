@@ -429,8 +429,8 @@ export async function unlockPaid(client: Pick<UnlockClient, "unlock">, coordinat
   }
 }
 
-/** What the wallet says when the mint was never asked to pay: nothing can have gone. */
-export const NEVER_ASKED: readonly string[] = ["no-wallet", "not-enough", "bad-input"];
+/** What the wallet says when the mint was never asked to pay, or says itself that it took nothing: nothing has gone. */
+export const NEVER_ASKED: readonly string[] = ["no-wallet", "not-enough", "bad-input", "refused"];
 /**
  * The wallet stopped without knowing whether the mint paid (no answer, or "not yet"). That is not "nothing was paid":
  * the payment may still arrive, so the order must be kept, or asking again would make a second one beside it.

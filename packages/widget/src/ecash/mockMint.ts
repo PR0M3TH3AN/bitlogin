@@ -30,8 +30,12 @@ export interface MockMint {
   nextMelt: "pay" | "refuse" | "take-then-fail" | "silent" | "cut";
   /** Every payment still on its way arrives. */
   settlePending(): void;
+  /** Every payment still on its way comes back unpaid: what it held is free again. */
+  failPending(): void;
   /** How many payments are on their way now: begun, and not settled. */
   onItsWay(): number;
+  /** An invoice made elsewhere, which this mint can pay too. */
+  takes(invoice: string, sats: number): void;
   /** Every invoice the mint paid. */
   paid: string[];
   requests: string[];
@@ -47,6 +51,8 @@ export interface MockMint {
 }
 
 export interface MockMintOptions {
+  /** Refuse a payment for the proofs it was given before looking at its quote or invoice, as some mints do. */
+  proofsFirst?: boolean;
   /** Sign an output it has signed before, instead of refusing the whole request. Off by default. */
   signsAgain?: boolean;
   /** What it says to an output it has signed before, in place of its usual words and code: by the refusal, from 1. */
@@ -173,6 +179,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
       for (const q of funding.values()) if (q.state === "UNPAID") q.state = "PAID";
     },
     onItsWay: () => onTheWay.size,
+    takes: (invoice, sats) => void invoices.set(invoice, sats),
     settlePending() {
       for (const [quote, secrets] of onTheWay) {
         const q = melts.get(quote)!;
@@ -180,6 +187,10 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
         for (const secret of secrets) spent.add(secret);
         mint.paid.push(q.request);
       }
+      onTheWay.clear();
+    },
+    failPending() {
+      for (const quote of onTheWay.keys()) melts.get(quote)!.state = "UNPAID";
       onTheWay.clear();
     },
     signedCount: () => signed.size,
@@ -255,6 +266,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     }
     if (method === "POST" && path === "/v1/melt/bolt11") {
       const q = melts.get(body.quote);
+      if (options.proofsFirst && body.inputs.some((i: any) => held(i.secret))) throw Object.assign(new Error("Proofs are pending."), { code: 11002 });
       if (!q || q.state !== "UNPAID") throw new Error("quote not payable");
       // One invoice is paid once, whichever quote asks: on its way or paid already, it is refused.
       if ([...melts.values()].some((other) => other !== q && other.request === q.request && other.state !== "UNPAID")) throw new Error("That invoice is already paid, or on its way.");
