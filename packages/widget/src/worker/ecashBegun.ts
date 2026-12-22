@@ -21,52 +21,85 @@ export interface EcashBegun {
   at: number;
   /** The library's own form of each output (`OutputData.serialize`), read back by it alone. */
   outputs: unknown[];
+  /** For a payment, the mint's own id for it. A split has none. */
+  quote?: string;
+  /** When the mint was first asked about it with nothing settled by that. Never set where it wasn't asked. */
+  asked?: number;
 }
-export type BegunChange = { add: EcashBegun } | { done: string } | Record<string, never>;
+export interface BegunChange {
+  add?: EcashBegun;
+  /** Settled: let go. Nothing else ever lets one go but `empty`, below, where room is needed. */
+  done?: string[];
+  /** Asked about, and still open. `empty`: the mint has nothing for it now, so it may make room for another. */
+  looked?: { id: string; empty: boolean }[];
+}
 
 const KEY = "bitlogin:ecash-begun:v1:";
-/** A mint still asked about one after this long won't have anything for it. */
-export const BEGUN_KEPT_S = 30 * 86_400;
-const MOST = 60;
+/** From here on, one the mint has nothing for makes room. */
+export const BEGUN_ROOM = 60;
+/** And here one more isn't taken: far beyond what failed payments leave, as those make room. */
+export const BEGUN_MOST = 300;
 const OUTPUTS_MOST = 120;
+
+interface Kept {
+  id: string;
+  sealed: string;
+  asked?: number;
+  empty?: true;
+}
 
 function clean(input: unknown): EcashBegun | null {
   const b = input as Partial<Record<keyof EcashBegun, unknown>> | null;
   if (!b || typeof b !== "object" || typeof b.id !== "string" || !/^[0-9a-f-]{8,64}$/u.test(b.id)) return null;
   const mint = cleanMint(b.mint);
   if (!mint || typeof b.at !== "number" || !Number.isFinite(b.at) || !Array.isArray(b.outputs) || b.outputs.length < 1 || b.outputs.length > OUTPUTS_MOST) return null;
-  return { id: b.id, mint, at: b.at, outputs: b.outputs };
+  if (b.quote !== undefined && (typeof b.quote !== "string" || !b.quote || b.quote.length > 200)) return null;
+  return { id: b.id, mint, at: b.at, outputs: b.outputs, ...(b.quote ? { quote: b.quote } : {}) };
 }
 
-/** Add one, let one go, or neither; and what is held after it. Throws where one can't be written: then nothing is asked of a mint. */
+/**
+ * Change what is held, and say what is held after it. Throws where a new one can't be written: then nothing is asked of
+ * a mint. Age never lets one go here: only the wallet does, once the mint was asked (ecash/wallet.ts, `mend`).
+ */
 export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueStore; now?: number }, change: unknown): Promise<EcashBegun[]> {
   const { signer, store } = deps;
   const me = signer.getPublicKey();
-  const c = (change ?? {}) as { add?: unknown; done?: unknown };
-  const now = deps.now ?? Date.now() / 1000;
+  const c = (change ?? {}) as { add?: unknown; done?: unknown; looked?: unknown };
   const run = async (): Promise<EcashBegun[]> => {
     // Each sealed by itself: one that can't be read takes no other with it, and none is too long to seal.
     const raw = await store.get(KEY + me);
-    let kept: { id: string; at: number; sealed: string }[] = [];
+    let kept: Kept[] = [];
     try {
-      kept = raw ? (JSON.parse(raw) as typeof kept) : [];
+      const read: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(read)) kept = (read as Kept[]).filter((one) => typeof one?.id === "string" && typeof one.sealed === "string");
     } catch {
       kept = [];
     }
-    if (!Array.isArray(kept)) kept = [];
-    const before = kept.length;
-    kept = kept.filter((one) => typeof one?.id === "string" && typeof one.sealed === "string" && one.id !== c.done && now - one.at < BEGUN_KEPT_S);
+    const done = new Set(Array.isArray(c.done) ? c.done : []);
+    if (done.size) kept = kept.filter((one) => !done.has(one.id));
+    for (const look of Array.isArray(c.looked) ? (c.looked as { id?: unknown; empty?: unknown }[]) : []) {
+      const one = kept.find((k) => k.id === look?.id);
+      if (!one) continue;
+      one.asked ??= deps.now ?? Date.now() / 1000;
+      if (look.empty === true) one.empty = true;
+      else delete one.empty;
+    }
     if (c.add !== undefined) {
       const one = clean(c.add);
       if (!one) throw new Error("That is not something this wallet can write down.");
-      if (kept.length >= MOST) throw new Error("Too many payments are still being looked into. Open your wallet, then try again.");
-      kept.push({ id: one.id, at: one.at, sealed: signer.nip44Encrypt(me, JSON.stringify(one)) });
+      while (kept.length >= BEGUN_ROOM) {
+        const room = kept.findIndex((k) => k.empty === true);
+        if (room < 0) break;
+        kept.splice(room, 1);
+      }
+      if (kept.length >= BEGUN_MOST) throw new Error("Too many payments are still being looked into.");
+      kept.push({ id: one.id, sealed: signer.nip44Encrypt(me, JSON.stringify(one)) });
     }
-    if (c.add !== undefined || kept.length !== before) await store.set(KEY + me, JSON.stringify(kept));
-    return kept.flatMap(({ sealed }) => {
+    if (c.add !== undefined || done.size || c.looked !== undefined) await store.set(KEY + me, JSON.stringify(kept));
+    return kept.flatMap(({ sealed, asked }) => {
       try {
         const one = clean(JSON.parse(signer.nip44Decrypt(me, sealed)));
-        return one ? [one] : [];
+        return one ? [{ ...one, ...(typeof asked === "number" ? { asked } : {}) }] : [];
       } catch {
         return [];
       }

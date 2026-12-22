@@ -220,7 +220,7 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       let locked = when === "at once";
       const whileOpen = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => (...args: A): Promise<R> => (locked ? Promise.reject(new Error("locked")) : run(...args));
       const page: EcashStore = { load: store.load, setMints: store.setMints, roll: whileOpen(store.roll), ...(o.asBefore ? {} : { begun: whileOpen(store.begun!) }) };
-      const wallet = createEcashWallet(page, { begunAfterS: 0 });
+      const wallet = createEcashWallet(page);
       await wallet.open();
       const invoice = mint.invoice(300);
       const quoted = await wallet.quote(invoice);
@@ -238,13 +238,17 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       } finally {
         globalThis.fetch = reached;
       }
-      const again = createEcashWallet(o.asBefore ? { load: store.load, setMints: store.setMints, roll: store.roll } : store, { begunAfterS: 0 });
+      // Looked into once its page is long gone: here there is no lock to say so.
+      const later = () => Date.now() / 1000 + 11 * 60;
+      const again = createEcashWallet(o.asBefore ? { load: store.load, setMints: store.setMints, roll: store.roll } : store, { now: later });
       await again.open();
+      await again.mended();
       const paid = mint.paid.filter((one) => one === invoice).length;
       const balance = again.balance();
       // Opened once more: nothing is counted twice.
-      const third = createEcashWallet(store, { begunAfterS: 0 });
+      const third = createEcashWallet(store, { now: later });
       await third.open();
+      await third.mended();
       expect(third.balance()).toBe(balance);
       expect((await again.ended(mint.url, (quoted.quote as { quote: string }).quote)).state).toBe(paid ? "paid" : "unpaid");
       return { paid, balance, notes: (await store.begun!({})).length };
@@ -265,6 +269,157 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       expect((await cutOff({ ...SWAP, after: true }, { asBefore: true })).balance).toBeLessThan(1000);
       expect((await cutOff({ ...MELT, after: true }, { asBefore: true })).balance).toBeLessThan(699);
     });
+    const DAY = 86_400;
+    /** A wallet whose split was signed by the mint and never kept: one note, and nothing else to show for its sats. */
+    const splitLost = async (at: MockMint = mint, ago = 0) => {
+      const signer = new NostrSigner(generatePrivateKey());
+      const { store } = storeFor(signer);
+      const wallet = createEcashWallet({ ...store, roll: (roll, sealed) => (cut ? Promise.reject(new Error("locked")) : store.roll(roll, sealed)) }, { now: () => Date.now() / 1000 - ago });
+      let cut = false;
+      await wallet.open();
+      await wallet.addMint(at.url);
+      const funding = await wallet.fund(at.url, 1000);
+      at.payFunding(funding.quote);
+      await wallet.claim(funding);
+      const quoted = await wallet.quote(at.invoice(300));
+      cut = true;
+      await wallet.pay(quoted).catch(() => undefined);
+      return store;
+    };
+    const openedAfter = async (store: EcashStore, seconds: number, o: { mendWaitMs?: number } = {}) => {
+      const wallet = createEcashWallet(store, { now: () => Date.now() / 1000 + seconds, ...o });
+      await wallet.open();
+      await wallet.mended();
+      return wallet;
+    };
+
+    it("a note is never let go for its age: 40 days on, the first time the mint is asked, the balance is whole", async () => {
+      const store = await splitLost();
+      expect((await openedAfter(store, 40 * DAY)).balance()).toBe(1000);
+      expect(await store.begun!({})).toEqual([]);
+    });
+
+    it("a mint that never answers is asked for 30 days from the first time, however old the note", async () => {
+      const gone = await startMockMint();
+      const store = await splitLost(gone, 40 * DAY);
+      await gone.close();
+      await openedAfter(store, 0);
+      await openedAfter(store, 29 * DAY);
+      expect(await store.begun!({})).toHaveLength(1);
+      await openedAfter(store, 31 * DAY);
+      expect(await store.begun!({})).toEqual([]);
+    });
+
+    it("61 payments that failed leave no trouble: gone once their quotes ran out, and one that works is paid", async () => {
+      const { store } = await funded(1000);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      for (let i = 0; i < 61; i++) {
+        const quoted = await wallet.quote(mint.invoice(300));
+        mint.nextMelt = "refuse";
+        await expect(wallet.pay(quoted)).rejects.toThrow("Lightning payment failed");
+      }
+      expect(await store.begun!({})).toHaveLength(61);
+      const again = await openedAfter(store, 20 * 60);
+      expect(await store.begun!({})).toEqual([]);
+      const invoice = mint.invoice(300);
+      await again.pay(await again.quote(invoice));
+      expect(mint.paid).toContain(invoice);
+      expect(again.balance()).toBe(699);
+    }, 120_000);
+
+    it("a payment still on its way stays noted, never makes room, and gives its change once it arrives", async () => {
+      const { store } = await funded(1000);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      const quoted = await wallet.quote(mint.invoice(300));
+      mint.nextMelt = "cut";
+      await wallet.pay(quoted).catch(() => undefined);
+      await openedAfter(store, 40 * DAY);
+      await openedAfter(store, 80 * DAY);
+      expect((await store.begun!({})).map((one) => one.quote)).toEqual([(quoted.quote as { quote: string }).quote]);
+      mint.settlePending();
+      await openedAfter(store, 81 * DAY);
+      expect(await store.begun!({})).toEqual([]);
+    });
+
+    it("a mint that is down keeps nobody waiting, nor another mint's sats", async () => {
+      const down = await startMockMint();
+      const store = await splitLost(down);
+      const port = Number(new URL(down.url).port);
+      await down.close();
+      // Takes the connection and never answers.
+      const { createServer } = await import("node:net");
+      const sockets = new Set<import("node:net").Socket>();
+      const hole = createServer((socket) => void sockets.add(socket));
+      await new Promise<void>((done) => hole.listen(port, "127.0.0.1", done));
+      try {
+        const wallet = createEcashWallet({ ...store, load: async () => ({ ...(await store.load()), tokens: [] }) }, { now: () => Date.now() / 1000 + DAY, mendWaitMs: 4000 });
+        const began = Date.now();
+        await wallet.open();
+        expect(Date.now() - began).toBeLessThan(3000);
+        await wallet.mended();
+        expect(await store.begun!({})).toHaveLength(1);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        hole.close();
+      }
+    }, 30_000);
+
+    it("with the browser's locks, a payment still going in a second tab is left alone, and picked up once that tab is gone", async () => {
+      const held = new Set<string>();
+      const letGo = new Map<string, () => void>();
+      // One tab's going away lets go of its locks, whatever its work was doing.
+      const tab = { gone: () => {} };
+      const locks = {
+        async request(name: string, a: unknown, b?: (lock: object | null) => Promise<unknown>) {
+          const run = (b ?? a) as (lock: object | null) => Promise<unknown>;
+          if (held.has(name)) return run(null);
+          held.add(name);
+          const free = () => void held.delete(name);
+          letGo.set(name, free);
+          try {
+            return await run({ name });
+          } finally {
+            free();
+          }
+        }
+      };
+      tab.gone = () => letGo.forEach((free) => free());
+      const real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+      const { store } = await funded(1000);
+      Object.defineProperty(globalThis, "navigator", { value: { locks }, configurable: true });
+      const reached = globalThis.fetch;
+      try {
+        const paying = createEcashWallet(store);
+        await paying.open();
+        const quoted = await paying.quote(mint.invoice(300));
+        let split = () => {};
+        const signed = new Promise<void>((done) => (split = done));
+        // The mint has split; its answer never reaches the tab.
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const answer = await reached(input, init);
+          if (!String(input instanceof Request ? input.url : input).endsWith("/v1/swap")) return answer;
+          split();
+          return new Promise<Response>(() => {});
+        }) as typeof fetch;
+        void paying.pay(quoted).catch(() => undefined);
+        await signed;
+        globalThis.fetch = reached;
+        await openedAfter(store, 0);
+        await openedAfter(store, 40 * DAY);
+        expect(await store.begun!({}), "still going: left alone").toHaveLength(1);
+        expect((await store.begun!({}))[0]!.asked).toBeUndefined();
+        tab.gone();
+        expect((await openedAfter(store, 0)).balance()).toBe(1000);
+        expect(await store.begun!({})).toEqual([]);
+      } finally {
+        globalThis.fetch = reached;
+        if (real) Object.defineProperty(globalThis, "navigator", real);
+        else delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    });
+
     it("nothing is asked of a mint that can't be written down first", async () => {
       const { store } = await funded(1000);
       const wallet = createEcashWallet({ ...store, begun: () => Promise.reject(new Error("no room")) });
