@@ -220,7 +220,9 @@ export interface BitLoginClient {
    * application never sees the wallet. Call it from the user's own press.
    * Resolves with the proof of payment where the mint gave one (check it
    * against the invoice, or go by your own word from whoever made the
-   * invoice), or null if it was not paid.
+   * invoice), or null: not known to be paid. Mostly they said no. Where that
+   * isn't what it means, `options.why` is told first, so don't offer the
+   * press again before it has had its say.
    */
   pay(invoice: string, options?: AskOptions): Promise<{ preimage?: string } | null>;
   /**
@@ -301,7 +303,30 @@ export interface AskOptions {
    * this out, and the sign-in window is opened, as `signIn()` opens it.
    */
   show?: () => boolean | Promise<boolean>;
+  /**
+   * Called before the answer null. "declined": the person said no, and nothing was paid: the only one that is certain.
+   * "open": an earlier question of this page still stands in BitLogin's window, which was brought to the front, and
+   * this one was not put: say that it is finished there first. "unclear": anything else. It isn't confirmed, so look
+   * before you ask again.
+   */
+  why?: (reason: "declined" | "open" | "unclear") => void;
 }
+
+/** BitLogin's window with a question in it, for every client on this page: they all open it under the one name. */
+const SHOWN = Symbol.for("bitlogin:question-window");
+type Shown = { window: Window; mine: object; /** Its own signer's word: the question stands, and the window answers. */ stands: () => Promise<boolean> };
+const shownNow = (): Shown | null => {
+  const held = (globalThis as { [SHOWN]?: Shown | null })[SHOWN];
+  return held && !held.window.closed ? held : null;
+};
+const setShown = (shown: Shown | null): void => void ((globalThis as { [SHOWN]?: Shown | null })[SHOWN] = shown);
+/** The open question's window, brought to the front. False where there is none, or it crashed: then nothing is in the way. */
+const toFront = async (): Promise<boolean> => {
+  const shown = shownNow();
+  if (!shown || !(await shown.stands().catch(() => false))) return false;
+  shown.window.focus();
+  return true;
+};
 
 export interface BuyOptions extends AskOptions {
   /**
@@ -558,6 +583,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     },
     async signIn() {
       await introduce();
+      if (await toFront()) return false;
       // Without `noopener`: the window finds this page's frame through its link back to this page.
       const opened = window.open(`${at}/connect/`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
       if (!opened) return false;
@@ -589,6 +615,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     },
     async switchAccount() {
       await introduce();
+      if (await toFront()) return false;
       const opened = window.open(`${at}/connect/#switch`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
       if (!opened) return false;
       return new Promise<boolean>((resolve) => {
@@ -797,6 +824,12 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   async function askThePerson(message: Record<string, unknown>, options?: AskOptions, /** An answer at once, with no question, is the answer. */ direct = false): Promise<Record<string, unknown> | null> {
     if (!raw.unlocked) return null;
     await introduce();
+    const nothing = (why: "declined" | "open" | "unclear"): null => {
+      options?.why?.(why);
+      return null;
+    };
+    // Another client's, on this page: its signer is another, and knows nothing of this one's question.
+    if (!direct && !options?.show && (await toFront())) return nothing("open");
     const id = newId();
     const answer = (waitMs: number) =>
       new Promise<Record<string, unknown> | null>((resolve) => {
@@ -809,8 +842,12 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     const first = answer(8000);
     post({ ...message, id });
     const got = await first;
+    if (got?.t === "refused" && got.why === "open") {
+      shownNow()?.window.focus();
+      return nothing("open");
+    }
     if (direct && got && got.t !== "asking") return got;
-    if (got?.t !== "asking") return null;
+    if (got?.t !== "asking") return nothing("unclear");
     // The answer comes later, under the same id, once they have answered on BitLogin's page.
     const second = answer(ASK_WAIT_MS + 10_000);
     let shown = false;
@@ -820,15 +857,22 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       shown = false;
     }
     // Without `noopener`, as for signing in: the window finds this page's frame through its link back to this page.
-    if (!shown && !window.open(`${at}/connect/`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent))) {
+    const opened = shown ? null : window.open(`${at}/connect/`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
+    if (!shown && !opened) {
       const pending = waiting.get(id);
       if (pending) {
         clearTimeout(pending.timer);
         waiting.delete(id);
       }
-      return null;
+      return nothing("unclear");
     }
-    return second;
+    const mine = {};
+    if (opened && ["pay", "tip", "buy", "propose", "sign"].includes(String(message.t))) setShown({ window: opened, mine, stands: async () => (await request({ t: "standing" })).open === true });
+    const reply = await second;
+    // Kept while its window goes on with a payment this page stopped waiting for.
+    if (shownNow()?.mine === mine && reply !== null) setShown(null);
+    if (reply === null || reply.t === "refused") return nothing(reply?.why === "declined" ? "declined" : "unclear");
+    return reply;
   }
 
   /** Listen until `listener` returns true. */

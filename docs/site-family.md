@@ -152,8 +152,8 @@ Less than a site's own grant, where the two differ:
 | Reserved kinds (§SW9) | Only at the named address | Only at the named address, through that address's own grant |
 | How long | Until taken back (since 2026-12-04; was 30 days known, 7 unknown) | Until taken back or signed out of anywhere in it (since 2026-12-04; was 30 days known, 7 otherwise) |
 
-- **The counts are the family's,** not each site's. Two passes a minute
-  and ten an hour (§SW16), three notes a burst and twenty an hour, shared
+- **The counts are the family's,** not each site's. Ten passes a minute
+  and 120 an hour (§SW16; two and ten until 2026-12-22), three notes a burst and twenty an hour, shared
   by every site in the family. Otherwise a family of fifty sites would
   have fifty times the limit.
 - **A site's own grant wins.** Where an origin has its own grant, that is

@@ -7,7 +7,7 @@
  * Stand-in relays, BitUnlock's API stood in with pretend sats, and a throwaway account.
  */
 import { createServer, type Server } from "node:http";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1420,6 +1420,168 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
       selling = unlock;
       await browser.close();
       await shop.close();
+      await mint.close();
+    }
+  }, 420_000);
+
+  it("a panel put away holds up the next question only while money is on its way (embedded/openAsk.ts)", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      // A page that sleeps hears what was said to it when it wakes. Before its own code: listeners are called in order.
+      await context.addInitScript(() => {
+        const w = window as any;
+        w.held = [];
+        window.addEventListener("message", (e) => {
+          if (!w.asleep || e.origin !== location.origin) return;
+          e.stopImmediatePropagation();
+          w.held.push(e);
+        });
+        // In a site's signer: each time it asks its window how the question stands, and when that was answered.
+        if (!location.pathname.startsWith("/signer/")) return;
+        w.asked = [];
+        const wait = window.setTimeout.bind(window);
+        w.setTimeout = (run: any, ms?: number, ...rest: any[]) => {
+          if (ms === 700) w.asked.push({ at: performance.now(), answered: null, how: null });
+          return wait(run, ms, ...rest);
+        };
+        window.addEventListener("message", (e) => {
+          const last = w.asked.at(-1);
+          if (e.origin === location.origin && e.data?.t === "there" && last && last.answered === null) Object.assign(last, { answered: Math.round(performance.now() - last.at), how: e.data.how });
+        });
+      });
+      const page = await made(context);
+      await fundWallet(context, mint);
+      const panel = page.frameLocator("#panel");
+      let at = "";
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      const heard = (id: string) => inWorld().evaluate((i) => (window as any).heard.filter((m: any) => m.id === i).map((m: any) => ({ t: m.t, why: m.why, words: m.words })), id);
+      const kinds = async (id: string) => (await heard(id)).map((m) => m.t);
+      const putAway = () => page.evaluate(() => (window as any).hidePanel());
+      const asks = (id: string, sats: number) => inWorld().evaluate(([i, invoice]) => (window as any).ask(i, { t: "pay", invoice }), [id, mint.invoice(sats)] as const);
+      const shows = async (sats: number) => {
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+        await panel.locator('[data-ecash="confirm"]').waitFor({ state: "visible", timeout: 60_000 });
+        await expect.poll(() => panel.locator("#ecash-pay-amount").textContent(), { timeout: 20_000 }).toBe(String(sats));
+      };
+      /** In a world of its own, which may ask twice a minute: a first payment of 10 sats, pressed. */
+      const pressed = async () => {
+        at = await freshWorld();
+        await page.evaluate((to) => (window as any).goTo(to), at);
+        await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+        await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+        await asks("one", 10);
+        await expect.poll(() => kinds("one"), { timeout: 30_000 }).toEqual(["asking"]);
+        await shows(10);
+        await page.waitForTimeout(1200);
+        const before = mint.requests.filter((r) => /melt\/bolt11/u.test(r)).length;
+        await panel.locator("#ecash-pay-yes").click();
+        await expect.poll(() => mint.requests.filter((r) => /melt\/bolt11/u.test(r)).length, { timeout: 30_000 }).toBeGreaterThan(before);
+      };
+      const nextIsPut = async () => {
+        await asks("two", 11);
+        await expect.poll(() => kinds("two"), { timeout: 10_000 }).toEqual(["asking"]);
+        expect((await heard("one")).at(-1)).toMatchObject({ t: "refused", why: "unclear" });
+        await shows(11);
+        await putAway();
+      };
+
+      // ---- Put away after the press, before its site's page answered: nothing is paid, then or later.
+      at = await freshWorld();
+      await page.evaluate((to) => (window as any).goTo(to), at);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+      await asks("one", 10);
+      await expect.poll(() => kinds("one"), { timeout: 30_000 }).toEqual(["asking"]);
+      await shows(10);
+      await page.waitForTimeout(1200);
+      const signer = page.frames().find((f) => f.url().includes("/signer/") && f.parentFrame() === inWorld())!;
+      await signer.evaluate(() => { (window as any).asleep = true; });
+      await panel.locator("#ecash-pay-yes").click();
+      await page.waitForTimeout(500);
+      await putAway();
+      await signer.evaluate(() => {
+        const w = window as any;
+        w.asleep = false;
+        for (const e of w.held.splice(0)) window.dispatchEvent(new MessageEvent("message", { data: e.data, origin: e.origin, source: e.source }));
+      });
+      await expect.poll(() => kinds("one"), { timeout: 30_000 }).toEqual(["asking", "refused"]);
+      await page.waitForTimeout(3000);
+      expect(mint.requests.filter((r) => /melt\/bolt11/u.test(r))).toEqual([]);
+
+      // ---- Nobody knows how it ended, and Close: the next is put.
+      mint.nextMelt = "cut";
+      await pressed();
+      await panel.locator("#ecash-error").filter({ hasText: "Check your wallet in a few minutes before you pay again." }).waitFor({ timeout: 60_000 });
+      await panel.locator("#ecash-pay-no").click();
+      await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "close"));
+      await putAway();
+      expect(await kinds("one"), "nothing is said while nothing else is asked").toEqual(["asking"]);
+      await nextIsPut();
+
+      // ---- Put away while it pays: held up, and told why. Once the wait is over with no word from the mint, it isn't.
+      // The one before is settled first, so this one is really on its way: the mint says so.
+      // BITLOGIN_TRIAL=as-before leaves out both that and the slow panel, as this case was until 2026-12-22.
+      const asBefore = process.env.BITLOGIN_TRIAL === "as-before";
+      if (!asBefore) {
+        mint.settlePending();
+        expect(mint.onItsWay()).toBe(0);
+      }
+      mint.nextMelt = "silent";
+      await pressed();
+      if (!asBefore) await expect.poll(() => mint.onItsWay(), { timeout: 5000 }).toBe(1);
+      await putAway();
+      // The panel is slow: it hears nothing for a second and a half after it is first asked. It still holds the next up.
+      const slow = page.frames().find((f) => f.url().includes("/connect/panel/"))!;
+      if (!asBefore) await slow.evaluate(() => {
+        const w = window as any;
+        w.asleep = true;
+        const wakes = setInterval(() => {
+          if (!w.held.length) return;
+          clearInterval(wakes);
+          setTimeout(() => {
+            w.asleep = false;
+            for (const e of w.held.splice(0)) window.dispatchEvent(new MessageEvent("message", { data: e.data, origin: e.origin, source: e.source }));
+          }, 1500);
+        }, 20);
+      });
+      /** What the paying screen says, how many payments the mint has on their way, and how each question went. */
+      const seen = async () => ({
+        title: await slow.evaluate(() => document.getElementById("ecash-confirm-title")?.textContent),
+        error: await slow.evaluate(() => document.getElementById("ecash-error")?.textContent),
+        onItsWay: mint.onItsWay(),
+        asked: await page.frames().find((f) => f.url().includes("/signer/") && f.parentFrame() === inWorld())!.evaluate(() => (window as any).asked.map(({ answered, how }: any) => ({ answered, how })))
+      });
+      const atFirst = await seen();
+      await asks("early", 11);
+      const early = await expect
+        .poll(() => heard("early"), { timeout: 10_000 })
+        .toEqual([{ t: "refused", why: "open", words: "A payment is still on its way. Try again in a moment." }])
+        .then(() => null, (error: unknown) => ({ error }));
+      const how = JSON.stringify({ early: early ? "red" : "green", before: atFirst, after: await seen() });
+      if (process.env.BITLOGIN_TIMES) await appendFile(process.env.BITLOGIN_TIMES, `${how}\n`);
+      if (early) throw new Error(`The next question was not held up. ${how}`, { cause: early.error });
+      expect(await kinds("one")).toEqual(["asking"]);
+      await page.waitForTimeout(95_000);
+      await nextIsPut();
+      mint.settlePending();
+
+      // ---- Put away while it pays, and it goes through: its site hears so.
+      let answers = () => {};
+      const gate = new Promise<void>((done) => (answers = done));
+      await context.route(/\/melt\/bolt11$/u, async (route) => {
+        const response = await route.fetch();
+        await gate;
+        await route.fulfill({ response }).catch(() => undefined);
+      });
+      await pressed();
+      await putAway();
+      expect(await kinds("one")).toEqual(["asking"]);
+      answers();
+      await expect.poll(() => kinds("one"), { timeout: 60_000 }).toEqual(["asking", "paid"]);
+    } finally {
+      await browser.close();
       await mint.close();
     }
   }, 420_000);

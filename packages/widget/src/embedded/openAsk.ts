@@ -1,0 +1,59 @@
+/**
+ * One question of a page at a time, where money or a note is at stake (docs/sign-in-window.md §SW20): it is finished in
+ * BitLogin's window before the next is put. A second one is refused as "open" for as long as the first stands there.
+ */
+import { ASK_WAIT_MS, type Asked, type HowItStands } from "./policy.js";
+
+/** What a second question may not end. Anything else is ended by the next, as before: nothing of it is lost. */
+const KEPT: readonly Asked["what"][] = ["pay", "tip", "buy", "sign", "post"];
+/** The latest a payment may begin, after the question: a page's client stops waiting soon after ASK_WAIT_MS. */
+export const BEGIN_WITHIN_MS = ASK_WAIT_MS - 30_000;
+
+export interface Standing {
+  what: Asked["what"];
+  /** When it was asked, in milliseconds. */
+  at: number;
+  /** BitLogin's window or panel that was told of it. A browser says of any window whether it is closed. */
+  shownIn?: { readonly closed?: boolean } | null;
+  /** The person pressed, and money may be on its way. */
+  begun?: boolean;
+}
+const isShown = (q: Standing): boolean => !!q.shownIn && q.shownIn.closed !== true;
+
+/** How long a press waits for the page's signer. Long, for a slow phone: it has answered this window once already. */
+export const BEGIN_WAIT_MS = 15_000;
+/** How long BitLogin's window has to say it is there. A press on a page opens a window for only a moment after it. */
+export const THERE_MS = 700;
+/**
+ * How often it is asked before it counts as gone. Once pressed, money may be on its way in a window that is only slow:
+ * it is asked four times. One after another, each with its own THERE_MS: a page held up once uses up only one.
+ */
+export const asksOf = (q: Standing | null): number => (q?.begun ? 4 : 1);
+/** The first answer of up to `times` tries, or null. Counted anew after each: it may be pressed during the first. */
+export const firstOf = async <T>(times: () => number, ask: () => Promise<T | null>): Promise<T | null> => {
+  let said: T | null;
+  let tries = 0;
+  do said = await ask();
+  while (said === null && ++tries < times());
+  return said;
+};
+/** For a page whose client doesn't know these reasons, and shows words where it is given some. */
+export const OPEN_WORDS = "Finish what's open in BitLogin first.";
+/** The panel was put away while it pays: there is nothing on screen to finish. */
+export const PAYING_WORDS = "A payment is still on its way. Try again in a moment.";
+export const UNCLEAR_WORDS = "This may have been paid. Check your wallet before you try again.";
+const MONEY: readonly Asked["what"][] = ["pay", "tip", "buy"];
+/** What the page is told of a question that was pressed, where how it ended isn't known. */
+export const unclear = (what: Asked["what"]) => ({ why: "unclear" as const, ...(MONEY.includes(what) ? { words: UNCLEAR_WORDS } : {}) });
+
+/** Whether this question holds up the next one. One nobody was shown, or whose window was closed, doesn't. */
+export const holdsUp = (q: Standing | null): boolean => !!q && KEPT.includes(q.what) && isShown(q);
+
+/** Whether a payment for it may begin now: only from the window it was shown in, and while the page still waits. */
+export const mayBegin = (q: Standing | null, from: unknown, now: number): boolean => !!q && q.shownIn === from && now - q.at <= BEGIN_WITHIN_MS;
+
+/** Its time is up, but it was pressed and its window is still there: how it ends is still to be heard. */
+export const waitsOn = (q: Standing | null): boolean => !!q?.begun && isShown(q);
+
+/** What the next question's page is told, by how the earlier one stands in its window. Null: it holds nothing up. */
+export const heldUpWords = (how: HowItStands | null): string | null => (how === "shown" ? OPEN_WORDS : how === "paying" ? PAYING_WORDS : null);

@@ -27,6 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
+import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
 import { isListAsked } from "./guests.js";
@@ -54,7 +55,7 @@ import {
   heldReceipts,
   answerHave,
   prepareAsked,
-  type Asked,
+  type Asked, type HowItStands,
   type LookRefusal,
   type ItemNote,
   createSignGate,
@@ -171,7 +172,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
@@ -179,9 +180,44 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const dropPending = () => {
     if (!pending) return;
     clearTimeout(pending.timer);
-    const { id } = pending;
+    const { id, begun, ask } = pending;
     pending = null;
-    if (site) window.parent.postMessage(signerMessage({ t: "refused", id }), site);
+    // Pressed already: how it ended isn't known here, and "no" may not be true.
+    if (site) window.parent.postMessage(signerMessage({ t: "refused", id, ...(begun ? unclear(ask.what) : {}) }), site);
+  };
+  const standing = () => pending && { what: pending.ask.what, at: pending.at, begun: pending.begun === true, shownIn: (pending.shownIn ?? null) as { closed?: boolean } | null };
+  /** Nobody answered in time. One that was pressed is waited for as long as its window is there. */
+  const timeUp = (id: string): void => {
+    if (pending?.id !== id) return;
+    if (!waitsOn(standing())) return dropPending();
+    void howItStands().then((how) => {
+      if (pending?.id !== id) return;
+      if (heldUpWords(how)) pending.timer = setTimeout(() => timeUp(id), 5000);
+      else dropPending();
+    });
+  };
+  /** Asked of the window itself: a browser calls a crashed one open, and a panel put away is kept by its client. Null: no answer. */
+  const listening = new Set<(source: MessageEventSource, nonce: string, how: HowItStands) => void>();
+  const howItStands = (): Promise<HowItStands | null> => firstOf(() => asksOf(standing()), askedOnce);
+  const askedOnce = (): Promise<HowItStands | null> =>
+    new Promise((done) => {
+      const [shownIn, nonce] = [pending?.shownIn as Window | undefined, pending?.shownAs];
+      if (!shownIn || !nonce) return done(null);
+      const end = (how: HowItStands | null) => {
+        clearTimeout(timer);
+        listening.delete(heard);
+        done(how);
+      };
+      const heard = (source: MessageEventSource, said: string, how: HowItStands) => void (source === shownIn && said === nonce && end(how));
+      const timer = setTimeout(() => end(null), THERE_MS);
+      listening.add(heard);
+      shownIn.postMessage(handoffMessage({ t: "there", nonce }), me);
+    });
+  /** What the next question is told where a payment or a note holds it up: null where nothing does. */
+  const stands = async (): Promise<string | null> => {
+    if (!holdsUp(standing())) return null;
+    const words = heldUpWords(await howItStands());
+    return holdsUp(standing()) ? words : null;
   };
   /** The hand-off in flight: the window that asked, and the word it gave. */
   let asking: { nonce: string; from: MessageEventSource } | null = null;
@@ -436,6 +472,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const say = (reply: SignerReply) => {
     if (site) window.parent.postMessage(signerMessage(reply), site);
   };
+  /** An earlier question still stands in BitLogin's window: this one is not put, and that one goes on. */
+  const isOpen = (id: string, words: string): void => say({ t: "refused", id, why: "open", words });
   /**
    * Take up again what is kept now, from nothing: after this frame's page declared a set, or after another signer
    * frame at this address changed what is kept (a page may hold two: an application's client and a family site's
@@ -556,6 +594,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "buy" && !buyingOpenAt(me)) return;
     await remember();
     if (ask.t === "state") return say(state(ask.id));
+    if (ask.t === "standing") return say({ t: "standing", id: ask.id, open: (await stands()) !== null });
     if (ask.t === "lock") {
       // A payment this frame is making is finished first (paymentGate.ts).
       await vrHandler.paymentsOver();
@@ -776,7 +815,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const id = ask.id;
       const review = crypto.randomUUID();
       const question: Asked = { what: "backlog", request: ask.request, review };
-      pending = { id, ask: question, reviewUntil: Math.min(until * 1000, Date.now() + ASK_WAIT_MS), timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: question, at: Date.now(), reviewUntil: Math.min(until * 1000, Date.now() + ASK_WAIT_MS), timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -793,10 +832,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const read = withBytes ? await readLookBytes(ask.look, ask.model, Date.now() / 1000) : readLookAsk(ask.look, ask.model);
       if ("why" in read) return no(read.why);
       if (!askGates.look.take(Date.now())) return no("slow");
+      const heldUp = await stands();
+      if (heldUp) return isOpen(ask.id, heldUp);
       dropPending();
       const id = ask.id;
       const asked: Asked = "event" in read ? { what: "look", event: read.event, ...(read.files.length ? { files: read.files } : {}) } : { what: "look", event: buildLookNote(read.parts, read.model, Date.now() / 1000) };
-      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: asked, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -811,9 +852,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const read = await readItemAsk(ask.item, ask.model, ask.thumb, Date.now() / 1000);
       if ("why" in read) return no(read.why);
       if (!askGates.item.take(Date.now())) return no("slow");
+      const heldUp = await stands();
+      if (heldUp) return isOpen(ask.id, heldUp);
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "item", event: read.event as ItemNote, files: read.files }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: { what: "item", event: read.event as ItemNote, files: read.files }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -834,11 +877,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // every answer is a press on BitLogin's page, and what is signed there is signed by BitLogin's own session.
       // Not a wallet: an application asks for one through the widget, at its own address.
       const asked: Asked | null = app && ask.t === "wallet" ? null : ask.t === "wallet" ? { what: "wallet" } : ask.t === "pay" ? { what: "pay", invoice: ask.invoice } : ask.t === "tip" ? { what: "tip", sats: ask.sats, ...(ask.to ? { to: ask.to } : {}) } : ask.t === "buy" ? { what: "buy", listing: ask.listing } : ask.t === "guests" ? (app ? null : { what: "guests", world: ask.world, list: (ask.list as never) ?? null, change: ask.change, key: ask.key, none: ask.none }) : ask.t === "file-pick" ? { what: "pick" } : ask.t === "file-save" ? { what: "save", name: ask.name, type: ask.type, bytes: ask.bytes, private: ask.private } : ((event) => (event ? { what: "sign", event } : null))(prepareAsked(ask.event, site, Date.now() / 1000));
+      // One question at a time: a new one ends the one before it, unless that is a payment or a note still shown.
+      const heldUp = asked && (await stands());
+      if (heldUp) return isOpen(ask.id, heldUp);
       if (!asked || !askGates[asked.what].take(Date.now())) return refuse();
-      // One question at a time: a new one ends the one before it.
       dropPending();
       const id = ask.id;
-      pending = { id, ask: asked, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: asked, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
 
@@ -850,10 +895,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const record = ask.t === "read" && typeof ask.event === "object" && ask.event ? (ask.event as { kind?: unknown; created_at?: unknown }) : null;
       if (visitor && record && typeof record.kind === "number" && MONEY_RECORD_KINDS.includes(record.kind)) {
         if (!wantedAsks || !pubkey || !askGates.unseal.take(Date.now())) return refuse();
+        const heldUp = await stands();
+        if (heldUp) return isOpen(ask.id, heldUp);
         dropPending();
         const id = ask.id;
         const created = typeof record.created_at === "number" && Number.isInteger(record.created_at) && record.created_at >= 0 ? record.created_at : 0;
-        pending = { id, ask: { what: "unseal", kind: record.kind, created }, sealed: record, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+        pending = { id, ask: { what: "unseal", kind: record.kind, created }, sealed: record, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
         return say({ t: "asking", id });
       }
       try {
@@ -891,9 +938,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A visitor with no grant here: "are you sure?" on BitLogin's page first (docs/no-allow.md NA2).
       if (visitor && !noAsk) {
         if (!askGates.follow.take(Date.now())) return refuse();
+        const heldUp = await stands();
+        if (heldUp) return isOpen(ask.id, heldUp);
         dropPending();
         const id = ask.id;
-        pending = { id, ask: { what: "follow", ...(ask.add ? { add: ask.add } : { remove: ask.remove! }) }, list: ask.list, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+        pending = { id, ask: { what: "follow", ...(ask.add ? { add: ask.add } : { remove: ask.remove! }) }, list: ask.list, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
         return say({ t: "asking", id });
       }
       try {
@@ -1015,16 +1064,20 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (visitor && app && prepared.kind === 5) {
       const asked = prepareAsked(ask.event, site, now / 1000);
       if (!wantedAsks || !asked || !askGates.sign.take(now)) return refuse();
+      const heldUp = await stands();
+      if (heldUp) return isOpen(ask.id, heldUp);
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "sign", event: asked }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: { what: "sign", event: asked }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
     if (visitor && !noAsk && !app && !guest && prepared.kind === 1) {
       if (!askGates.post.take(now)) return refuse();
+      const heldUp = await stands();
+      if (heldUp) return isOpen(ask.id, heldUp);
       dropPending();
       const id = ask.id;
-      pending = { id, ask: { what: "post", event: prepared }, timer: setTimeout(() => pending?.id === id && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: { what: "post", event: prepared }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
       return say({ t: "asking", id });
     }
     const kind = app ? limitClass(prepared.kind) : "note";
@@ -1109,21 +1162,39 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         if (pending?.reviewUntil !== undefined && Date.now() >= pending.reviewUntil) dropPending();
         asking = { nonce: msg.nonce, from: e.source };
       lastWindow = asking;
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending ? { ask: pending.ask, pubkey } : {}) });
+        // Pressed, and another hello from the same window. Loaded anew, the page that was paying is gone and can't say how
+        // it ended. A panel kept by its client is the same page still, and answers.
+        if (pending?.begun && pending.shownIn === e.source && pending.shownAs !== msg.nonce) {
+          const was = pending;
+          void howItStands().then((how) => how === null && pending === was && dropPending());
+        }
+        if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, shownAs: msg.nonce });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }
       return;
     }
+    if (msg.t === "there") {
+      for (const heard of [...listening]) heard(e.source, msg.nonce, msg.how ?? "shown");
+      return;
+    }
+    if (msg.t === "begin") {
+      const ok = pending?.shownAs === msg.nonce && msg.world === site && !!pubkey && mayBegin(standing(), e.source, Date.now());
+      if (ok) pending!.begun = true;
+      return back({ t: "begun", nonce: msg.nonce, ok });
+    }
     if (msg.t === "answer") {
       // Only from the window that said hello, with the word it gave, and for the site this is really in.
-      if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
+      // Or from the window it was pressed in, where another has said hello since.
+      const pressedThere = !!pending?.begun && pending.shownIn === e.source && pending.shownAs === msg.nonce;
+      if ((!pressedThere && (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || pending?.begun)) || msg.world !== site) return;
       const was = pending;
       // A review can outlive its request. Even an old "no" must never answer a later question.
       if (!was || !pubkey || msg.review !== (was.ask.what === "backlog" ? was.ask.review : undefined)) return back({ t: "done", nonce: msg.nonce, ok: false });
       clearTimeout(was.timer);
       pending = null;
-      let reply: SignerReply = { t: "refused", id: was.id };
+      let reply: SignerReply = { t: "refused", id: was.id, ...(msg.declined ? { why: "declined" as const } : was.begun ? unclear(was.ask.what) : {}) };
       if (was.ask.what === "backlog" && msg.backlog && was.ask.request.owner === pubkey && Date.now()/1000 < until) {
         const result = checkedBacklogResult(was.ask.request, msg.backlog);
         if (result) reply = { t: "backlog-result", id: was.id, result };
