@@ -7,6 +7,13 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · Switching accounts finishes a payment first
+
+- Choosing another account, or adding one, while BitLogin is paying in any of its tabs, windows or panels says
+  "Finishing your payment, then switching you." and does so, as signing out does. `switchAccount` and `addAccount` of the
+  headless signer take a `waiting` callback, told when there is a payment to wait for.
+- Signing out and switching wait for sats being received or added as for a payment.
+
 ## Unreleased · "Lock now" during a payment asks first
 
 - With a payment going, "Lock now" says "A payment is still going. It will be finished after you unlock.", with "Lock

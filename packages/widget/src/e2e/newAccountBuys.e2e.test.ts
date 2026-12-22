@@ -726,7 +726,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
 
   const FINISHING = "Finishing your payment, then signing you out.";
   /** A world asks to buy a new listing, in BitLogin's own window. The mint's answer to the payment waits for `answer`. */
-  const beginsPaying = async (context: BrowserContext, shop: MockUnlock, d: string) => {
+  /** `notAs`: several accounts are kept, so a new site asks which one; the other than this one is taken. */
+  const beginsPaying = async (context: BrowserContext, shop: MockUnlock, d: string, notAs = "") => {
     const listing = shop.listing({ d, priceSats: 500, title: "A lamp" });
     await publish(listing.event);
     const at = await freshWorld();
@@ -737,6 +738,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     const opened = context.waitForEvent("page");
     await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
     const view = await opened;
+    if (notAs) await view.locator(`#accounts button:not([data-pubkey="${notAs}"])`).click();
     await view.locator("#shop-yes").waitFor({ state: "visible" });
     let answer = () => {};
     const gate = new Promise<void>((done) => (answer = done));
@@ -865,6 +867,55 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await mint.close();
     }
   }, 480_000);
+
+  it("switching account in another tab while a purchase is being paid: it is finished first, then switched", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      // ---- Two accounts kept in this browser: the second one buys.
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      const adding = await ownPage(context);
+      await adding.page.locator('bitlogin-auth [data-action="goto-accounts"]').first().click();
+      await adding.page.locator('bitlogin-auth [data-action="account-add"]').click();
+      await adding.out.waitFor();
+      await adding.page.close();
+      await made(context);
+      await fundWallet(context, mint);
+      const own = await ownPage(context);
+      await own.page.locator('bitlogin-auth [data-action="goto-accounts"]').first().click();
+      const other = own.page.locator('bitlogin-auth [data-action="account-switch"]');
+      const first = await other.getAttribute("data-pubkey");
+      const buying = await beginsPaying(context, shop, "a-lamp-switched", first!);
+      await buying.pay();
+
+      await other.click();
+      const words = own.page.getByText("Finishing your payment, then switching you.").first();
+      await words.waitFor();
+      if (SHOTS) await own.page.screenshot({ path: join(SHOTS, "finishing-then-switching.png") });
+      await own.page.waitForTimeout(3000);
+      expect(await words.isVisible(), "not switched while it is paid").toBe(true);
+      expect(mint.paid).toEqual([]);
+
+      buying.answer();
+      const told = (await (await buying.world.waitForFunction(() => (window as any).heard.find((m: any) => m.id === "s1" && m.t !== "asking"), undefined, { timeout: 120_000 })).jsonValue()) as Record<string, any>;
+      expect(told.t).toBe("bought");
+      await words.waitFor({ state: "hidden", timeout: 60_000 });
+      await own.page.locator('bitlogin-auth [data-action="goto-accounts"]').first().click();
+      await own.page.locator(`bitlogin-auth .account-row.current[data-account="${first}"]`).waitFor();
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === buying.listing.coordinate);
+      expect(orders.map((o) => o.state)).toEqual(["fulfilled"]);
+      expect(orders[0]!.buyerPubkey, "bought by the one who paid").not.toBe(first);
+      expect([...mint.paid].sort()).toEqual(orders[0]!.legs.map((leg) => leg.paymentRequest).sort());
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 420_000);
 
   /** BitLogin's own page, with a PIN lock turned on. */
   const withLock = async (context: BrowserContext, PIN: string) => {

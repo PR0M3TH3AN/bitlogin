@@ -1899,7 +1899,7 @@ const switchTo = async (pubkey) => {
   status("Switching.");
   let result = null;
   try {
-    result = await (await theWorker()).switchAccount(pubkey);
+    result = await (await theWorker()).switchAccount(pubkey, () => status("Finishing your payment, then switching you."));
   } catch {
     result = null;
   }
@@ -1922,7 +1922,7 @@ const switchTo = async (pubkey) => {
 const addAccount = async () => {
   $("choose").hidden = true;
   try {
-    await (await theWorker()).addAccount();
+    await (await theWorker()).addAccount(() => status("Finishing your payment, then switching you."));
   } catch {
     return status(`That didn't work. Close this ${here} and try again.`);
   }

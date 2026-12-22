@@ -126,6 +126,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private signingOut = false;
   /** Signing out waits for a payment under way in this browser, in any of BitLogin's pages (paymentGate.ts). */
   private finishingPayment = false;
+  /** Another account was chosen while a payment is going: it is finished first. */
+  private switchWaits = false;
   /** "Lock now" pressed during a payment: asked whether to wait for it, then waiting. */
   private lockAsks: "" | "asked" | "waiting" = "";
   private presses: HeldPress | null = null;
@@ -652,10 +654,11 @@ export class BitLoginAuthElement extends HTMLElement {
    */
   async switchAccount(pubkey: string): Promise<void> {
     if (!pubkey || this.altSigner || pubkey === this.session?.publicKey) return this.goto(this.session ? "dashboard" : "welcome");
+    if (this.switchWaits) return;
     this.errorMessage = undefined;
     let result;
     try {
-      result = await this.worker.accountsSwitch(pubkey);
+      result = await this.switchAfterPayments(() => this.worker.accountsSwitch(pubkey));
     } catch {
       this.errorMessage = "That account could not be opened here.";
       return this.render();
@@ -678,9 +681,29 @@ export class BitLoginAuthElement extends HTMLElement {
     void this.refreshAccounts();
   }
 
+  /** As a sign-out does (paymentGate.ts): a payment in any of BitLogin's pages is finished first, and that is said. */
+  private async switchAfterPayments<T>(change: () => Promise<T>): Promise<T> {
+    try {
+      return await afterPayments(change, {
+        waiting: () => {
+          this.switchWaits = true;
+          this.render();
+        },
+        save: () => this.worker.paySettingsLoad()
+      });
+    } finally {
+      this.switchWaits = false;
+    }
+  }
+
+  private renderSwitchWaits(): string {
+    return this.switchWaits ? `<p role="status"><span class="spinner"></span>Finishing your payment, then switching you.</p>` : "";
+  }
+
   /** Make room to sign in as another account. Everyone kept here stays kept. */
   private async addAccount(): Promise<void> {
-    await this.worker.accountsAdd();
+    if (this.switchWaits) return;
+    await this.switchAfterPayments(() => this.worker.accountsAdd());
     this.endSession();
     this.goto("welcome");
     void this.refreshAccounts();
@@ -707,7 +730,7 @@ export class BitLoginAuthElement extends HTMLElement {
         return account.active
           ? `<div class="account-row current" data-account="${escapeHtml(account.pubkey)}">${row}<span class="small">Signed in</span></div>`
           : `<div class="account-line">
-               <button class="account-row" type="button" data-action="account-switch" data-pubkey="${escapeHtml(account.pubkey)}" data-account="${escapeHtml(account.pubkey)}">${row}</button>
+               <button class="account-row" type="button" data-action="account-switch" data-pubkey="${escapeHtml(account.pubkey)}" data-account="${escapeHtml(account.pubkey)}" ${this.switchWaits ? "disabled" : ""}>${row}</button>
                ${others ? "" : `<button class="link" type="button" data-action="account-remove" data-pubkey="${escapeHtml(account.pubkey)}">Remove from this device</button>`}
              </div>`;
       })
@@ -3663,8 +3686,9 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderScreenHead("Accounts on this device", "goto-dashboard")}
           <p class="sub">Each is a separate account, with its own password and recovery phrase. Switching needs no password: they are kept on this device.</p>
           ${this.renderError()}
+          ${this.renderSwitchWaits()}
           <div class="account-list">${this.renderAccountRows(false)}</div>
-          <button class="secondary" type="button" data-action="account-add">Add another account</button>
+          <button class="secondary" type="button" data-action="account-add" ${this.switchWaits ? "disabled" : ""}>Add another account</button>
           <p class="small">To remove the account that is signed in, log out of it.</p>
         `;
 
