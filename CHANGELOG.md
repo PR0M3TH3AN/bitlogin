@@ -12,6 +12,8 @@ would plausibly want. Newest first.
   is made on the browser's own copy and sent later, as before. `put` also takes a function that finds or makes the folder.
 - Of several copies of a folder, on relays and in the browser, the one changed last is taken, whenever each was sent. It
   is sent again to relays where an earlier one has the later date.
+- Tabs of one browser make changes in turn. `FilesStore` takes an optional `pubkey` for it.
+- `put` tries its change before it uploads, and deletes what it sent where the change is refused afterwards.
 
 ## Unreleased · What a site has signed is counted in one place
 

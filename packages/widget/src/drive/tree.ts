@@ -240,6 +240,8 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       const seen = new Set<string>();
       return files.filter((file) => !stillNamed(file.sha256) && !seen.has(file.sha256) && !!seen.add(file.sha256));
     },
+    /** Whether any file here names these bytes. */
+    names: (sha256: string): boolean => stillNamed(sha256),
     addFile(to: string, file: Omit<DriveFile, "id" | "at">): DriveFile {
       const f = folder(to);
       room(f);

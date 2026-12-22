@@ -75,6 +75,15 @@ one after another. Of several copies of a folder, on relays and in this browser,
 each was sent. With no relay answering, a change is made on the browser's own copy and sent later; where that copy lacks
 a folder known here, or the top folder was never read and a file would go into it, the change is refused.
 
+Tabs of one browser take turns (`navigator.locks`, by the account): one reads, changes and saves before the next reads.
+A change that has waited 45 seconds for its turn is refused. Two devices, and a frame with its own storage, take no turns
+with each other: there the later change to a folder wins, as above.
+
+**An upload whose change is refused.** The change is tried before anything is sent or paid. If it is refused after the
+upload all the same (the folder was removed elsewhere meanwhile), the bytes just sent are deleted from their servers.
+They stay where any file here names them, where the server had them before, where it isn't known whether the change was
+saved, and, for a public file, where no relay has answered since.
+
 ## F4. Public and private
 
 - **Public:** uploaded as it is. Anyone with its link

@@ -3,7 +3,7 @@
  * index (tree.ts), the servers (blossom.ts) and where the index is kept
  * (worker/driveStore.ts), brought together. Runs on a page of BitLogin's own.
  */
-import { BlossomError, checkUpload, deleteBlob, downloadBlob, openFile, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type UploadCheck } from "./blossom.js";
+import { BlossomError, checkUpload, deleteBlob, downloadBlob, lacksBlob, openFile, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type UploadCheck } from "./blossom.js";
 import { cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
 import type { DriveSave, DriveState, RankedServer } from "../worker/driveStore.js";
 
@@ -14,6 +14,8 @@ export interface FilesStore {
   servers(ranked?: boolean): Promise<{ mine: string[]; ranked: RankedServer[] }>;
   /** The browser's own copy, asking no relay. Optional. */
   peek?(): Promise<DriveState>;
+  /** The account's public key: the pages of one browser take turns by it. Optional: without it each page is on its own. */
+  pubkey?(): Promise<string>;
   setServers(servers: string[]): Promise<string[]>;
 }
 
@@ -29,6 +31,21 @@ export interface FilesOptions {
   confirmPay?: (sats: number, server: string) => Promise<boolean>;
 }
 
+/** How long a change waits for another tab's. One takes a reading of the relays and a save. */
+const TURN_WAIT_MS = 45_000;
+const TAKE_BACK_MS = 8_000;
+const BUSY = "Your files are being changed in another tab, so nothing was changed here. Try again in a moment.";
+/** One change at a time among this browser's tabs, for one account: two that both read and then both save would lose one. */
+async function inTurn<T>(pubkey: string | undefined, work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks || !pubkey) return work();
+  let begun = false;
+  const turn = locks.request(`bitlogin:drive:${pubkey}`, { signal: AbortSignal.timeout(TURN_WAIT_MS) }, () => ((begun = true), work()));
+  return turn.catch((err: unknown) => {
+    throw begun ? err : new DriveError(BUSY);
+  }) as Promise<T>;
+}
+
 export function createFiles(store: FilesStore, options: FilesOptions = {}) {
   let state: DriveState = { folders: [], settings: { autoPaySats: 0 }, offline: false, unsaved: false };
   /** How often `open` has begun: a `peek` that answers after one began is let go. */
@@ -40,6 +57,8 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
   let ranked: RankedServer[] = [];
   /** Whether a relay has answered for the folders here. Until one has, a top folder that isn't known isn't taken for an empty one. */
   let answered = false;
+  /** How often the folders were read before a change, with a relay answering. */
+  let reads = 0;
   const UNREAD = "Your folders couldn't be read from your relays, so nothing was changed. Try again when they answer.";
 
   /** The folders as they are now, before a change: another tab or device may have changed them since. */
@@ -51,6 +70,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     opens++;
     state = read;
     answered ||= !state.offline;
+    if (!state.offline) reads++;
     drive = createDrive(state.folders);
   };
   const persist = async (): Promise<void> => {
@@ -59,17 +79,83 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     state = await store.save({ save: changes.save, remove: changes.remove });
   };
   let last: Promise<unknown> = Promise.resolve();
-  /** Make one change and save it, on the folders as they are now: a save carries whole folders. One after another. */
-  const change = <T>(make: () => T): Promise<T> => {
-    const mine = last.then(async () => {
-      await reread();
-      const made = make();
-      if (!answered && !state.folders.some((f) => f.id === ROOT) && drive.folder(ROOT).at > 0) throw new DriveError(UNREAD);
-      await persist();
-      return made;
-    });
+  /** One after another: here, and among this browser's tabs. */
+  const queue = <T>(work: () => Promise<T>): Promise<T> => {
+    const mine = last.then(async () => inTurn(await store.pubkey?.(), work));
     last = mine.catch(() => {});
     return mine;
+  };
+  /** A change to a top folder that was never read would be made on an empty one. */
+  const topFolderRead = (): void => {
+    if (!answered && !state.folders.some((f) => f.id === ROOT) && drive.folder(ROOT).at > 0) throw new DriveError(UNREAD);
+  };
+  /** Make a change on the folders as they are now, and save it: a save carries whole folders. `saving` is told right before. */
+  const apply = async <T>(make: () => T, saving?: () => void): Promise<T> => {
+    await reread();
+    try {
+      const made = make();
+      topFolderRead();
+      saving?.();
+      await persist();
+      return made;
+    } catch (err) {
+      // What wasn't saved isn't shown as if it were.
+      drive = createDrive(state.folders);
+      throw err;
+    }
+  };
+  const change = <T>(make: () => T): Promise<T> => queue(() => apply(make));
+  /** What is being sent from this page, or was sent and isn't named yet, by its hash. */
+  const sending = new Map<string, number>();
+  /**
+   * Send bytes, then make the change that names them. The change is tried first, so that one that would be refused is
+   * refused before anything is sent or paid. Where it is refused afterwards all the same, what was sent is deleted
+   * again, and only what is certainly nobody else's: no file in the folders names it, nothing else here is sending it,
+   * and the change was never handed over to be saved, as then it may have been. Bytes just sealed are always new; others
+   * must have been missing from that server before, and the folders read with a relay answering since.
+   */
+  const sendAndName = async <T>(sha256: string, sealed: boolean, send: () => Promise<string[]>, make: (servers: string[]) => T): Promise<T> => {
+    await queue(async () => {
+      await reread();
+      try {
+        make([servers[0]!]);
+        topFolderRead();
+      } finally {
+        drive = createDrive(state.folders);
+      }
+    });
+    sending.set(sha256, (sending.get(sha256) ?? 0) + 1);
+    const fresh = sealed ? servers : (await Promise.all(servers.map(async (server) => ((await lacksBlob(server, sha256)) ? server : "")))).filter(Boolean);
+    const since = reads;
+    let sent: string[] = [];
+    let handedOver = false;
+    const takeBack = async (): Promise<void> => {
+      if (handedOver || !(sealed || reads > since) || sending.get(sha256)! > 1 || drive.names(sha256)) return;
+      const deleted = Promise.all(sent.filter((server) => fresh.includes(server)).map((server) => deleteBlob(server, sha256, store.auth)));
+      // A server that doesn't answer keeps no other change waiting.
+      await Promise.race([deleted, new Promise((resolve) => setTimeout(resolve, TAKE_BACK_MS))]);
+    };
+    try {
+      sent = await send();
+      let begun = false;
+      return await queue(async () => {
+        begun = true;
+        try {
+          return await apply(() => make(sent), () => void (handedOver = true));
+        } catch (err) {
+          // Still in turn: no other tab names the same bytes meanwhile.
+          await takeBack();
+          throw err;
+        }
+      }).catch(async (err: unknown) => {
+        if (!begun) await takeBack();
+        throw err;
+      });
+    } finally {
+      const others = sending.get(sha256)! - 1;
+      if (others) sending.set(sha256, others);
+      else sending.delete(sha256);
+    }
   };
   /** Pay a server's invoice, within what the person allowed, or ask them. The proof of payment, or null. */
   const pay = (server: string) => async (invoice: string): Promise<string | null> => {
@@ -166,21 +252,24 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       const sha256 = await sha256Hex(body);
       // To a server a private file is bytes of no kind: its type would say what it is.
       const sentAs = sealed ? "application/octet-stream" : file.type || "application/octet-stream";
-      const held: string[] = [];
-      let last: unknown = null;
-      for (const server of servers) {
-        if (held.length >= 2) break;
-        try {
-          await uploadBlob(server, body, sentAs, sha256, store.auth, pay(server));
-          held.push(server);
-        } catch (err) {
-          last = err;
-          // The first server is the one that must have it. A second copy is a kindness.
-          if (held.length === 0 && server === servers[servers.length - 1]) throw err;
+      const send = async (): Promise<string[]> => {
+        const held: string[] = [];
+        let last: unknown = null;
+        for (const server of servers) {
+          if (held.length >= 2) break;
+          try {
+            await uploadBlob(server, body, sentAs, sha256, store.auth, pay(server));
+            held.push(server);
+          } catch (err) {
+            last = err;
+            // The first server is the one that must have it. A second copy is a kindness.
+            if (held.length === 0 && server === servers[servers.length - 1]) throw err;
+          }
         }
-      }
-      if (held.length === 0) throw last instanceof Error ? last : new BlossomError("refused", "No server would take the file.");
-      return change(() => drive.addFile(folderIn(), { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) }));
+        if (held.length === 0) throw last instanceof Error ? last : new BlossomError("refused", "No server would take the file.");
+        return held;
+      };
+      return sendAndName(sha256, !!sealed, send, (held) => drive.addFile(folderIn(), { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) }));
     },
     /** A file's bytes, as its owner saved them: fetched from whichever of its servers still has it, checked, and opened. */
     async get(fileId: string): Promise<{ name: string; type: string; bytes: Uint8Array }> {
