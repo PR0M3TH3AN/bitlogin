@@ -24,7 +24,15 @@ export interface TriedPart {
   sats: number;
   mint: string;
   quote: string;
+  /** When it was written down, in seconds. Left out of one kept before 2026-12-22. */
+  at?: number;
 }
+
+/**
+ * For this long after a payment was asked for, a mint's "not paid" isn't taken as the end of it: where the connection
+ * was cut, the request may still be on its way to the mint, which hasn't begun and can yet pay.
+ */
+export const UNPAID_SETTLES_S = 60;
 
 const HEX64 = /^[0-9a-f]{64}$/u;
 const PARTS_MOST = 20;
@@ -39,9 +47,9 @@ export function cleanPaidPart(input: unknown): PaidPart | null {
 
 export function cleanTriedPart(input: unknown): TriedPart | null {
   const part = cleanPaidPart(input);
-  const { mint, quote } = (input ?? {}) as { mint?: unknown; quote?: unknown };
+  const { mint, quote, at } = (input ?? {}) as { mint?: unknown; quote?: unknown; at?: unknown };
   if (!part || typeof mint !== "string" || mint.length > 300 || !/^https?:\/\/[^\s"'<>\\]+$/u.test(mint) || typeof quote !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(quote)) return null;
-  return { hash: part.hash, role: part.role, to: part.to, sats: part.sats, mint, quote };
+  return { hash: part.hash, role: part.role, to: part.to, sats: part.sats, mint, quote, ...(typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? { at } : {}) };
 }
 
 /** The latest try of each invoice at each mint. */
@@ -69,11 +77,11 @@ export type PaymentEnd = { state: "paid"; proof: string } | { state: "pending" }
  * What became of each part tried and not known to be paid, asked of the mint itself, before the selling service is
  * asked to look again: its look can put a new invoice in the place of one whose payment is still on its way, and the
  * old one's payment would then not be counted. A part that was paid is noted, with its proof. A part the mint says
- * wasn't paid is as good as never tried. The rest are `open`: nothing may be refreshed or paid until they are known.
+ * wasn't paid is as good as never tried, once it has had its minute (UNPAID_SETTLES_S). The rest are `open`: nothing may be refreshed or paid until they are known.
  */
 export async function whatBecame(
   order: { paid?: readonly PaidPart[]; tried?: readonly TriedPart[] } | null,
-  o: { ask(mint: string, quote: string): Promise<PaymentEnd>; notePaid(part: PaidPart): Promise<unknown> }
+  o: { ask(mint: string, quote: string): Promise<PaymentEnd>; notePaid(part: PaidPart): Promise<unknown>; /** Seconds: for a test. */ now?: number }
 ): Promise<{ paid: PaidPart[]; open: { part: TriedPart; pending: boolean }[] }> {
   const paid = [...(order?.paid ?? [])];
   const open: { part: TriedPart; pending: boolean }[] = [];
@@ -82,11 +90,11 @@ export async function whatBecame(
   for (const [i, part] of unsure.entries()) {
     const end = ends[i]!;
     if (end.state === "paid") {
-      const { mint: _mint, quote: _quote, ...rest } = part;
+      const { mint: _mint, quote: _quote, at: _at, ...rest } = part;
       const known = { ...rest, proof: end.proof };
       paid.push(known);
       await o.notePaid(known).catch(() => {});
-    } else if (end.state !== "unpaid") open.push({ part, pending: end.state === "pending" });
+    } else if (end.state !== "unpaid" || (part.at !== undefined && Math.abs((o.now ?? Date.now() / 1000) - part.at) < UNPAID_SETTLES_S)) open.push({ part, pending: end.state === "pending" });
   }
   return { paid, open: open.filter(({ part }) => !paid.some((p) => p.hash === part.hash)) };
 }
@@ -98,5 +106,6 @@ export const triedPart = (leg: { hash: string; role: PaidPart["role"]; to?: stri
   to: leg.to ?? "",
   sats: leg.sats,
   mint: quoted.mint,
-  quote: String((quoted.quote as { quote?: unknown } | null)?.quote ?? "")
+  quote: String((quoted.quote as { quote?: unknown } | null)?.quote ?? ""),
+  at: Math.floor(Date.now() / 1000)
 });

@@ -212,6 +212,12 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(said.t).toBe("refused");
     expect(said.words).toContain("didn't say whether this was paid");
     expect(f.orders.map((order) => order.listing)).toEqual([listing]);
+    // Asked again at once, the mint says "not paid": the request that was cut off may still reach it, so for a minute
+    // that isn't taken as the end of it, and the service isn't asked to look (2026-12-22).
+    const asked = unlock.requests.length;
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: expect.stringContaining("couldn't say whether a payment of") });
+    expect(unlock.requests.slice(asked).some((r) => r.endsWith("/refresh"))).toBe(false);
+    f.orders[0]!.tried![0]!.at! -= 60;
     // Its invoices run out, and the service can't say yet whether they were paid: asked again, nothing is offered to be
     // paid (2026-12-21: BitUnlock may already have replaced an invoice when it answers so, and paying the new one could
     // charge twice), and the order is still the one kept. Let go here, the next ask would have made a second.

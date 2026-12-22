@@ -13,6 +13,7 @@ would plausibly want. Newest first.
   When the purchase is taken up again, that mint is asked first how the payment ended.
 - While it is still being sent, or the mint can't say, the order is only read: no invoice is replaced and no Pay is
   offered. The site hears "unconfirmed". Once the mint says it was paid, its proof is kept and goes with the check.
+- A mint's "not paid" within a minute of being asked to pay counts as not known yet.
 - Where money went and isn't counted yet, the person is told which seller to write to.
 - A purchase isn't begun where what was bought before can't be read.
 
