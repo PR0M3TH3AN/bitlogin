@@ -798,6 +798,9 @@ export class WorkerClient {
   ecashBegun(change: WorkerActionMap["ecashBegun"][0]) {
     return this.call("ecashBegun", change);
   }
+  ecashFunding(change: WorkerActionMap["ecashFunding"][0]) {
+    return this.call("ecashFunding", change);
+  }
   ecashPeek() {
     return this.call("ecashPeek", {});
   }

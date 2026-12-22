@@ -183,7 +183,7 @@ describe("where an ecash wallet is kept (docs/ecash.md)", () => {
 
   it("makes a wallet, keeps tokens on relays sealed to the account, and reads them back on another device", async () => {
     const deps = setup();
-    expect(await loadEcash(deps)).toEqual({ mints: [], tokens: [], offline: false, unsaved: false });
+    expect(await loadEcash(deps)).toEqual({ mints: [], tokens: [], offline: false, unsaved: false, of: deps.signer.getPublicKey() });
     expect((await setEcashMints(deps, [`${MINT}/`, MINT, "http://not-tls.example"])).mints).toEqual([MINT]);
     const after = await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("a", 64), proof("b", 8)] }], history: { direction: "in", amount: 72 } });
     expect(after.unsaved).toBe(false);

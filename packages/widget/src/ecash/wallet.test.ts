@@ -5,6 +5,7 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
 import { loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
+import { ecashFunding } from "../worker/ecashFunding.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { createEcashWallet, EcashError, type EcashStore } from "./wallet.js";
 import { startMockMint, type MockMint } from "./mockMint.js";
@@ -26,7 +27,7 @@ function storeFor(signer: NostrSigner, kv = new InMemoryKeyValueStore()) {
     }
   } as EcashRelays;
   const deps = { signer, store: kv, relays, newKey: () => "cd".repeat(32) };
-  const store: EcashStore = { load: () => loadEcash(deps), setMints: (mints) => setEcashMints(deps, mints), roll: (roll) => rollEcash(deps, roll), begun: (change) => ecashBegun(deps, change) };
+  const store: EcashStore = { load: () => loadEcash(deps), setMints: (mints) => setEcashMints(deps, mints), roll: (roll) => rollEcash(deps, roll), begun: (change) => ecashBegun(deps, change), funding: (change) => ecashFunding(deps, change) };
   return { store, events };
 }
 
@@ -366,6 +367,32 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       }
     }, 30_000);
 
+    it("a wallet's writes name their account", async () => {
+      const first = await splitLost();
+      const second = storeFor(new NostrSigner(generatePrivateKey())).store;
+      // One page, whose worker answers for whoever is signed in at the moment.
+      let signedIn = first;
+      const page: EcashStore = { load: () => signedIn.load(), setMints: (mints) => signedIn.setMints(mints), roll: (roll) => signedIn.roll(roll), begun: (change) => signedIn.begun!(change) };
+      const reached = globalThis.fetch;
+      let changed = false;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const answer = await reached(input, init);
+        if (String(input instanceof Request ? input.url : input).endsWith("/v1/restore")) [signedIn, changed] = [second, true];
+        return answer;
+      }) as typeof fetch;
+      try {
+        await openedAfter(page, 3600);
+      } finally {
+        globalThis.fetch = reached;
+      }
+      expect(changed).toBe(true);
+      expect((await second.load()).tokens).toEqual([]);
+      // Still written down under the first, whose next opening has it all.
+      expect(await first.begun!({})).toHaveLength(1);
+      expect((await openedAfter(first, 3600)).balance()).toBe(1000);
+      await expect(second.roll({ of: (await first.load()).of!, destroy: [], keep: [] })).rejects.toThrow("Another account is signed in now");
+    });
+
     it("with the browser's locks, a payment still going in a second tab is left alone, and picked up once that tab is gone", async () => {
       const held = new Set<string>();
       const letGo = new Map<string, () => void>();
@@ -418,6 +445,163 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
         if (real) Object.defineProperty(globalThis, "navigator", real);
         else delete (globalThis as { navigator?: unknown }).navigator;
       }
+    });
+
+    /** A wallet whose next write is lost after the mint has answered, as where its page is closed there. */
+    const losing = (store: EcashStore) => {
+      const lose = { next: false };
+      return { lose, store: { ...store, roll: ((roll, sealed) => (lose.next ? Promise.reject(new Error("closed")) : store.roll(roll, sealed))) as EcashStore["roll"] } };
+    };
+
+    it("a token received, and sats added, are found again where the page went before they were kept", async () => {
+      const giver = await funded(100);
+      const token = async (sats: number) => {
+        const { Wallet, getEncodedToken, normalizeProofAmounts } = await import("@cashu/cashu-ts");
+        const raw = new Wallet(mint.url, { unit: "sat" });
+        await raw.loadMint();
+        const invoice = await raw.createMintQuoteBolt11(sats);
+        mint.payFunding(invoice.quote);
+        const proofs = await raw.mintProofsBolt11(sats, await raw.checkMintQuoteBolt11(invoice.quote));
+        return getEncodedToken({ mint: mint.url, proofs: normalizeProofAmounts(proofs) as never, unit: "sat" });
+      };
+      const { lose, store } = losing(giver.store);
+      const wallet = createEcashWallet(store);
+      await wallet.open();
+      lose.next = true;
+      await expect(wallet.receive(await token(50))).rejects.toThrow();
+      const funding = await wallet.fund(mint.url, 30);
+      mint.payFunding(funding.quote);
+      await expect(wallet.claim(funding)).rejects.toThrow();
+      expect(await giver.store.begun!({})).toHaveLength(2);
+      const again = await openedAfter(giver.store, 3600);
+      expect(again.balance()).toBe(180);
+      expect(await giver.store.begun!({})).toEqual([]);
+    });
+
+    it("the 1 sat a mint is tested with is split only once that is written down, and found again", async () => {
+      const { store } = await funded(1000);
+      const seed = { lane: () => Promise.reject(new Error("not asked")) } as unknown as NonNullable<EcashStore["seed"]>;
+      const { lose, store: page } = losing({ ...store, seed, keepTrial: () => store.load() });
+      const wallet = createEcashWallet(page, { locks: true });
+      await wallet.open();
+      // Nothing of 1 sat is held, so one is split off.
+      expect(wallet.state().tokens.flatMap((t) => t.proofs).some((p) => p.amount === 1)).toBe(false);
+      lose.next = true;
+      await expect(wallet.tryMint(mint.url)).rejects.toThrow();
+      expect((await openedAfter(store, 3600)).balance()).toBe(1000);
+    });
+
+    it("a paid invoice is claimed even where it can't be written down first, and says when it begins and ends", async () => {
+      const { store } = await funded(100);
+      const wallet = createEcashWallet({ ...store, begun: (change) => (change.add ? Promise.reject(new Error("full")) : store.begun!(change)) });
+      await wallet.open();
+      const funding = await wallet.fund(mint.url, 30);
+      const said: string[] = [];
+      const begins = async () => (said.push("begins"), () => void said.push("over"));
+      expect(await wallet.claim(funding, undefined, begins)).toBe(false);
+      expect(said).toEqual([]);
+      mint.payFunding(funding.quote);
+      expect(await wallet.claim(funding, undefined, begins)).toBe(true);
+      expect(said).toEqual(["begins", "over"]);
+      expect(wallet.balance()).toBe(130);
+      await expect(wallet.receive("hello")).rejects.toMatchObject({ code: "bad-input" });
+    });
+
+    describe("an invoice for adding sats, left while it is paid", () => {
+      /** An invoice made by a page that is then gone. */
+      const left = async (at: MockMint = mint, sats = 1000) => {
+        const signer = new NostrSigner(generatePrivateKey());
+        const { store } = storeFor(signer);
+        const page = createEcashWallet(store);
+        await page.open();
+        await page.addMint(at.url);
+        return { store, signer, funding: await page.fund(at.url, sats) };
+      };
+
+      it("paid with the page gone: its sats are there at the next opening, said once, and taken once", async () => {
+        const { store, signer, funding } = await left();
+        expect(await store.funding!({})).toMatchObject([{ quote: funding.quote, mint: mint.url, amount: 1000, of: signer.getPublicKey() }]);
+        mint.payFunding(funding.quote);
+        const wallet = await openedAfter(store, 0);
+        expect(wallet.balance()).toBe(1000);
+        expect([wallet.arrived(), wallet.arrived()]).toEqual([1000, 0]);
+        expect(await store.funding!({})).toEqual([]);
+        const again = await openedAfter(store, 0);
+        expect([again.balance(), again.arrived()]).toEqual([1000, 0]);
+      });
+
+      it("a mint that is down at the first opening keeps it, for thirty days of no answer, and gives the sats once it is back", async () => {
+        const { store, funding } = await left();
+        mint.payFunding(funding.quote);
+        const reached = globalThis.fetch;
+        globalThis.fetch = (() => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+        try {
+          expect((await openedAfter(store, 0)).balance()).toBe(0);
+          await openedAfter(store, 29 * DAY);
+          expect((await store.funding!({}))[0]!.silent).toBeGreaterThan(0);
+        } finally {
+          globalThis.fetch = reached;
+        }
+        const wallet = await openedAfter(store, 29 * DAY);
+        expect([wallet.balance(), wallet.arrived()]).toEqual([1000, 1000]);
+      });
+
+      it("run out and unpaid is let go only by the mint's own word, and one not run out stays", async () => {
+        const { store } = await left();
+        await openedAfter(store, 0);
+        expect(await store.funding!({})).toHaveLength(1);
+        const reached = globalThis.fetch;
+        globalThis.fetch = (() => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+        try {
+          await openedAfter(store, DAY);
+        } finally {
+          globalThis.fetch = reached;
+        }
+        expect(await store.funding!({})).toHaveLength(1);
+        const wallet = await openedAfter(store, DAY);
+        expect(await store.funding!({})).toEqual([]);
+        expect(wallet.arrived()).toBe(0);
+      });
+
+      it("two tabs at the same moment take it once", async () => {
+        const { store, funding } = await left();
+        mint.payFunding(funding.quote);
+        const signed = mint.signedCount();
+        const tabs = await Promise.all([openedAfter(store, 0), openedAfter(store, 0)]);
+        const after = await openedAfter(store, 3600);
+        expect(after.balance()).toBe(1000);
+        expect(tabs[0]!.arrived() + tabs[1]!.arrived()).toBe(1000);
+        expect(mint.signedCount() - signed).toBe((await store.load()).tokens.flatMap((t) => t.proofs).length);
+      });
+
+      it("a reload while the mint gives the sats loses none of them", async () => {
+        const { store, funding } = await left();
+        mint.payFunding(funding.quote);
+        const { lose, store: page } = losing(store);
+        lose.next = true;
+        await openedAfter(page, 0);
+        expect((await store.load()).tokens).toEqual([]);
+        expect((await openedAfter(store, 3600)).balance()).toBe(1000);
+        await openedAfter(store, 3600);
+        expect(await store.funding!({})).toEqual([]);
+        expect((await openedAfter(store, 3600)).balance()).toBe(1000);
+      });
+
+      it("the open page takes it as before, and one that can't be written down isn't shown", async () => {
+        const { store, funding } = await left();
+        const page = createEcashWallet(store);
+        await page.open();
+        expect(await page.claim(funding)).toBe(false);
+        mint.payFunding(funding.quote);
+        expect(await page.claim(funding)).toBe(true);
+        expect(await store.funding!({})).toEqual([]);
+        // Asked again by another page that shows the same invoice: taken already, and nothing more is made.
+        expect(await page.claim(funding)).toBe(true);
+        expect([page.balance(), page.arrived()]).toEqual([1000, 0]);
+        const full = createEcashWallet({ ...store, funding: () => Promise.reject(new Error("full")) });
+        await full.open();
+        await expect(full.fund(mint.url, 50)).rejects.toThrow("couldn't be written down in this browser first, so it isn't shown");
+      });
     });
 
     it("nothing is asked of a mint that can't be written down first", async () => {

@@ -120,3 +120,43 @@ function isNetworkError(err: unknown): boolean {
   if (!e || typeof e !== "object" || typeof e.status === "number") return false;
   return e.name === "NetworkError" || e.name === "TypeError" || (e.cause instanceof Error && e.cause.name === "TypeError");
 }
+
+/** How far back in this browser's own lane one top-up is looked for: many more than were made since it. */
+export const LATELY = 300;
+/**
+ * Finish one top-up whose sats this browser asked for from the seed, and never kept: its page went while the mint was
+ * answering. Not a restore: only this browser's own lane, from the newest counter back, only until `amount` is found.
+ * What is unspent and not `held` is handed back.
+ */
+export async function lastFromSeed(deps: { wallet: Wallet; seed: SeedWorker; amount: number; held: (secret: string) => boolean }): Promise<Proof[]> {
+  const { wallet, seed } = deps;
+  const out: Proof[] = [];
+  for (const listed of wallet.keyChain.getKeysets().filter((k) => k.unit === "sat" && k.hasHexId)) {
+    const mine = await seed.lane(listed.id);
+    if (!mine) continue;
+    const keyset = await wallet.keyChain.ensureKeysetKeys(listed.id);
+    const floor = Math.max(laneStart(mine.lane), mine.next - LATELY);
+    for (let end = mine.next; end > floor; ) {
+      const from = Math.max(floor, end - BATCH);
+      const blinded = await seed.blinded(keyset.id, from, end - from);
+      end = from;
+      if (blinded.length === 0) continue;
+      const { outputs, signatures } = await wallet.mint.restore({ outputs: blinded.map((b) => ({ amount: Amount.from(1), id: b.id, B_: b.B_ })) as never });
+      const counters = new Map(blinded.map((b) => [b.B_, b.counter]));
+      const found = outputs.flatMap((o, i): FoundAt[] => {
+        const [counter, sig] = [counters.get(o.B_), signatures[i]];
+        const dleq = (sig as { dleq?: { e?: unknown; s?: unknown } } | undefined)?.dleq;
+        // Not proved: left, as a restore leaves it.
+        return counter === undefined || !sig || typeof dleq?.e !== "string" || typeof dleq.s !== "string" ? [] : [{ counter, amount: Number(sig.amount), C_: sig.C_, dleq: { e: dleq.e, s: dleq.s } }];
+      });
+      if (found.length === 0) continue;
+      const made = (await seed.unblind(keyset.id, keysetGiven(keyset), found)).filter((proof) => !deps.held(proof.secret));
+      if (made.length === 0) continue;
+      const states = await wallet.checkProofsStates(made);
+      if (states.length !== made.length) throw new Error("the mint answered for other proofs");
+      out.push(...made.filter((_, i) => states[i]!.state === CheckStateEnum.UNSPENT));
+      if (out.reduce((sum, proof) => sum + Number(proof.amount), 0) >= deps.amount) return out;
+    }
+  }
+  return out;
+}

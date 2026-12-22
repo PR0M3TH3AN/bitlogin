@@ -76,6 +76,8 @@ export interface EcashState {
   counters?: EcashCounter[];
   /** Kept after this browser's BitLogin data was cleared: sealed to the account, on its relays; the tab is signed out. */
   signedOut?: true;
+  /** Whose wallet this is, by public key. */
+  of?: string;
 }
 
 const LOCAL_KEY = "bitlogin:ecash:v1:";
@@ -276,7 +278,7 @@ async function publishWallet(deps: { signer: NostrSigner; relays: EcashRelays },
  */
 /** The browser's own copy, and nothing asked of relays: to show at once, marked as being checked. It writes nothing. */
 export async function peekEcash(deps: { signer: NostrSigner; store: KeyValueStore }): Promise<EcashState> {
-  return state(await readLocal(deps.store, deps.signer), true);
+  return { ...state(await readLocal(deps.store, deps.signer), true), of: deps.signer.getPublicKey() };
 }
 
 export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStore; relays: EcashRelays; now?: number }): Promise<EcashState> {
@@ -415,7 +417,7 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
     await writeLocal(store, signer, next);
     return next;
   });
-  return state(merged, false);
+  return { ...state(merged, false), of: me };
 }
 
 /** A wallet record's date: now, or a second after the record it replaces where the clock says the same or earlier. */
@@ -455,16 +457,23 @@ export async function setEcashMints(deps: { signer: NostrSigner; store: KeyValue
   });
   const took = await publishWallet(deps, wallet, at);
   if (!took) throw new Error("The wallet was saved in this browser, but no relay took it. Try again when you are online.");
-  return state(await markSent(deps, at), false);
+  return { ...state(await markSent(deps, at), false), of: deps.signer.getPublicKey() };
 }
 
 export interface EcashRoll {
+  /** Whose wallet it was worked out for: refused where another account is signed in by now. */
+  of?: string;
   /** Token records that are spent or replaced: by event id, or by local id. */
   destroy: string[];
   /** What takes their place: the proofs still unspent, and any new ones. */
   keep: { mint: string; proofs: EcashProof[] }[];
   /** A line for the history, where the balance changed. */
   history?: { direction: "in" | "out"; amount: number; /** VR way: the site it was made in (set by the worker, never a page). */ vr?: string };
+}
+
+/** One account's ecash is never written into another's wallet: the account may have been changed since it was read. */
+export function sameAccount(signer: NostrSigner, of: unknown): void {
+  if (of !== undefined && of !== signer.getPublicKey()) throw new Error("Another account is signed in now, so nothing was changed.");
 }
 
 /**
@@ -480,6 +489,7 @@ export async function rollEcash(
   sealed?: (state: EcashState) => void
 ): Promise<EcashState> {
   const { signer, store, relays } = deps;
+  sameAccount(signer, roll.of);
   const now = deps.now ?? Date.now() / 1000;
   const destroy = new Set(roll.destroy.filter((id) => typeof id === "string" && id.length <= 80));
   // Everything held at a mint may be handed over at once: it is written as several records, below.
@@ -558,7 +568,7 @@ export async function rollEcash(
   // Where this browser's lanes have gone further than the wallet record says (sats just added by the seed), the record
   // is sent again with the counters, so restore elsewhere follows each lane that far (finding 2).
   const sent = await sendCounters(deps, now);
-  return state(sent ? { ...next, wallet: sent.wallet, ...(sent.walletAt ? { walletAt: sent.walletAt } : {}), walletUnsent: !!sent.walletUnsent } : next, false);
+  return { ...state(sent ? { ...next, wallet: sent.wallet, ...(sent.walletAt ? { walletAt: sent.walletAt } : {}), walletUnsent: !!sent.walletUnsent } : next, false), of: signer.getPublicKey() };
 }
 
 /**
@@ -585,5 +595,5 @@ export async function keepEcashTrial(deps: { signer: NostrSigner; store: KeyValu
     return { wallet, at };
   });
   if (await publishWallet(deps, wallet, at)) return state(await markSent(deps, at), false);
-  return state(await withLocal(signer, () => readLocal(store, signer)), false);
+  return { ...state(await withLocal(signer, () => readLocal(store, signer)), false), of: signer.getPublicKey() };
 }

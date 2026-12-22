@@ -364,6 +364,66 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     await own.close();
   };
 
+  it("sats added by invoice arrive though the page was closed, or asleep, while it was paid", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+      await made(context);
+      const total = (page: Page) => page.locator("#ecash-total").textContent();
+      const asksFor = async (page: Page, sats: number) => {
+        await page.locator("#ecash-go-fund").click();
+        await page.locator("#ecash-fund-amount").fill(String(sats));
+        await page.locator('#ecash-fund-form button[type="submit"]').click();
+        await page.locator("#ecash-qr svg").waitFor();
+      };
+      // ---- Closed before it is paid.
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/#wallet`);
+      await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-mint").fill(mint.url);
+      await own.locator('#ecash-mint-form button[type="submit"]').click();
+      await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      await asksFor(own, 1000);
+      await own.getByText("You can leave this page. The sats arrive when you come back.").waitFor();
+      if (SHOTS) await own.screenshot({ path: join(SHOTS, "invoice-leave.png") });
+      await own.close();
+      mint.payAllFunding();
+      const back = await context.newPage();
+      await back.goto(`${signIn}/connect/#wallet`);
+      await back.locator("#ecash-note").filter({ hasText: /^1,000 sats arrived\. /u }).waitFor();
+      expect(await total(back)).toBe("1,000");
+      if (SHOTS) await back.screenshot({ path: join(SHOTS, "sats-arrived.png") });
+
+      // ---- Put to sleep with the invoice on screen, past its end by its own clock, and paid meanwhile.
+      await asksFor(back, 500);
+      const cdp = await context.newCDPSession(back);
+      await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+      mint.payAllFunding();
+      await new Promise((done) => setTimeout(done, 3000));
+      // Its network isn't there yet when it wakes: the first asking fails, and it is asked again.
+      let failing = true;
+      await context.route((url) => url.href.startsWith(mint.url), (route) => (failing ? route.abort() : route.continue()));
+      await cdp.send("Page.setWebLifecycleState", { state: "active" });
+      await back.waitForTimeout(3000);
+      failing = false;
+      await back.locator("#ecash-note").filter({ hasText: /^Added 500 sats/u }).waitFor();
+      expect(await total(back)).toBe("1,500");
+
+      // ---- Elsewhere in the wallet, with the page in the background: taken when it comes back to the front.
+      await asksFor(back, 200);
+      await back.locator("#ecash-back").click();
+      await back.locator('[data-ecash="home"]').waitFor({ state: "visible" });
+      mint.payAllFunding();
+      await back.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await back.locator("#ecash-note").filter({ hasText: /^200 sats arrived\. /u }).waitFor();
+      expect(await total(back)).toBe("1,700");
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 240_000);
+
   it("a part that was paid and not counted, whose invoice was then replaced: it is never offered again, and the rest is paid once it counts", async () => {
     const mint = await startMockMint();
     /** The invoices the service sees as paid: at first none, though the mint paid one. */

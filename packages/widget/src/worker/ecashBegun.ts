@@ -11,6 +11,7 @@
 import type { NostrSigner } from "@bitlogin/core/account";
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { cleanMint } from "../ecash/nip60.js";
+import { sameAccount } from "./ecashStore.js";
 import { workerLock } from "./ecashLanes.js";
 
 export interface EcashBegun {
@@ -25,8 +26,12 @@ export interface EcashBegun {
   quote?: string;
   /** When the mint was first asked about it with nothing settled by that. Never set where it wasn't asked. */
   asked?: number;
+  /** Whose it is, by public key: said by the worker with each one read, never written down. */
+  of?: string;
 }
 export interface BegunChange {
+  /** Whose wallet it is for: refused where another account is signed in by now. */
+  of?: string;
   add?: EcashBegun;
   /** Settled: let go. Nothing else ever lets one go but `empty`, below, where room is needed. */
   done?: string[];
@@ -64,7 +69,8 @@ function clean(input: unknown): EcashBegun | null {
 export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueStore; now?: number }, change: unknown): Promise<EcashBegun[]> {
   const { signer, store } = deps;
   const me = signer.getPublicKey();
-  const c = (change ?? {}) as { add?: unknown; done?: unknown; looked?: unknown };
+  const c = (change ?? {}) as { of?: unknown; add?: unknown; done?: unknown; looked?: unknown };
+  sameAccount(signer, c.of);
   const run = async (): Promise<EcashBegun[]> => {
     // Each sealed by itself: one that can't be read takes no other with it, and none is too long to seal.
     const raw = await store.get(KEY + me);
@@ -99,7 +105,7 @@ export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueSto
     return kept.flatMap(({ sealed, asked }) => {
       try {
         const one = clean(JSON.parse(signer.nip44Decrypt(me, sealed)));
-        return one ? [{ ...one, ...(typeof asked === "number" ? { asked } : {}) }] : [];
+        return one ? [{ ...one, ...(typeof asked === "number" ? { asked } : {}), of: me }] : [];
       } catch {
         return [];
       }
