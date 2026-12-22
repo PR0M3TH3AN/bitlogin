@@ -29,6 +29,11 @@ would plausibly want. Newest first.
 - Where a mint gives no clear answer to a payment, the purchase stays under Purchases as not finished, in the panel and
   the headset's own way, and the site is told it is unconfirmed.
 
+## Unreleased · A press is no longer lost to a redraw
+
+- A name, a list or an offer that arrives while a button is held waits until the press is over. Before, the button was
+  replaced under the finger, and the press did nothing.
+
 ## Unreleased · A part already paid is never asked for again
 
 - An order begun in BitUnlock's own checkout or on another device, with money in it, is found and finished at BitLogin.
