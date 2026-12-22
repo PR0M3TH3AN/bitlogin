@@ -266,6 +266,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private takingUpKept = false;
   private revealNeedsProof = false;
   private changePasswordNewCredential = "";
+  /** The login name on the password form. Known only since a sign-in on this page: it isn't kept, so it can be typed. */
+  private changePasswordName = "";
   /**
    * The screen whose new password couldn't be made: the wordlist didn't load (offline before the service worker had
    * it, or a fetch that failed). That screen says so and offers to try again; nothing already done is undone.
@@ -1513,6 +1515,7 @@ export class BitLoginAuthElement extends HTMLElement {
         return;
       case "goto-change-password":
         this.changePasswordNewCredential = "";
+        this.changePasswordName = this.loginName;
         this.goto("change-password");
         void this.makeCredential("change-password");
         return;
@@ -2778,6 +2781,12 @@ export class BitLoginAuthElement extends HTMLElement {
     const oldPassword = this.field("oldPassword");
     const newPassword = this.changePasswordNewCredential;
     if (!newPassword) return;
+    this.changePasswordName = this.field("username").trim().toLowerCase();
+    if (!isValidLoginName(this.changePasswordName)) {
+      this.errorMessage = "Type the login name you sign in with.";
+      this.render();
+      return;
+    }
     await this.attemptChangePassword(oldPassword, newPassword);
   }
 
@@ -2786,11 +2795,12 @@ export class BitLoginAuthElement extends HTMLElement {
     this.setBusy(true);
     try {
       await this.worker.changePassword({
-        loginName: this.loginName,
+        loginName: this.changePasswordName,
         oldPassword,
         newPassword,
         acknowledgeRollback
       });
+      this.loginName = this.changePasswordName;
       this.busy = false;
       this.sessionWarnings = [];
       this.noteSignerClaim(this.claimSigner());
@@ -3994,7 +4004,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderError()}
           <form data-form="change-password" autocomplete="on">
             <label for="savedLoginName">Login name</label>
-            <input type="text" name="username" id="savedLoginName" autocomplete="username" value="${escapeHtml(this.loginName)}" readonly />
+            <input type="text" name="username" id="savedLoginName" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(this.changePasswordName)}" required />
             <label for="oldPassword">Current password</label>
             <input type="password" name="oldPassword" id="oldPassword" autocomplete="current-password" required />
             ${this.renderSavablePassword(this.changePasswordNewCredential)}

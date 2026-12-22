@@ -3872,6 +3872,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         uncounted: ownRelays(vaultRelayUrls, mine.choices.added),
         alsoEndedAt: mine.choices.left,
         notWrittenTo: mine.notTo,
+        // The login name is typed by hand where it isn't known: it must open this account and no other.
+        ...(session.everydayPrivateKey ? { expectPublicKey: getPublicKeyHex(session.everydayPrivateKey) } : {}),
         store,
         acknowledgeRollback: p.acknowledgeRollback
       });

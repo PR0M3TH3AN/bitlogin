@@ -23,6 +23,11 @@ would plausibly want. Newest first.
 - The signer answers `state` with an Allow only once it is kept, so `remembered` and `until` no longer change a moment
   after `unlocked` is first true.
 
+## Unreleased · The password form takes a login name
+
+- "Rotate password" has a login name that can be typed. It is filled in where it is known: since a sign-in on this page.
+- `changePassword` takes `expectPublicKey`: a login name and password that open another account are refused.
+
 ## Unreleased · A purchase that is paid finishes by itself
 
 - Purchases collects an order whose every part is paid, also where its listing was withdrawn or changed since. Where
