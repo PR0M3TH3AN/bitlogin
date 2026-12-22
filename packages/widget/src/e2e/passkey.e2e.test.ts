@@ -5266,8 +5266,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           // Rotation: the login name, the old password and the new one, as a change-password form.
           await widget.locator('[data-action="goto-change-password"]').click();
           const rotated: string = ((await widget.locator("#credential-box").textContent()) ?? "").trim();
+          // The name is filled in, and can be typed since 2026-12-22 (it was read-only): after the page is opened again it
+          // isn't known, and an empty field nobody could type in refused every change (changePassword.e2e.test.ts).
           expect(await fieldsOf("change-password")).toEqual([
-            { autocomplete: "username", type: "text", value: loginName, readOnly: true, visible: true },
+            { autocomplete: "username", type: "text", value: loginName, readOnly: false, visible: true },
             { autocomplete: "current-password", type: "password", value: "", readOnly: false, visible: true },
             { autocomplete: "new-password", type: "password", value: rotated, readOnly: false, visible: true }
           ]);
