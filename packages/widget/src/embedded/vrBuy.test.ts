@@ -61,7 +61,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
   });
 
   /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
-  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean } = {}) => {
+  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean; payWaitMs?: number } = {}) => {
     const SITE = o.site ?? "https://w1.bitblocks.network";
     const signer = new NostrSigner(generatePrivateKey());
     const me = signer.getPublicKey();
@@ -128,6 +128,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
       ...(o.showsElsewhere !== undefined ? { showsElsewhere: () => o.showsElsewhere! } : {}),
       ...(o.holds !== undefined ? { holds: () => o.holds! } : {}),
+      ...(o.payWaitMs !== undefined ? { payWaitMs: o.payWaitMs } : {}),
       tookReceipt: (event, listing) => {
         const receipt = readReceipt(event, services);
         if (!receipt || !receiptGood(receipt, { buyer: me, listing: listing || receipt.listing, now: Date.now() / 1000 })) return false;
@@ -317,6 +318,59 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     // With no limit set, the larger one is put to the press.
     const free = await frame(3000, { limitSats: 0 });
     expect(await free.ask({ t: "pay", invoice: mint.invoice(1001) })).toMatchObject({ t: "confirm", what: "pay", sats: 1001 });
+  }, 60_000);
+
+  it("says a payment nobody knows the end of isn't known, stops waiting in time, and tells the phone if it was paid after all", async () => {
+    const UNKNOWN = "Your mint didn't say whether this was paid. Check your wallet in a few minutes before you pay it again.";
+    const f = await frame(3000, { payWaitMs: 1500 });
+    const reached = globalThis.fetch;
+    /** The next question to the mint to pay goes through `how`; everything else is answered as ever. */
+    const melting = (how: (go: () => Promise<Response>) => Promise<Response>) =>
+      (globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const go = () => reached(input, init);
+        return /\/melt\/bolt11$/u.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? how(go) : go();
+      }) as typeof fetch);
+    const press = async (message: Record<string, unknown>) => {
+      const put = await f.ask(message);
+      expect(put.t).toBe("confirm");
+      await pressGuard();
+      return f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+    };
+    try {
+      // ---- The mint's answer comes after the wait: the invoice is paid, and the phone hears so.
+      let answer = () => {};
+      const held = () => new Promise<void>((done) => (answer = done));
+      let gate = held();
+      const late = async (go: () => Promise<Response>) => (await gate, go());
+      melting(late);
+      const invoice = mint.invoice(400);
+      expect(await press({ t: "pay", invoice })).toMatchObject({ t: "refused", words: UNKNOWN });
+      expect(mint.paid).not.toContain(invoice);
+      expect(f.notices).toEqual([]);
+      answer();
+      await expect.poll(() => f.notices, { timeout: 20_000 }).toEqual([401]);
+      expect(mint.paid).toContain(invoice);
+
+      // ---- A purchase's part the same: its order is kept, and what was paid late is told by itself.
+      gate = held();
+      const listing = f.sell(`late-${Date.now()}`, 600);
+      const said = await press({ t: "buy", listing });
+      expect(said.t).toBe("refused");
+      expect(said.words).toContain("didn't say whether this was paid");
+      expect(f.orders.map((order) => order.listing)).toEqual([listing]);
+      expect(f.notices).toHaveLength(1);
+      answer();
+      await expect.poll(() => f.notices.length, { timeout: 20_000 }).toBe(2);
+      expect(f.notices[1]).toBeGreaterThan(0);
+
+      // ---- The line to the mint is lost: said the same way, never as the mint's own error.
+      melting(async () => {
+        throw new TypeError("network");
+      });
+      expect(await press({ t: "walletSend", invoice: mint.invoice(20) })).toMatchObject({ t: "refused", words: UNKNOWN });
+    } finally {
+      globalThis.fetch = reached;
+    }
   }, 60_000);
 
   it("puts a note the world proposes in BitLogin's own words, and signs it only at the press, exactly as put", async () => {

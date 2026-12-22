@@ -371,7 +371,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
 }
 
 /** What the wallet says when the mint was never asked to pay: nothing can have gone. */
-const NEVER_ASKED = ["no-wallet", "not-enough", "bad-input"];
+export const NEVER_ASKED: readonly string[] = ["no-wallet", "not-enough", "bad-input"];
 /**
  * The wallet stopped without knowing whether the mint paid (no answer, or "not yet"). That is not "nothing was paid":
  * the payment may still arrive, so the order must be kept, or asking again would make a second one beside it.
@@ -382,8 +382,8 @@ const notKnown = (err: unknown): boolean => (err as { name?: unknown } | null)?.
  * How long the wallet is waited for on one part. A mint may hold a payment for a minute, and the site itself waits five:
  * past this it isn't known whether it was paid, and the person is told so instead of being left at "Paying".
  */
-const PAY_WAIT_MS = 90_000;
-const answersWithin = <T>(work: Promise<T>, ms: number): Promise<T> =>
+export const PAY_WAIT_MS = 90_000;
+export const answersWithin = <T>(work: Promise<T>, ms: number): Promise<T> =>
   new Promise<T>((done, fail) => {
     const timer = setTimeout(() => fail(unclear()), ms);
     work.then(done, fail).finally(() => clearTimeout(timer));

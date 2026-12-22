@@ -7,6 +7,12 @@ sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
 
+## Unreleased · In VR, a payment nobody knows the end of is said to be that
+
+- An invoice paid inside VR is waited for 90 seconds, as a purchase is. Where the mint doesn't say whether it was paid,
+  the person is told so, and to check their wallet before paying it again. The mint's own error isn't shown for it.
+- One that turns out to have been paid later is told to the phone.
+
 ## Unreleased · A payment goes on when the panel is put away
 
 - A purchase being paid when BitLogin's panel is hidden is finished behind it, and its receipt is kept. The site is told
