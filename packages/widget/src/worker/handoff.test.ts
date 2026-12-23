@@ -88,6 +88,12 @@ describe("a session that arrived by a hand-off", () => {
       const body = handle.slice(handle.indexOf(`case "${action}"`), handle.indexOf('case "', handle.indexOf(`case "${action}"`) + 10));
       expect(body, action).toContain("if (!session.signerOnly) throw");
     }
+    // A hand-off made for another site or family is refused before anything else: the part that lets an application's set
+    // go afterwards (`finally`) never runs for one (the orchestrator, 2026-12-23).
+    const keep = handle.slice(handle.indexOf('case "signerKeep"'), handle.indexOf('case "guestStatus"'));
+    expect(keep.split('throw new Error("This hand-off was for another site.")').length - 1).toBe(2);
+    expect(keep.lastIndexOf('throw new Error("This hand-off was for another site.")')).toBeLessThan(keep.indexOf("try {"));
+    expect(keep).toContain("} finally {");
     // And taking a grant up makes a signer-only session, never a full one, and writes nothing to the session cache.
     const restore = handle.slice(handle.indexOf('case "signerRestore"'), handle.indexOf('case "signerCount"'));
     expect(restore).toContain("session.signerOnly = true");
