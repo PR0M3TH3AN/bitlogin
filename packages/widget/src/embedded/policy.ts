@@ -397,6 +397,8 @@ export type SignerReply =
       banner?: string;
       until?: number;
       remembered?: boolean;
+      /** Only where nothing is kept for the site and none is needed (docs/no-allow.md): whether a page loaded again knows them. False: not known. */
+      stays?: boolean;
       permissions?: AppPermissions;
       /** What a world was let do beyond a note and a reaction, by name. */
       more?: WorldMore[];

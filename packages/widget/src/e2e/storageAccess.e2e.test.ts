@@ -288,7 +288,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const page = await context.newPage();
       // No Allow: the world holds the account signed in to BitLogin itself, and nothing was kept for it.
       const state = await worldState(page);
-      expect(state).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+      expect(state).toMatchObject({ unlocked: true, pubkey: me, remembered: false, stays: true });
       expect(state.known).toBeUndefined();
       // A reaction: no question.
       const reaction = await askWorld(page, { t: "sign", event: { kind: 7, content: "+", tags: [], created_at: Math.floor(Date.now() / 1000) } });
@@ -621,7 +621,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await page.waitForFunction(() => (window as any).replies.some((r: { t: string }) => r.t === "ready"), undefined, { timeout: 30_000 });
       expect((await askWorld(page, { t: "want", permissions: set, asks: true })).reply).toMatchObject({ taken: true });
       // No Allow: the account signed in to BitLogin, holding the app's set, and nothing kept for it.
-      await expect.poll(async () => (await askWorld(page, { t: "state" })).reply, { timeout: 60_000 }).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+      await expect.poll(async () => (await askWorld(page, { t: "state" })).reply, { timeout: 60_000 }).toMatchObject({ unlocked: true, pubkey: me, remembered: false, stays: true });
       // In its set, with no question: a note, and a wallet record sealed to the account.
       expect((await askWorld(page, note("from the app"))).reply).toMatchObject({ t: "signed", event: { kind: 1, pubkey: me } });
       const sealed = (await askWorld(page, { t: "encrypt", peer: me, text: "the proofs", scheme: "nip44" })).reply;

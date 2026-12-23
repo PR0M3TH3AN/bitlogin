@@ -108,6 +108,10 @@ async function typedCodeBox(pair: import("playwright").Page): Promise<void> {
 let deviceKeysOn = false;
 /** VR way's switch, for one test: told to /pair/ and /headset/, whose workers take it only at a local address. */
 let vrWayOn = false;
+/** How often the signer's worker was served as one that can't keep a site's grant: a page asks for it by `?unkept=1`. */
+let unkeptServed = 0;
+/** Everything works but writing a site's grant (as in phoneSignIn.e2e's `unkept`). */
+const REFUSE_GRANTS = `{ const P = "bitlogin:signer-grant:v1:"; const has = (a) => typeof a === "string" ? a.startsWith(P) : !!a && typeof a === "object" && Object.values(a).some((v) => typeof v === "string" && v.startsWith(P)); for (const name of ["put", "add"]) { const real = IDBObjectStore.prototype[name]; IDBObjectStore.prototype[name] = function (...args) { if (args.some(has)) throw new DOMException("The operation is insecure.", "SecurityError"); return real.apply(this, args); }; } }`;
 function startServer(relayUrls: string[]): Promise<{ server: Server; origin: string }> {
   const relayList = relayUrls.join(",");
   const server = createServer(async (req, res) => {
@@ -133,6 +137,11 @@ function startServer(relayUrls: string[]): Promise<{ server: Server; origin: str
       // signer reads it. Each is given the mock relays, as the account page is.
       if (relative === "/connect/index.html" || relative === "/connect/panel/index.html" || relative === "/sites/index.html" || relative === "/pair/index.html" || relative === "/headset/index.html" || relative === "/signer/index.html") {
         body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}"${unlockNamed ? ` data-unlock-service="${unlockNamed}"` : ""}${deviceKeysOn && relative === "/pair/index.html" ? ' data-device-keys="on"' : ""}${vrWayOn && (relative === "/pair/index.html" || relative === "/headset/index.html") ? ' data-vr-way="on"' : ""}>`);
+      }
+      // Served by this server and counted, so a red can say whether the site's signer really ran it (2026-12-23).
+      if (relative === "/vendor/bitlogin/cryptoWorker.js" && url.searchParams.get("unkept") === "1") {
+        unkeptServed++;
+        body = `${REFUSE_GRANTS}\n${body.toString("utf8")}`;
       }
       res.writeHead(200, {
         // The live site's headers, as vercel.json gives them (liveHeaders.ts): COOP on /headset/ went unseen here once.
@@ -730,6 +739,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await popup.locator("#lasts").textContent()).toContain("take it back on Sites you allowed");
         await popup.locator("#remember").uncheck();
         expect(await popup.locator("#lasts").textContent()).toContain("for this visit");
+        expect(await popup.locator("#lasts").textContent()).toContain("A new tab asks again too.");
         await popup.waitForTimeout(800);
         await popup.locator("#allow").click();
         await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
@@ -742,6 +752,34 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await page.waitForFunction(() => typeof (window as any).ask === "function");
         expect(await ask({ t: "state" })).toMatchObject({ t: "state", unlocked: false });
         expect((await ask({ t: "sign", event: { kind: 1, content: "after the visit", tags: [] } })).t).toBe("refused");
+
+        // The tick left on, in a browser that gives the site's frame nothing to keep it in: the window says it is for this
+        // visit, and /sites/ is told the same, whatever was ticked.
+        const unkept = await context.newPage();
+        await unkept.addInitScript(() => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          const Real = window.Worker;
+          (window as any).Worker = function (url: URL | string, options?: WorkerOptions) {
+            const marked = new URL(String(url), location.href);
+            marked.searchParams.set("unkept", "1");
+            return new Real(marked, options);
+          } as never;
+        });
+        const servedBefore = unkeptServed;
+        await unkept.goto(`${site}/`);
+        await unkept.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+        const [unkeptWindow] = await Promise.all([context.waitForEvent("page"), unkept.click("#open")]);
+        await unkeptWindow.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await unkeptWindow.locator("#remember").isChecked()).toBe(true);
+        expect(unkeptServed, "the site's signer runs the worker that can't keep a grant").toBeGreaterThan(servedBefore);
+        await unkeptWindow.waitForTimeout(1000);
+        await unkeptWindow.locator("#allow").click();
+        await unkeptWindow.locator("#status", { hasText: "This browser won't keep it" }).waitFor({ timeout: 30_000 });
+        expect(await unkeptWindow.locator("#status").textContent()).not.toContain("until you sign out");
+        expect(await unkeptWindow.evaluate(([key, at]) => JSON.parse(localStorage.getItem(key!)!).find((e: any) => e.site === at)?.remembered, ["bitlogin:allowed-sites:v1", site])).toBe(false);
+        expect(await unkept.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+        await unkept.close();
+        if (!unkeptWindow.isClosed()) await unkeptWindow.close();
 
         // Asked again, and this time the tick is left on. The first window closes itself a moment after Allow.
         if (!popup.isClosed()) await popup.waitForEvent("close", { timeout: 10_000 }).catch(() => popup.close());
@@ -2506,6 +2544,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const app = await context.newPage();
         await app.goto("https://gapp1.bitblocks.network/");
         expect(await app.evaluate(() => (window as any).isReady)).toMatchObject({ guest: true, pubkey: guest, familyTaken: true });
+        // Not signed in, and allowed nothing: never "you allowed this before, for less".
+        expect(await app.evaluate(() => (window as any).isReady)).not.toHaveProperty("needsMore");
         const appPass = (await app.evaluate((s) => (window as any).bl.roomPass(s), getPublicKeyHex(generatePrivateKey()))) as NostrEvent;
         expect(appPass).toMatchObject({ kind: 27300, pubkey: guest });
         expect(appPass.tags).toContainEqual(["nswp:origin", "https://gapp1.bitblocks.network"]);
@@ -6753,9 +6793,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
   // Each order the two signers' answers can reach BitLogin's page in, forced (2026-12-14, the desktop's gate at 521d2fd:
   // the client's first, so the page took it, and its key went with the worker it reloaded once its set was said).
-  for (const first of ["client", "world"] as const)
+  // And with BitLogin inside VR (2026-12-22): the world signer has VR way, the application nothing of its set until an Allow
+  // in VR gives it.
+  for (const [first, inside] of [["client", false], ["world", false], ["world", true]] as const)
   it(
-    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)`,
+    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)${inside ? "; with BitLogin inside VR, by an Allow in VR (2026-12-22)" : ""}`,
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;
       vrWayOn = true;
@@ -6789,7 +6831,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   window.askClient = askOf("client");
   document.getElementById("create").onclick = () => {
     window.opened = window.open(SIGNIN + "/headset/#create", "bitlogin-headset", "popup");
-    window.setAsked = new Promise((done) => setTimeout(() => window.askClient({ t: "want", permissions: { sign: [1, 7] } }).then(done), 400));
+    window.setAsked = new Promise((done) => setTimeout(() => window.askClient({ t: "want", ${inside ? `family: "https://*.bitblocks.network", ` : ""}permissions: { sign: [1, 7] } }).then(done), 400));
   };
 </script>`;
       const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
@@ -6857,7 +6899,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The world's set, shown on the phone before its press: that press is the Allow.
         expect(await pair.locator("#ask-app").isVisible()).toBe(true);
         await pair.waitForTimeout(1000);
-        await pair.locator("#vr-out").click();
+        await pair.locator(inside ? "#vr-inside" : "#vr-out").click();
+        // Inside VR gives the application none of its list, and the phone says so before the press.
+        expect(await pair.locator("#vr-later").isVisible()).toBe(inside);
+        expect(await pair.locator("#ask-app-title").textContent()).toBe(inside ? "What the app will ask for on the device" : "What the app can do without asking again");
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
         await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 }).catch(async () => { throw new Error(`no back button: headset "${await page.locator("#said").textContent()}" phone "${await pair.locator("#said").textContent()}" world ${JSON.stringify(await world.evaluate(() => (window as any).heard.slice(-4))).slice(0, 800)}`); });
@@ -6869,6 +6914,24 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const now = await world.evaluate(() => (window as any).ask({ t: "state" }));
         expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(now.guest).toBeUndefined();
+        expect(!!now.vr).toBe(inside);
+        // The set is the application's, never the world signer's: not in any answer it gave, whichever took the hand-off.
+        // The order that tells is "after", out of VR: there the world signer takes the hand-off that carries the set.
+        expect(await world.evaluate(() => (window as any).heard.filter((m: any) => m.permissions))).toEqual([]);
+        expect(now.permissions).toBeUndefined();
+        if (inside) {
+          // The application's client: the same account, with no set and VR way's Allow offered. That Allow gives the set.
+          await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && !m.guest && m.allowInVr), null, { timeout: 30_000 });
+          const before = await world.evaluate(() => (window as any).askClient({ t: "state" }));
+          expect(before).toMatchObject({ unlocked: true, pubkey: guest.pubkey, allowInVr: true });
+          expect(before.permissions).toBeUndefined();
+          const card = await world.evaluate(() => (window as any).askClient({ t: "allow" }));
+          expect(card).toMatchObject({ t: "confirm", what: "allow", site: "https://w6.bitblocks.network" });
+          await world.waitForTimeout(1000);
+          const allowed = await world.evaluate((confirm) => (window as any).askClient({ t: "confirmed", confirm, yes: true, answer: "allow", account: 1 }), card.confirm);
+          expect(allowed).toMatchObject({ t: "state", unlocked: true, permissions: { sign: [1, 7] } });
+          expect(allowed.vr).toBeUndefined();
+        }
         await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && m.permissions), null, { timeout: 30_000 }).catch(async () => { throw new Error(`client not signed in with its set: ${JSON.stringify(await world.evaluate(() => (window as any).heardClient.slice(-3))).slice(0, 800)}`); });
         expect(await world.evaluate(() => (window as any).askClient({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
         await world.reload();
@@ -6877,6 +6940,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(again).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(again.guest).toBeUndefined();
         expect(await world.evaluate(() => (window as any).askClient({ t: "want", permissions: { sign: [1, 7] } }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        // Signed out in the world that asked for the guest: a guest at once, with no reload, and not the person's key.
+        const signedOut = await world.evaluate(() => (window as any).ask({ t: "lock" }));
+        expect(signedOut).toMatchObject({ unlocked: true, guest: true });
+        expect(JSON.stringify(signedOut)).not.toContain(guest.pubkey);
       } finally {
         vrWayOn = false;
         for (const relay of relays) relay.keepsEphemeral = true;
@@ -7246,7 +7313,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".glb": "model/gltf-binary", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".wasm": "application/wasm", ".md": "text/markdown; charset=utf-8", ".txt": "text/plain; charset=utf-8" };
       const report: Record<string, unknown> = {};
       const failed: string[] = [];
+      // BITPORTAL_ROOM_STEPS="0,6b": only these steps, so the account can be made by a newcomer who never signed in here.
+      const only = (process.env.BITPORTAL_ROOM_STEPS ?? "").split(",").filter(Boolean);
       const step = async (name: string, run: () => Promise<unknown>) => {
+        if (only.length > 0 && !only.includes(name.split(" ")[0]!)) return;
         try {
           report[name] = { ok: true, ...((await run()) as object) };
         } catch (err) {
@@ -7378,11 +7448,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const own = await headset.newPage();
           await own.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded", timeout: 120_000 });
           const there = own.locator("bitlogin-auth");
-          await there.locator('[data-action="goto-login"]').click({ timeout: 120_000 });
-          await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
-          await there.locator('form[data-form="login"] input[name="password"]').fill(password);
-          await there.locator('form[data-form="login"] button[type="submit"]').click();
-          await there.locator(".pubkey").waitFor({ timeout: 180_000 });
+          // The pairing sent the whole account too, so this page takes it up by itself, a moment after its first screen.
+          // Nothing is typed then: a form filled in meanwhile goes away under the press (2026-12-22).
+          const tookUp = await there.locator(".pubkey").waitFor({ timeout: 60_000 }).then(() => true, () => false);
+          if (!tookUp) {
+            await there.locator('[data-action="goto-login"]').click({ timeout: 120_000 });
+            await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
+            await there.locator('form[data-form="login"] input[name="password"]').fill(password);
+            await there.locator('form[data-form="login"] button[type="submit"]').click();
+            await there.locator(".pubkey").waitFor({ timeout: 180_000 });
+          }
           await own.close();
           // The room's own sign-in row. BitLogin's question may come in a window or in its panel inside the room. The
           // room says to press again where the panel didn't come up, so it is pressed up to three times.

@@ -156,7 +156,11 @@ describe("the embedded signer and the window, as written", () => {
     // And an application's own set only by a frame whose page declared one (the rule per frame, signerGrant.ts).
     // Signed in means signed in (docs/no-allow.md, the owner 2026-12-16): where nothing is kept, the account signed in
     // to BitLogin itself, taken up in the worker on BitLogin's own storage, behind the one switch that can put it back.
-    expect(signer).toContain("restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined)");
+    // After a sign-out the guest alone, never that account (the orchestrator, 2026-12-22: nothing of the person comes back).
+    expect(signer).toContain("restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN && !onlyGuest, declares && wanted ? wanted : undefined, onlyGuest)");
+    const worker = readFileSync(new URL("../worker/cryptoWorker.ts", import.meta.url), "utf8");
+    expect(worker).toContain("if (p.onlyGuest === true && grant) return { restored: false };");
+    expect(worker).toContain("if (!grant && p.visitor === true && p.onlyGuest !== true && onOwnStorage");
     expect(signer).toContain("if (taken && !declares) {");
     expect(signer.split("declares = true").length - 1).toBe(1);
     expect(signer.split("restoreSignerGrant(").length - 1).toBe(1);
@@ -164,8 +168,11 @@ describe("the embedded signer and the window, as written", () => {
     // A hand-off for a family is refused unless it is this site's own family.
     expect(signer).toContain('if (got.family && got.family !== familyOf(site)) throw new Error("for another family");');
     expect(signer).toContain("keepSignerGrant({ site, until");
-    // Locking forgets the site.
-    expect(signer.slice(signer.indexOf("const lock = ()"), signer.indexOf("let remembering"))).toContain("forgetSignerGrant(forSite, forFamily)");
+    // Locking forgets the site. Only the end of a session's own time lets go without it (the orchestrator, 2026-12-23), at
+    // the two places that look at the clock.
+    expect(signer.split("lock(false)").length - 1).toBe(2);
+    expect(signer.split("if (pubkey && Date.now() / 1000 >= until) void lock(false);").length - 1).toBe(2);
+    expect(signer.slice(signer.indexOf("const lock = (forget = true)"), signer.indexOf("let remembering"))).toContain("forgetSignerGrant(forSite, forFamily)");
     // Other signer frames at this address are told that what is kept changed, and nothing else: a site's address.
     expect(signer.split("beside?.postMessage(").length - 1).toBe(1);
     expect(signer).toContain("beside?.postMessage({ site });");

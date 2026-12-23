@@ -88,6 +88,10 @@ phrase like any account, and nothing else: no login name, no password, no passke
 - A guest never secured is kept as long as the browser keeps it; nothing is published for it that BitLogin
   would have to forget.
 
+- After a sign-out, a page that had asked for the guest is answered with the family's guest at once, as when it is loaded
+  again (2026-12-23). Never with the person who signed out, and not where someone is signed in to BitLogin itself or a
+  grant still stands. A guest who signs out is signed out until the page is loaded again.
+
 ## G6a. Securing it in BitLogin's own window (built on `beta`, 2026-12-10)
 
 Asked by the orchestrator for NSWP 1496: in BitBrowser in a headset, the kit opens BitLogin's ordinary window for Sign

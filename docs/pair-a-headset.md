@@ -72,7 +72,11 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   "Sign in this headset?" screen before the press. That press is the Allow: the hand-off carries the set, exactly as
   Allow in the window does, and the world ends signed in, with nothing left to allow in the headset. Until then a
   pairing gave the site only, and the person allowed the set a second time inside the headset. An offer with no
-  world's signer (`to`) carries no set. Way 2 gives none: an application asks for its set in its own Allow later.
+  world's signer (`to`) carries no set. **With BitLogin inside VR chosen, the hand-off carries none either
+  (2026-12-22):** no session holds both (docs/vr-way.md). The world is signed in as a site of the family, the phone says
+  before the press that the application asks for its own permissions there, and its Allow there gives the set. It goes
+  with the family only: "Just this site" can't be pressed then, and where no family can be kept (the lock is on) "inside
+  VR" isn't offered beside a set. Way 2 gives none: an application asks for its set in its own Allow later.
 - **Creating an account carries the set too (the orchestrator, for the owner, 2026-12-11: "one sign-in that works,
   with no extra prompts in a headset").** Until then an offer creating an account (`create`) carried no set. The owner
   made an account from the phone in BitBrowser at Cyberspace, and the world was left signed in as a site with
@@ -98,6 +102,10 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   the chosen frame once more just before the offer goes out, and seals to the key it gives then. Before this, where an
   application's client answered before the world signer and was chosen, the phone sealed to a key gone, and the world
   "didn't take it".
+
+- **A phone that can't finish (2026-12-22):** where the phone can't make the sign-in after the person's yes, it says so,
+  and its `end` carries `failed: true`. The headset stops waiting and says the phone couldn't finish it. An older
+  headset page reads it as any end.
 
 ## P2. The two notes, over relays
 

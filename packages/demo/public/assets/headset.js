@@ -325,6 +325,9 @@ const finishAlone = async (account) => {
   };
 };
 
+/** Where an account was just made and this device isn't signed in as it. */
+const MADE_NEXT = "Go back to the world, press Sign In using Phone, and use the same phone.";
+
 const look = async () => {
   let now;
   try {
@@ -380,6 +383,11 @@ const look = async () => {
       // Each way it can end says what to do, and one press starts again here: a new code for the phone, and the world's
       // signer looked for afresh, since the one found may be gone or have used its key.
       found = null;
+      if (creating) {
+        // Made already: a new code here would only make another. The way on is to sign in with the one there is.
+        say(`Your account is made, but ${how === "refused" ? "the world couldn't use this sign-in" : how === "reloaded" ? "the world's BitLogin started over while you were signing in" : "the world didn't answer"}. ${MADE_NEXT}`);
+        return;
+      }
       $("again-button").textContent = "Show a new code";
       $("again").hidden = false;
       say(
@@ -415,8 +423,19 @@ const look = async () => {
   if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
     $("step-code").hidden = true;
     $("scan-number-line").hidden = true;
-    say(now.status === "expired" ? (creating ? "This ran out of time. Your guest account is as it was." : "The code ran out. Nothing was signed in.") : creating ? "The phone said no, or the number typed there wasn't this page's. Your guest account is as it was." : "The phone said no, so nothing was signed in.");
-    $("again").hidden = false;
+    say(
+      now.status === "expired"
+        ? (creating ? (handedOver ? `This ran out of time. If your phone made the account: ${MADE_NEXT}` : "This ran out of time. Your guest account is as it was.") : "The code ran out. Nothing was signed in.")
+        : now.failed
+          ? creating
+            ? `Your account is made, but your phone didn't sign it in here. ${MADE_NEXT}`
+            : "Your phone couldn't finish it, so nothing was signed in here. Your phone says why. Press Show a new code to try again."
+          : creating
+            ? "The phone said no, or the number typed there wasn't this page's. Your guest account is as it was."
+            : "The phone said no, so nothing was signed in."
+    );
+    // Made already: a new code here would only make another.
+    $("again").hidden = creating && now.status === "ended" && now.failed === true;
     return;
   }
   polling = setTimeout(look, 700);

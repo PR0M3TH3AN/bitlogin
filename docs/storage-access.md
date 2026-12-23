@@ -241,3 +241,7 @@ In Safari, and in every browser on an iPhone or iPad, a dedicated worker asks it
 the page hands it before anything else (`storage/pageStore.ts`): what is read and written then ends with the page, as the page's own does. The page is of the same address and can open the same
 database anyway. What is stored, and how it is sealed, stays the same, and the keys stay in the worker. A worker that is
 given no port uses the browser's database itself. Other browsers are left as they were.
+
+The reason is a fault in WebKit: https://bugs.webkit.org/show_bug.cgi?id=324094, mended there in 321564@main
+(22 September 2026). It was reported from a real iPhone. We haven't tried one ourselves. A Safari without that mend still
+needs this, so it stays.

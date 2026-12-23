@@ -886,6 +886,7 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
     ...(listed?.picture ? { profile: { picture: listed.picture } } : {}),
     ...(app ? { permissions: app } : { more: [...WORLD_MORE] }),
     visitor: true,
+    ...(lockKey ? { lockOn: true as const } : {}),
     ...(noAsk && !app ? { noAsk: true } : {})
   };
 }
@@ -1585,52 +1586,63 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!session.signerOnly) throw new Error("Only a signer-only session can be remembered for a site.");
       const p = payload as SignerKeepPayload;
       const now = Date.now() / 1000;
-      // Allowed for this visit only: nothing is kept, whatever the page asks.
-      if (!session.remember) return { kept: false };
+      // Both before the `try`: a hand-off made for somewhere else is refused whole, and nothing it holds is let go for it.
       // An application's grant is for the site its hand-off was sealed for, and no other.
       if ((session.app && session.app.site !== p.site) || (session.site && session.site !== p.site)) throw new Error("This hand-off was for another site.");
-      // Allowed for every site of a family: kept once, under the family. A world's own grant (an older choice) is
-      // forgotten, so what the user chose last is what applies. An application allowed with its family keeps two
-      // (docs/site-family.md SF5a): its own set at its own address, and the family's, which holds no set.
       const family = session.family ?? session.memberOf;
       if (family && !inFamily(p.site, family)) throw new Error("This hand-off was for another site.");
-      // Never an application's own set, which is another frame's at this address (the rule per frame): a family site's
-      // sign-in leaves it be.
-      if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
-      const grants = grantsToKeep({ site: p.site, app: session.app, family, more: cleanMore(session.more) });
-      let kept = true;
-      for (const g of grants) {
-        // An application allowed with its family, where the family is signed in already as this account (from a
-        // phone, with its choice of the VR way and its device's name): the family's grant stays exactly as it is.
-        if (session.app && family && g.site === family) {
-          const standing = await loadSignerGrant(store, family, now);
-          if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;
+      try {
+        // Allowed for this visit only: nothing is kept, whatever the page asks.
+        if (!session.remember) return { kept: false };
+        // Allowed for every site of a family: kept once, under the family. A world's own grant (an older choice) is
+        // forgotten, so what the user chose last is what applies. An application allowed with its family keeps two
+        // (docs/site-family.md SF5a): its own set at its own address, and the family's, which holds no set.
+        // Never an application's own set, which is another frame's at this address (the rule per frame): a family site's
+        // sign-in leaves it be.
+        if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
+        const grants = grantsToKeep({ site: p.site, app: session.app, family, more: cleanMore(session.more) });
+        let kept = true;
+        for (const g of grants) {
+          // An application allowed with its family, where the family is signed in already as this account (from a
+          // phone, with its choice of the VR way and its device's name): the family's grant stays exactly as it is.
+          if (session.app && family && g.site === family) {
+            const standing = await loadSignerGrant(store, family, now);
+            if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;
+          }
+          kept =
+            (await saveSignerGrant(
+              store,
+              {
+                site: g.site,
+                everydayPrivateKey,
+                // The application's own grant for as long as the signer worked out for it; the family's by its own name.
+                // Way 2: never past the account's grant for the headset's own key.
+                until: Math.min(session.app && family && g.site === family ? keptUntil(now) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
+                ...(p.name ? { name: p.name } : {}),
+                ...(session.profile ? { profile: session.profile } : {}),
+                at: session.grantAt ?? Math.floor(now),
+                ...(session.relays.length ? { relays: session.relays } : {}),
+                signed: [],
+                ...(g.more ? { more: g.more } : {}),
+                ...(g.memberOf ? { memberOf: g.memberOf } : {}),
+                ...(session.device ? { device: session.device } : {}),
+                ...(session.deviceGrant ? { deviceGrant: session.deviceGrant } : {}),
+                ...(session.vr ? { vr: true } : {}),
+                ...(g.permissions ? { permissions: g.permissions, signedSensitive: [] } : {})
+              },
+              now
+            )) && kept;
         }
-        kept =
-          (await saveSignerGrant(
-            store,
-            {
-              site: g.site,
-              everydayPrivateKey,
-              // The application's own grant for as long as the signer worked out for it; the family's by its own name.
-              // Way 2: never past the account's grant for the headset's own key.
-              until: Math.min(session.app && family && g.site === family ? keptUntil(now) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
-              ...(p.name ? { name: p.name } : {}),
-              ...(session.profile ? { profile: session.profile } : {}),
-              at: session.grantAt ?? Math.floor(now),
-              ...(session.relays.length ? { relays: session.relays } : {}),
-              signed: [],
-              ...(g.more ? { more: g.more } : {}),
-              ...(g.memberOf ? { memberOf: g.memberOf } : {}),
-              ...(session.device ? { device: session.device } : {}),
-              ...(session.deviceGrant ? { deviceGrant: session.deviceGrant } : {}),
-              ...(session.vr ? { vr: true } : {}),
-              ...(g.permissions ? { permissions: g.permissions, signedSensitive: [] } : {})
-            },
-            now
-          )) && kept;
+        return { kept };
+      } finally {
+        // The set is the application's, never the world signer's beside it (docs/vr-way.md, the rule per frame): once it
+        // is kept for the application's own client, this session goes on as a site of the family, or the site alone.
+        if (p.asWorld === true && session.app) {
+          session.app = null;
+          session.family = session.memberOf;
+          session.memberOf = null;
+        }
       }
-      return { kept };
     }
 
     // The site's page was loaded again: what was kept for that site, if it is still in date, becomes a
@@ -2053,8 +2065,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // for this site, with a world's whole scope, and nothing written: the per-world Allow is gone, not made for
       // them. An account wins over a guest. Never for an application's own frame: its set is still approved.
       // BitBlocks' own apps (docs/no-allow.md NA9): the same, with the set the page declared, where it may hold it.
+      if (p.onlyGuest === true && grant) return { restored: false };
       const familyApp = p.asApplication === true && noAllowApp(p.site) ? readPermissions(p.permissions) : null;
-      if (!grant && p.visitor === true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
+      if (!grant && p.visitor === true && p.onlyGuest !== true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
         const visiting = await visitorSession(p.site, familyApp);
         if (visiting) return visiting;
       }
@@ -2277,7 +2290,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         pairedOffer = pageOffer;
         pageOffer = null;
       }
-      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.failed ? { failed: true } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
     }
     // Way 1, after the hand-off: whether the world took the grant, told to the phone that sent it, so the phone says
     // "Signed in on the headset" rather than "Sent." (2026-12-07). Once; the key is wiped after.
@@ -2454,7 +2467,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const offer = phonePaired?.offers.get(String((payload as { offer?: unknown }).offer ?? ""));
       if (!phonePaired || !offer) throw new Error("That headset isn't being paired here.");
       if (action === "pairEnd") {
-        await phonePaired.phone.end(offer);
+        await phonePaired.phone.end(offer, (payload as { failed?: unknown }).failed === true);
         phonePaired = null;
         return {};
       }
@@ -2519,7 +2532,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       try {
         // The application's set, where the offer carried one and the phone showed it before this Allow: the world is
         // then signed in for all it asked, with nothing more to allow in the headset. Never with a headset's own key.
-        const app = offer.wants && offer.to && !own ? { site: offer.site, permissions: offer.wants } : undefined;
+        // Nor with VR way, which no session holds together with a set (docs/vr-way.md): the world is signed in as a site
+        // of the family, and its application asks for its set there. The phone says so before the press.
+        const app = offer.wants && offer.to && !own && !vr ? { site: offer.site, permissions: offer.wants } : undefined;
         // The whole account, beside the world's grant or alone, sealed to the page's own worker's key (W1).
         const accountSealed =
           offer.account && offer.page && whole

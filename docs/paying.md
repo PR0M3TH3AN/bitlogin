@@ -515,7 +515,9 @@ finish the payment", and the buyer could pay again. `buy` now never answers null
   it with the service not unlocking yet (a 503), or a receipt didn't check out in the page's client. Tell the person
   it's paid and not to pay again. It is finished from Purchases on BitLogin, or by asking again, and is never charged
   twice. `order` is the service's order id, where BitLogin's page had it.
-- `null`: nothing was paid. Refused, closed before paying, or never asked.
+- `null`: not confirmed. The person said no, closed it, or was never asked, or nobody could say how it ended. Where
+  `options.why` is told "declined" first, nothing was paid, and only then is that certain. Otherwise look before you ask
+  again. With `panel` it is told too.
 
 The signer answers `{ t: "unconfirmed", id, order? }`, from BitLogin's page's answer `unconfirmed: { order, paidSats }`,
 or where the page said bought and the receipt didn't check out there.

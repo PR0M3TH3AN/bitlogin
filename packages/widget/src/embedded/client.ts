@@ -22,6 +22,7 @@
  * frame this made, at the address it was made for, and that a signed event
  * really is signed, by the same person, and says what was asked.
  */
+import { heldForLess, howLong } from "./clientState.js";
 import { readBacklog, checkedBacklogResult, type BacklogRequest, type BacklogResult } from "./backlog.js";
 export type { BacklogRequest, BacklogResult } from "./backlog.js";
 import { approvalWindowFeatures } from "./headset.js";
@@ -91,11 +92,12 @@ export interface BitLoginClientState {
   /**
    * Whether this browser keeps what they allowed, with `signedIn`: true where it is kept, and they are signed in here
    * again when the page next loads; false where it lasts this visit only (they unticked "remember", their lock is on,
-   * or this browser gave BitLogin nowhere to keep it). A site may use it to tell a sign-in for this visit from a kept
-   * one, without reading itself again. Absent from a signer too old to say.
+   * or this browser gave BitLogin nowhere to keep it): then a new tab starts signed out too. A site may use it to tell
+   * a sign-in for this visit from a kept one, without reading itself again, and to say so before a reload. Absent means
+   * not known: a signer too old to say, or someone signed in with no Allow whose BitLogin lock is on.
    */
   remembered?: boolean;
-  /** True when they allowed this site before, but for less than it now wants: they have to be asked again. */
+  /** True when they allowed this site before, but for less than it now wants: they have to be asked again. Never for a guest. */
   needsMore?: boolean;
   /**
    * False when BitLogin will not show this permission set to a user at this
@@ -290,8 +292,8 @@ export interface BitLoginClient {
  * What `buy` ends with (docs/paying.md PY16). "bought": the receipt, checked here to be a known service's, for this
  * listing and this account. "paid-unconfirmed": money went and there is no receipt this page can be given yet. Part
  * was paid, or all of it with the service not unlocking yet, or a receipt didn't check out. Tell the person not to
- * pay again: it is finished from Purchases on BitLogin, or by asking again, and is never charged twice. Null: nothing
- * was paid (refused, closed, or not asked).
+ * pay again: it is finished from Purchases on BitLogin, or by asking again, and is never charged twice. Null: not
+ * confirmed. Only `options.why` told "declined" is certain that nothing was paid: otherwise look before you ask again.
  */
 export type BuyResult = { status: "bought"; receipt: NostrEvent; delivery?: string } | { status: "paid-unconfirmed"; order?: string };
 
@@ -423,8 +425,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       ...(enough && typeof d.about === "string" ? { about: d.about } : {}),
       ...(enough && typeof d.banner === "string" ? { banner: d.banner } : {}),
       ...(enough && typeof d.until === "number" ? { until: d.until } : {}),
-      ...(enough && typeof d.remembered === "boolean" ? { remembered: d.remembered } : {}),
-      ...(unlocked && !enough ? { needsMore: true } : {}),
+      ...(enough ? howLong(d) : {}),
+      ...heldForLess(unlocked, enough, d),
       ...(canAsk !== undefined ? { canAsk } : {}),
       ...(familyTaken !== undefined ? { familyTaken } : {}),
       // A guest is who they are here, for what a guest may do: not this application's set.
@@ -718,7 +720,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       // Not yet open at every sign-in address (permissions.ts): there, nothing is asked and nothing is bought.
       if (!coordinate || !buyingOpenAt(at)) return null;
       const inPage = options?.panel && panelHosts.includes(location.origin) ? hostPanel(options.panel, "ask") : null;
-      const reply = await askThePerson({ t: "buy", listing: coordinate }, inPage ? { show: inPage.show } : options).finally(() => inPage?.close());
+      const reply = await askThePerson({ t: "buy", listing: coordinate }, inPage ? { ...options, show: inPage.show } : options).finally(() => inPage?.close());
       // Believed only as far as the receipt goes: a known service signed it, for this listing and this account.
       // Money went and no receipt can be given: never null, so a page never asks for it again (PY16).
       if (reply?.t === "unconfirmed") return { status: "paid-unconfirmed", ...(typeof reply.order === "string" && ORDER_ID.test(reply.order) ? { order: reply.order } : {}) };

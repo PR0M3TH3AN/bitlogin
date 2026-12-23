@@ -384,6 +384,8 @@ export interface SignerKeepPayload {
   /** When it stops, in seconds. Never kept past the limit, whatever this says. */
   until: number;
   name?: string;
+  /** The frame's page declared no set: a set the hand-off carries is kept for the application, and let go of here. */
+  asWorld?: boolean;
 }
 
 export interface SignerSitePayload {
@@ -413,6 +415,11 @@ export interface SignerSitePayload {
    * itself, on BitLogin's own storage (docs/no-allow.md, the owner 2026-12-16: signed in means signed in).
    */
   visitor?: boolean;
+  /**
+   * For signerRestore: the family's guest and nothing else (after a sign-out, docs/guest-accounts.md).
+   * Where a grant still stands for the site or its family, nobody: an account wins over a guest, and isn't taken up.
+   */
+  onlyGuest?: boolean;
 }
 
 /** What is counted for a site, each apart: its notes and reactions, its room passes, and an application's own two. */
@@ -446,6 +453,8 @@ export interface SignerRestoreResult {
   guest?: boolean;
   /** The account signed in to BitLogin itself, with nothing kept for this site (docs/no-allow.md). */
   visitor?: true;
+  /** With `visitor`: their lock is on, so whether the next page finds it open isn't known. */
+  lockOn?: true;
   /** The person said "Don't ask again in this world", as this account (docs/no-allow.md NA2). */
   noAsk?: true;
 }
@@ -720,7 +729,7 @@ export type WorkerActionMap = {
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
   headsetBegin: [{ site: string; device: string; to?: string; create?: boolean; wants?: unknown; /** The whole account: this page's own key, from handoffBegin (docs/phone-shows-the-code.md W2). */ account?: string; /** The text of the phone's QR, as the browser's scan gave it (Q2). */ scanned?: string }, { code: string; expires: number }];
-  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }];
+  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }];
   /** The whole account from a phone, opened by this page's own worker (W5). */
   accountAccept: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string; accountId?: string; everydayKeyDerived?: boolean }];
   headsetTell: [{ signedIn: boolean }, Record<string, never>];
@@ -750,7 +759,7 @@ export type WorkerActionMap = {
   pairQrShow: [Record<string, never>, { text: string; expires: number } | { unreachable: true }];
   pairQrPoll: [Record<string, never>, { status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] }];
   pairFound: [{ offer: string }, { number: number }];
-  pairEnd: [{ offer: string }, Record<string, never>];
+  pairEnd: [{ offer: string; failed?: boolean }, Record<string, never>];
   pairAnswer: [{ offer: string; number: number; family?: string; vr?: boolean }, { device: string; deviceKey?: string; account?: boolean }];
   pairOutcome: [Record<string, never>, { signedIn: boolean | null }];
   /** Whether a guest account is kept here for a family, by its public key alone (docs/guest-accounts.md G3). */

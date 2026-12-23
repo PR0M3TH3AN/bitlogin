@@ -64,8 +64,9 @@ function startServer(relayList: string): Promise<{ server: Server; origin: strin
 }
 
 /** A world as a kit-built one makes its client: an application's set, and "Sign In using Phone" from the press. */
-const worldPage = (origin: string, worldSigner = false) => `<!doctype html><meta charset="utf-8"><title>a world</title>
+const worldPage = (origin: string, worldSigner = false, guest = false) => `<!doctype html><meta charset="utf-8"><title>a world</title>
 <button id="phone">Sign In using Phone</button>
+<button id="create">Create an account using Phone</button>
 ${worldSigner ? `<iframe id="world-signer" src="${origin}/signer/" style="width:1px;height:1px;border:0"></iframe>` : ""}
 <script type="module">
   // A second signer, as BitPortal's kit makes beside the application's client (createWorldSigner): no set of its own.
@@ -74,7 +75,7 @@ ${worldSigner ? `<iframe id="world-signer" src="${origin}/signer/" style="width:
   if (ws) addEventListener("message", (e) => { if (e.source === ws.contentWindow && e.data && e.data.t === "state" && e.data.unlocked) window.marks.worldSigner ??= e.data.pubkey; });
   import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
   window.marks = {};
-  const c = createBitLoginClient({ at: "${origin}", permissions: { name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] } });
+  const c = createBitLoginClient({ at: "${origin}", ${guest ? `family: "https://*.bitblocks.network", guest: true, ` : ""}permissions: { name: "A world", sign: [1, 30078], appData: ["a-world/"], read: [30078] } });
   window.client = c;
   c.onChange((s) => { if ((s.signedIn || s.needsMore) && !marks.state) { marks.state = Date.now(); marks.how = s.signedIn ? "signedIn" : "needsMore"; } });
   c.ready().then(() => { marks.ready = Date.now(); }, (e) => { marks.readyError = String(e); });
@@ -84,7 +85,35 @@ ${worldSigner ? `<iframe id="world-signer" src="${origin}/signer/" style="width:
     marks.opened = r.opened;
     r.done.then((ok) => { marks.done = Date.now(); marks.ok = ok; });
   };
+  document.getElementById("create").onclick = () => { marks.opened = c.createFromPhone().opened; };
 </script>`;
+
+/** In the world's signer frame: the same grant, from the same window, but spoiled, so that it can't be opened. */
+const spoilTheGrant = () => {
+  if (!location.pathname.startsWith("/signer/")) return;
+  const add = window.addEventListener.bind(window);
+  (window as any).addEventListener = (type: string, listener: any, options?: any) =>
+    add(
+      type,
+      type === "message"
+        ? (e: MessageEvent) => {
+            if (!(e.data && e.data.t === "grant" && e.data.sealed)) return listener(e);
+            // The same grant, from the same window, but spoiled: it can't be opened.
+            const data = { ...e.data, sealed: { ...e.data.sealed, payload: `x${String(e.data.sealed.payload).slice(1)}` } };
+            listener(new MessageEvent("message", { data, origin: e.origin, source: e.source }));
+          }
+        : listener,
+      options
+    );
+};
+
+/** On the phone's page: its worker is asked to answer for a family that isn't the world's, and refuses. */
+const askForAnotherFamily = () => {
+  const post = Worker.prototype.postMessage as (this: Worker, m: any, ...rest: any[]) => void;
+  Worker.prototype.postMessage = function (this: Worker, m: any, ...rest: any[]) {
+    return post.call(this, m?.action === "pairAnswer" ? { ...m, payload: { ...m.payload, family: "https://*.example.net" } } : m, ...rest);
+  } as typeof Worker.prototype.postMessage;
+};
 
 interface Scenario {
   /** Per relay, the first `drop` of three pass on no ephemeral note; every relay passes them on `delayMs` late. */
@@ -112,6 +141,10 @@ interface Scenario {
   phoneOut?: boolean;
   /** The world's signer can't open the grant (it arrives spoiled): it turns it down, and the headset page must end at once. */
   refuse?: boolean;
+  /** "Use BitLogin inside VR" on the phone, for the family. */
+  inside?: boolean;
+  /** The phone's worker refuses to make the sign-in, after the person's yes. */
+  phoneFails?: boolean;
   /** The world's signer frame starts anew as the grant arrives, with a new key: the grant must not be sent to it. */
   frameAnew?: boolean;
   /** The world's "taken" is lost on the way back once: the page asks again, and must be told, not have it opened twice. */
@@ -136,6 +169,9 @@ const SCENARIOS: Record<string, Scenario> = {
   deafFrame: { deafFrameMs: 8000 },
   phoneOut: { phoneOut: true },
   refuse: { refuse: true },
+  baseInside: { inside: true },
+  twoFramesInside: { twoFrames: true, inside: true },
+  phoneFails: { phoneFails: true },
   frameAnew: { frameAnew: true },
   lostDone: { lostDone: true },
   twoFrames: { twoFrames: true },
@@ -291,23 +327,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         });
       }
       if (o.refuse) {
-        await headset.addInitScript(() => {
-          if (!location.pathname.startsWith("/signer/")) return;
-          const add = window.addEventListener.bind(window);
-          (window as any).addEventListener = (type: string, listener: any, options?: any) =>
-            add(
-              type,
-              type === "message"
-                ? (e: MessageEvent) => {
-                    if (!(e.data && e.data.t === "grant" && e.data.sealed)) return listener(e);
-                    // The same grant, from the same window, but spoiled: it can't be opened.
-                    const data = { ...e.data, sealed: { ...e.data.sealed, payload: `x${String(e.data.sealed.payload).slice(1)}` } };
-                    listener(new MessageEvent("message", { data, origin: e.origin, source: e.source }));
-                  }
-                : listener,
-              options
-            );
-        });
+        await headset.addInitScript(spoilTheGrant);
       }
       if (o.frameAnew) {
         await headset.addInitScript(() => {
@@ -393,6 +413,10 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       const phoneHere = o.phoneOut ? await browser.newContext() : phone;
       if (o.phoneOut) phoneOutContexts.push(phoneHere);
       pair = await phoneHere.newPage();
+      if (o.phoneFails) {
+        // The answer is asked of the worker with a family that isn't the world's: refused there, before anything is sent.
+        await pair.addInitScript(askForAnotherFamily);
+      }
       if (o.typed) {
         await pair.goto(`${origin}/pair/`);
         // Signed in, /pair/ opens on the QR (QR first): the typed code is under "Other ways to sign in".
@@ -456,8 +480,25 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (!(await step("phoneAsksSite", pair.locator("#step-ask").waitFor({ state: "visible", timeout: 20_000 })))) throw 0;
       if (o.closeBeforeYes) await hs!.close();
       await pair.waitForTimeout(1000);
-      if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
-      await pair.locator("#ask-site-only").click();
+      if (o.inside) {
+        await pair.locator("#vr-inside").click();
+        // Said before the press: the application's list isn't given by it.
+        expect(await pair.locator("#vr-later").textContent()).toContain("asks for its own permissions once you're there.");
+        expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
+        expect(await pair.locator("#ask-app-title").textContent()).toBe("What the app will ask for on the device");
+        await pair.locator("#ask-family").click();
+      } else {
+        if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
+        await pair.locator("#ask-site-only").click();
+      }
+      if (o.phoneFails) {
+        // Both say it: the phone that nothing was sent, and the headset that the phone gave up, with one press to go on.
+        await step("phoneGaveUp", pair.locator("#said").filter({ hasText: "nothing was sent and nothing was signed in" }).waitFor({ timeout: 20_000 }));
+        await step("headsetEnded", hs!.locator("#again-button").filter({ hasText: "Show a new code" }).waitFor({ state: "visible", timeout: 20_000 }));
+        await said(pair, "phone");
+        await said(hs, "headset");
+        throw DONE;
+      }
       // "Sent.", or already past it: on a loaded machine the headset can answer, and the phone say so, before this
       // looks (2026-12-09: the phone said "Signed in on the device" and this waited 40 s for a "Sent." long gone).
       // What follows still holds the world, the window and the phone's last word to their own checks.
@@ -496,6 +537,13 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           throw 0;
         }
         notes.push("the world signer (no set) is signed in");
+        if (o.inside) {
+          // Told by the headset that the world took it, and the application holds nothing of its set.
+          await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the device" }).waitFor({ timeout: 20_000 }));
+          const app = await page.evaluate(() => (window as any).client.state());
+          notes.push(app.signedIn ? `client state: ${JSON.stringify(app)}` : "the application was given no set");
+          throw DONE;
+        }
         // And the application's client beside it, with its set (2026-12-11): the offer carried the application's set,
         // said by its client, though the grant went to the world signer. Not left "needsMore", as BitPortal's room was.
         if (!(await step("appSignedIn", page.waitForFunction(() => (window as any).marks.how === "signedIn", null, { timeout: 20_000 })))) {
@@ -564,6 +612,80 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
     return result;
   }
 
+  /**
+   * "Create an account using Phone" for a world's guest, made on a phone nobody is signed in on, where the device then
+   * doesn't end signed in. What each page ends by saying, and whether the device's page offers another code.
+   */
+  async function createThen(how: "phoneFails" | "refused" | "no") {
+    setRelays({});
+    const n = ++runs;
+    const host = `https://c${n}x${Date.now().toString(36)}.bitblocks.network`;
+    const headset = await browser.newContext({ userAgent: QUEST });
+    const phoneHere = await browser.newContext();
+    try {
+      if (how === "refused") await headset.addInitScript(spoilTheGrant);
+      await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.startsWith("/vendor/bitlogin/")) {
+          const file = join(DIST, normalize(url.pathname));
+          return route.fulfill({ status: 200, contentType: MIME[extname(file)] ?? "text/plain", headers: { "cache-control": "no-store" }, body: await readFile(file) });
+        }
+        return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage(origin, false, true) });
+      });
+      const page = await headset.newPage();
+      await page.goto(`${host}/`);
+      await page.waitForFunction(() => (window as any).client?.state().guest === true, null, { timeout: 60_000 });
+      const guest = await page.evaluate(() => (window as any).client.state().pubkey as string);
+      const [hs] = await Promise.all([headset.waitForEvent("page"), page.locator("#create").click()]);
+      await hs.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 30_000 });
+      const code = ((await hs.locator("#code").textContent()) ?? "").trim();
+      const pair = await phoneHere.newPage();
+      if (how === "phoneFails") await pair.addInitScript(askForAnotherFamily);
+      await pair.goto(`${origin}/pair/#${code}`);
+      await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 30_000 });
+      await pair.waitForTimeout(1000);
+      await pair.locator("#holding-yes").click();
+      await pair.locator("#step-type").waitFor({ state: "visible", timeout: 60_000 });
+      await hs.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+      const number = ((await hs.locator("#number").textContent()) ?? "").trim();
+      await pair.waitForTimeout(1000);
+      await pair.locator("#typed").fill(number);
+      await pair.locator('#step-type button[type="submit"]').click();
+      await pair.locator("#step-create").waitFor({ state: "visible", timeout: 60_000 });
+      await pair.waitForTimeout(1000);
+      await pair.locator("#create-yes").click();
+      const widget = pair.locator("bitlogin-auth");
+      await widget.locator('form[data-form="create-name"] input[name="loginName"]').fill(`made-${n}-${Date.now().toString(36)}`);
+      await widget.locator('form[data-form="create-name"] button[type="submit"]').click();
+      await widget.locator("#saved-check").check();
+      await widget.locator('form[data-form="create-credential"] button[type="submit"]').click();
+      await widget.locator(".phrase-word").first().waitFor({ timeout: 90_000 });
+      const words = (await widget.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+      await widget.locator('[data-action="goto-verify-phrase"]').click();
+      const inputs = widget.locator('form[data-form="verify-phrase"] input');
+      for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number(((await inputs.nth(i).getAttribute("name")) ?? "").replace("confirm-", ""))]!);
+      await widget.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+      await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 120_000 });
+      await pair.waitForTimeout(1000);
+      if (how === "no") await pair.locator("#ask-no").click();
+      else {
+        if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
+        await pair.locator("#ask-family").click();
+      }
+      await pair.locator("#said").filter({ hasText: "Your account is made" }).waitFor({ timeout: 60_000 });
+      await hs.locator("#said").filter({ hasText: "Your account is made" }).waitFor({ timeout: 60_000 }).catch(() => {});
+      return {
+        phone: ((await pair.locator("#said").textContent()) ?? "").trim(),
+        device: ((await hs.locator("#said").textContent()) ?? "").trim(),
+        anotherCode: await hs.locator("#again").isVisible(),
+        stillGuest: await page.evaluate((key) => { const s = (window as any).client.state(); return s.guest === true && s.pubkey === key; }, guest)
+      };
+    } finally {
+      await phoneHere.close().catch(() => {});
+      await headset.close().catch(() => {});
+    }
+  }
+
   const named = (process.env.PHONE_SCEN ?? "").split(",").filter(Boolean);
   const count = Number(process.env.PHONE_RUNS ?? "0");
 
@@ -604,6 +726,26 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
   );
 
   it.skipIf(named.length > 0)(
+    "signs a headset in with BitLogin inside VR where the world's application asks for its own permissions, and a phone that can't finish says so on both (2026-12-22)",
+    async () => {
+      // Two signers, as BitPortal's room: the world signer signed in, and the application's client given nothing by it.
+      const two = await run("twoFramesInside");
+      expect(two, JSON.stringify(two)).toMatchObject({ ok: true });
+      expect(two.notes).toContain("the world signer (no set) is signed in");
+      expect(two.notes).toContain("the application was given no set");
+      // The application's client alone on its page: signed in as a site, and it asks for its set there.
+      const one = await run("baseInside");
+      expect(one, JSON.stringify(one)).toMatchObject({ ok: true });
+      expect(one.world).toContain("needsMore");
+      const gaveUp = await run("phoneFails");
+      expect(gaveUp, JSON.stringify(gaveUp)).toMatchObject({ ok: true });
+      expect(gaveUp.notes.join("\n")).toContain("headset said: Your phone couldn't finish it");
+      expect(gaveUp.notes.join("\n")).not.toContain("The phone said no");
+    },
+    360_000
+  );
+
+  it.skipIf(named.length > 0)(
     "ends at once, says what to do and offers one press, where the world can't take the grant (2026-12-11)",
     async () => {
       // Turned down: no minute of waiting for an answer that can't change. The phone is told.
@@ -628,6 +770,27 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
     },
     360_000
   );
+
+  for (const [how, phoneSays, deviceSays] of [
+    ["phoneFails", "This phone couldn't sign the device in with it.", "your phone didn't sign it in here"],
+    ["refused", "The world on the device didn't take the sign-in.", "the world couldn't use this sign-in"],
+    ["no", "The device wasn't signed in, and was told.", "your phone didn't sign it in here"]
+  ] as const)
+    it.skipIf(named.length > 0)(
+      `an account made from a device's guest is said to be made on both, and no code for another is offered, where the device then isn't signed in: ${how} (2026-12-23)`,
+      async () => {
+        const end = await createThen(how);
+        const all = JSON.stringify(end);
+        expect(end.phone, all).toContain(phoneSays);
+        expect(end.device, all).toContain(deviceSays);
+        expect(end.device, all).toContain("press Sign In using Phone, and use the same phone.");
+        expect(end.device, all).not.toContain("as it was");
+        expect(end.anotherCode, all).toBe(false);
+        // Nothing was sent to the world: it goes on as the guest it had, whose key the new account keeps.
+        if (how !== "refused") expect(end.stillGuest, all).toBe(true);
+      },
+      300_000
+    );
 
   for (const scen of named) {
     it(`${scen}, ${count || 1} times: counts only`, async () => {
