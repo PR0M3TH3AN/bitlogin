@@ -1460,14 +1460,15 @@ const handOverBought = async (bought) => {
 const ALLOWED_CHECK_MS = 5000;
 /** Of it, what the profile and their own relay list may take. The round after it has two and a half seconds of its own. */
 const ALLOWED_PROFILE_MS = 1500;
-const allowedAlready = async () => {
+const allowedAlready = async (knownAs = "") => {
   if (!who || lockOn || inPanel || found.full || found.ask || found.turnedDown || found.more.length || found.has.length) return false;
   const stands = standingFor(loadAllowed(), { site: found.site, pubkey: who.pubkey, wants: found.wants, family: found.family, familyAsked: found.familyAsked });
   if (!stands) return false;
   const day = new Date(stands.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
   const said = `You allowed this site on ${day}, but this browser didn't keep it.`;
-  // Who it is for is said both times, as the profile knows them once it is read: nothing here asks them to choose.
-  const forWhom = () => profile?.name || who.name || `${who.npub.slice(0, 12)}…${who.npub.slice(-6)}`;
+  // Who it is for is said both times: by the name this browser keeps for the account, then as the profile knows them once
+  // it is read. Nothing here asks them to choose.
+  const forWhom = () => profile?.name || who.name || knownAs || `${who.npub.slice(0, 12)}…${who.npub.slice(-6)}`;
   status(`${said} Checking that it still stands for ${forWhom()}.`);
   const late = new Promise((done) => setTimeout(() => done(false), ALLOWED_CHECK_MS));
   let session = null;
@@ -2320,7 +2321,7 @@ const begin = async (wantsSwitch) => {
   if (lock?.locked) unlock(lock, wantsChooser ? choose : undefined);
   else if (wantsChooser && kept.length > 0) choose();
   else if (!who) signIn();
-  else if (wantsSwitch || !(await allowedAlready())) ask();
+  else if (wantsSwitch || !(await allowedAlready(kept.find((account) => account.pubkey === who.pubkey)?.name))) ask();
 };
 
 /**

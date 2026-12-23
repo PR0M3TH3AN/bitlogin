@@ -249,6 +249,8 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
       const words = (part: string) => win.waitForFunction((p) => document.getElementById("status")?.textContent?.includes(p), part, { timeout: 60_000, polling: 50 });
       await words("Checking that it still stands");
       const began = Date.now();
+      // Named at once, not by the start of a key, though the profile isn't read yet.
+      expect(await win.locator("#status").textContent()).toMatch(/still stands for again-[a-z0-9]+\.$/u);
       await words("You're signed in as");
       const took = Date.now() - began;
       console.log(`one silent relay: checked in ${took} ms`);
