@@ -585,6 +585,61 @@ cases["h the only tab, loaded again: at once, slowly, and with a slow frame"] = 
   });
 
 /**
+ * The only tab loads itself again, as BitPortal's Refresh does: `location.reload()` in the page, 0.15 s after a press in a
+ * frame inside it. Five times for each way. Meanwhile, each second: whether the old page and BitLogin's frame in it still
+ * answer, so it is seen how long nothing of the family was open. Where a sign-in was lost, it is allowed anew for the next.
+ */
+const reloads = (what: string | null, ms: number) =>
+  inProfile(false, async (context) => {
+    const page = await open(context);
+    await allow(context, page, true, true);
+    if (what)
+      await context.route(what, async (route) => {
+        if (slow) await sleep(ms);
+        await route.fallback();
+      });
+    let slow = false;
+    const tries = [];
+    for (let i = 0; i < 5; i++) {
+      await page.evaluate(() => {
+        (window as any).old = true;
+        const inner = document.body.appendChild(document.createElement("iframe"));
+        inner.id = "inner";
+        const button = inner.contentDocument!.body.appendChild(inner.contentDocument!.createElement("button"));
+        button.textContent = "Refresh";
+        button.onclick = () => setTimeout(() => location.reload(), 150);
+      });
+      slow = true;
+      const began = Date.now();
+      await page.frameLocator("#inner").locator("button").click();
+      const alive: string[] = [];
+      let up = false;
+      while (!up && Date.now() - began < 120_000) {
+        const short = <T>(p: Promise<T>) => Promise.race([p.catch(() => null), sleep(900).then(() => null)]);
+        const top = await short(page.evaluate(() => ((window as any).old ? "old" : (window as any).up ? "new, up" : "new, waiting")));
+        const frame = page.frames().find((f) => f.url().startsWith(`${AT}/signer/`));
+        const answers = frame ? await short(frame.evaluate(() => "answers")) : "none";
+        const now = `page ${top ?? "silent"}, BitLogin's frame ${answers ?? "silent"}`;
+        if (!alive.at(-1)?.endsWith(now)) alive.push(`${Math.round((Date.now() - began) / 100) / 10} s: ${now}`);
+        up = top === "new, up";
+        if (!up) await sleep(500);
+      }
+      slow = false;
+      await sleep(2000);
+      const after = up ? await look(page) : null;
+      const held = after?.answerToWant.signedIn === true && after.now.signedIn === true;
+      tries.push({ held, answerToWant: after?.answerToWant, now: after?.now, seconds: Math.round((Date.now() - began) / 1000), alive, familyTabs: context.pages().filter((p) => p.url().includes("bitblocks.network")).length });
+      if (!held && up) await allow(context, page, true, true);
+    }
+    return { held: `${tries.filter((t) => t.held).length} of ${tries.length}`, tries };
+  });
+cases["k the only tab loads itself again, five times each: at once; the page 8 s and 45 s late; BitLogin's frame 45 s late"] = async () => {
+  const failed = (e: Error) => ({ failed: e.message.slice(0, 600) });
+  const [atOnce, page8, page45, frame45] = await Promise.all([reloads(null, 0).catch(failed), reloads(`${SITE}/agents/**`, 8000).catch(failed), reloads(`${SITE}/agents/**`, 45_000).catch(failed), reloads(`${AT}/signer/**`, 45_000).catch(failed)]);
+  return { atOnce, page8, page45, frame45 };
+};
+
+/**
  * A frame under the page's own registrable name against one under another: made-up names, a bare page in each frame, and
  * nothing of BitLogin's. What each keeps with another address of the family, once the last tab is closed, and over restarts.
  */
