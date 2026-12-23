@@ -102,6 +102,9 @@ body.panel .connect-card h1 { font-size: 1.15rem; margin-bottom: .5rem; }
 body.panel .connect-status { margin-bottom: .6rem; font-size: .92rem; }
 body.panel .connect-status:empty { display: none; }
 body.panel [data-window-only] { display: none !important; }
+/* While a purchase is asked about, "Don't buy" is the way out, and the page around it has a × of its own just above: one
+   of each is enough. The bar keeps its height, and this page's address gets the room. */
+body.panel:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden])) #close { visibility: hidden; width: 0; padding: 0; border-width: 0; margin-left: 0; }
 /* A finger (2026-12-09, docs/panel-on-phones-and-headsets.md): wherever the screen can be touched, everything pressed
    is at least 44 px. A desktop's mouse keeps the sizes above. */
 @media (any-pointer: coarse) {
