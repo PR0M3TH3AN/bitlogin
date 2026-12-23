@@ -365,9 +365,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /**
    * Lock: the site is forgotten, and the key goes with the worker that held it. `forget` false where only the time of
    * what this frame holds is up: it lets go of that, and what is kept for the site, which may be another's (an
-   * application's own grant beside a guest or a visit), stays as it is. A kept grant past its own end opens nothing.
+   * application's own grant beside a guest or a visit), stays as it is. `byPress`: the person signed out here, which is
+   * remembered here until a sign-in is kept here again (window.ts, `full`). A kept grant past its own end opens nothing.
    */
-  const lock = (forget = true): Promise<void> => {
+  const lock = (forget = true, byPress = false): Promise<void> => {
     stopPairing();
     dropPending();
     stopWatching();
@@ -391,7 +392,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // take-back listener added work to the worker's queue on load, and a sign-out answered first lost that race.
     if (!was) return Promise.resolve();
     if (!forget) return was.destroy(), Promise.resolve();
-    return (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
+    return (forSite ? was.forgetSignerGrant(forSite, forFamily, byPress) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
   };
   /**
    * Take up what was kept for this site, once, as soon as it is known which
@@ -624,7 +625,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       await vrHandler.paymentsOver();
       // A guest who signs out is signed out: the guest comes back only after a person did.
       const person = !!pubkey && !guest;
-      await lock();
+      await lock(true, person);
       if (person) await guestAfterSignOut().catch(() => {});
       return say(state(ask.id));
     }
@@ -1192,6 +1193,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       await remember();
       try {
         const recipient = await helloKeys.for(msg.nonce, e.source);
+        // Signed in here now, or signed out here by the person's own press: the window puts its whole question.
+        const full = (!!pubkey && !guest) || (await (await load()).signedOutOf(site, familyOf(site) || undefined).catch(() => true));
         // A suspended frame can miss its timer. Never reconfirm expired consent to a waiting window.
         if (pending?.reviewUntil !== undefined && Date.now() >= pending.reviewUntil) dropPending();
         asking = { nonce: msg.nonce, from: e.source };
@@ -1203,7 +1206,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           void howItStands().then((how) => how === null && pending === was && dropPending());
         }
         if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, shownAs: msg.nonce });
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }

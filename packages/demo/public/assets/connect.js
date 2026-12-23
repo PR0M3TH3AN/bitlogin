@@ -46,6 +46,7 @@ import {
   scopeOf,
   knownAppName,
   loadAllowed,
+  standingFor,
   recordAllowed,
   SIGN_LIMITS,
   LOOK_WORDS,
@@ -1432,6 +1433,39 @@ const handOverReceipts = () => {
 };
 
 /** The buttons a yes turns off, so it is given once: on again for each question, in a panel kept between them. */
+/**
+ * What was allowed before still stands on this browser's own list, and the site's frame no longer has it: a browser may
+ * let go of what a site's frames keep once the site's last tab is closed. The same is handed over again, with the date it
+ * was allowed on, and nothing more; the press at the site is the one press. Asked in full wherever that isn't certain:
+ * another account, more wanted than was allowed, a sign-out there, the lock, or relays that can't say whether it was
+ * taken back. True where this window has done its work.
+ */
+const allowedAlready = async () => {
+  if (!who || lockOn || inPanel || found.full || found.ask || found.turnedDown || found.more.length || found.has.length) return false;
+  const stands = standingFor(loadAllowed(), { site: found.site, pubkey: who.pubkey, wants: found.wants, family: found.family, familyAsked: found.familyAsked });
+  if (!stands) return false;
+  const day = new Date(stands.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const said = `You allowed this site on ${day}, but this browser didn't keep it.`;
+  status(`${said} Checking that it still stands.`);
+  let session = null;
+  try {
+    session = await prepare();
+    // Their own relays, read with the profile, are asked too.
+    await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
+    if (!(await session.allowedStands({ site: found.site, ...(stands.family ? { family: found.family } : {}), at: stands.at }))) return false;
+    const ok = await found.grant(session, who.name, true, stands.family, false, stands.at);
+    status(ok ? `${said} You're signed in at ${found.site} again.` : `That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
+    // Long enough to read. The site is signed in already.
+    if (ok) setTimeout(() => leave(true), 2500);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    // The question, where it is still to be put, has this page's worker made ready for it again.
+    endWorker(session);
+  }
+};
+
 const YES_BUTTONS = ["allow", "allow-family", "allow-more", "allow-app", "allow-app-family", "confirm-yes", "look-yes"];
 
 const ask = () => {
@@ -2256,7 +2290,7 @@ const begin = async (wantsSwitch) => {
   if (lock?.locked) unlock(lock, wantsChooser ? choose : undefined);
   else if (wantsChooser && kept.length > 0) choose();
   else if (!who) signIn();
-  else ask();
+  else if (!(await allowedAlready())) ask();
 };
 
 /**

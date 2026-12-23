@@ -16,6 +16,8 @@ let kept: { site: Kept | null; guest: boolean; person: string | null };
 let forgotten: string[];
 let restores: { makeGuest: boolean; visitor: boolean; onlyGuest: boolean }[];
 
+/** The sites signed out of by the person's own press. */
+const pressed: string[] = vi.hoisted(() => []);
 vi.mock("../headless.js", () => ({
   createHeadlessSigner: async () =>
     new Proxy({} as Record<string, unknown>, {
@@ -24,7 +26,7 @@ vi.mock("../headless.js", () => ({
         if (name === "destroy" || name === "onSignedOut" || name === "onTakenBack") return () => {};
         if (name === "onOwnStorage") return async () => kept.person !== null;
         if (name === "knownVisitor") return async () => (kept.person ? { pubkey: kept.person } : null);
-        if (name === "forgetSignerGrant") return async (site: string) => void (forgotten.push(site), (kept.site = null));
+        if (name === "forgetSignerGrant") return async (site: string, _family?: string, byPress?: boolean) => void (forgotten.push(site), byPress && pressed.push(site), (kept.site = null));
         if (name === "restoreSignerGrant")
           return async (_site: string, _family: string, makeGuest = false, _app = false, visitor = false, _set: unknown, onlyGuest = false) => {
             restores.push({ makeGuest, visitor, onlyGuest });
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   kept = { site: null, guest: false, person: null };
   forgotten = [];
+  pressed.length = 0;
   restores = [];
   heard = [];
   listeners = [];
@@ -137,6 +140,18 @@ describe("what a frame holds reaching its end", () => {
     expect(await ask({ t: "state" })).toMatchObject({ unlocked: false });
     expect(forgotten).toEqual([]);
     expect(kept.site).not.toBeNull();
+  });
+
+  it("says a sign-out was the person's own press, and nothing else is", async () => {
+    kept.site = signedIn();
+    await start();
+    await ask({ t: "lock" });
+    expect(pressed).toEqual([SITE]);
+    // A guest's sign-out is nobody's: nothing had been allowed.
+    kept.site = null;
+    await ask({ t: "want", family: FAMILY, guest: true });
+    await ask({ t: "lock" });
+    expect(pressed).toEqual([SITE]);
   });
 
   it("still forgets the site at a sign-out", async () => {

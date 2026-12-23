@@ -30,6 +30,7 @@ import type {
   Nip46ConnectPayload,
   Nip46NostrconnectStartPayload,
   WorkerNotification,
+  AllowedStandsPayload,
   HandoffExportPayload,
   HandoffSealed,
   LoadProfilePayload,
@@ -535,6 +536,9 @@ export class WorkerClient {
   handoffBegin() {
     return this.call("handoffBegin", {});
   }
+  allowedStands(payload: AllowedStandsPayload) {
+    return this.call("allowedStands", payload);
+  }
   handoffExport(payload: HandoffExportPayload) {
     return this.call("handoffExport", payload);
   }
@@ -772,6 +776,9 @@ export class WorkerClient {
 
   signerCount(payload: SignerCountPayload) {
     return this.call("signerCount", payload);
+  }
+  signedOutOf(payload: SignerSitePayload) {
+    return this.call("signedOutOf", payload);
   }
   signerForget(payload: SignerSitePayload) {
     return this.call("signerForget", payload);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
 import { signNostrEvent } from "@bitlogin/core/nostr";
 import {
+  stillAllowed,
   checkDue,
   readTakeBackRound,
   takeBackWatchFilter,
@@ -506,5 +507,36 @@ describe("the record of apps signed in to (TB11.2, D-T2)", () => {
     const ahead = make(SIGNED_IN_D, 10_000);
     expect(newestOwnRecord([older, other, newer, ahead], me, SIGNED_IN_D, 1000)!.id).toBe(newer.id);
     expect(newestOwnRecord([{ ...newer, sig: "00".repeat(64) }], me, SIGNED_IN_D, 1000)).toBeNull();
+  });
+});
+
+describe("what was allowed, before it is handed over again (2026-12-23)", () => {
+  const SITE = "https://portal.bitblocks.network";
+  const FAMILY = "https://*.bitblocks.network";
+  const NONE = { allBefore: 0, sites: [] };
+  const back = (site: string, before: number) => ({ allBefore: 0, sites: [{ site, before }] });
+  const found = (more: object = {}) => ({ asked: 5, answered: 3, newestAt: null, record: null, seen: null, here: NONE, now: 1000, ...more }) as Parameters<typeof stillAllowed>[1];
+  const what = { site: SITE, family: FAMILY, at: 500 };
+
+  it("stands where relays answered and nothing since then takes it back", () => {
+    expect(stillAllowed(what, found())).toBe(true);
+    expect(stillAllowed(what, found({ newestAt: 900, record: back(SITE, 499) }))).toBe(true);
+    expect(stillAllowed(what, found({ newestAt: 900, record: back("https://other.example", 900) }))).toBe(true);
+  });
+
+  it("is ended by a take-back of the site, its family or everything, wherever that is known from", () => {
+    for (const record of [back(SITE, 500), back(FAMILY, 600), { allBefore: 700, sites: [] }]) {
+      expect(stillAllowed(what, found({ newestAt: 900, record }))).toBe(false);
+      expect(stillAllowed(what, found({ newestAt: 900, record: NONE, seen: record }))).toBe(false);
+      expect(stillAllowed(what, found({ here: record }))).toBe(false);
+    }
+  });
+
+  it("doesn't stand where nothing was learned", () => {
+    expect(stillAllowed(what, found({ answered: 0 }))).toBe(false);
+    expect(stillAllowed(what, found({ answered: 1 }))).toBe(false);
+    // One can't be read, or one seen here before isn't found again.
+    expect(stillAllowed(what, found({ newestAt: 900 }))).toBe(false);
+    expect(stillAllowed(what, found({ seen: back("https://other.example", 1) }))).toBe(false);
   });
 });

@@ -1,0 +1,234 @@
+/**
+ * One press where a site was allowed before and the browser didn't keep it (docs/sign-in-window.md §SW18, 2026-12-23).
+ * A browser may let go of what a site's frames keep once the site's last tab is closed (measured in Brave). Here the
+ * frame's stores are emptied by the test, in a browser that keeps a site's frames apart from BitLogin's own pages:
+ * - pressed again, BitLogin's window hands over the same again, with the date it was allowed on, and closes;
+ * - the whole question is put after the person signed out there, where the site wants more than it was allowed, where it
+ *   was taken back, where relays don't answer, and for a site never allowed.
+ * Stand-in relays and one throwaway account.
+ */
+import { createServer, type Server } from "node:http";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Browser, BrowserContext, Page } from "playwright";
+import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { liveHeaders } from "./liveHeaders.js";
+
+const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml" };
+const SITE = "https://portal.bitblocks.network";
+const PULSE = "https://pulse.bitblocks.network";
+
+let playwright: typeof import("playwright") | null = null;
+try {
+  playwright = await import("playwright");
+  if (!existsSync(playwright.chromium.executablePath())) playwright = null;
+} catch {
+  playwright = null;
+}
+
+/** An application of the family, whose visitor is the family's guest. `#more` wants one kind more. */
+const sitePage = (at: string) => `<!doctype html><meta charset="utf-8"><title>a site</title><button id="in">Sign in with BitLogin</button><script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  const sign = location.hash === "#more" ? [1, 7, 30078] : [1, 30078];
+  const c = window.c = createBitLoginClient({ at: "${at}", permissions: { name: "A site", sign, appData: ["a-site/"], read: [30078] }, family: "https://*.bitblocks.network", guest: true });
+  await c.ready();
+  document.getElementById("in").onclick = () => { window.pressed = c.signIn(); };
+  window.up = true;
+</script>`;
+
+describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep it", () => {
+  let relays: MockRelay[] = [];
+  let server: Server;
+  let at = "";
+  let browser: Browser;
+  let context: BrowserContext;
+
+  beforeAll(async () => {
+    relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+    const list = relays.map((r) => r.url).join(",");
+    server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+      const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+      if (!existsSync(file)) return void res.writeHead(404).end();
+      let body: Buffer | string = await readFile(file);
+      if (relative === "/demo.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${list}" discovery-relays="${list}">`);
+      if (["/connect/index.html", "/signer/index.html", "/sites/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${list}" data-discovery-relays="${list}">`);
+      res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    at = `http://localhost:${(server.address() as { port: number }).port}`;
+    // One --disable-features of our own takes the place of Playwright's list, so a site's frames are kept apart from
+    // BitLogin's own pages, as in people's browsers.
+    browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
+    context = await browser.newContext({ serviceWorkers: "block" });
+    await context.route(/^https:\/\/[a-z]+\.bitblocks\.network\//u, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith("/vendor/bitlogin/")) return route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: readFileSync(join(DIST, normalize(path))) });
+      return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: sitePage(at) });
+    });
+    const account = await context.newPage();
+    await account.goto(`${at}/demo.html`, { waitUntil: "domcontentloaded" });
+    const w = account.locator("bitlogin-auth");
+    await w.locator('[data-action="goto-create"]').click();
+    await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`again-${Date.now().toString(36)}`);
+    await w.locator('form[data-form="create-name"] button[type="submit"]').click();
+    await w.locator("#saved-check").check();
+    await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
+    await w.locator(".phrase-word").first().waitFor({ timeout: 90_000 });
+    const words = (await w.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+    await w.locator('[data-action="goto-verify-phrase"]').click();
+    const inputs = w.locator('form[data-form="verify-phrase"] input');
+    for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number(((await inputs.nth(i).getAttribute("name")) ?? "").replace("confirm-", ""))]!);
+    await w.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+    await w.locator(".pubkey").waitFor({ timeout: 120_000 });
+    await account.close();
+  }, 240_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    server?.close();
+    await Promise.all(relays.map((r) => r.close()));
+  });
+
+  const open = async (url: string) => {
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.waitForFunction(() => (window as any).up === true, null, { timeout: 60_000 });
+    return page;
+  };
+  const press = async (page: Page) => {
+    await page.bringToFront();
+    const [win] = await Promise.all([context.waitForEvent("page"), page.locator("#in").click()]);
+    return win;
+  };
+  const signedIn = (page: Page) => page.waitForFunction(() => (window as any).c.state().signedIn === true, null, { timeout: 30_000 });
+  /** Everything the site's BitLogin frame keeps, gone, and the site's tab closed: as after its last tab in such a browser. */
+  const lose = async (page: Page) => {
+    const frame = page.frames().find((f) => f.url().startsWith(`${at}/signer/`))!;
+    const gone = await frame.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((ok, no) => {
+        const r = indexedDB.open("bitlogin");
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => no(r.error);
+      });
+      const names = [...db.objectStoreNames];
+      const t = db.transaction(names, "readwrite");
+      let had = 0;
+      for (const name of names) {
+        const store = t.objectStore(name);
+        store.count().onsuccess = (e) => (had += (e.target as IDBRequest<number>).result);
+        store.clear();
+      }
+      await new Promise((ok, no) => ((t.oncomplete = ok), (t.onerror = no)));
+      db.close();
+      localStorage.clear();
+      return had;
+    });
+    expect(gone, "the frame had something to lose").toBeGreaterThan(0);
+    await page.close();
+  };
+  /** The whole question, put and pressed. */
+  const allowInFull = async (page: Page, family = true) => {
+    const win = await press(page);
+    await win.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
+    await win.waitForTimeout(1500);
+    await win.locator(family ? "#allow-app-family" : "#allow-app").click();
+    await signedIn(page);
+    if (!win.isClosed()) await win.waitForEvent("close", { timeout: 15_000 });
+  };
+  const list = async () => {
+    const page = await context.newPage();
+    await page.goto(`${at}/sites/`, { waitUntil: "domcontentloaded" });
+    const raw = await page.evaluate(() => JSON.parse(localStorage.getItem("bitlogin:allowed-sites:v1") ?? "[]") as { site: string; at: number }[]);
+    await page.close();
+    return raw;
+  };
+  /** Pressed again: the window shows no question, says why, signs the site in, and closes by itself. */
+  const again = async (page: Page) => {
+    const win = await press(page);
+    const said = await win.waitForFunction(() => /again\.$/u.test(document.getElementById("status")?.textContent ?? "") && document.getElementById("status")!.textContent, null, { timeout: 60_000 }).then((h) => h.jsonValue());
+    expect(await win.locator("#ask-app").isVisible()).toBe(false);
+    await signedIn(page);
+    if (!win.isClosed()) await win.waitForEvent("close", { timeout: 15_000 });
+    return said as string;
+  };
+  const inFull = async (page: Page) => {
+    const win = await press(page);
+    await win.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
+    expect(await page.evaluate(() => (window as any).c.state().signedIn)).toBe(false);
+    await win.close();
+  };
+
+  it("signs in again with the press at the site alone, as the same account and with the date it was allowed on", async () => {
+    let page = await open(SITE);
+    await allowInFull(page);
+    const who = await page.evaluate(() => (window as any).c.state().pubkey);
+    const before = await list();
+    expect(before.map((e) => e.site).sort()).toEqual(["https://*.bitblocks.network", SITE]);
+    await lose(page);
+
+    page = await open(SITE);
+    expect(await page.evaluate(() => (window as any).c.state())).toMatchObject({ signedIn: false, guest: true });
+    expect(await again(page)).toMatch(/^You allowed this site on .+, but this browser didn't keep it\. You're signed in at https:\/\/portal\.bitblocks\.network again\.$/u);
+    expect(await page.evaluate(() => (window as any).c.state())).toMatchObject({ signedIn: true, remembered: true, pubkey: who });
+    // Nothing new was allowed: the list is as it was. And it is kept, as before: a new tab is signed in.
+    expect(await list()).toEqual(before);
+    const beside = await open(SITE);
+    await signedIn(beside);
+    await beside.close();
+    await lose(page);
+  }, 240_000);
+
+  it("puts the whole question where more is wanted, and at another address of the family", async () => {
+    const more = await open(`${SITE}/#more`);
+    await inFull(more);
+    await more.close();
+    const other = await open(PULSE);
+    await inFull(other);
+    await other.close();
+  }, 180_000);
+
+  it("puts the whole question where relays can't say that it still stands", async () => {
+    // Every relay takes the question and never answers it.
+    for (const relay of relays) relay.eoseDelayMs = 600_000;
+    try {
+      const page = await open(SITE);
+      await inFull(page);
+      await page.close();
+    } finally {
+      for (const relay of relays) relay.eoseDelayMs = 0;
+    }
+  }, 180_000);
+
+  it("puts the whole question after the person signed out there, until they allow it again", async () => {
+    let page = await open(SITE);
+    await again(page);
+    await page.evaluate(() => (window as any).c.signOut());
+    await page.waitForFunction(() => (window as any).c.state().signedIn === false, null, { timeout: 30_000 });
+    await inFull(page);
+    await page.close();
+    page = await open(SITE);
+    await inFull(page);
+    await allowInFull(page);
+    await lose(page);
+  }, 240_000);
+
+  it("puts the whole question once it was taken back, though this browser's list still has it", async () => {
+    // The list as it was before the take-back, as in a browser that hasn't heard of one made elsewhere.
+    const kept = await list();
+    const page = await context.newPage();
+    await page.goto(`${at}/sites/`, { waitUntil: "domcontentloaded" });
+    await page.locator(`#sites li[data-site="${SITE}"] button`, { hasText: "Take it back" }).click();
+    await page.waitForFunction((site) => !(JSON.parse(localStorage.getItem("bitlogin:allowed-sites:v1") ?? "[]") as { site: string }[]).some((e) => e.site === site), SITE, { timeout: 60_000 });
+    await page.evaluate((was) => localStorage.setItem("bitlogin:allowed-sites:v1", JSON.stringify(was)), kept);
+    await page.close();
+    const site = await open(SITE);
+    await inFull(site);
+    await site.close();
+  }, 180_000);
+});
