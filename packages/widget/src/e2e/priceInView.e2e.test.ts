@@ -13,9 +13,8 @@
  * Stand-in relays, BitUnlock's API stood in with pretend sats, throwaway accounts. Pictures with BITLOGIN_SHOTS.
  */
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -135,7 +134,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     await account.close();
     const page = await context.newPage();
     await page.goto(`${shop}/shop.html`);
-    await page.waitForFunction(() => (window as any).c?.state().known === true, null, { timeout: 60_000 });
+    await page.waitForFunction(() => !!(window as any).c?.state().known, null, { timeout: 60_000 });
     const [win] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void (window as any).c.signIn())]);
     await win.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
     await win.waitForTimeout(1500);
@@ -426,18 +425,18 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     [20, SIZES.filter(([size]) => size === "375x650")],
     [24, SIZES.filter(([size]) => size !== "least")]
   ] as const)("keeps them in sight with larger text set in the browser: %i px", async (text, sizes) => {
-    const profile = mkdtempSync(join(tmpdir(), "bitlogin-large-text-"));
-    mkdirSync(join(profile, "Default"));
-    // As a person sets it in the browser's own settings: half as large again.
-    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ webkit: { webprefs: { default_font_size: text, default_fixed_font_size: text - 3 } } }));
-    const context = await playwright!.chromium.launchPersistentContext(profile, { channel: "chromium", serviceWorkers: "block" });
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    const context = await browser.newContext({ serviceWorkers: "block" });
     try {
       const page = await signedIn(context);
-      expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "the browser's own text size").toBe(`${text}px`);
       const listing = unlock.listing({ d: `large-text-${text}`, priceSats: 12_500, title: LONG_TITLE });
       await send(listing.event);
       await send(listing.seller.signEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify({ name: LONG_NAME }) }));
       const frame = await ask(page, listing.coordinate);
+      // The browser's own text size, as a person sets it. BitLogin's frame is another site's, so it is a target of its own.
+      const cdp = await context.newCDPSession(frame);
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard: text, fixed: text - 3 } });
+      expect(await frame.evaluate(() => getComputedStyle(document.documentElement).fontSize), "the text size BitLogin's frame is drawn at").toBe(`${text}px`);
       const heights: Record<string, unknown> = {};
       for (const [name, window_, box] of sizes) {
         await fit(page, window_, box);
@@ -451,8 +450,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       }
       console.log(`heights, text ${text}: ${JSON.stringify(heights)}`);
     } finally {
-      await context.close();
-      rmSync(profile, { recursive: true, force: true });
+      await browser.close();
     }
   }, 300_000);
 });
