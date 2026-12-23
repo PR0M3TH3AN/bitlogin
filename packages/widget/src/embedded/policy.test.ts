@@ -96,7 +96,14 @@ describe("names and addresses, as they may be shown", () => {
 
   it("a name is one line with nothing that hides or reorders it", () => {
     expect(cleanName(`  Ali${at(0x202e)}ce\n Smith `)).toBe("Ali ce Smith");
-    expect([...cleanName("z".repeat(200))]).toHaveLength(48);
+    expect(cleanName("z".repeat(48))).toBe("z".repeat(48));
+    // Cut, it says so, and cleaning it again changes nothing: a name is cleaned on every road it takes.
+    const cut = cleanName("z".repeat(200));
+    expect(cut).toBe(`${"z".repeat(47)}…`);
+    expect(cleanName(cut)).toBe(cut);
+    expect(cleanName(`${"z".repeat(46)} of the North`)).toBe(`${"z".repeat(46)}…`);
+    // Whole characters, not halves of one.
+    expect(cleanName("🦊".repeat(60))).toBe(`${"🦊".repeat(47)}…`);
     expect(cleanName(7)).toBe("");
   });
 });

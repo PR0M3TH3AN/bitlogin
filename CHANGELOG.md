@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A name that is cut ends in dots
+
+- A name over 48 characters, a person's or an application's, was cut without a sign. It now ends in "…", in BitLogin's
+  own windows and in what a site is told (`state().profile.name`). It is for showing: read the kind 0 note itself before
+  you write a profile back.
+
 ## Unreleased · The price, the seller, the payer and Pay stay in sight
 
 - While a purchase is read, a foot at the bottom keeps the whole price, the item, who gets it, who pays, "Don't buy" and

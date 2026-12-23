@@ -32,3 +32,11 @@ it("creates an initial profile explicitly and refuses hidden or silently truncat
   draft.fields.name="Creator";
   expect(JSON.parse(editedProfile("me",undefined,draft,11).content)).toEqual({name:"Creator"});
 });
+it("never writes a name cut for showing: a longer one stays whole when something else is changed", () => {
+  const long = "Ada Lovelace, Countess and Keeper of the Lamps of the Northern Lights";
+  const event = { ...current, content: JSON.stringify({ ...data, name: long, display_name: long }) } as NostrEvent;
+  const draft = publicFields("me", event);
+  expect(draft.fields.name).toBe(long);
+  draft.fields.about = "Hi";
+  expect(JSON.parse(editedProfile("me", event, draft, 11).content)).toMatchObject({ name: long, display_name: long, about: "Hi" });
+});
