@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The wallet says what became of an earlier payment
+
+- A payment found paid later is said on the wallet's first screen and in its history. An open wallet asks the mint once
+  each time it is looked at again.
+- The screen that asks says how many sats wait, and shows a warning between the amount and the buttons.
+
 ## Unreleased · The wallet leaves out sats that wait on an earlier payment
 
 - The next payment uses the others, and the page says how many wait where the rest isn't enough.

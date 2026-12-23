@@ -24,6 +24,8 @@ export interface EcashBegun {
   outputs: unknown[];
   /** For a payment, the mint's own id for it. A split has none. */
   quote?: string;
+  /** For a payment, the sats that leave the wallet with it, before any change: what a line of history is worked out from. */
+  sent?: number;
   /** When the mint was first asked about it with nothing settled by that. Never set where it wasn't asked. */
   asked?: number;
   /** Whose it is, by public key: said by the worker with each one read, never written down. */
@@ -59,7 +61,8 @@ function clean(input: unknown): EcashBegun | null {
   const mint = cleanMint(b.mint);
   if (!mint || typeof b.at !== "number" || !Number.isFinite(b.at) || !Array.isArray(b.outputs) || b.outputs.length < 1 || b.outputs.length > OUTPUTS_MOST) return null;
   if (b.quote !== undefined && (typeof b.quote !== "string" || !b.quote || b.quote.length > 200)) return null;
-  return { id: b.id, mint, at: b.at, outputs: b.outputs, ...(b.quote ? { quote: b.quote } : {}) };
+  const sent = Number.isSafeInteger(b.sent) && (b.sent as number) > 0 ? (b.sent as number) : 0;
+  return { id: b.id, mint, at: b.at, outputs: b.outputs, ...(b.quote ? { quote: b.quote } : {}), ...(sent ? { sent } : {}) };
 }
 
 /**
