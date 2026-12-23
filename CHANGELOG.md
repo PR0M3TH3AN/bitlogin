@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The recovery phrase can be saved as a text file
+
+- At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read
+  the words in the file, and no words are asked. The file is made in the page and sent nowhere.
+- In a headset, writing down comes first. An imported key is still shown and confirmed after either way.
+- Files saved from the account pages wait up to a minute for the browser to take them.
+
 ## Unreleased · A purchase in the panel tells its page why too
 
 - `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.

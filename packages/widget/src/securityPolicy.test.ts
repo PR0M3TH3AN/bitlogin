@@ -87,6 +87,21 @@ describe("widget security policy", () => {
     expect(widgetSource).not.toContain("securePhrasePending");
   });
 
+  it("the phrase's file is saved only at a press, and saving it goes nowhere by itself", () => {
+    // The owner, 2026-12-23: a page can't know whether a file was saved, so the person says that they can read it.
+    const saving = widgetSource.slice(
+      widgetSource.indexOf("private handleDownloadPhrase"),
+      widgetSource.indexOf("private async handleDownloadRecoveryExport"),
+    );
+    for (const onward of ["phraseSaved", "finishRegistration", "goto(", "console", "Storage", "fetch(", "worker"]) {
+      expect(saving).not.toContain(onward);
+    }
+    expect(widgetSource.split("handleDownloadPhrase()").length - 1).toBe(2);
+    expect(widgetSource.split("buildRecoveryPhraseText(").length - 1).toBe(1);
+    const read = widgetSource.slice(widgetSource.indexOf('case "phrase-file-read":'), widgetSource.indexOf('case "goto-confirm-phrase":'));
+    expect(read).toContain("this.phraseFileAt === null");
+  });
+
   it("an imported key gets no session before its private key is acknowledged as saved", () => {
     // Owner decision 2026-11-18, after a real loss: every relay dropped an
     // account's capsules, and the recovery phrase alone could not bring it
@@ -99,6 +114,8 @@ describe("widget security policy", () => {
       widgetSource.indexOf("private async handleVerifyPhraseSubmit"),
       widgetSource.indexOf("private handleSaveKeySubmit"),
     );
+    // Both ways of keeping the phrase (three words typed, or the file read; 2026-12-23) end in the same step.
+    expect(widgetSource.split("await this.phraseSaved()").length - 1).toBe(2);
     const generatedOnly = verifyBody.indexOf("if (!this.registeredByImport) {");
     expect(generatedOnly).toBeGreaterThan(-1);
     expect(verifyBody.indexOf("this.finishRegistration()")).toBeGreaterThan(generatedOnly);

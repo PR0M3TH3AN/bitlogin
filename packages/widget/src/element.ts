@@ -18,6 +18,7 @@ import { chooseWalletViaBitcoinConnect } from "./vault/bitcoinConnect.js";
 import type { PublicRelays, RecoverResult, RelaysLook, RepairReplicasResult, VaultConnectionSummary } from "./worker/protocol.js";
 import { buildVaultIntegrityWarnings } from "./vault/integrityWarnings.js";
 import { buildKeyBackupText } from "./replicaHealth.js";
+import { buildRecoveryPhraseText, RECOVERY_FILE } from "./recoveryFile.js";
 import { notKeptNow, relayGroups, relayName, relaysAnswer, sentWords, tidyUp, type RelayRow } from "./relaysPage.js";
 import { detectForeignNip07Provider, Nip07Signer } from "./signers/nip07.js";
 import { Nip46Signer } from "./signers/nip46.js";
@@ -86,6 +87,9 @@ interface ConfirmSlot {
   index: number;
   value: string;
 }
+
+/** A press on "I can read them" counts only this long after the file was saved. */
+const PHRASE_FILE_READ_MS = 1000;
 
 /** Line icons for the "More sign-in options" menu: stroke-based so they pick
  *  up the muted foreground in either theme, sized by .option-icon. */
@@ -192,6 +196,12 @@ export class BitLoginAuthElement extends HTMLElement {
   private savedCheckbox = false;
   private recoveryPhrase = "";
   private confirmSlots: ConfirmSlot[] = [];
+  /** The phrase just made is a passkey account's: its file names the passkey, not a login name. */
+  private phraseOfPasskey = false;
+  /** When the phrase was last saved as a file, on this page's clock, or null. Whether it arrived, no page can know. */
+  private phraseFileAt: number | null = null;
+  /** Lets go of the file's words, held for the browser to save. */
+  private dropPhraseFile: (() => void) | null = null;
 
   // Import flow (§SF10). importKey holds the pasted nsec/hex only until registration completes.
   private importKey = "";
@@ -1510,6 +1520,12 @@ export class BitLoginAuthElement extends HTMLElement {
       case "goto-verify-phrase":
         this.goto("verify-phrase");
         return;
+      case "download-phrase":
+        return this.handleDownloadPhrase();
+      case "phrase-file-read":
+        // In the place of the press that saved the file: the second of a double press is not a yes to having read it.
+        if (this.phraseFileAt === null || performance.now() - this.phraseFileAt < PHRASE_FILE_READ_MS) return;
+        return await this.phraseSaved();
       case "goto-confirm-phrase":
         this.goto("confirm-phrase");
         return;
@@ -1934,6 +1950,8 @@ export class BitLoginAuthElement extends HTMLElement {
       this.registeredByImport = result.imported;
       this.phraseRebuildsIdentity = result.everydayKeyDerived;
       this.recoveryPhrase = result.recoveryPhrase;
+      this.phraseFileAt = null;
+      this.phraseOfPasskey = true;
       const words = this.recoveryPhrase.split(" ");
       const indices = pickRandomIndices(words.length, 3);
       this.confirmSlots = indices.map((index) => ({ index, value: "" }));
@@ -2020,6 +2038,8 @@ export class BitLoginAuthElement extends HTMLElement {
     this.registeredByImport = result.imported;
     this.phraseRebuildsIdentity = result.everydayKeyDerived;
     this.recoveryPhrase = result.recoveryPhrase;
+    this.phraseFileAt = null;
+    this.phraseOfPasskey = false;
     const words = this.recoveryPhrase.split(" ");
     const indices = pickRandomIndices(words.length, 3);
     this.confirmSlots = indices.map((index) => ({ index, value: "" }));
@@ -2049,8 +2069,13 @@ export class BitLoginAuthElement extends HTMLElement {
         return;
       }
     }
+    await this.phraseSaved();
+  }
+
+  /** The person has the phrase: they typed the words asked for, or read them in the file they saved. */
+  private async phraseSaved(): Promise<void> {
     if (!this.registeredByImport) {
-      // A generated identity is derived from the phrase just verified, so the
+      // A generated identity is derived from the phrase just saved, so the
       // phrase is a complete backup of it (spec §11.6, §15.7).
       this.finishRegistration();
       return;
@@ -2076,6 +2101,8 @@ export class BitLoginAuthElement extends HTMLElement {
   /** The one place a brand-new account's session is granted. */
   private finishRegistration(): void {
     this.recoveryPhrase = "";
+    this.phraseFileAt = null;
+    this.dropPhraseFile?.();
     this.sessionWarnings = [];
     this.noteSignerClaim(this.claimSigner());
     this.dispatchLogin();
@@ -2818,14 +2845,40 @@ export class BitLoginAuthElement extends HTMLElement {
     }
   }
 
-  private downloadTextFile(filename: string, text: string, type: string): void {
+  /** Offers a file made here to the browser to save. Returns what lets go of it, which happens by itself too. */
+  private downloadTextFile(filename: string, text: string, type: string): () => void {
     const blob = new Blob([text], { type });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = filename;
     a.click();
-    URL.revokeObjectURL(url);
+    // Not at once: Safari reads the address after the click has returned, and asks the person first (2026-12-23).
+    const drop = () => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    };
+    const timer = setTimeout(drop, 60_000);
+    return drop;
+  }
+
+  /** The words on this screen, saved as a text file at the person's press. Made here, and sent nowhere. */
+  private handleDownloadPhrase(): void {
+    if (!this.recoveryPhrase || !this.session) return;
+    this.dropPhraseFile?.();
+    this.dropPhraseFile = this.downloadTextFile(
+      RECOVERY_FILE,
+      buildRecoveryPhraseText({
+        phrase: this.recoveryPhrase,
+        npub: this.session.npub,
+        loginName: this.phraseOfPasskey ? "" : this.loginName,
+        imported: this.registeredByImport,
+        savedOn: new Date()
+      }),
+      "text/plain"
+    );
+    this.phraseFileAt = performance.now();
+    this.render();
   }
 
   private async handleDownloadRecoveryExport(): Promise<void> {
@@ -2959,6 +3012,23 @@ export class BitLoginAuthElement extends HTMLElement {
     return this.phraseRebuildsIdentity
       ? "Relays can drop an account at any time. Your recovery phrase can rebuild your identity even then. It cannot bring back saved wallet connections; the recovery export file keeps those."
       : "Relays can drop an account at any time, and this account's key is not contained in its recovery phrase (it was imported, or the account predates phrase-derived keys). Keep your recovery phrase <strong>and</strong> your private key: the phrase only works while a relay, or your recovery export file, still holds the account.";
+  }
+
+  /** The two ways on from the phrase: a file of it, or written down and three words asked. */
+  private renderPhraseWays(): string {
+    if (this.phraseFileAt !== null) {
+      return `
+          <div class="notice info" role="status" data-phrase-file><strong>Open the file and check that you can read your 12 words.</strong> It's called ${RECOVERY_FILE}. Then keep it somewhere safe: anyone who reads it can take over your account.</div>
+          <button class="primary" type="button" data-action="phrase-file-read">I can read them, continue</button>
+          <button class="secondary" type="button" data-action="download-phrase">Download again</button>
+          <button class="link" type="button" data-action="goto-verify-phrase">I'll write them down instead</button>`;
+    }
+    // In a headset the file would stay in the headset, so writing down comes first there.
+    const file = (kind: string) => `<button class="${kind}" type="button" data-action="download-phrase">Download as a text file</button>`;
+    const byHand = (kind: string) => `<button class="${kind}" type="button" data-action="goto-verify-phrase">I'll write them down</button>`;
+    return this.phoneFirst
+      ? `${byHand("primary")}${file("secondary")}<p class="small">A file you download here stays in this headset.</p>`
+      : `${file("primary")}${byHand("secondary")}`;
   }
 
   /** One relay: a line, and more once it is opened. The button that mends it stays in sight. */
@@ -3594,7 +3664,7 @@ export class BitLoginAuthElement extends HTMLElement {
               .join("")}
           </div>
           ${this.renderError()}
-          <button class="primary" type="button" data-action="goto-verify-phrase">I've saved my phrase — continue</button>
+          ${this.renderPhraseWays()}
         `;
 
       case "verify-phrase":
