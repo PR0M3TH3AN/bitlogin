@@ -551,9 +551,9 @@ const leave = (allowed = false) => {
 };
 
 /** Some browsers let go of what a site's frames keep once its last tab is closed, and no page can tell beforehand. */
-const NOT_KEPT = "If it doesn't keep it, Sign in there brings you back.";
+const NOT_KEPT = "If your browser doesn't keep it, the site asks you again.";
 /** The same at the family question, wherever that is put. */
-const FAMILY_LASTS = `This browser remembers it until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed. ${NOT_KEPT}`;
+const FAMILY_LASTS = `It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed. ${NOT_KEPT}`;
 /**
  * How long it lasts (§SW11). Remembered unless they untick it: until they take it back or sign out there, with no
  * end of its own (2026-12-04, the owner). Unticked, it is for this visit. With the lock on, every site is for one
@@ -568,7 +568,7 @@ const lasting = (what, row, box, label, line, after) => {
     $(line).textContent = lockOn
       ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site. A new tab asks again too.`
       : $(box).checked
-        ? `This browser remembers it until you sign out of that ${what}, or take it back on Sites you allowed. ${NOT_KEPT}`
+        ? `It lasts on this device until you sign out of that ${what}, or take it back on Sites you allowed. ${NOT_KEPT}`
         : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again. A new tab asks again too.`;
   };
   $(row).hidden = lockOn;
