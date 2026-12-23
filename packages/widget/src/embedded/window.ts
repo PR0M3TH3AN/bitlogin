@@ -14,14 +14,14 @@ import { BEGIN_WAIT_MS } from "./openAsk.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { handoffMessage, readHandoffMessage, type Asked, type HowItStands } from "./policy.js";
-import { describePermissions, heldAsLocal, knownAppName, mayHold, RESERVED_KINDS, type AppPermissions, type PermissionWords } from "./permissions.js";
+import { describePermissions, heldAsLocal, knownAppName, mayHold, nameOfAddress, RESERVED_KINDS, type AppPermissions, type PermissionWords } from "./permissions.js";
 import { familyDomain, inFamily, knownFamily } from "./family.js";
 import { familyOf } from "./publicSuffix.js";
 import type { WorldMore } from "./follows.js";
 import { framesOfClient } from "./panel.js";
 import { worldSetNow, type FrameSaid } from "./worldSet.js";
 
-export { describePermissions, knownAppName, type AppPermissions, type PermissionWords };
+export { describePermissions, knownAppName, nameOfAddress, type AppPermissions, type PermissionWords };
 export { declineFamily, standingFor, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";

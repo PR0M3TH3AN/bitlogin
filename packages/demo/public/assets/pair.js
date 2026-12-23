@@ -4,7 +4,7 @@
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
-import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -350,7 +350,7 @@ const ask = () => {
     : `BitLogin on this device (${new URL(offer.page ?? location.origin).host}) is signed in to your whole account too: your wallet, files, and signing in to sites.`;
   $("ask-only").textContent = "Only sign in a device you are holding.";
   $("ask-code").textContent = shownCode ? `Code ${shownCode}` : "";
-  const known = knownAppName(offer.site);
+  const known = nameOfAddress(offer.site);
   $("ask-lasts").textContent = [known ? `BitLogin knows this address: it is ${known}.` : "", lockOn ? "Your lock is on, so it stays signed in for this visit only." : ""].filter(Boolean).join(" ");
   // What the world's application asks for, where the offer carried it (2026-12-07): every item in words, before the one
   // Allow. Signing the headset in allows all of it, and nothing is left to allow in the headset.
@@ -488,7 +488,7 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     const later = choice === "inside" && !!offer.wants;
     $("ask-app-title").textContent = later ? APP_LATER : APP_NOW;
     $("vr-later").hidden = !later;
-    $("vr-later").textContent = later ? `${knownAppName(offer.site) ?? new URL(offer.site).host} asks for its own permissions once you're there.` : "";
+    $("vr-later").textContent = later ? `${nameOfAddress(offer.site) ?? new URL(offer.site).host} asks for its own permissions once you're there.` : "";
     $("ask-family").disabled = false;
     // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
     // application's set (above).
