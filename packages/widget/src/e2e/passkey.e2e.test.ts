@@ -7398,11 +7398,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const own = await headset.newPage();
           await own.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded", timeout: 120_000 });
           const there = own.locator("bitlogin-auth");
-          await there.locator('[data-action="goto-login"]').click({ timeout: 120_000 });
-          await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
-          await there.locator('form[data-form="login"] input[name="password"]').fill(password);
-          await there.locator('form[data-form="login"] button[type="submit"]').click();
-          await there.locator(".pubkey").waitFor({ timeout: 180_000 });
+          // The pairing sent the whole account too, so this page takes it up by itself, a moment after its first screen.
+          // Nothing is typed then: a form filled in meanwhile goes away under the press (2026-12-22).
+          const tookUp = await there.locator(".pubkey").waitFor({ timeout: 60_000 }).then(() => true, () => false);
+          if (!tookUp) {
+            await there.locator('[data-action="goto-login"]').click({ timeout: 120_000 });
+            await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
+            await there.locator('form[data-form="login"] input[name="password"]').fill(password);
+            await there.locator('form[data-form="login"] button[type="submit"]').click();
+            await there.locator(".pubkey").waitFor({ timeout: 180_000 });
+          }
           await own.close();
           // The room's own sign-in row. BitLogin's question may come in a window or in its panel inside the room. The
           // room says to press again where the panel didn't come up, so it is pressed up to three times.
