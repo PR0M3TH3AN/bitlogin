@@ -11,6 +11,11 @@ would plausibly want. Newest first.
 - `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.
 - Docs: `null` means not confirmed; `llms.txt` begins with BitLogin's own window.
 
+## Unreleased · The phone says what a sign-in gives
+
+- With "Use BitLogin inside VR", an application's own permissions are asked for on the device, and the phone says so.
+- A phone that can't finish says so, and the headset stops waiting.
+
 ## Unreleased · The wallet leaves out sats that wait on an earlier payment
 
 - The next payment uses the others, and the page says how many wait where the rest isn't enough.

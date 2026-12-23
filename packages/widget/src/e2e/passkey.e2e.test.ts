@@ -6753,9 +6753,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
   // Each order the two signers' answers can reach BitLogin's page in, forced (2026-12-14, the desktop's gate at 521d2fd:
   // the client's first, so the page took it, and its key went with the worker it reloaded once its set was said).
-  for (const first of ["client", "world"] as const)
+  // And with BitLogin inside VR (2026-12-22): the world signer has VR way, the application nothing of its set until an Allow
+  // in VR gives it.
+  for (const [first, inside] of [["client", false], ["world", false], ["world", true]] as const)
   it(
-    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)`,
+    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)${inside ? "; with BitLogin inside VR, by an Allow in VR (2026-12-22)" : ""}`,
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;
       vrWayOn = true;
@@ -6789,7 +6791,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
   window.askClient = askOf("client");
   document.getElementById("create").onclick = () => {
     window.opened = window.open(SIGNIN + "/headset/#create", "bitlogin-headset", "popup");
-    window.setAsked = new Promise((done) => setTimeout(() => window.askClient({ t: "want", permissions: { sign: [1, 7] } }).then(done), 400));
+    window.setAsked = new Promise((done) => setTimeout(() => window.askClient({ t: "want", ${inside ? `family: "https://*.bitblocks.network", ` : ""}permissions: { sign: [1, 7] } }).then(done), 400));
   };
 </script>`;
       const browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
@@ -6857,7 +6859,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The world's set, shown on the phone before its press: that press is the Allow.
         expect(await pair.locator("#ask-app").isVisible()).toBe(true);
         await pair.waitForTimeout(1000);
-        await pair.locator("#vr-out").click();
+        await pair.locator(inside ? "#vr-inside" : "#vr-out").click();
+        // Inside VR gives the application none of its list, and the phone says so before the press.
+        expect(await pair.locator("#vr-later").isVisible()).toBe(inside);
+        expect(await pair.locator("#ask-app-title").textContent()).toBe(inside ? "What the app will ask for on the device" : "What the app can do without asking again");
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
         await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 }).catch(async () => { throw new Error(`no back button: headset "${await page.locator("#said").textContent()}" phone "${await pair.locator("#said").textContent()}" world ${JSON.stringify(await world.evaluate(() => (window as any).heard.slice(-4))).slice(0, 800)}`); });
@@ -6869,6 +6874,23 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const now = await world.evaluate(() => (window as any).ask({ t: "state" }));
         expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(now.guest).toBeUndefined();
+        expect(!!now.vr).toBe(inside);
+        if (inside) {
+          // Never VR way and a set in one session. (Stepping out, the world signer that took the hand-off may still say
+          // the set it carried, until it takes up again what is kept: as before 2026-12-22, and without VR way.)
+          expect(now.permissions).toBeUndefined();
+          // The application's client: the same account, with no set and VR way's Allow offered. That Allow gives the set.
+          await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && !m.guest && m.allowInVr), null, { timeout: 30_000 });
+          const before = await world.evaluate(() => (window as any).askClient({ t: "state" }));
+          expect(before).toMatchObject({ unlocked: true, pubkey: guest.pubkey, allowInVr: true });
+          expect(before.permissions).toBeUndefined();
+          const card = await world.evaluate(() => (window as any).askClient({ t: "allow" }));
+          expect(card).toMatchObject({ t: "confirm", what: "allow", site: "https://w6.bitblocks.network" });
+          await world.waitForTimeout(1000);
+          const allowed = await world.evaluate((confirm) => (window as any).askClient({ t: "confirmed", confirm, yes: true, answer: "allow", account: 1 }), card.confirm);
+          expect(allowed).toMatchObject({ t: "state", unlocked: true, permissions: { sign: [1, 7] } });
+          expect(allowed.vr).toBeUndefined();
+        }
         await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && m.permissions), null, { timeout: 30_000 }).catch(async () => { throw new Error(`client not signed in with its set: ${JSON.stringify(await world.evaluate(() => (window as any).heardClient.slice(-3))).slice(0, 800)}`); });
         expect(await world.evaluate(() => (window as any).askClient({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
         await world.reload();

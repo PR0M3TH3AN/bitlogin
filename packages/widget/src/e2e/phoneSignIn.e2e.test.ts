@@ -112,6 +112,10 @@ interface Scenario {
   phoneOut?: boolean;
   /** The world's signer can't open the grant (it arrives spoiled): it turns it down, and the headset page must end at once. */
   refuse?: boolean;
+  /** "Use BitLogin inside VR" on the phone, for the family. */
+  inside?: boolean;
+  /** The phone's worker refuses to make the sign-in, after the person's yes. */
+  phoneFails?: boolean;
   /** The world's signer frame starts anew as the grant arrives, with a new key: the grant must not be sent to it. */
   frameAnew?: boolean;
   /** The world's "taken" is lost on the way back once: the page asks again, and must be told, not have it opened twice. */
@@ -136,6 +140,9 @@ const SCENARIOS: Record<string, Scenario> = {
   deafFrame: { deafFrameMs: 8000 },
   phoneOut: { phoneOut: true },
   refuse: { refuse: true },
+  baseInside: { inside: true },
+  twoFramesInside: { twoFrames: true, inside: true },
+  phoneFails: { phoneFails: true },
   frameAnew: { frameAnew: true },
   lostDone: { lostDone: true },
   twoFrames: { twoFrames: true },
@@ -393,6 +400,15 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       const phoneHere = o.phoneOut ? await browser.newContext() : phone;
       if (o.phoneOut) phoneOutContexts.push(phoneHere);
       pair = await phoneHere.newPage();
+      if (o.phoneFails) {
+        // The answer is asked of the worker with a family that isn't the world's: refused there, before anything is sent.
+        await pair.addInitScript(() => {
+          const post = Worker.prototype.postMessage as (this: Worker, m: any, ...rest: any[]) => void;
+          Worker.prototype.postMessage = function (this: Worker, m: any, ...rest: any[]) {
+            return post.call(this, m?.action === "pairAnswer" ? { ...m, payload: { ...m.payload, family: "https://*.example.net" } } : m, ...rest);
+          } as typeof Worker.prototype.postMessage;
+        });
+      }
       if (o.typed) {
         await pair.goto(`${origin}/pair/`);
         // Signed in, /pair/ opens on the QR (QR first): the typed code is under "Other ways to sign in".
@@ -456,8 +472,24 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (!(await step("phoneAsksSite", pair.locator("#step-ask").waitFor({ state: "visible", timeout: 20_000 })))) throw 0;
       if (o.closeBeforeYes) await hs!.close();
       await pair.waitForTimeout(1000);
-      if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
-      await pair.locator("#ask-site-only").click();
+      if (o.inside) {
+        await pair.locator("#vr-inside").click();
+        // Said before the press: the application's list isn't given by it.
+        expect(await pair.locator("#vr-later").textContent()).toContain("asks for more once you're there.");
+        expect(await pair.locator("#ask-app-title").textContent()).toBe("What the app will ask for on the device");
+        await pair.locator("#ask-family").click();
+      } else {
+        if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
+        await pair.locator("#ask-site-only").click();
+      }
+      if (o.phoneFails) {
+        // Both say it: the phone that nothing was sent, and the headset that the phone gave up, with one press to go on.
+        await step("phoneGaveUp", pair.locator("#said").filter({ hasText: "nothing was sent and nothing was signed in" }).waitFor({ timeout: 20_000 }));
+        await step("headsetEnded", hs!.locator("#again-button").filter({ hasText: "Show a new code" }).waitFor({ state: "visible", timeout: 20_000 }));
+        await said(pair, "phone");
+        await said(hs, "headset");
+        throw DONE;
+      }
       // "Sent.", or already past it: on a loaded machine the headset can answer, and the phone say so, before this
       // looks (2026-12-09: the phone said "Signed in on the device" and this waited 40 s for a "Sent." long gone).
       // What follows still holds the world, the window and the phone's last word to their own checks.
@@ -496,6 +528,13 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           throw 0;
         }
         notes.push("the world signer (no set) is signed in");
+        if (o.inside) {
+          // Told by the headset that the world took it, and the application holds nothing of its set.
+          await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the device" }).waitFor({ timeout: 20_000 }));
+          const app = await page.evaluate(() => (window as any).client.state());
+          notes.push(app.signedIn ? `client state: ${JSON.stringify(app)}` : "the application was given no set");
+          throw DONE;
+        }
         // And the application's client beside it, with its set (2026-12-11): the offer carried the application's set,
         // said by its client, though the grant went to the world signer. Not left "needsMore", as BitPortal's room was.
         if (!(await step("appSignedIn", page.waitForFunction(() => (window as any).marks.how === "signedIn", null, { timeout: 20_000 })))) {
@@ -601,6 +640,26 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       expect(two.notes).toContain("the world signer (no set) is signed in");
     },
     480_000
+  );
+
+  it.skipIf(named.length > 0)(
+    "signs a headset in with BitLogin inside VR where the world's application asks for its own permissions, and a phone that can't finish says so on both (2026-12-22)",
+    async () => {
+      // Two signers, as BitPortal's room: the world signer signed in, and the application's client given nothing by it.
+      const two = await run("twoFramesInside");
+      expect(two, JSON.stringify(two)).toMatchObject({ ok: true });
+      expect(two.notes).toContain("the world signer (no set) is signed in");
+      expect(two.notes).toContain("the application was given no set");
+      // The application's client alone on its page: signed in as a site, and it asks for its set there.
+      const one = await run("baseInside");
+      expect(one, JSON.stringify(one)).toMatchObject({ ok: true });
+      expect(one.world).toContain("needsMore");
+      const gaveUp = await run("phoneFails");
+      expect(gaveUp, JSON.stringify(gaveUp)).toMatchObject({ ok: true });
+      expect(gaveUp.notes.join("\n")).toContain("headset said: Your phone couldn't finish it");
+      expect(gaveUp.notes.join("\n")).not.toContain("The phone said no");
+    },
+    360_000
   );
 
   it.skipIf(named.length > 0)(
