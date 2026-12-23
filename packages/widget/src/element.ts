@@ -1736,12 +1736,6 @@ export class BitLoginAuthElement extends HTMLElement {
     drawAgain();
   }
 
-  /**
-   * "Restore from an export file": either file that Export identity makes is read, and the user is taken to the
-   * step that uses it. A recovery export goes to the recovery phrase, which it is useless without. A key file
-   * goes to "Import a Nostr key" with the key already checked, where the identity it holds is shown before
-   * anything is made. The file itself is never kept, and a key read from one is held as a pasted one is.
-   */
   /** The saved file, chosen where its words are typed. Any other file leaves what the field holds. */
   private async onWordsFile(input: HTMLInputElement): Promise<void> {
     const file = input.files?.[0];
@@ -1766,6 +1760,12 @@ export class BitLoginAuthElement extends HTMLElement {
     line.textContent = "phrase" in read ? "Your 12 words were read from the file. Press Continue." : read.why;
   }
 
+  /**
+   * "Restore from an export file": either file that Export identity makes is read, and the user is taken to the
+   * step that uses it. A recovery export goes to the recovery phrase, which it is useless without. A key file
+   * goes to "Import a Nostr key" with the key already checked, where the identity it holds is shown before
+   * anything is made. The file itself is never kept, and a key read from one is held as a pasted one is.
+   */
   private async onRestoreFile(input: HTMLInputElement): Promise<void> {
     const file = input.files?.[0];
     if (!file) return;
