@@ -477,7 +477,7 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     $("vr-inside").setAttribute("aria-pressed", String(choice === "inside"));
     $("vr-out").setAttribute("aria-pressed", String(choice === "out"));
     // One thing to a line, so that it is read: what it adds, then what holds it.
-    $("vr-line").textContent = choice === "inside" ? "Convenient. A world you're in could show you anything, and:" : VR_CHOICES.out.line;
+    $("vr-line").textContent = choice === "inside" ? "Inside VR is convenient. A world you're in could show you anything, and:" : `Stepping out is ${VR_CHOICES.out.line.charAt(0).toLowerCase()}${VR_CHOICES.out.line.slice(1)}`;
     $("vr-adds").hidden = $("vr-limits").hidden = choice !== "inside";
     $("vr-adds").replaceChildren(...VR_ADDS.map((what) => Object.assign(document.createElement("li"), { textContent: what })));
     $("vr-limits").textContent = `All within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}`;

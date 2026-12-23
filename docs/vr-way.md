@@ -174,6 +174,8 @@ application's page may hold two of BitLogin's signers, and so both.
   inside VR, at its own press." On the phone, on choosing BitLogin inside VR for a family with applications BitLogin
   knows: "{apps} is an application in these worlds. Where you have allowed it its own permissions on this headset, or
   allow them later, it has both at once: those, done without asking you, and BitLogin inside VR, at its own press."
+  Where the phone's one press gives both (2026-12-23), under the two parts: "With this sign-in {app} gets both, and can
+  do all of it without asking you, within your limits."
 - **What it lets a page at a known application's address do that it couldn't:** hold both at once, where before it
   had one or the other. Nothing beyond that union. It applies to every known application in a known family, since
   the rule is by what a page declares, not by name.

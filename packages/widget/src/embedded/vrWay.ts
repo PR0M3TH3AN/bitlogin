@@ -67,7 +67,7 @@ export const VR_WITH_SET = {
     `You chose BitLogin inside VR for these worlds. If you allow this, ${app} has both at once: everything listed here, done without asking you, and your wallet, your files and the rest of BitLogin inside VR, at its own press.`,
   /** On the phone, where the one press gives both: the two parts stand above, each by itself (2026-12-23). */
   phone: (app: string, others: readonly string[]): string =>
-    `With one press, ${app} has both at once: its own list, done without asking you, and BitLogin inside VR, at its own press.${others.length ? ` So has ${others.join(" and ")}, where you allow ${others.length === 1 ? "it its" : "one its"} own list on this device.` : ""}`,
+    `With this sign-in ${app} gets both, and can do all of it without asking you, within your limits.${others.length ? ` ${others.join(" and ")} ${others.length === 1 ? "gets" : "get"} both too, once you allow ${others.length === 1 ? "its" : "their"} own list on this device.` : ""}`,
   /** On the phone, choosing BitLogin inside VR for a family that has applications BitLogin knows. */
   pairing: (apps: readonly string[]): string =>
     `${apps.join(" and ")} ${apps.length === 1 ? "is an application" : "are applications"} in these worlds. Where you have allowed ${apps.length === 1 ? "it its" : "one its"} own permissions on this device, or allow them later, ${apps.length === 1 ? "it has" : "it then has"} both at once: those, done without asking you, and BitLogin inside VR, at its own press.`

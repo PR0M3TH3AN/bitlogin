@@ -14,7 +14,7 @@ describe("VR way", () => {
     expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published, within your limits. It can also find out what you bought elsewhere.");
     // The phone's screen says it one thing to a line: the same things, in the same words, and none left out.
     expect(VR_CHOICES.inside.line).toContain(`and ${VR_ADDS.slice(0, -1).join(", ")}, and ${VR_ADDS.at(-1)}, within your limits.`);
-    expect(VR_WITH_SET.phone("BitPortal", ["Tessera"])).toBe("With one press, BitPortal has both at once: its own list, done without asking you, and BitLogin inside VR, at its own press. So has Tessera, where you allow it its own list on this device.");
+    expect(VR_WITH_SET.phone("BitPortal", ["Tessera"])).toBe("With this sign-in BitPortal gets both, and can do all of it without asking you, within your limits. Tessera gets both too, once you allow its own list on this device.");
     expect(VR_CHOICES.out.label).toBe("Step out to BitLogin each time");
     expect(VR_CHOICES.out.line).toBe("Safer. Your wallet and files open on BitLogin's own page.");
   });

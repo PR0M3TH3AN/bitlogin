@@ -138,7 +138,10 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
         el("vr-where").textContent = "For every bitblocks.network world, on this device.";
         el("vr-inside").textContent = inside;
         el("vr-out").textContent = out;
-        el("vr-line").textContent = "Convenient. A world you're in could show you anything, and:";
+        el("vr-inside").setAttribute("aria-pressed", "true");
+        el("vr-out").setAttribute("aria-pressed", "false");
+        (el("ask-site-only") as HTMLButtonElement).disabled = true;
+        el("vr-line").textContent = "Inside VR is convenient. A world you're in could show you anything, and:";
         el("vr-adds").replaceChildren(...adds.map((textContent) => Object.assign(document.createElement("li"), { textContent })));
         el("vr-limits").textContent = limits;
         el("vr-apps").textContent = both;
