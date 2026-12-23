@@ -155,8 +155,10 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
   /** The purchase asked for, its question in the panel. */
   const ask = async (page: Page, listing: string) => {
     await turn(page);
-    await page.evaluate((l) => (window as any).buy(l), listing);
+    await page.evaluate((l) => ((window as any).said = undefined, (window as any).buy(l)), listing);
     await page.frameLocator("#slot iframe").locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+    // The question is drawn a moment before BitLogin says how tall it is; until then the frame has the height it began with.
+    await page.waitForFunction(() => (window as any).said > 0, null, { timeout: 10_000 });
     return page.frames().find((f) => f.url().startsWith(`${at}/connect/panel/`))!;
   };
   const fit = async (page: Page, [w, h]: readonly [number, number], [width, most]: readonly [number, number]) => {
@@ -346,7 +348,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         return lines.tall;
       };
       // The item, in one line, cut with dots; the whole of what BitLogin keeps of its title is in the line's own `title`.
-      const kept = `${LONG_TITLE.slice(0, 79)}…`;
+      const kept = `${LONG_TITLE.slice(0, 79).trimEnd()}…`;
       expect(await frame.locator("#shop-item").evaluate((e) => [e.textContent, (e as HTMLElement).title, e.scrollWidth > e.clientWidth, getComputedStyle(e).textOverflow])).toEqual([kept, kept, true, "ellipsis"]);
       const before = await unscrolled("before-scrolling");
       await frame.evaluate(() => {
