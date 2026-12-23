@@ -49,8 +49,8 @@ export const VR_ELSEWHERE_LINE = "It can also find out what you bought elsewhere
 /** What "Use BitLogin inside VR" adds, one thing to a line, for the phone's screen. Each stands in the choice's own line too. */
 export const VR_ADDS = ["act on your wallet", "read your files and save to them", "change your profile and relay list", "delete what you've published"] as const;
 
-/** What holds it, as it is (docs/paying.md PY5; vrSigner.ts `payLimit`): a payment has the person's limit, a purchase none. */
-export const VR_LIMIT_LINE = "A payment stays within your limit. A purchase has no limit.";
+/** What holds it, as it is (docs/paying.md PY5; vrSigner.ts `payLimit`): a payment has the person's limit. */
+export const VR_LIMIT_LINE = "A payment stays within your limit.";
 
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {

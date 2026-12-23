@@ -178,7 +178,7 @@ application's page may hold two of BitLogin's signers, and so both.
   allow them later, it has both at once: those, done without asking you, and BitLogin inside VR, at its own press."
   Where the phone's one press gives both (2026-12-23), under the two parts: "With one press
   {app} gets both lists above, and can do everything on them without asking you." What holds it is said as it is: "A
-  payment stays within your limit. A purchase has no limit."
+  payment stays within your limit."
 - **What it lets a page at a known application's address do that it couldn't:** hold both at once, where before it
   had one or the other. Nothing beyond that union. It applies to every known application in a known family, since
   the rule is by what a page declares, not by name.
