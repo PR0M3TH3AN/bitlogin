@@ -226,6 +226,23 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       }
     });
 
+    it("a note's store that never answers doesn't hold up what a payment leaves: it is written, and the line follows later, once", async () => {
+      const { store } = await funded(40, first);
+      const lines: number[] = [];
+      const seen: EcashStore = { ...store, roll: (roll, sealed) => (roll.history && lines.push(roll.history.amount), store.roll(roll, sealed)) };
+      const stuck: EcashStore = { ...seen, begun: (change) => (change.told || change.done ? new Promise(() => {}) : store.begun!(change)) };
+      const wallet = createEcashWallet(stuck);
+      await wallet.open({ check: false });
+      expect(await wallet.pay(await wallet.quote(first.invoice(10)))).toMatchObject({ paid: 10, fee: 1 });
+      expect([wallet.balance(), lines]).toEqual([29, []]);
+      expect((await store.load()).tokens.flatMap((token) => token.proofs).reduce((sum, proof) => sum + proof.amount, 0)).toBe(29);
+      const again = createEcashWallet(seen, { now: () => Date.now() / 1000 + 3600 });
+      await again.open();
+      await again.mended();
+      await again.check();
+      expect([again.balance(), lines]).toEqual([29, [11]]);
+    }, 20_000);
+
     it("an opening cut off after it wrote the line doesn't write it again at the next", async () => {
       const { store } = await cut(20);
       first.settlePending();

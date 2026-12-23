@@ -108,6 +108,8 @@ const UNANSWERED_S = 30 * 86_400;
 const RUN_OUT_S = 86_400;
 /** How long one mint is given to answer for all its notes, and how much of that an opening wallet waits at most. */
 const MEND_WAIT_MS = 20_000;
+/** How long a payment waits for its note to be marked, and to be let go, once the mint has answered. */
+const NOTE_WAIT_MS = 1500;
 const OPEN_WAITS_MS = 1500;
 const QUOTES_AT_ONCE = 6;
 
@@ -227,9 +229,9 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           () => false
         );
         if (!written && o.unwritten !== null) throw new EcashError("mint", o.unwritten ?? "This payment couldn't be written down first, so nothing was paid.");
-        const done = await run(written ? account : {}, async () => !written || mark(id, account));
+        const done = await run(written ? account : {}, async () => !written || soon(mark(id, account)));
         // Kept by now. Left behind, the note is only asked about once more.
-        if (written) await store.begun!({ ...account, done: [id] }).catch(() => undefined);
+        if (written) await soon(store.begun!({ ...account, done: [id] }).then(() => true, () => false));
         return done;
       } finally {
         going.delete(id);
@@ -239,6 +241,11 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     return locks ? locks.request(heldName(id), all) : all();
   }
 
+  /** Whether the note's store did as told, waited for briefly: what the mint made is never held up by a note. */
+  const soon = (asked: Promise<boolean>): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([asked, new Promise<boolean>((done) => (timer = setTimeout(() => done(false), NOTE_WAIT_MS)))]).finally(() => clearTimeout(timer));
+  };
   /** Mark a payment's note before its line of history is written: a page may close between the two, and never says it twice. */
   const mark = (id: string, account: { of?: string }): Promise<boolean> =>
     store.begun!({ ...account, told: [id] }).then(
