@@ -130,6 +130,33 @@ export function knownAppName(site: string): string | null {
 }
 
 /**
+ * Addresses BitLogin only knows the name of (2026-12-23): its questions and its lists say whose the address is, and a
+ * look-alike elsewhere stands without a name. Nothing else follows, unlike `KNOWN_APPS`: no kind is reserved, no
+ * sign-in lasts longer, and BitLogin inside VR is offered no wider. Exact addresses only, never a whole family.
+ */
+export const NAMED_ADDRESSES: Readonly<Record<string, string>> = {
+  "https://pulse.bitblocks.network": "BitPulse",
+  "https://relay.bitblocks.network": "BitRelay",
+  "https://forge.bitblocks.network": "Forge",
+  "https://gallery.bitblocks.network": "The Gallery",
+  "https://grove.bitblocks.network": "The Grove",
+  "https://library.bitblocks.network": "The Library",
+  "https://workshop.bitblocks.network": "The Workshop",
+  "https://cathedral.bitblocks.network": "The Cathedral",
+  "https://arcade.bitblocks.network": "The Arcade",
+  "https://foundry.bitblocks.network": "The Foundry",
+  "https://observatory.bitblocks.network": "The Observatory",
+  "https://tour.bitblocks.network": "The Tour",
+  "https://starter.bitblocks.network": "The Starter Home",
+  "https://www.combatrig.net": "COMBATRIG"
+};
+
+/** What an address is called where a person reads it. For words alone: what a site may do goes by `knownAppName`. */
+export function nameOfAddress(site: string): string | null {
+  return knownAppName(site) ?? (Object.hasOwn(NAMED_ADDRESSES, site) ? NAMED_ADDRESSES[site]! : null);
+}
+
+/**
  * Whether an origin is this machine or this network: localhost, a loopback address, or a private range. Never a
  * public name, whatever it is called.
  */

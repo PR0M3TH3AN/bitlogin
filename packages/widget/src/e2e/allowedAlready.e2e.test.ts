@@ -213,6 +213,12 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await shop.waitForTimeout(1500);
     await shop.locator("#shop-yes").click();
     await expect.poll(() => have(page, lamp.coordinate), { timeout: 60_000 }).toBe("receipt");
+    // This browser knows from the purchase itself that the account holds something: the next site they allow is handed it,
+    // with nobody made to wait on a relay who has bought nothing.
+    const own = await context.newPage();
+    await own.goto(`${at}/sites/`, { waitUntil: "domcontentloaded" });
+    expect(await own.evaluate((me) => localStorage.getItem(`bitlogin:has-receipts:v1:${me}`), who)).toBe("1");
+    await own.close();
     if (!shop.isClosed()) await shop.waitForEvent("close", { timeout: 30_000 });
     expect(before.map((e) => e.site).sort()).toEqual(["https://*.bitblocks.network", SITE]);
     await lose(page);

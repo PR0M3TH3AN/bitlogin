@@ -16,7 +16,7 @@
  * back to this page, so it is not listed: the list cannot see it.
  */
 import { familyDomain, inFamily, knownFamily, readFamily } from "./family.js";
-import { knownAppName, mayHold, readPermissions, type AppPermissions } from "./permissions.js";
+import { mayHold, nameOfAddress, readPermissions, type AppPermissions } from "./permissions.js";
 import { cleanName, cleanOrigin, SIGN_LIMITS } from "./policy.js";
 
 export const ALLOWED_KEY = "bitlogin:allowed-sites:v1";
@@ -176,7 +176,7 @@ export function describeAllowed(entry: AllowedSite, nowSeconds: number): { known
   const family = familyDomain(entry.site) || null;
   const open = entry.remembered && entry.until >= SIGN_LIMITS.openUntil;
   return {
-    known: family ? (knownFamily(entry.site) ? `every site at ${family}` : null) : knownAppName(entry.site),
+    known: family ? (knownFamily(entry.site) ? `every site at ${family}` : null) : nameOfAddress(entry.site),
     family,
     ended,
     ends: ended || open ? null : entry.until,

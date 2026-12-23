@@ -65,6 +65,7 @@ describe("the sign-in address's record of sites allowed (§SW18)", () => {
 
   it("says what an entry is", () => {
     expect(describeAllowed(entry("https://bitvid.network", 100, { remembered: true }), 200)).toMatchObject({ known: "Bitvid", ended: false });
+    expect(describeAllowed(entry("https://pulse.bitblocks.network", 100, { remembered: true }), 200).known).toBe("BitPulse");
     expect(describeAllowed(entry("https://a.example", 100), 200).lasts).toContain("one visit");
     expect(describeAllowed(entry("https://a.example", 100), 9999)).toMatchObject({ known: null, ended: true, lasts: "Ended." });
   });

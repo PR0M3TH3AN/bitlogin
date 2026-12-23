@@ -14,6 +14,16 @@ would plausibly want. Newest first.
   file is told where it goes. Continue now stands above the optional export file.
 - Choosing an export file beside a typed recovery phrase no longer empties the field.
 
+## Unreleased · More of our own sites are called by their names
+
+- BitLogin's questions and its list of allowed sites now name BitPulse, BitRelay, Forge, COMBATRIG and ten worlds of
+  bitblocks.network. It goes by the exact address, and a name is all they get: what a site may do stays as it was.
+
+## Unreleased · A first purchase is known at the next site
+
+- A purchase notes in this browser that the account holds a receipt, so the next site the person allows is handed it with
+  the sign-in. Before, that waited until their purchases had been read once. No site needs to change anything.
+
 ## Unreleased · The page head on a phone
 
 - On BitLogin's own pages the links take a line of their own on a phone, so none breaks in two or touches the name.
