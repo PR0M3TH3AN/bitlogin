@@ -355,7 +355,7 @@ export interface HeadlessSigner {
    * that site's next page load. Only a signer-only session can be kept.
    * Resolves false where it could not be kept.
    */
-  keepSignerGrant(grant: { site: string; until: number; name?: string }): Promise<boolean>;
+  keepSignerGrant(grant: { site: string; until: number; name?: string; /** A world's signer: a set the hand-off carries is let go of here. */ asWorld?: boolean }): Promise<boolean>;
   /**
    * Take up what was kept for a site, if it is still in date: this signer
    * then holds a signer-only session. Null when nothing is kept for it.
@@ -371,8 +371,10 @@ export interface HeadlessSigner {
     /** Where nothing is kept, the account signed in to BitLogin itself, on its own storage (docs/no-allow.md). */
     visitor?: boolean,
     /** With `asApplication`: the set the page declared, held with no Allow by BitBlocks' own apps only (NA9). */
-    permissions?: AppPermissions
-  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+    permissions?: AppPermissions,
+    /** The family's guest and nothing else: after a sign-out. */
+    onlyGuest?: boolean
+  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** With it: their lock is on. */ lockOn?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Count one signature for a site before it is made, where loading its page again can't lose it (keptCounts.ts). */
   countSigned(site: string, what: SignedWhat): Promise<"ok" | "slow" | "unsaved">;
   /** Forget a site. */
@@ -855,8 +857,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async keepSignerGrant(grant) {
       return (await client.signerKeep(grant)).kept;
     },
-    async restoreSignerGrant(site, family, guest, asApplication, visitor, permissions) {
-      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}), ...(asApplication && permissions ? { permissions } : {}) });
+    async restoreSignerGrant(site, family, guest, asApplication, visitor, permissions, onlyGuest) {
+      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}), ...(asApplication && permissions ? { permissions } : {}), ...(onlyGuest ? { onlyGuest: true } : {}) });
       if (!res.restored || !res.everydayPublicKey || typeof res.until !== "number") return null;
       pubkey = res.identity ?? res.everydayPublicKey;
       return {
@@ -873,6 +875,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         ...(res.permissions ? { permissions: res.permissions } : {}),
         ...(res.guest ? { guest: true } : {}),
         ...(res.visitor ? { visitor: true as const } : {}),
+        ...(res.lockOn ? { lockOn: true as const } : {}),
         ...(res.noAsk ? { noAsk: true as const } : {})
       };
     },

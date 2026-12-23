@@ -136,6 +136,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * back. A no is for that one ask only.
    */
   let visitor = false;
+  /** For a visitor, whether this page loaded again knows them: false where their lock is on, as it may be shut by then. */
+  let stays: boolean | null = null;
   let noAsk = false;
   /** What an application was approved for (§SW9), as BitLogin's worker read it out of the sealed hand-off or the
    *  grant kept from one. Null for a site that declared nothing: a note and a reaction, as §SW5 has it. */
@@ -360,8 +362,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     pairing = null;
     void headless?.pairCancel().catch(() => {});
   };
-  /** Lock: the site is forgotten, and the key goes with the worker that held it. */
-  const lock = (): Promise<void> => {
+  /**
+   * Lock: the site is forgotten, and the key goes with the worker that held it. `forget` false where only the time of
+   * what this frame holds is up: it lets go of that, and what is kept for the site, which may be another's (an
+   * application's own grant beside a guest or a visit), stays as it is. A kept grant past its own end opens nothing.
+   */
+  const lock = (forget = true): Promise<void> => {
     stopPairing();
     dropPending();
     stopWatching();
@@ -384,6 +390,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Answered only once the grant is forgotten (2026-12-07): a page loaded again at once must not find it kept. The
     // take-back listener added work to the worker's queue on load, and a sign-out answered first lost that race.
     if (!was) return Promise.resolve();
+    if (!forget) return was.destroy(), Promise.resolve();
     return (forSite ? was.forgetSignerGrant(forSite, forFamily) : Promise.resolve()).catch(() => {}).finally(() => (was.destroy(), tellBeside()));
   };
   /**
@@ -397,6 +404,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * grant that carries a set; any other at the same address is a site of the family (signerGrant.ts, `ownGrantFor`).
    */
   let declares = false;
+  /** This frame's page asked for the family's guest (`wantFamily` with `guest`), and its family is one BitLogin knows. */
+  let guestAsked = false;
   /** This signer is a guest account (docs/guest-accounts.md): its bag with no press, nothing more than a site's else. */
   let guest = false;
   /**
@@ -404,12 +413,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * (docs/storage-access.md SA8): said to the world by public key and name, and nothing done as them.
    */
   let known: { pubkey: string; name?: string; picture?: string } | null = null;
-  /** Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. */
-  const takeUp = async (makeGuest = false): Promise<void> => {
+  /**
+   * Take up what is kept, or (`makeGuest`) the family's guest account where nobody is signed in here. `onlyGuest`: the
+   * guest and nothing else, and nobody where a grant still stands.
+   */
+  const takeUp = async (makeGuest = false, onlyGuest = false): Promise<void> => {
     if (!site) return;
-    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined);
+    const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN && !onlyGuest, declares && wanted ? wanted : undefined, onlyGuest);
     if (!kept) return;
     visitor = kept.visitor === true;
+    stays = visitor ? !kept.lockOn : null;
     noAsk = visitor && kept.noAsk === true;
     guest = kept.guest === true;
     deviceGrant = kept.deviceGrant ?? null;
@@ -458,6 +471,16 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     } finally {
       theirs?.destroy();
     }
+  };
+  /**
+   * After "Sign out" (docs/guest-accounts.md): the family's guest, where this page had asked for one, so that it isn't
+   * left with nobody until it is loaded again. The one kept here, or made as at that load: the same one in every frame
+   * of the family. Nothing of the person who signed out: where someone is signed in to BitLogin itself, or a grant
+   * still stands for the site or its family, nobody is taken up.
+   */
+  const guestAfterSignOut = async (): Promise<void> => {
+    if (!guestAsked || pubkey || (await (await load()).knownVisitor().catch(() => null))) return;
+    await takeUp(true, true);
   };
   const remember = (): Promise<void> =>
     (remembering ??= (async () => {
@@ -533,13 +556,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     await headless?.noAskSet().catch(() => false);
   };
   const state = (id?: string): SignerReply => {
-    if (pubkey && Date.now() / 1000 >= until) void lock();
+    if (pubkey && Date.now() / 1000 >= until) void lock(false);
     return {
       t: "state",
       ...(id ? { id } : {}),
       unlocked: !!pubkey,
       ...(pubkey && app && !guest && backlogSite(site) && importOrigin(me) ? { supportsBacklogImport: true as const } : {}),
       ...(pubkey ? { pubkey, until, remembered } : {}),
+      ...(pubkey && stays !== null ? { stays } : {}),
       ...(pubkey && guest ? { guest: true as const } : {}),
       // The name in their own signed profile, where they have one; else the name the sign-in address knew them by.
       ...(pubkey && (profile?.name || name) ? { name: profile?.name || name! } : {}),
@@ -598,7 +622,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (ask.t === "lock") {
       // A payment this frame is making is finished first (paymentGate.ts).
       await vrHandler.paymentsOver();
+      // A guest who signs out is signed out: the guest comes back only after a person did.
+      const person = !!pubkey && !guest;
       await lock();
+      if (person) await guestAfterSignOut().catch(() => {});
       return say(state(ask.id));
     }
     if (ask.t === "wantFamily") {
@@ -607,6 +634,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // And its guest account, where nobody is signed in here: made at once, with nothing pressed. An account wins.
       // Not where the person signed in to BitLogin is known here (docs/storage-access.md SA8): they are one account in
       // every world, never a guest beside it.
+      guestAsked = !!ask.guest && familyAsked;
       if (ask.guest && familyAsked && !pubkey && !known) await takeUp(true).catch(() => {});
       return say({ ...(state(ask.id) as Extract<SignerReply, { t: "state" }>), familyTaken: familyAsked, ...(ask.guest ? { guestTaken: familyAsked && guest && !!pubkey } : {}) });
     }
@@ -715,7 +743,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (answer !== "ok") return say({ t: "refused", id, why: "unsaved", words: UNSAVED_WORDS }), false;
       return true;
     };
-    if (pubkey && Date.now() / 1000 >= until) void lock();
+    if (pubkey && Date.now() / 1000 >= until) void lock(false);
     // Why, for the person, in BitLogin's own storage: the site still hears only "refused" (refusals.ts).
     if (!headless || !pubkey) {
       noteRefusal(known ? { site, why: "BitLogin is locked on this browser, so it signed nothing for this site.", fix: "unlock" } : { site, why: "Nobody is signed in to BitLogin on this browser, so it signed nothing for this site.", fix: "sign-in" });
@@ -1121,7 +1149,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (got.deviceGrant) end = Math.min(end, Number(got.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
     // Kept first, and only then taken up here, all at once: a world that asks in between is not told of an Allow whose
     // "remembered" and end are still to change (2026-12-22).
-    const kept = got.remember === true && (await signer.keepSignerGrant({ site, until: end, ...(fromName ? { name: fromName } : {}) }).catch(() => false));
+    // A frame whose page declared no set is a site's signer, and never holds an application's (the rule per frame): the
+    // set is kept for the application's client beside it, and this one goes on as a site. Asked where nothing is to be
+    // kept too, as the worker is what lets the set go.
+    const asWorld = !!got.app && !declares;
+    const saved = got.remember === true || asWorld ? await signer.keepSignerGrant({ site, until: end, ...(fromName ? { name: fromName } : {}), ...(asWorld ? { asWorld: true } : {}) }).catch(() => false) : false;
+    const kept = got.remember === true && saved;
     // Signed out, or taken up afresh, while it was being kept: what that came to stands.
     if (headless !== signer) return void (await remember());
     profile = got.profile ?? null;
@@ -1131,7 +1164,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     vr = got.vr === true;
     grantFamily = got.family ?? null;
     devicePub = got.devicePubkey ?? null;
-    app = got.app?.permissions ?? null;
+    app = asWorld ? null : (got.app?.permissions ?? null);
     more = letDo;
     gates = appGates();
     pubkey = got.pubkey;
@@ -1141,6 +1174,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     forgetHeld();
     until = kept ? end : Math.min(end, visitEnd);
     remembered = kept;
+    stays = null;
     keptForVisit = got.remember === true && !kept;
     // Another signer frame at this address takes up what is kept now (a sign-in for the family reaches both).
     tellBeside();

@@ -22,6 +22,7 @@
  * frame this made, at the address it was made for, and that a signed event
  * really is signed, by the same person, and says what was asked.
  */
+import { heldForLess, howLong } from "./clientState.js";
 import { readBacklog, checkedBacklogResult, type BacklogRequest, type BacklogResult } from "./backlog.js";
 export type { BacklogRequest, BacklogResult } from "./backlog.js";
 import { approvalWindowFeatures } from "./headset.js";
@@ -91,11 +92,12 @@ export interface BitLoginClientState {
   /**
    * Whether this browser keeps what they allowed, with `signedIn`: true where it is kept, and they are signed in here
    * again when the page next loads; false where it lasts this visit only (they unticked "remember", their lock is on,
-   * or this browser gave BitLogin nowhere to keep it). A site may use it to tell a sign-in for this visit from a kept
-   * one, without reading itself again. Absent from a signer too old to say.
+   * or this browser gave BitLogin nowhere to keep it): then a new tab starts signed out too. A site may use it to tell
+   * a sign-in for this visit from a kept one, without reading itself again, and to say so before a reload. Absent means
+   * not known: a signer too old to say, or someone signed in with no Allow whose BitLogin lock is on.
    */
   remembered?: boolean;
-  /** True when they allowed this site before, but for less than it now wants: they have to be asked again. */
+  /** True when they allowed this site before, but for less than it now wants: they have to be asked again. Never for a guest. */
   needsMore?: boolean;
   /**
    * False when BitLogin will not show this permission set to a user at this
@@ -423,8 +425,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       ...(enough && typeof d.about === "string" ? { about: d.about } : {}),
       ...(enough && typeof d.banner === "string" ? { banner: d.banner } : {}),
       ...(enough && typeof d.until === "number" ? { until: d.until } : {}),
-      ...(enough && typeof d.remembered === "boolean" ? { remembered: d.remembered } : {}),
-      ...(unlocked && !enough ? { needsMore: true } : {}),
+      ...(enough ? howLong(d) : {}),
+      ...heldForLess(unlocked, enough, d),
       ...(canAsk !== undefined ? { canAsk } : {}),
       ...(familyTaken !== undefined ? { familyTaken } : {}),
       // A guest is who they are here, for what a guest may do: not this application's set.

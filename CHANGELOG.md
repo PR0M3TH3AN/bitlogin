@@ -6,6 +6,22 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A site is told how long a sign-in lasts
+
+- The client's `remembered` is true for someone signed in with no Allow, as a page loaded again knows them; it is absent
+  where that isn't known. `needsMore` is no longer said of a guest.
+- BitLogin's question says that a new tab asks again too, where a sign-in is for one visit.
+
+## Unreleased · After a sign-out, the guest a page asked for
+
+- A page that asked for its family's guest is answered with the guest at a sign-out, not only once it is loaded again.
+- BitLogin's window says so where this browser won't keep a sign-in for the site.
+
+## Unreleased · An account made from a headset's guest is said to be made
+
+- Where the headset then isn't signed in, its page and the phone both say the account is made and how to sign in with it,
+  and the headset's page offers no code for another.
+
 ## Unreleased · A purchase in the panel tells its page why too
 
 - `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.

@@ -516,7 +516,10 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           const asFamily = forFamily === true && remember === true && !!family;
           const sealed = await session.exportHandoff(recipient, wants ? { site: world, permissions: wants } : undefined, world, remember === true, asFamily ? family : undefined, asFamily ? undefined : withMore === true && more.length ? [...has, ...more] : has.length ? has : undefined);
           const answered = new Promise<boolean>((done) => {
-            onDone = done;
+            onDone = (ok, visit) => {
+              if (ok) forVisit = visit;
+              done(ok);
+            };
             setTimeout(() => done(false), 8000);
           });
           // To the signer and to nothing else: addressed to this origin.

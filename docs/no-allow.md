@@ -141,6 +141,9 @@ one Allow.
     frame keeps the record; the page is told only its kind and when it was made (`what: "unseal"`), and the frame opens
     it at the yes. Where the app was allowed the old way, it is opened at once, as before.
   - **A deletion** (5), signed by the page at the yes, as `propose` puts one. `propose` itself is unchanged.
+- **How long it lasts, said to the site:** the frame's `state` says `remembered: false`, as nothing is written, and beside
+  it `stays: true`, or `stays: false` where the lock is on and the next page may find it shut. The client makes one
+  answer of the two: `remembered` true, or absent.
 - **Older clients** (the orchestrator for the owner, 2026-12-16: live sites must never depend on a re-vendor racing a
   deploy, and an account must win over the family's guest). A client from before NA9 (79261c5's `bitlogin-client.js`
   and older) takes "asking" for a refusal, and never says `asks: true` in its `want`. It gets the account with its set

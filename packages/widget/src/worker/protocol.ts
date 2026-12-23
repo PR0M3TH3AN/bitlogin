@@ -384,6 +384,8 @@ export interface SignerKeepPayload {
   /** When it stops, in seconds. Never kept past the limit, whatever this says. */
   until: number;
   name?: string;
+  /** The frame's page declared no set: a set the hand-off carries is kept for the application, and let go of here. */
+  asWorld?: boolean;
 }
 
 export interface SignerSitePayload {
@@ -413,6 +415,11 @@ export interface SignerSitePayload {
    * itself, on BitLogin's own storage (docs/no-allow.md, the owner 2026-12-16: signed in means signed in).
    */
   visitor?: boolean;
+  /**
+   * For signerRestore: the family's guest and nothing else (after a sign-out, docs/guest-accounts.md).
+   * Where a grant still stands for the site or its family, nobody: an account wins over a guest, and isn't taken up.
+   */
+  onlyGuest?: boolean;
 }
 
 /** What is counted for a site, each apart: its notes and reactions, its room passes, and an application's own two. */
@@ -446,6 +453,8 @@ export interface SignerRestoreResult {
   guest?: boolean;
   /** The account signed in to BitLogin itself, with nothing kept for this site (docs/no-allow.md). */
   visitor?: true;
+  /** With `visitor`: their lock is on, so whether the next page finds it open isn't known. */
+  lockOn?: true;
   /** The person said "Don't ask again in this world", as this account (docs/no-allow.md NA2). */
   noAsk?: true;
 }

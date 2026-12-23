@@ -369,7 +369,9 @@ const ask = () => {
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
   // VR way: two presses of equal weight, no default. Sign-in waits until one is pressed.
-  const offerVr = vrOn && !!offer.to && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
+  // Beside an application that asks for its own set, only where a family can be chosen: one address keeps one grant, and
+  // the application's later Allow would take the place of a site's own.
+  const offerVr = vrOn && !!offer.to && (!app || offerFamily) && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
   vrChoice = offerVr ? null : "out";
   $("ask-vr").hidden = !offerVr;
   if (offerVr) {
@@ -393,6 +395,11 @@ const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
   show(null);
   say("Signing the device in.");
+  // Made on this phone a moment ago: whatever becomes of the device's sign-in, the account is there, and is said to be.
+  // The way on is then to sign in with it, never to make another.
+  const made = offer.create === true;
+  const MADE = "Your account is made, and you can use it: sign in with what you just saved. ";
+  const MADE_NEXT = "To sign the device in, press Sign In using Phone in the world there, and use this phone.";
   try {
     const inVr = vrChoice === "inside";
     let sent;
@@ -404,7 +411,9 @@ const answer = async (asFamily) => {
       return end(
         err?.message === NEEDS_PASSWORD
           ? `${NEEDS_PASSWORD} Nothing was signed in.`
-          : `This phone couldn't make the sign-in, so nothing was sent and nothing was signed in. Start again on the other device.${inVr ? ` If this comes back, choose "${VR_CHOICES.out.label}".` : ""}`
+          : made
+            ? `${MADE}This phone couldn't sign the device in with it. ${MADE_NEXT}${inVr ? ` If that fails too, choose "${VR_CHOICES.out.label}".` : ""}`
+            : `This phone couldn't make the sign-in, so nothing was sent and nothing was signed in. Start again on the other device.${inVr ? ` If this comes back, choose "${VR_CHOICES.out.label}".` : ""}`
       );
     }
     const { device, deviceKey, account } = sent;
@@ -442,12 +451,14 @@ const answer = async (asFamily) => {
       signedIn === true
         ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
         : signedIn === false
-          ? `The device got it, but the world there didn't take it. Press Show a new code on the device, and scan the new one.`
-          : `Sent, but the device hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
+          ? made
+            ? `${MADE}The world on the device didn't take the sign-in. ${MADE_NEXT}`
+            : `The device got it, but the world there didn't take it. Press Show a new code on the device, and scan the new one.`
+          : `${made ? MADE : ""}Sent, but the device hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
     );
   } catch {
     // Past this the sign-in has gone out: never said as if it hadn't.
-    end("The sign-in was sent, but this phone couldn't follow how it ended. Look at the other device: it says whether it is signed in.");
+    end(`${made ? MADE : ""}The sign-in was sent, but this phone couldn't follow how it ended. Look at the other device: it says whether it is signed in.`);
   }
 };
 $("ask-family").addEventListener("click", () => void answer(true));
@@ -455,8 +466,9 @@ $("ask-site-only").addEventListener("click", () => void answer(false));
 $("ask-no").addEventListener("click", async () => {
   if (!shownLongEnough()) return;
   show(null);
-  await worker.pairEnd(offer.id).catch(() => {});
-  end("Nothing was signed in, and the device was told.");
+  // With an account just made here, the device is told that, not that its guest is as it was.
+  await worker.pairEnd(offer.id, offer.create === true).catch(() => {});
+  end(offer.create ? "Your account is made, and you can use it: sign in with what you just saved. The device wasn't signed in, and was told." : "Nothing was signed in, and the device was told.");
 });
 
 // VR way's two presses: either is a choice, and either can be pressed again before signing in.
@@ -476,10 +488,11 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     const later = choice === "inside" && !!offer.wants;
     $("ask-app-title").textContent = later ? APP_LATER : APP_NOW;
     $("vr-later").hidden = !later;
-    $("vr-later").textContent = later ? `${knownAppName(offer.site) ?? new URL(offer.site).host} asks for more once you're there.` : "";
+    $("vr-later").textContent = later ? `${knownAppName(offer.site) ?? new URL(offer.site).host} asks for its own permissions once you're there.` : "";
     $("ask-family").disabled = false;
-    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be.
-    $("ask-site-only").disabled = choice === "inside" && knownAppName(offer.site) === null;
+    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
+    // application's set (above).
+    $("ask-site-only").disabled = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
   });
 }
 
