@@ -501,6 +501,9 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-price").textContent = owed === 0 ? "Paid already" : owed.toLocaleString();
     $("shop-unit").hidden = owed === 0;
     $("shop-unit").textContent = owed === 1 ? " sat" : " sats";
+    $("shop-figure").hidden = owed === 0;
+    $("shop-figure-sats").textContent = owed.toLocaleString();
+    $("shop-figure-unit").textContent = owed === 1 ? "sat" : "sats";
     $("shop-paid").hidden = owed === 0 || owed === plan.totalSats;
     $("shop-paid").textContent = `of ${plan.totalSats.toLocaleString()}, ${(plan.totalSats - owed).toLocaleString()} paid already`;
     $("shop-lines").replaceChildren(
