@@ -119,10 +119,17 @@ and on **Pay** the mint pays the invoice. The site then hears
 - **The page may go away while a payment is on its way.** The mint's id for the payment, and what its change is made of,
   are written down in this browser before the payment is sent. Which proofs are held is asked of the mint, so another
   device leaves them out too. Each opening asks again: paid, the sats are gone and any change is fetched; unpaid, they
-  are free. A plain payment settled this way leaves no line of history.
+  are free. One found paid is said once on the wallet's first screen, and leaves a line of history (kind 7376) like any
+  other: what left the wallet, less the change. The note is marked before the line is written, so a page that closes in
+  between leaves the line out rather than having it written twice. A note written before this version has no amount, so its payment has no
+  such line.
+- **Looked at again,** an open wallet with sats that wait asks their mint once. There is no timer.
+- **A payment at a mint that doesn't answer** is asked about at each opening, and its note let go 30 days after it was
+  first asked without an answer.
 - **"Nothing was paid" after the mint was asked** is said only where the mint refused the payment for proofs it holds,
   says "unpaid" of that very payment, and no earlier one of this browser's for the same invoice is known, each asked of
-  its own mint. Anything else stays "This may have been paid". A payment of that invoice begun on another device isn't
+  its own mint. The page says to try again where the mint also said which proofs those are, as they are left out then,
+  and to wait a few minutes where it didn't. Anything else stays "This may have been paid". A payment of that invoice begun on another device isn't
   known here.
 
 ## EC5. Choosing a mint

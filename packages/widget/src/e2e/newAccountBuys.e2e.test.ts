@@ -394,7 +394,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       mint.payAllFunding();
       const back = await context.newPage();
       await back.goto(`${signIn}/connect/#wallet`);
-      await back.locator("#ecash-note").filter({ hasText: /^1,000 sats arrived\. /u }).waitFor();
+      await back.locator("#ecash-arrived").filter({ hasText: /^1,000 sats arrived\.$/u }).waitFor();
       expect(await total(back)).toBe("1,000");
       if (SHOTS) await back.screenshot({ path: join(SHOTS, "sats-arrived.png") });
 
@@ -419,7 +419,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await back.locator('[data-ecash="home"]').waitFor({ state: "visible" });
       mint.payAllFunding();
       await back.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await back.locator("#ecash-note").filter({ hasText: /^200 sats arrived\. /u }).waitFor();
+      await back.locator("#ecash-arrived").filter({ hasText: /^200 sats arrived\.$/u }).waitFor();
       expect(await total(back)).toBe("1,700");
     } finally {
       await browser.close();
@@ -442,7 +442,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         Date.now = () => real() + w.ahead;
         w.said = [];
         document.addEventListener("DOMContentLoaded", () => {
-          for (const id of ["ecash-fund-status", "ecash-note"]) {
+          for (const id of ["ecash-fund-status", "ecash-arrived", "ecash-note"]) {
             const line = document.getElementById(id)!;
             new MutationObserver(() => w.said.push(line.textContent)).observe(line, { childList: true, characterData: true, subtree: true });
           }

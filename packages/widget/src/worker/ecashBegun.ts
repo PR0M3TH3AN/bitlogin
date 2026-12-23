@@ -24,6 +24,10 @@ export interface EcashBegun {
   outputs: unknown[];
   /** For a payment, the mint's own id for it. A split has none. */
   quote?: string;
+  /** For a payment, the sats that leave the wallet with it, before any change: what a line of history is worked out from. */
+  sent?: number;
+  /** Its line of history is written, or was about to be: never written again, nor said. */
+  told?: true;
   /** When the mint was first asked about it with nothing settled by that. Never set where it wasn't asked. */
   asked?: number;
   /** Whose it is, by public key: said by the worker with each one read, never written down. */
@@ -35,6 +39,8 @@ export interface BegunChange {
   add?: EcashBegun;
   /** Settled: let go. Nothing else ever lets one go but `empty`, below, where room is needed. */
   done?: string[];
+  /** Marked before their line of history is written, so a page that closes in between leaves a line out, never one twice. */
+  told?: string[];
   /** Asked about, and still open. `empty`: the mint has nothing for it now, so it may make room for another. */
   looked?: { id: string; empty: boolean }[];
 }
@@ -51,6 +57,7 @@ interface Kept {
   sealed: string;
   asked?: number;
   empty?: true;
+  told?: true;
 }
 
 function clean(input: unknown): EcashBegun | null {
@@ -59,7 +66,8 @@ function clean(input: unknown): EcashBegun | null {
   const mint = cleanMint(b.mint);
   if (!mint || typeof b.at !== "number" || !Number.isFinite(b.at) || !Array.isArray(b.outputs) || b.outputs.length < 1 || b.outputs.length > OUTPUTS_MOST) return null;
   if (b.quote !== undefined && (typeof b.quote !== "string" || !b.quote || b.quote.length > 200)) return null;
-  return { id: b.id, mint, at: b.at, outputs: b.outputs, ...(b.quote ? { quote: b.quote } : {}) };
+  const sent = Number.isSafeInteger(b.sent) && (b.sent as number) > 0 ? (b.sent as number) : 0;
+  return { id: b.id, mint, at: b.at, outputs: b.outputs, ...(b.quote ? { quote: b.quote } : {}), ...(sent ? { sent } : {}) };
 }
 
 /**
@@ -69,7 +77,7 @@ function clean(input: unknown): EcashBegun | null {
 export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueStore; now?: number }, change: unknown): Promise<EcashBegun[]> {
   const { signer, store } = deps;
   const me = signer.getPublicKey();
-  const c = (change ?? {}) as { of?: unknown; add?: unknown; done?: unknown; looked?: unknown };
+  const c = (change ?? {}) as { of?: unknown; add?: unknown; done?: unknown; looked?: unknown; told?: unknown };
   sameAccount(signer, c.of);
   const run = async (): Promise<EcashBegun[]> => {
     // Each sealed by itself: one that can't be read takes no other with it, and none is too long to seal.
@@ -83,6 +91,8 @@ export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueSto
     }
     const done = new Set(Array.isArray(c.done) ? c.done : []);
     if (done.size) kept = kept.filter((one) => !done.has(one.id));
+    const told = new Set(Array.isArray(c.told) ? c.told : []);
+    for (const one of kept) if (told.has(one.id)) one.told = true;
     for (const look of Array.isArray(c.looked) ? (c.looked as { id?: unknown; empty?: unknown }[]) : []) {
       const one = kept.find((k) => k.id === look?.id);
       if (!one) continue;
@@ -101,11 +111,11 @@ export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueSto
       if (kept.length >= BEGUN_MOST) throw new Error("Too many payments are still being looked into.");
       kept.push({ id: one.id, sealed: signer.nip44Encrypt(me, JSON.stringify(one)) });
     }
-    if (c.add !== undefined || done.size || c.looked !== undefined) await store.set(KEY + me, JSON.stringify(kept));
-    return kept.flatMap(({ sealed, asked }) => {
+    if (c.add !== undefined || done.size || told.size || c.looked !== undefined) await store.set(KEY + me, JSON.stringify(kept));
+    return kept.flatMap(({ sealed, asked, told: said }) => {
       try {
         const one = clean(JSON.parse(signer.nip44Decrypt(me, sealed)));
-        return one ? [{ ...one, ...(typeof asked === "number" ? { asked } : {}), of: me }] : [];
+        return one ? [{ ...one, ...(typeof asked === "number" ? { asked } : {}), ...(said === true ? { told: true as const } : {}), of: me }] : [];
       } catch {
         return [];
       }

@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The wallet says what became of an earlier payment
+
+- A payment found paid later is said on the wallet's first screen and in its history. An open wallet asks the mint once
+  each time it is looked at again.
+- The screen that asks says how many sats wait, and shows a warning between the amount and the buttons.
+
 ## Unreleased · A site is told how long a sign-in lasts
 
 - The client's `remembered` is true for someone signed in with no Allow, as a page loaded again knows them; it is absent
