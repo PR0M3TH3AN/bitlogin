@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A first purchase is known at the next site
+
+- A purchase notes in this browser that the account holds a receipt, so the next site the person allows is handed it with
+  the sign-in. Before, that waited until their purchases had been read once. No site needs to change anything.
+
 ## Unreleased · The recovery phrase can be saved as a text file
 
 - At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read

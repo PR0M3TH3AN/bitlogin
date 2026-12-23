@@ -90,6 +90,20 @@ const hasAny = (pubkey) => {
   }
 };
 
+const noteHasAny = (pubkey) => {
+  try {
+    storage()?.setItem(HAS_KEY + pubkey, "1");
+  } catch {
+    /* noted when their receipts are next read */
+  }
+};
+/** Keep a receipt, and note that this account holds one: the next site they sign in to is handed it at once. */
+const keepBought = async (worker, pubkey, bought) => {
+  const saved = await worker.pay.keep([bought]).catch(() => null);
+  if (saved) noteHasAny(pubkey);
+  return saved;
+};
+
 /**
  * A test service's session (BitUnlock's sandbox), kept for as long as this page is: every buyer call carries its
  * id, and its token settles a pretend payment. Made only on a local copy of BitLogin, for a service named there.
@@ -120,11 +134,7 @@ const keptFrom = async (worker, pubkey, read) => {
     const receipt = lib.readReceipt(item.event, services);
     if (receipt && receipt.buyer === pubkey) receipts.push({ receipt, title: item.title, via: item.via });
   }
-  try {
-    if (receipts.length) storage()?.setItem(HAS_KEY + pubkey, "1");
-  } catch {
-    /* looked up again next time */
-  }
+  if (receipts.length) noteHasAny(pubkey);
   return { receipts, offline: state.offline, unsaved: state.unsaved };
 };
 const kept = (worker, pubkey) => keptFrom(worker, pubkey, worker.pay.receipts());
@@ -211,7 +221,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
 
   /** Bought: kept before the site hears of it, in this browser first, then on the account's relays. */
   const handOver = async (bought, order, title, via) => {
-    const saved = await worker.pay.keep([{ event: bought.receipt.event, title, via }]).catch(() => null);
+    const saved = await keepBought(worker, pubkey, { event: bought.receipt.event, title, via });
     await worker.pay.dropOrder(order).catch(() => null);
     stop(`Bought. ${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`);
     if (active()) $("shop-nav").hidden = true;
@@ -335,7 +345,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     const theirs = await client.receipts();
     const already = lookedAtService ? null : theirs.find((row) => row.status === "active" && lib.receiptGood(row.receipt, { buyer: pubkey, listing: listing.coordinate, now: Date.now() / 1000 }));
     if (already) {
-      await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
+      await keepBought(worker, pubkey, { event: already.receipt.event, title: listing.title, via: "" });
       if (!active()) return;
       $("shop").hidden = true;
       return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, true);
@@ -698,7 +708,7 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
       const note = async () => (await worker.pay.listing(order.listing, [...testRelays(), ...((await client.policy().catch(() => null))?.relays ?? [])])).event;
       const bought = await lib.collectAlone(client, order, note, here);
       if (!bought || (active && !active())) continue;
-      if (!(await worker.pay.keep([{ event: bought.receipt.event, title: order.title, via: order.via }]).catch(() => null))) continue;
+      if (!(await keepBought(worker, pubkey, { event: bought.receipt.event, title: order.title, via: order.via }))) continue;
       await worker.pay.dropOrder(order.order).catch(() => null);
       left = left.filter((one) => one !== order);
       mine = await kept(worker, pubkey).catch(() => mine);
