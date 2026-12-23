@@ -80,9 +80,8 @@ const signed = await bitlogin.signEvent({ kind: 1, content: "hello", tags: [] })
         <code>&lt;bitlogin-auth&gt;</code> from the DOM (including indirectly, by resetting an
         ancestor's <code>innerHTML</code> — a common pattern in hand-rolled UI without a
         framework's reconciler) tears down its crypto Web Worker. If that happens mid-session,
-        every signing call made afterward just hangs forever with no error, because the worker
-        is gone and nothing ever replies — a call already in flight when it happens can even
-        look like it succeeded. If your app re-renders the container this element lives in,
+        every signing call made afterward is refused with an error, because the worker is gone,
+        and the browser's console says why. If your app re-renders the container this element lives in,
         give it a container that's never replaced wholesale and toggle the <code>hidden</code>
         attribute instead of removing the element. See the account manager demo's source for a
         single-page example, or BitRoad's <code>src/nostr/bitloginAdapter.mjs</code> /
