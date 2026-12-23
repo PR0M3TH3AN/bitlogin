@@ -499,7 +499,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           await pair.setViewportSize({ width: 375, height: 812 });
           for (const colorScheme of ["light", "dark"] as const) {
             await pair.emulateMedia({ colorScheme });
-            await pair.screenshot({ path: join(SHOTS, `phone-one-press-${colorScheme}.png`), fullPage: true });
+            await pair.screenshot({ path: join(SHOTS, `phone-one-press-${colorScheme}.png`), fullPage: true, animations: "disabled" });
           }
           if (size) await pair.setViewportSize(size);
         }

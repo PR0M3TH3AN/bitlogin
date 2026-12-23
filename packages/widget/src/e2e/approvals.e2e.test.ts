@@ -155,7 +155,7 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
     await draw(said());
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      if (process.env.BITLOGIN_SHOTS) await page.screenshot({ fullPage: true, path: join(process.env.BITLOGIN_SHOTS, `phone-both-375-${colorScheme}.png`) });
+      if (process.env.BITLOGIN_SHOTS) await page.screenshot({ fullPage: true, animations: "disabled", path: join(process.env.BITLOGIN_SHOTS, `phone-both-375-${colorScheme}.png`) });
     }
     const list = (await page.locator("#ask-app-sensitive-block").boundingBox())!;
     const vr = (await page.locator("#ask-vr").boundingBox())!;
