@@ -235,15 +235,16 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     await shoot(page, "headset");
   }, 240_000);
 
-  it("keeps each word on one line, the longest ones too, on phones and on a computer", async () => {
+  it("keeps each word on one line, the longest ones too, on phones, on a computer and in larger text", async () => {
     const page = await open("chromium", { viewport: { width: 1280, height: 800 } });
     await act(page, "goto-create").click();
     await nameAndPassword(page, "file-lines");
     await wordsShown(page);
     // The list's longest words have eight letters: every box is given one, so it doesn't hang on the draw.
     const columns: number[] = [];
-    for (const width of [1280, 375, 320]) {
+    for (const [width, letters] of [[1280, ""], [375, ""], [320, ""], [320, "20px"]] as const) {
       await page.setViewportSize({ width, height: 800 });
+      await w(page).locator(".phrase-grid").evaluate((grid: HTMLElement, size: string) => void (grid.style.fontSize = size), letters);
       const boxes = await w(page)
         .locator(".phrase-word")
         .evaluateAll((all: Element[]) =>
@@ -260,7 +261,7 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
       for (const box of boxes) expect(box).toMatchObject({ lines: 1, over: false, number: 1 });
       columns.push(new Set(boxes.map((box) => box.left)).size);
     }
-    expect(columns).toEqual([3, 2, 2]);
+    expect(columns).toEqual([3, 2, 2, 1]);
   }, 240_000);
 
   it.skipIf(!SHOTS)("pictures of both screens, on a phone and on a computer, light and dark", async () => {
