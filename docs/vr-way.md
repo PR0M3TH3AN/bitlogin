@@ -147,6 +147,8 @@ application's page may hold two of BitLogin's signers, and so both.
 - **A family site's signer beside it** (the kit's `createWorldSigner`, or any frame whose page declares no set) passes
   the application's grant over and takes up the family's: exactly a site of the family, with VR way where the person
   chose it, and never the set (`ownGrantFor`, worker/signerGrant.ts).
+  A hand-off that carries the set may come to this frame: the set is then kept for the application's client, and this
+  frame goes on as a site of the family (`asWorld`, on `signerKeep`).
 - So a page at a known application's address that declares no set, kit or not, gets what a family site gets and
   nothing of the application's. A frame is the application only from the moment its page declares a set that
   address may hold; until then it too is a site of the family.

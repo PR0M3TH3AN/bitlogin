@@ -131,8 +131,15 @@ export interface HeadlessSigner {
     /** The user allowed every site of this family, `https://*.domain` (docs/site-family.md). Only with `remember`. */
     family?: string,
     /** What the user let this world do beyond a note and a reaction, by name ("follows"). Never with `app` or `family`. */
-    more?: readonly string[]
+    more?: readonly string[],
+    /** Handing over again what was allowed earlier: when that was, in seconds. The date is kept, never a later one. */
+    at?: number
   ): Promise<{ senderPublicKey: string; payload: string }>;
+  /**
+   * Whether what was allowed at `at` for this site (and its family, where that is handed over too) is known to stand:
+   * relays are asked now for a take-back. False where that couldn't be learned, and with the lock on.
+   */
+  allowedStands(what: { site: string; family?: string; at: number }): Promise<boolean>;
   /** The optional lock (docs/sign-in-window.md §SW12): whether it is on, and whether it is locked now. */
   lockStatus(): Promise<LockStatusResult>;
   /**
@@ -355,7 +362,7 @@ export interface HeadlessSigner {
    * that site's next page load. Only a signer-only session can be kept.
    * Resolves false where it could not be kept.
    */
-  keepSignerGrant(grant: { site: string; until: number; name?: string }): Promise<boolean>;
+  keepSignerGrant(grant: { site: string; until: number; name?: string; /** A world's signer: a set the hand-off carries is let go of here. */ asWorld?: boolean }): Promise<boolean>;
   /**
    * Take up what was kept for a site, if it is still in date: this signer
    * then holds a signer-only session. Null when nothing is kept for it.
@@ -371,12 +378,16 @@ export interface HeadlessSigner {
     /** Where nothing is kept, the account signed in to BitLogin itself, on its own storage (docs/no-allow.md). */
     visitor?: boolean,
     /** With `asApplication`: the set the page declared, held with no Allow by BitBlocks' own apps only (NA9). */
-    permissions?: AppPermissions
-  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+    permissions?: AppPermissions,
+    /** The family's guest and nothing else: after a sign-out. */
+    onlyGuest?: boolean
+  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** With it: their lock is on. */ lockOn?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Count one signature for a site before it is made, where loading its page again can't lose it (keptCounts.ts). */
   countSigned(site: string, what: SignedWhat): Promise<"ok" | "slow" | "unsaved">;
   /** Forget a site. */
-  forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string): Promise<void>;
+  forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string, /** Signed out by the person's own press: remembered here (`signedOutOf`). */ byPress?: boolean): Promise<void>;
+  /** Whether the person signed out of this site or its family here, with no sign-in kept here since. */
+  signedOutOf(site: string, family?: string): Promise<boolean>;
   /** Whether a guest account is kept here for a family: its public key, or null (docs/guest-accounts.md). */
   guestStatus(family: string): Promise<string | null>;
   /** Who is signed in to BitLogin (public key and name only), where this frame runs on BitLogin's own storage. */
@@ -558,9 +569,13 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async beginHandoff() {
       return (await client.handoffBegin()).recipientPublicKey;
     },
-    async exportHandoff(recipientPublicKey, app, site, remember, family, more) {
+    async exportHandoff(recipientPublicKey, app, site, remember, family, more, at) {
       await requirePubkey();
-      return client.handoffExport({ recipientPublicKey, ...(app ? { app } : {}), ...(site ? { site } : {}), ...(remember ? { remember: true } : {}), ...(family ? { family } : {}), ...(more?.length ? { more: [...more] } : {}) });
+      return client.handoffExport({ recipientPublicKey, ...(app ? { app } : {}), ...(site ? { site } : {}), ...(remember ? { remember: true } : {}), ...(family ? { family } : {}), ...(more?.length ? { more: [...more] } : {}), ...(at ? { at } : {}) });
+    },
+    async allowedStands(what) {
+      await requirePubkey();
+      return (await client.allowedStands(what)).stands;
     },
     async lockStatus() {
       return client.lockStatus();
@@ -855,8 +870,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async keepSignerGrant(grant) {
       return (await client.signerKeep(grant)).kept;
     },
-    async restoreSignerGrant(site, family, guest, asApplication, visitor, permissions) {
-      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}), ...(asApplication && permissions ? { permissions } : {}) });
+    async restoreSignerGrant(site, family, guest, asApplication, visitor, permissions, onlyGuest) {
+      const res = await client.signerRestore({ site, ...(family ? { family } : {}), ...(guest ? { guest: true } : {}), ...(asApplication ? { asApplication: true } : {}), ...(visitor ? { visitor: true } : {}), ...(asApplication && permissions ? { permissions } : {}), ...(onlyGuest ? { onlyGuest: true } : {}) });
       if (!res.restored || !res.everydayPublicKey || typeof res.until !== "number") return null;
       pubkey = res.identity ?? res.everydayPublicKey;
       return {
@@ -873,6 +888,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         ...(res.permissions ? { permissions: res.permissions } : {}),
         ...(res.guest ? { guest: true } : {}),
         ...(res.visitor ? { visitor: true as const } : {}),
+        ...(res.lockOn ? { lockOn: true as const } : {}),
         ...(res.noAsk ? { noAsk: true as const } : {})
       };
     },
@@ -885,8 +901,11 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async heldReceipts(site) {
       return (await client.signerHeld(site)).receipts;
     },
-    async forgetSignerGrant(site, family) {
-      await client.signerForget({ site, ...(family ? { family } : {}) });
+    async forgetSignerGrant(site, family, byPress) {
+      await client.signerForget({ site, ...(family ? { family } : {}), ...(byPress ? { byPress: true } : {}) });
+    },
+    async signedOutOf(site, family) {
+      return (await client.signedOutOf({ site, ...(family ? { family } : {}) })).out;
     },
     onOwnStorage() {
       return client.onOwnStorage;

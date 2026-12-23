@@ -269,6 +269,19 @@ export function checkLearned(round: { asked: number; answered: number; seenAt: n
 }
 
 /**
+ * Whether what was allowed at `at` is known to stand, before a site is handed it again: the round could have found a
+ * take-back (`checkLearned`, and one seen here before must be found again), and nothing read on relays, seen here before
+ * or taken back in this browser ends the site's or the family's. What isn't known doesn't stand.
+ */
+export function stillAllowed(
+  what: { site: string; family?: string; at: number },
+  found: { asked: number; answered: number; newestAt: number | null; record: TakenBack | null; seen: TakenBack | null; here: TakenBack; now: number }
+): boolean {
+  if (!checkLearned({ asked: found.asked, answered: found.answered, seenAt: found.seen ? 1 : 0, newestAt: found.newestAt, readable: found.record !== null })) return false;
+  return [found.record, found.seen, found.here].every((record) => !record || (!isTakenBack(record, what.site, what.at) && !(what.family && isTakenBack(record, what.family, what.at))));
+}
+
+/**
  * One round of asking the relays about an account's take-back, shared by every signer frame that keeps its grants in
  * the same storage (the worlds under one shell, each with its frame): so frames that load together, within ten
  * seconds of the round's start (`checkEverySec`), cost the relays one round, however many worlds load (2026-12-04,

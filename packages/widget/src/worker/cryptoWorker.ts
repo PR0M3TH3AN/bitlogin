@@ -138,6 +138,7 @@ import {
   readSeenTakenBack,
   readWidgetCheck,
   SIGNED_IN_BEFORE_THIS,
+  stillAllowed,
   takeBackSeenKey,
   widgetCheckDue,
   widgetCheckKey,
@@ -202,6 +203,7 @@ import type {
   PreviewImportKeyPayload,
   Nip46ConnectPayload,
   Nip46NostrconnectStartPayload,
+  AllowedStandsPayload,
   HandoffExportPayload,
   AppCryptPayload,
   AppDecryptEventPayload,
@@ -886,6 +888,7 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
     ...(listed?.picture ? { profile: { picture: listed.picture } } : {}),
     ...(app ? { permissions: app } : { more: [...WORLD_MORE] }),
     visitor: true,
+    ...(lockKey ? { lockOn: true as const } : {}),
     ...(noAsk && !app ? { noAsk: true } : {})
   };
 }
@@ -1357,6 +1360,34 @@ async function takeBackRound(me: string, relayUrls: string[], fresh: boolean): P
   return made;
 }
 
+/** How long one relay may take in a round somebody is waiting on, its connection included. */
+const QUICK_ROUND_MS = 2500;
+/**
+ * A round of its own for BitLogin's window, where the person waits (docs/sign-in-window.md §SW18): each relay by itself,
+ * so one that says nothing costs its own time and no more, and the round goes on with those that answered. What counts as
+ * learned is the caller's to judge, by the same rule as any round (`checkLearned`). Never written down for the frames that
+ * share theirs: it may have heard fewer relays than they would wait for.
+ */
+async function quickTakeBackRound(me: string, relayUrls: string[]): Promise<{ asked: number; answered: number; records: NostrEvent[] }> {
+  const answers = await Promise.all(
+    relayUrls.map(async (url) => {
+      const pool = readPool([url]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const asked = pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, QUICK_ROUND_MS);
+        return await Promise.race([asked, new Promise<null>((done) => (timer = setTimeout(() => done(null), QUICK_ROUND_MS)))]);
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+        pool.closeAll();
+      }
+    })
+  );
+  const heard = answers.filter((answer) => answer !== null && answer.respondedCount > 0);
+  return { asked: relayUrls.length, answered: heard.length, records: heard.flatMap((answer) => answer!.outcomes.flatMap((o) => o.events)).slice(0, 24) };
+}
+
 /**
  * What this browser has seen taken back for the account, joined with a record just read, and kept (docs/take-back.md
  * TB11.3). The rule is applied to the join, so a newer record with an entry left out can't undo one seen here.
@@ -1384,6 +1415,8 @@ const LIFTED_PREFIX = "bitlogin:lifted:v1:";
  * (docs/vr-way.md, "Allow in VR"): by site, for that guest's own key only. Not a secret: a list of names.
  */
 const GUEST_MORE_PREFIX = "bitlogin:guest-more:v1:";
+/** Signed out here by the person's own press, by site or family: BitLogin's window then puts its whole question. */
+const SIGNED_OUT_PREFIX = "bitlogin:signed-out:v1:";
 async function loadGuestMore(site: string, pubkey: string, nowSeconds: number): Promise<WorldMore[]> {
   try {
     const kept = JSON.parse((await store.get(GUEST_MORE_PREFIX + site)) ?? "null") as { v?: unknown; pubkey?: unknown; more?: unknown; until?: unknown } | null;
@@ -1565,12 +1598,31 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           ...(lockKey ? { visitOnly: true } : {}),
           // When it was allowed, by this worker's clock, and where the user writes: what a signer needs to
           // find out later whether the site was taken back (docs/take-back.md).
-          at: Date.now() / 1000,
+          // Handed over again, it keeps the date it was allowed on, and never a later one than now.
+          at: typeof p.at === "number" && p.at > 0 ? Math.min(p.at, Date.now() / 1000) : Date.now() / 1000,
           relays: session.relays
         });
       } finally {
         wipe(sender);
       }
+    }
+
+    // Before a site is handed again what was allowed earlier (allowed.ts, `standingFor`): relays are asked now, and only
+    // a round that could have found a take-back, and found none since `at`, says it stands. Anything short of that, and
+    // the person is asked in full. Never with the lock on: then nothing is kept for any site.
+    case "allowedStands": {
+      const { signer } = requireUnlocked();
+      const p = payload as AllowedStandsPayload;
+      if (session.signerOnly || lockKey || !(typeof p.at === "number" && p.at > 0)) return { stands: false };
+      const me = signer.getPublicKey();
+      const now = Date.now() / 1000;
+      const round = await quickTakeBackRound(me, [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12)).catch(() => null);
+      if (!round || session.signer !== signer) return { stands: false };
+      const before = readSeenTakenBack(await store.get(takeBackSeenKey(me)).catch(() => undefined));
+      const newest = newestTakeBackEvent(round.records, me, now);
+      const record = newest ? openTakenBack(signer, newest.content) : null;
+      if (record) await seenTakenBack(me, record, now);
+      return { stands: stillAllowed({ site: p.site, ...(p.family ? { family: p.family } : {}), at: p.at }, { asked: round.asked, answered: round.answered, newestAt: newest ? newest.created_at : null, record, seen: before, here: await loadLocalTakenBack(me), now }) };
     }
 
     // The receiving side, last: open it with the throwaway key, which is
@@ -1585,52 +1637,65 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!session.signerOnly) throw new Error("Only a signer-only session can be remembered for a site.");
       const p = payload as SignerKeepPayload;
       const now = Date.now() / 1000;
-      // Allowed for this visit only: nothing is kept, whatever the page asks.
-      if (!session.remember) return { kept: false };
+      // Both before the `try`: a hand-off made for somewhere else is refused whole, and nothing it holds is let go for it.
       // An application's grant is for the site its hand-off was sealed for, and no other.
       if ((session.app && session.app.site !== p.site) || (session.site && session.site !== p.site)) throw new Error("This hand-off was for another site.");
-      // Allowed for every site of a family: kept once, under the family. A world's own grant (an older choice) is
-      // forgotten, so what the user chose last is what applies. An application allowed with its family keeps two
-      // (docs/site-family.md SF5a): its own set at its own address, and the family's, which holds no set.
       const family = session.family ?? session.memberOf;
       if (family && !inFamily(p.site, family)) throw new Error("This hand-off was for another site.");
-      // Never an application's own set, which is another frame's at this address (the rule per frame): a family site's
-      // sign-in leaves it be.
-      if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
-      const grants = grantsToKeep({ site: p.site, app: session.app, family, more: cleanMore(session.more) });
-      let kept = true;
-      for (const g of grants) {
-        // An application allowed with its family, where the family is signed in already as this account (from a
-        // phone, with its choice of the VR way and its device's name): the family's grant stays exactly as it is.
-        if (session.app && family && g.site === family) {
-          const standing = await loadSignerGrant(store, family, now);
-          if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;
+      try {
+        // Allowed for this visit only: nothing is kept, whatever the page asks.
+        if (!session.remember) return { kept: false };
+        // Allowed for every site of a family: kept once, under the family. A world's own grant (an older choice) is
+        // forgotten, so what the user chose last is what applies. An application allowed with its family keeps two
+        // (docs/site-family.md SF5a): its own set at its own address, and the family's, which holds no set.
+        // Never an application's own set, which is another frame's at this address (the rule per frame): a family site's
+        // sign-in leaves it be.
+        if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
+        const grants = grantsToKeep({ site: p.site, app: session.app, family, more: cleanMore(session.more) });
+        let kept = true;
+        for (const g of grants) {
+          // An application allowed with its family, where the family is signed in already as this account (from a
+          // phone, with its choice of the VR way and its device's name): the family's grant stays exactly as it is.
+          if (session.app && family && g.site === family) {
+            const standing = await loadSignerGrant(store, family, now);
+            if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;
+          }
+          kept =
+            (await saveSignerGrant(
+              store,
+              {
+                site: g.site,
+                everydayPrivateKey,
+                // The application's own grant for as long as the signer worked out for it; the family's by its own name.
+                // Way 2: never past the account's grant for the headset's own key.
+                until: Math.min(session.app && family && g.site === family ? keptUntil(now) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
+                ...(p.name ? { name: p.name } : {}),
+                ...(session.profile ? { profile: session.profile } : {}),
+                at: session.grantAt ?? Math.floor(now),
+                ...(session.relays.length ? { relays: session.relays } : {}),
+                signed: [],
+                ...(g.more ? { more: g.more } : {}),
+                ...(g.memberOf ? { memberOf: g.memberOf } : {}),
+                ...(session.device ? { device: session.device } : {}),
+                ...(session.deviceGrant ? { deviceGrant: session.deviceGrant } : {}),
+                ...(session.vr ? { vr: true } : {}),
+                ...(g.permissions ? { permissions: g.permissions, signedSensitive: [] } : {})
+              },
+              now
+            )) && kept;
+          // Signed in here again: an earlier sign-out here says nothing any more.
+          await store.delete(SIGNED_OUT_PREFIX + g.site).catch(() => {});
         }
-        kept =
-          (await saveSignerGrant(
-            store,
-            {
-              site: g.site,
-              everydayPrivateKey,
-              // The application's own grant for as long as the signer worked out for it; the family's by its own name.
-              // Way 2: never past the account's grant for the headset's own key.
-              until: Math.min(session.app && family && g.site === family ? keptUntil(now) : p.until, session.deviceGrant ? Number(session.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0 : Infinity),
-              ...(p.name ? { name: p.name } : {}),
-              ...(session.profile ? { profile: session.profile } : {}),
-              at: session.grantAt ?? Math.floor(now),
-              ...(session.relays.length ? { relays: session.relays } : {}),
-              signed: [],
-              ...(g.more ? { more: g.more } : {}),
-              ...(g.memberOf ? { memberOf: g.memberOf } : {}),
-              ...(session.device ? { device: session.device } : {}),
-              ...(session.deviceGrant ? { deviceGrant: session.deviceGrant } : {}),
-              ...(session.vr ? { vr: true } : {}),
-              ...(g.permissions ? { permissions: g.permissions, signedSensitive: [] } : {})
-            },
-            now
-          )) && kept;
+        return { kept };
+      } finally {
+        // The set is the application's, never the world signer's beside it (docs/vr-way.md, the rule per frame): once it
+        // is kept for the application's own client, this session goes on as a site of the family, or the site alone.
+        if (p.asWorld === true && session.app) {
+          session.app = null;
+          session.family = session.memberOf;
+          session.memberOf = null;
+        }
       }
-      return { kept };
     }
 
     // The site's page was loaded again: what was kept for that site, if it is still in date, becomes a
@@ -2053,8 +2118,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // for this site, with a world's whole scope, and nothing written: the per-world Allow is gone, not made for
       // them. An account wins over a guest. Never for an application's own frame: its set is still approved.
       // BitBlocks' own apps (docs/no-allow.md NA9): the same, with the set the page declared, where it may hold it.
+      if (p.onlyGuest === true && grant) return { restored: false };
       const familyApp = p.asApplication === true && noAllowApp(p.site) ? readPermissions(p.permissions) : null;
-      if (!grant && p.visitor === true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
+      if (!grant && p.visitor === true && p.onlyGuest !== true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
         const visiting = await visitorSession(p.site, familyApp);
         if (visiting) return visiting;
       }
@@ -2133,6 +2199,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // Signing out of a site that was allowed as one of a family signs out of the family: otherwise its next page
     // load would take the family's grant up again, and the sign-out would not have happened (SF6).
+    case "signedOutOf": {
+      const { site, family } = payload as SignerSitePayload;
+      const names = [site, family && inFamily(site, family) ? family : ""].filter(Boolean);
+      return { out: (await Promise.all(names.map((name) => store.get(SIGNED_OUT_PREFIX + name)))).some((mark) => mark != null) };
+    }
     case "signerForget": {
       const site = (payload as SignerSitePayload).site;
       await deleteSignerGrant(store, site);
@@ -2144,6 +2215,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const same = beside && session.everydayPrivateKey && getPublicKeyHex(beside.everydayPrivateKey) === getPublicKeyHex(session.everydayPrivateKey);
       const family = session.family ?? session.memberOf ?? (same ? named! : null);
       if (family && inFamily(site, family)) await deleteSignerGrant(store, family);
+      if ((payload as SignerSitePayload).byPress === true) for (const name of [site, family && inFamily(site, family) ? family : ""]) if (name) await store.set(SIGNED_OUT_PREFIX + name, "1").catch(() => {});
       await store.delete(HELD_RECEIPTS + site).catch(() => {});
       await store.delete(GUEST_MORE_PREFIX + site).catch(() => {});
       // Its counts go with it: nothing is left here that says the site was ever used.
@@ -4887,7 +4959,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
-  "handoffBegin", "handoffExport", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
+  "handoffBegin", "handoffExport", "allowedStands", "signedOutOf", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
   "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",

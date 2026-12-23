@@ -226,6 +226,18 @@ export interface HandoffExportPayload {
   family?: string;
   /** What the user let this world do beyond a note and a reaction, by name. Never with `app` or `family`. */
   more?: string[];
+  /**
+   * When it was allowed, in seconds, where this hands over again what was allowed earlier: the date stays the earlier
+   * one, so a take-back made since then ends it. Never later than now.
+   */
+  at?: number;
+}
+
+/** Whether what was allowed at `at` for the site, and its family where that is handed over too, is known to stand. */
+export interface AllowedStandsPayload {
+  site: string;
+  family?: string;
+  at: number;
 }
 
 // ---- Taking a site back (docs/take-back.md) ----
@@ -384,6 +396,8 @@ export interface SignerKeepPayload {
   /** When it stops, in seconds. Never kept past the limit, whatever this says. */
   until: number;
   name?: string;
+  /** The frame's page declared no set: a set the hand-off carries is kept for the application, and let go of here. */
+  asWorld?: boolean;
 }
 
 export interface SignerSitePayload {
@@ -395,6 +409,8 @@ export interface SignerSitePayload {
   fresh?: boolean;
   /** For signerRestore: the family the site is in, by the embedded signer's Public Suffix List. Its grant is taken up where the site has none of its own. */
   family?: string;
+  /** For signerForget: the person signed out by their own press, which is remembered here until a sign-in is kept again. */
+  byPress?: boolean;
   /** For signerRestore: make the family's guest account where nobody is signed in here and none is kept (docs/guest-accounts.md). */
   guest?: boolean;
   /**
@@ -413,6 +429,11 @@ export interface SignerSitePayload {
    * itself, on BitLogin's own storage (docs/no-allow.md, the owner 2026-12-16: signed in means signed in).
    */
   visitor?: boolean;
+  /**
+   * For signerRestore: the family's guest and nothing else (after a sign-out, docs/guest-accounts.md).
+   * Where a grant still stands for the site or its family, nobody: an account wins over a guest, and isn't taken up.
+   */
+  onlyGuest?: boolean;
 }
 
 /** What is counted for a site, each apart: its notes and reactions, its room passes, and an application's own two. */
@@ -446,6 +467,8 @@ export interface SignerRestoreResult {
   guest?: boolean;
   /** The account signed in to BitLogin itself, with nothing kept for this site (docs/no-allow.md). */
   visitor?: true;
+  /** With `visitor`: their lock is on, so whether the next page finds it open isn't known. */
+  lockOn?: true;
   /** The person said "Don't ask again in this world", as this account (docs/no-allow.md NA2). */
   noAsk?: true;
 }
@@ -711,6 +734,8 @@ export type WorkerActionMap = {
   restoreSession: [Record<string, never>, RestoreSessionResult];
   handoffBegin: [Record<string, never>, HandoffBeginResult];
   handoffExport: [HandoffExportPayload, HandoffSealed];
+  /** Asked of relays before a site is handed again what was allowed earlier. False where that couldn't be learned. */
+  allowedStands: [AllowedStandsPayload, { stands: boolean }];
   handoffAccept: [HandoffSealed, HandoffAcceptResult];
   signerKeep: [SignerKeepPayload, { kept: boolean }];
   signerRestore: [SignerSitePayload, SignerRestoreResult];
@@ -778,6 +803,8 @@ export type WorkerActionMap = {
   moveOpen: [{ sealed: { senderPublicKey: string; payload: string } }, { accounts: number; guest: boolean; grants: number; locked: boolean }];
   signerCount: [SignerCountPayload, { answer: "ok" | "slow" | "unsaved" }];
   signerForget: [SignerSitePayload, Record<string, never>];
+  /** Whether the person signed out of the site or its family here by their own press, with no sign-in kept here since. */
+  signedOutOf: [SignerSitePayload, { out: boolean }];
   /** Keep, and read back, the receipts BitLogin's page handed a site's signer. A signer-only session only. */
   signerHold: [{ site: string; receipts: NostrEvent[] }, Record<string, never>];
   signerHeld: [{ site: string }, { receipts: NostrEvent[] }];
