@@ -521,7 +521,9 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       $("shop-short").hidden = !text;
       fitFoot();
       // In a short frame the words themselves can leave no room for the rest: they go again, or nobody could pay there.
-      if (text && $("shop-foot").classList.contains("loose")) setTimeout(() => !finished && $("shop-short").textContent === text && say(""), 10_000);
+      if (!text || !$("shop-foot").classList.contains("loose")) return;
+      $("shop-short").scrollIntoView({ block: "nearest" });
+      setTimeout(() => !finished && $("shop-short").textContent === text && say(""), 10_000);
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;

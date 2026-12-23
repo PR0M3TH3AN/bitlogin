@@ -3,7 +3,12 @@
  * 2026-12-23). A shop shows BitLogin's panel in a frame shorter than the question:
  * - at every size the foot is whole and in the frame, and what goes on behind it shows that it does;
  * - with the longest title and names, an account with no name, larger text set in the browser, and a headset's wide panel;
- * - in a frame too short for the foot, Pay pays nothing and says why.
+ * - in a frame too short for the foot, Pay pays nothing and says why;
+ * - Pay and "Don't buy" are at least 44 px tall and 8 px apart, and a press as the question appears, as the second of a
+ *   double click at the shop's own button, pays nothing;
+ * - in BitLogin's own window too, light and dark.
+ * Two states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest, and
+ * "Open my wallet" in Pay's place. newAccountBuys.e2e has the fee line as it really comes.
  * Stand-in relays, BitUnlock's API stood in with pretend sats, throwaway accounts. Pictures with BITLOGIN_SHOTS.
  */
 import { createServer, type Server } from "node:http";
@@ -41,6 +46,7 @@ const shopPage = (at: string, service: string) => `<!doctype html><meta charset=
   const c = window.c = createBitLoginClient({ at: "${at}", permissions: { name: "A shop", sign: [0, 1] }, localUnlockService: "${service}" });
   const slot = document.getElementById("slot");
   addEventListener("message", (e) => { if (e.origin === "${at}" && e.data?.bitlogin === "bitlogin-panel" && e.data.t === "size") window.said = e.data.height; });
+  window.buyInWindow = (listing) => { window.result = undefined; void c.buy(listing).then((r) => (window.result = r ?? null)); };
   window.buy = (listing) => { window.result = undefined; window.why = ""; void c.buy(listing, { panel: slot, why: (w) => (window.why = w) }).then((r) => (window.result = r ?? null)); };
 </script>`;
 
@@ -155,7 +161,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
   const seen = (frame: Frame) =>
     frame.evaluate(async () => {
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const bar = document.querySelector(".nav")!.getBoundingClientRect().bottom;
+      const bar = document.body.classList.contains("panel") ? document.querySelector(".nav")!.getBoundingClientRect().bottom : 0;
       const foot = document.getElementById("shop-foot")!;
       const whole = (id: string) => {
         const box = document.getElementById(id)!.getBoundingClientRect();
@@ -168,9 +174,21 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         says: foot.classList.contains("more"),
         foot: Math.round(foot.getBoundingClientRect().height),
         frame: [innerWidth, innerHeight],
+        // Only what can be seen of the part that scrolls: between the bar and the foot.
+        above: Math.round(foot.getBoundingClientRect().top - bar),
+        buttons: (() => {
+          const boxes = [...foot.querySelectorAll("button")].filter((b) => b.offsetHeight > 0).map((b) => b.getBoundingClientRect());
+          const [a, b] = boxes as [DOMRect, DOMRect];
+          return { count: boxes.length, least: Math.min(...boxes.map((x) => x.height)), apart: Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom) };
+        })(),
         sideways: document.documentElement.scrollWidth > innerWidth
       };
     });
+  const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string) => {
+    expect(state.buttons.count, where).toBe(2);
+    expect(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
+    expect(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
+  };
   const ALL = { "shop-price": true, "shop-payee": true, "shop-payer": true, "shop-no": true, "shop-yes": true };
   const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: join(SHOTS, `pay-in-view-${name}.png`) })));
 
@@ -178,6 +196,21 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     const browser = await playwright!.chromium.launch({ channel: "chromium" });
     try {
       const context = await browser.newContext({ serviceWorkers: "block" });
+      // Pay pressed twice the moment the question is there, each time: too soon to have been meant for it.
+      await context.addInitScript(() => {
+        if (!location.pathname.startsWith("/connect/")) return;
+        let was = false;
+        const look = () => {
+          const question = document.querySelector<HTMLElement>('[data-shop="confirm"]');
+          const now = !!question && !question.hidden && question.offsetHeight > 0;
+          if (now && !was) {
+            for (let i = 0; i < 2; i++) document.getElementById("shop-yes")!.click();
+            (window as any).pressedAtOnce = ((window as any).pressedAtOnce ?? 0) + 1;
+          }
+          was = now;
+        };
+        new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+      });
       const page = await signedIn(context);
       const plain = unlock.listing({ d: "a-lamp", priceSats: 500, title: "A lamp" });
       const long = unlock.listing({ d: "an-atlas", priceSats: 1_250_000, title: LONG_TITLE, termSeconds: 30 * 86_400 });
@@ -199,6 +232,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         await frame.evaluate(() => scrollTo(0, 0));
         const top = await seen(frame);
         expect(top.whole, `${name}: ${JSON.stringify(top)}`).toEqual(ALL);
+        pressable(top, name);
         expect(top.says, `${name} says that more is behind`).toBe(top.behind);
         expect(top.sideways, name).toBe(false);
         heights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
@@ -214,17 +248,73 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       // A frame too short for it: Pay pays nothing and says why. Made larger, it pays.
       await fit(page, [375, 650], [295, 120]);
       await frame.waitForTimeout(1000);
+      // The question is still open, though it was pressed as it appeared.
+      expect(await frame.evaluate(() => (window as any).pressedAtOnce)).toBe(1);
       const payments = () => unlock.requests.filter((one) => one.endsWith("/settle")).length;
       expect(payments()).toBe(0);
       await frame.evaluate(() => document.getElementById("shop-yes")!.click());
       expect(await frame.locator("#shop-short").innerText()).toContain("Nothing was paid. Make this window larger");
       expect(await frame.locator('[data-shop="confirm"]').isVisible()).toBe(true);
+      // It is brought into view: nobody is left wondering why nothing happened.
+      expect(await frame.locator("#shop-short").evaluate((e) => e.getBoundingClientRect().top < innerHeight && e.getBoundingClientRect().bottom > document.querySelector(".nav")!.getBoundingClientRect().bottom)).toBe(true);
+      await shot(page, "too-small");
       expect(payments()).toBe(0);
       expect(await page.evaluate(() => (window as any).result)).toBeUndefined();
       await fit(page, [375, 650], [295, 440]);
       await frame.locator("#shop-yes").click();
       await page.waitForFunction(() => (window as any).result !== undefined, null, { timeout: 60_000 });
       expect(await page.evaluate(() => (window as any).result?.status)).toBe("bought");
+
+      // Everything the foot can hold at once, at the smallest size: a long seller, a payer with no name, the most the fees
+      // can be, and the longest message. It leaves half the window, and something to read above it.
+      frame = await ask(page, long.coordinate);
+      await fit(page, [375, 650], [295, 528]);
+      await frame.evaluate(() => {
+        const fees = document.getElementById("shop-fees")!;
+        fees.textContent = "and at most 12,502 in fees";
+        fees.hidden = false;
+        const words = document.getElementById("shop-short")!;
+        words.textContent = "This needs up to 1,262,502 sats. You hold 1,300,000 sats, but 1,250,000 sats of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended. Then ask again.";
+        words.hidden = false;
+        scrollTo(0, 0);
+      });
+      const full = await seen(frame);
+      await shot(page, "375x650-everything");
+      console.log(`heights, everything: ${JSON.stringify(full)}`);
+      expect(full.whole, JSON.stringify(full)).toEqual(ALL);
+      expect(full.foot, "at most half the window").toBeLessThanOrEqual(325);
+      expect(full.above, "something to read above it").toBeGreaterThanOrEqual(96);
+      expect([full.says, full.sideways]).toEqual([full.behind, false]);
+      pressable(full, "everything");
+      // With too little in the wallet: the way to it, where Pay stood.
+      await frame.evaluate(() => {
+        document.getElementById("shop-short")!.textContent = "This needs up to 1,262,502 sats, and you hold 900 sats. Open your wallet, add sats, then ask again.";
+        document.getElementById("shop-yes")!.hidden = true;
+        document.getElementById("shop-wallet")!.hidden = false;
+      });
+      const wallet = await seen(frame);
+      await shot(page, "375x650-open-my-wallet");
+      expect({ ...wallet.whole, "shop-yes": true }, JSON.stringify(wallet)).toEqual(ALL);
+      pressable(wallet, "open my wallet");
+      await frame.locator("#shop-no").click();
+      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
+
+      // BitLogin's own window, light and dark. The panel in a page is always dark.
+      const [win] = await Promise.all([context.waitForEvent("page"), page.evaluate((l) => (window as any).buyInWindow(l), long.coordinate)]);
+      await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+      for (const [name, width, height] of [["375x650", 375, 650], ["1920x1080", 1920, 1080]] as const)
+        for (const colorScheme of ["light", "dark"] as const) {
+          await win.setViewportSize({ width, height });
+          await win.emulateMedia({ colorScheme });
+          await win.evaluate(() => scrollTo(0, 0));
+          const state = await seen(win.mainFrame());
+          expect(state.whole, `window, ${name}: ${JSON.stringify(state)}`).toEqual(ALL);
+          pressable(state, `window, ${name}`);
+          await shot(win, `window-${name}-${colorScheme}`);
+        }
+      await win.locator("#shop-no").click();
+      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
+      await page.bringToFront();
 
       // The longest title and names there are, and the payer's own name as BitLogin knows it.
       await page.evaluate(async ([name, urls]) => {
@@ -244,6 +334,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         await frame.evaluate(() => scrollTo(0, 0));
         const top = await seen(frame);
         expect(top.whole, `long, ${name}: ${JSON.stringify(top)}`).toEqual(ALL);
+        pressable(top, `long, ${name}`);
         expect([top.says, top.sideways], `long, ${name}`).toEqual([top.behind, false]);
         // The key stays whole beside a name cut short.
         expect(await frame.locator("#shop-me-key").evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
@@ -267,30 +358,34 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     }
   }, 300_000);
 
-  it("keeps them in sight with larger text set in the browser", async () => {
+  it.each([
+    [20, SIZES.filter(([size]) => size === "375x650")],
+    [24, SIZES.filter(([size]) => size !== "least")]
+  ] as const)("keeps them in sight with larger text set in the browser: %i px", async (text, sizes) => {
     const profile = mkdtempSync(join(tmpdir(), "bitlogin-large-text-"));
     mkdirSync(join(profile, "Default"));
     // As a person sets it in the browser's own settings: half as large again.
-    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ webkit: { webprefs: { default_font_size: 24, default_fixed_font_size: 20 } } }));
+    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ webkit: { webprefs: { default_font_size: text, default_fixed_font_size: text - 3 } } }));
     const context = await playwright!.chromium.launchPersistentContext(profile, { channel: "chromium", serviceWorkers: "block" });
     try {
       const page = await signedIn(context);
-      expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "the browser's own text size").toBe("24px");
-      const listing = unlock.listing({ d: "large-text", priceSats: 12_500, title: LONG_TITLE });
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "the browser's own text size").toBe(`${text}px`);
+      const listing = unlock.listing({ d: `large-text-${text}`, priceSats: 12_500, title: LONG_TITLE });
       await send(listing.event);
       await send(listing.seller.signEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify({ name: LONG_NAME }) }));
       const frame = await ask(page, listing.coordinate);
       const heights: Record<string, unknown> = {};
-      for (const [name, window_, box] of SIZES.filter(([size]) => size !== "least")) {
+      for (const [name, window_, box] of sizes) {
         await fit(page, window_, box);
         await frame.evaluate(() => scrollTo(0, 0));
         const top = await seen(frame);
         expect(top.whole, `large text, ${name}: ${JSON.stringify(top)}`).toEqual(ALL);
+        pressable(top, `large text, ${name}`);
         expect([top.says, top.sideways], `large text, ${name}`).toEqual([top.behind, false]);
         heights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
-        await shot(page, `${name}-large-text`);
+        await shot(page, `${name}-text-${text}`);
       }
-      console.log(`heights, large text: ${JSON.stringify(heights)}`);
+      console.log(`heights, text ${text}: ${JSON.stringify(heights)}`);
     } finally {
       await context.close();
       rmSync(profile, { recursive: true, force: true });
