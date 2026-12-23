@@ -158,7 +158,7 @@ const closeFamily = async (context: BrowserContext) => {
   await context.newPage();
   for (const p of context.pages()) if (/^https:\/\/[a-z]+\.bitblocks\.network\//u.test(p.url())) await p.close();
 };
-const allow = async (context: BrowserContext, page: Page, remember: boolean) => {
+const allow = async (context: BrowserContext, page: Page, remember: boolean, family = false) => {
   const coming = context.waitForEvent("page", { timeout: 60_000 });
   await page.bringToFront();
   await page.locator("#in").click();
@@ -177,7 +177,7 @@ const allow = async (context: BrowserContext, page: Page, remember: boolean) => 
     new MutationObserver(() => void (window as any).trialHeard({ windowSaid: status.textContent })).observe(status, { childList: true, characterData: true, subtree: true });
   });
   await sleep(1500);
-  await win.locator("#allow-app").click();
+  await win.locator(family ? "#allow-app-family" : "#allow-app").click();
   const yes = await page.evaluate(() => (window as any).pressed);
   await sleep(2000);
   return { yes, tickShown: shown, words, heard };
@@ -484,6 +484,50 @@ const cases: Record<string, () => Promise<unknown>> = {
       await allClosed();
       const afterTheOther = await seen(await openPulse(context));
       return { allowedPulse, afterAllow, beforeTheOther, allowedAgain, portalBefore, allowedPortal, afterTheOther, portalAtTheEnd: await seen(await open(context)) };
+    }),
+  "f the other address allowed WITH its family, then a long wait with its tab in the background": () =>
+    inProfile(false, async (context) => {
+      const seen = async (page: Page) => ({ page: await look(page), store: await store(page) });
+      const one = await openPulse(context);
+      const allowedPulse = await allow(context, one, true);
+      await one.close();
+      const portal = await open(context);
+      const allowedPortal = await allow(context, portal, true, true);
+      const portalAfter = await seen(portal);
+      const two = await openPulse(context);
+      const besideTheFamily = await seen(two);
+      await two.close();
+      // Something else in front, and the portal tab left behind it.
+      const front = await context.newPage();
+      await front.bringToFront();
+      const minutes = Number(process.env.LSI_WAIT_MIN ?? 20);
+      await sleep(minutes * 60_000);
+      return { allowedPulse, allowedPortal, portalAfter, besideTheFamily, minutesWaited: minutes, afterTheWait: await seen(await openPulse(context)), portalAfterTheWait: await look(portal) };
+    }),
+  "g the only tab left of the site put to sleep by the browser, then a new tab": () =>
+    inProfile(false, async (context) => {
+      const seen = async (page: Page) => ({ page: await look(page), store: await store(page) });
+      const one = await openPulse(context);
+      const allowedPulse = await allow(context, one, true);
+      const portal = await open(context);
+      const allowedPortal = await allow(context, portal, true);
+      await one.close();
+      const tabs = await context.newPage();
+      await tabs.goto("chrome://discards/");
+      await tabs.bringToFront();
+      const row = tabs.locator("tr", { hasText: "portal.bitblocks.network" }).first();
+      const rowSays = async () => (await row.innerText({ timeout: 15_000 }).catch((e: Error) => `unreadable: ${e.message.split("\n")[0]}`)).replace(/\s+/gu, " ").slice(0, 400);
+      const before = await rowSays();
+      const pressed = await row.getByText(/urgent discard/iu).first().click({ timeout: 15_000 }).then(() => "pressed", (e: Error) => `not pressed: ${e.message.split("\n")[0]}`);
+      // Longer than a browser needs to let go of what it kept for a site with no live page.
+      await sleep(60_000);
+      const asleep = { before, pressed, after: await rowSays(), tabsLeft: context.pages().map((p) => p.url()) };
+      const newTab = await seen(await openPulse(context));
+      const woken = await Promise.race([
+        portal.bringToFront().then(() => sleep(8000)).then(() => look(portal)).catch((e: Error) => `can't be driven: ${e.message.split("\n")[0]}`),
+        sleep(40_000).then(() => "didn't answer in 40 s")
+      ]);
+      return { allowedPulse, allowedPortal, asleep, newTab, woken };
     }),
   "4 remember off": () => inProfile(false, (context) => beside(context, false)),
   "5 remember on, BitLogin's lock on": () => inProfile(true, (context) => beside(context, true)),
