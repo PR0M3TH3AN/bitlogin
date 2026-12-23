@@ -3,7 +3,7 @@ import { buildRecoveryExport } from "@bitlogin/core/account";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
 import { encodeNpub, encodeNsec, signNostrEvent } from "@bitlogin/core/nostr";
 import { buildKeyBackupText } from "./replicaHealth.js";
-import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
+import { readRestoreFile, readWordsFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 
 const key = generatePrivateKey();
 const pubkey = getPublicKeyHex(key);
@@ -50,6 +50,19 @@ describe("reading a file that Export identity made", () => {
     expect(readRestoreFile(`${nsec}\n${nsec}\n`)).toEqual({ kind: "key", key: nsec });
     // A public key is not a private one.
     expect(readRestoreFile(encodeNpub(pubkey)).kind).toBe("unknown");
+  });
+
+  it("chosen where the 12 words are typed, says in one line where it goes, and shows nothing of a key", () => {
+    const said = (file: unknown) => {
+      const read = readWordsFile(file);
+      if (!("why" in read)) throw new Error("words were read from a file that holds none");
+      return read.why;
+    };
+    expect(said(JSON.stringify(exported()))).toContain("further down this page");
+    const key = said(buildKeyBackupText({ npub: encodeNpub(pubkey), nsec, createdAt: new Date(1_794_000_000_000) }));
+    expect(key).toContain("Restore from an export file");
+    expect(key).not.toContain("nsec1");
+    for (const other of ["just some notes", "", "{ not json", undefined]) expect(said(other)).toContain("bitlogin-recovery-phrase.txt");
   });
 
   it("does not read what is not a file of text, or one too large to be an export", () => {

@@ -373,7 +373,9 @@ const ask = () => {
     $("vr-where").textContent = offerFamily ? `For every ${familyDomain(family)} world, on this device.` : `For ${known || new URL(offer.site).host}, on this device.`;
     $("vr-inside").textContent = VR_CHOICES.inside.label;
     $("vr-out").textContent = VR_CHOICES.out.label;
-    $("vr-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line} ${VR_CHOICES.out.label}: ${VR_CHOICES.out.line}`;
+    // Short, so that the application's list and this are read: what a choice means is said once it is pressed, and nothing
+    // is given before the sign-in button below.
+    $("vr-line").textContent = "Press one to read what it means. You sign in with the button below.";
     for (const id of ["vr-inside", "vr-out"]) $(id).setAttribute("aria-pressed", "false");
   }
   $("vr-apps").hidden = true;
