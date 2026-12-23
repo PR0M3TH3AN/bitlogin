@@ -539,6 +539,8 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
   With no name, the key stands alone.
 - The same sum is the first row of the list of parts too, "You pay". A page that gives BitLogin's frame its full height has the
   foot far below, and the sum is seen as the question opens all the same.
+- In a panel the × of the bar is away while the question stands: "Don't buy" is the way out, and the page around it has
+  its own. In every other step of a purchase it is there.
 - While something is still behind the foot, it fades there under an arrow.
 - Pay does nothing unless the sum with its fees, the item, the seller and the payer are whole in the frame at that press. In a frame too short
   for the foot, the foot doesn't stay, and Pay says to make the window larger.

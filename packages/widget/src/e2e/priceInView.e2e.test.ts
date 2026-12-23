@@ -330,6 +330,27 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         expect.soft([end.behind, end.says], `${name}, at the end`).toEqual([false, false]);
       }
       console.log(`heights, plain: ${JSON.stringify(heights)}`);
+      // One way out while it asks, "Don't buy": no × in the bar, which stays as tall as with it. Afterwards it is back.
+      await fit(page, [375, 650], [295, 440]);
+      const bar = await frame.evaluate(() => {
+        const look = () => ({ cross: document.getElementById("close")!.checkVisibility({ visibilityProperty: true }), tall: document.querySelector(".nav")!.getBoundingClientRect().height });
+        const question = document.querySelector<HTMLElement>('[data-shop="confirm"]')!;
+        const asked = look();
+        question.hidden = true;
+        const after = look();
+        question.hidden = false;
+        return { asked, after };
+      });
+      expect(bar).toEqual({ asked: { cross: false, tall: bar.after.tall }, after: { cross: true, tall: bar.after.tall } });
+      // A phone on its side, in a browser with its bar: lower than what a page is asked for, and it can still be paid.
+      for (const width of [295, 600]) {
+        await fit(page, [667, 331], [width, 185]);
+        await frame.evaluate(() => document.getElementById("shop-foot")!.scrollIntoView({ block: "end" }));
+        const low = await seen(frame);
+        await shot(page, `sideways-${width}x185`);
+        console.log(`${width}x185: ${JSON.stringify({ foot: low.foot, above: low.above })}`);
+        expect.soft(low.whole, `${width}x185: ${JSON.stringify(low)}`).toEqual(ALL);
+      }
 
       // A frame too short for it: Pay pays nothing and says why. Made larger, it pays.
       await fit(page, [375, 650], [295, 120]);

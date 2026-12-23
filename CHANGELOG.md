@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · One × beside a purchase question
+
+- In a site's page BitLogin leaves its own × out while it asks about a purchase: "Don't buy" does the same, and the page
+  has a × of its own. A page that shows the panel with no way out of its own needs none for this.
+
 ## Unreleased · A button shows when a press on it counts
 
 - BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand
