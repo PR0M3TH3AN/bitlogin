@@ -4,6 +4,12 @@ export const RECOVERY_FILE = "bitlogin-recovery-phrase.txt";
 /** Its first line, by which "Restore from an export file" knows it and says where the words go. */
 export const RECOVERY_FILE_TITLE = "BITLOGIN RECOVERY PHRASE";
 
+/**
+ * The phrase as somebody typed it, or pasted the file's numbered lines into a one-line field, which drops the line ends
+ * ("9. absurd10. abuse"): words only. They are plain a to z, so everything else stands between two of them.
+ */
+export const phraseTyped = (text: string): string => text.normalize("NFKD").replace(/[^a-z]+/giu, " ").trim();
+
 export interface RecoveryFileParams {
   phrase: string;
   npub: string;
@@ -57,7 +63,7 @@ export function buildRecoveryPhraseText({ phrase, npub, loginName, imported, sav
     "",
     "1. Open https://bitlogin.network and press \"My account\".",
     "2. Press \"Sign in\", then \"Forgot password?\".",
-    "3. Type the 12 words in order, with a space between them.",
+    "3. Type or paste the 12 words in order.",
     "4. Choose a login name, and save the new password you are given.",
     "",
     "If every relay has lost your account, saved wallet connections",

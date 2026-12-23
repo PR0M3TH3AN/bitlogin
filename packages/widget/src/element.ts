@@ -18,7 +18,7 @@ import { chooseWalletViaBitcoinConnect } from "./vault/bitcoinConnect.js";
 import type { PublicRelays, RecoverResult, RelaysLook, RepairReplicasResult, VaultConnectionSummary } from "./worker/protocol.js";
 import { buildVaultIntegrityWarnings } from "./vault/integrityWarnings.js";
 import { buildKeyBackupText } from "./replicaHealth.js";
-import { buildRecoveryPhraseText, RECOVERY_FILE } from "./recoveryFile.js";
+import { buildRecoveryPhraseText, phraseTyped, RECOVERY_FILE } from "./recoveryFile.js";
 import { notKeptNow, relayGroups, relayName, relaysAnswer, sentWords, tidyUp, type RelayRow } from "./relaysPage.js";
 import { detectForeignNip07Provider, Nip07Signer } from "./signers/nip07.js";
 import { Nip46Signer } from "./signers/nip46.js";
@@ -2712,7 +2712,7 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   private async handleRecoverPhraseSubmit(): Promise<void> {
-    await this.recoverFromPhrase(this.field("phrase").trim());
+    await this.recoverFromPhrase(phraseTyped(this.field("phrase")));
   }
 
   /** Recover with a phrase: again on Try again. */

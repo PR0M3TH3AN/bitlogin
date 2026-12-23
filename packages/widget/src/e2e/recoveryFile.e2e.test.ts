@@ -4,6 +4,7 @@
  * - nothing goes on without the press that says they can be read, and a double press on "Download" isn't that press;
  * - writing them down and typing three still finishes, also after a download;
  * - an imported key is still shown and confirmed after the file; a passkey's file names the passkey;
+ * - the file's numbered lines, copied and pasted into "Forgot password?", bring the same account back;
  * - in a headset's browser, writing down is offered first;
  * - the words end up in no storage and no address of the page.
  * In each of Playwright's engines that is installed, for the password way: Safari's engine reads a file later.
@@ -188,6 +189,39 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     await readIt(page);
     await signedIn(page);
   }, 240_000);
+
+  it("the file's lines, copied and pasted, bring the same account back, by the presses the file names", async () => {
+    const page = await open();
+    await act(page, "goto-create").click();
+    await nameAndPassword(page, "file-back");
+    await wordsShown(page);
+    const all = (await save(page)).split("\r\n");
+    const from = all.findIndex((line) => line.startsWith(" 1. "));
+    await readIt(page);
+    const npub = await signedIn(page);
+
+    // Another browser, that has never seen the account.
+    const later = await open();
+    await w(later).locator("button", { hasText: /^\s*Sign in\s*$/u }).click();
+    await w(later).locator("button", { hasText: "Forgot password?" }).click();
+    await later.evaluate((lines) => {
+      const notes = document.body.appendChild(document.createElement("textarea"));
+      notes.id = "the-file";
+      notes.value = lines;
+    }, all.slice(from, from + 12).join("\r\n"));
+    await later.locator("#the-file").focus();
+    await later.keyboard.press("ControlOrMeta+a");
+    await later.keyboard.press("ControlOrMeta+c");
+    const field = w(later).locator('form[data-form="recover-phrase"] input[name="phrase"]');
+    await field.focus();
+    await later.keyboard.press("ControlOrMeta+v");
+    // As the field gets it: numbered, on one line.
+    expect(await field.inputValue()).toMatch(/1\. [a-z]+.*12\. [a-z]+$/u);
+    await w(later).locator('form[data-form="recover-phrase"] button[type="submit"]').click();
+    await w(later).locator("#newLoginName").fill("file-back-again", { timeout: 120_000 });
+    await w(later).locator('form[data-form="recover-new-credentials"] button[type="submit"]:enabled').click({ timeout: 60_000 });
+    expect(await signedIn(later)).toBe(npub);
+  }, 300_000);
 
   it("in a headset's browser, writing down comes first, and it says where a file would stay", async () => {
     const page = await open("chromium", { userAgent: "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0 Chrome/140.0.0.0 VR Safari/537.36" });

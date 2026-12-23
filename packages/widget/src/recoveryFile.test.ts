@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRecoveryPhraseText } from "./recoveryFile.js";
+import { buildRecoveryPhraseText, phraseTyped } from "./recoveryFile.js";
 import { readRestoreFile } from "./restoreFile.js";
 
 const words = ["abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd", "abuse", "access", "accident"];
@@ -30,6 +30,18 @@ describe("the recovery phrase's file", () => {
     expect(t).toContain("the only way back into your BitLogin account if you forget your login name or password, or if every relay loses your account");
     expect(t).toContain('Press "Sign in", then "Forgot password?"');
     expect(t).toContain("saved wallet connections don't come back");
+  });
+
+  it("goes back in as it stands: its lines pasted into a field that drops the line ends", () => {
+    const all = text().split("\r\n");
+    const from = all.findIndex((line) => line.startsWith(" 1. "));
+    const lines = all.slice(from, from + 12);
+    expect(phraseTyped(lines.join(""))).toBe(words.join(" "));
+    expect(phraseTyped(lines.join("\r\n"))).toBe(words.join(" "));
+    // As typed before, and as a phone's keyboard may leave it.
+    for (const typed of [words.join(" "), `  ${words.join("  ")} `, words.join(", "), words.join("\u00a0")]) expect(phraseTyped(typed)).toBe(words.join(" "));
+    // Never a word made out of two, nor one lost.
+    expect(phraseTyped("abandon1ability")).toBe("abandon ability");
   });
 
   it("chosen where an export file is asked for, it is told where its words go", () => {

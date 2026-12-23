@@ -11,6 +11,7 @@ would plausibly want. Newest first.
 - At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read
   the words in the file, and no words are asked. The file is made in the page and sent nowhere.
 - In a headset, writing down comes first. An imported key is still shown and confirmed after either way.
+- Recovery takes the words as they are typed or pasted, the file's numbered lines too.
 - Files saved from the account pages wait up to a minute for the browser to take them.
 
 ## Unreleased · A purchase in the panel tells its page why too
