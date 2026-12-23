@@ -1210,7 +1210,8 @@ and never more than was allowed: an application that wants more is asked about
 in full. Relays are asked first whether it was taken back, and what can't be
 learned counts as no. The date stays the one it was allowed on, so a take-back
 since then still ends it. The whole question comes, as before, after a
-sign-out at the site, with the lock on, and after "Remove from this list".
+sign-out at the site, with the lock on, after "Remove from this list", and
+where another account was allowed there too: which one is for them to say.
 A sign-out is remembered where the site's frame keeps things: a browser that
 lets go of those lets go of it too.
 

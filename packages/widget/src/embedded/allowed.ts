@@ -151,7 +151,10 @@ const within = (granted: AppPermissions, wanted: AppPermissions): boolean =>
  * `at` is when it was allowed, the earliest where two entries stand, so that a take-back since then still ends it.
  */
 export function standingFor(list: readonly AllowedSite[], ask: { site: string; pubkey: string; wants: AppPermissions | null; family: string; familyAsked: boolean }): { at: number; family: boolean } | null {
-  const stands = (entry: AllowedSite) => entry.pubkey === ask.pubkey && entry.remembered && !entry.refused && !entry.device && entry.until >= SIGN_LIMITS.openUntil;
+  const lasts = (entry: AllowedSite) => entry.remembered && !entry.refused && !entry.device && entry.until >= SIGN_LIMITS.openUntil;
+  // Allowed as another account too, here or for the family: which one they want this time is theirs to say.
+  if (list.some((entry) => lasts(entry) && entry.pubkey !== ask.pubkey && (entry.site === ask.site || (!!ask.family && entry.site === ask.family)))) return null;
+  const stands = (entry: AllowedSite) => entry.pubkey === ask.pubkey && lasts(entry);
   const family = ask.family && knownFamily(ask.family) && inFamily(ask.site, ask.family) ? list.find((entry) => stands(entry) && entry.site === ask.family) : undefined;
   const own = list.find((entry) => stands(entry) && entry.site === ask.site);
   if (ask.wants) {

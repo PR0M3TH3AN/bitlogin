@@ -151,6 +151,23 @@ describe("what a site is handed again with one press, where its browser didn't k
     expect(standingFor([kept(SITE, 500, { wants: set })], ask({ wants: null }))).toBeNull();
   });
 
+  it("is nothing for an address that only looks alike", () => {
+    const list = [kept(SITE, 500, { wants: set }), kept(FAMILY, 300)];
+    for (const site of ["http://portal.bitblocks.network", "https://portal.bitblocks.network:8443", "https://portal.bitblocks.network.example", "https://portal-bitblocks.network", "https://porta1.bitblocks.network", "https://www.portal.bitblocks.network"]) {
+      expect(standingFor(list, ask({ site })), site).toBeNull();
+      // As a plain site, only a real address of the family has the family's.
+      if (!site.endsWith(".bitblocks.network") || !site.startsWith("https:")) expect(standingFor(list, ask({ site, wants: null })), site).toBeNull();
+    }
+  });
+
+  it("is nothing where two accounts were allowed there: the person says which", () => {
+    const other = "b".repeat(64);
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept(SITE, 600, { wants: set, pubkey: other })], ask())).toBeNull();
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept(FAMILY, 600, { pubkey: other })], ask())).toBeNull();
+    // Another account elsewhere, or for a visit long over, is no question here.
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept("https://other.example", 600, { pubkey: other }), kept(SITE, 100, { pubkey: other, remembered: false, until: 200 })], ask())).toEqual({ at: 500, family: false });
+  });
+
   it("is nothing for a visit, an entry with an end, one BitLogin ended, or a paired headset's", () => {
     for (const more of [{ remembered: false }, { until: 10_000 }, { refused: true as const }, { device: "c".repeat(32) }])
       expect(standingFor([kept(SITE, 500, { wants: set, ...more })], ask()), JSON.stringify(more)).toBeNull();

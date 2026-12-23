@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Locator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { liveHeaders } from "./liveHeaders.js";
 
@@ -39,6 +39,21 @@ const sitePage = (at: string) => `<!doctype html><meta charset="utf-8"><title>a 
   document.getElementById("in").onclick = () => { window.pressed = c.signIn(); };
   window.up = true;
 </script>`;
+
+/** A throwaway account, made in BitLogin's own widget. */
+const create = async (w: Locator, name: string) => {
+  await w.locator('[data-action="goto-create"]').click();
+  await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`${name}-${Date.now().toString(36)}`);
+  await w.locator('form[data-form="create-name"] button[type="submit"]').click();
+  await w.locator("#saved-check").check();
+  await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
+  await w.locator(".phrase-word").first().waitFor({ timeout: 90_000 });
+  const words = (await w.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+  await w.locator('[data-action="goto-verify-phrase"]').click();
+  const inputs = w.locator('form[data-form="verify-phrase"] input');
+  for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number(((await inputs.nth(i).getAttribute("name")) ?? "").replace("confirm-", ""))]!);
+  await w.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+};
 
 describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep it", () => {
   let relays: MockRelay[] = [];
@@ -73,19 +88,8 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     });
     const account = await context.newPage();
     await account.goto(`${at}/demo.html`, { waitUntil: "domcontentloaded" });
-    const w = account.locator("bitlogin-auth");
-    await w.locator('[data-action="goto-create"]').click();
-    await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`again-${Date.now().toString(36)}`);
-    await w.locator('form[data-form="create-name"] button[type="submit"]').click();
-    await w.locator("#saved-check").check();
-    await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
-    await w.locator(".phrase-word").first().waitFor({ timeout: 90_000 });
-    const words = (await w.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
-    await w.locator('[data-action="goto-verify-phrase"]').click();
-    const inputs = w.locator('form[data-form="verify-phrase"] input');
-    for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number(((await inputs.nth(i).getAttribute("name")) ?? "").replace("confirm-", ""))]!);
-    await w.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
-    await w.locator(".pubkey").waitFor({ timeout: 120_000 });
+    await create(account.locator("bitlogin-auth"), "again");
+    await account.locator("bitlogin-auth .pubkey").waitFor({ timeout: 120_000 });
     await account.close();
   }, 240_000);
 
@@ -217,6 +221,33 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await allowInFull(page);
     await lose(page);
   }, 240_000);
+
+  it("puts the whole question where another account is signed in now, and goes on with the first once it is the one again", async () => {
+    const other = await open(PULSE);
+    const adding = await press(other);
+    await adding.locator("#switch-app").click();
+    await adding.locator("#accounts [data-pubkey]").first().waitFor({ timeout: 30_000 });
+    const first = (await adding.locator("#accounts [data-pubkey]").first().getAttribute("data-pubkey"))!;
+    await adding.locator("#add-account").click();
+    await create(adding.locator("#widget-slot bitlogin-auth"), "second");
+    await adding.locator("#allow-app").waitFor({ state: "visible", timeout: 120_000 });
+    await adding.close();
+    await other.close();
+
+    const page = await open(SITE);
+    const win = await press(page);
+    await win.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
+    expect(await page.evaluate(() => (window as any).c.state().signedIn)).toBe(false);
+    // Back to the first by their own choice: the question is put for it, and left unanswered.
+    await win.locator("#switch-app").click();
+    await win.locator(`#accounts [data-pubkey="${first}"]`).click();
+    await win.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
+    await win.close();
+    // Two are kept here now. The one signed in is the one that allowed this site.
+    await again(page);
+    expect(await page.evaluate(() => (window as any).c.state().pubkey)).toBe(first);
+    await lose(page);
+  }, 300_000);
 
   it("puts the whole question once it was taken back, though this browser's list still has it", async () => {
     // The list as it was before the take-back, as in a browser that hasn't heard of one made elsewhere.
