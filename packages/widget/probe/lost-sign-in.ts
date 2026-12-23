@@ -22,18 +22,27 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const relaySet = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
 const relays = relaySet.map((r) => r.url).join(",");
 const own = `<!doctype html><meta charset="utf-8"><title>BitLogin's own widget</title><bitlogin-auth vault-relays="${relays}" discovery-relays="${relays}"></bitlogin-auth><script type="module" src="/vendor/bitlogin/bitlogin.js"></script>`;
-const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-  const url = new URL(req.url ?? "/", "http://x");
-  if (url.pathname === "/connect/widget-test.html") return void res.writeHead(200, { "content-type": MIME[".html"]! }).end(own);
-  const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+/** BitLogin's built files at any address: null where there is none. */
+const served = (pathname: string): { headers: Record<string, string>; body: Buffer | string } | null => {
+  if (pathname === "/connect/widget-test.html") return { headers: { "content-type": MIME[".html"]! }, body: own };
+  const relative = pathname.endsWith("/") ? `${pathname}index.html` : pathname;
   const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
-  if (!existsSync(file)) return void res.writeHead(404).end();
+  if (!existsSync(file)) return null;
   let body: Buffer | string = readFileSync(file);
   if (relative.endsWith("/index.html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
-  res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
+  return { headers: { ...liveHeaders(pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body };
+};
+const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const got = served(new URL(req.url ?? "/", "http://x").pathname);
+  if (!got) return void res.writeHead(404).end();
+  res.writeHead(200, got.headers).end(got.body);
 });
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-const AT = `http://localhost:${(server.address() as { port: number }).port}`;
+/**
+ * BitLogin's own address by name, as people have it, answered from this build by the browser's own route and never by the
+ * live site (no name outside this machine is found). LSI_LOCAL=1 puts it at localhost instead, to tell the two apart.
+ */
+const AT = !process.env.LSI_LOCAL ? "https://bitlogin.network" : `http://localhost:${(server.address() as { port: number }).port}`;
 
 /** BitPortal's own request (src/shared/session.ts, permissionsFor), with "messages" where the address says so. */
 const sitePage = `<!doctype html><meta charset="utf-8"><title>a site</title><button id="in">Sign in with BitLogin</button><script type="module">
@@ -145,11 +154,19 @@ const allow = async (context: BrowserContext, page: Page, remember: boolean) => 
   const shown = await tick.isVisible();
   if (shown) await tick.setChecked(remember);
   const words = (await win.locator("#ask-app").innerText()).split("\n").filter((l) => /remember|visit|lock|until|keep/iu.test(l));
+  // What the frame answers the window (kept, or for this visit only), and what the window then tells the person.
+  const heard: unknown[] = [];
+  await win.exposeFunction("trialHeard", (m: unknown) => void heard.push(m));
+  await win.evaluate(() => {
+    addEventListener("message", (e) => { if (e.data?.nswp === "nswp-handoff" && e.data.t === "done") void (window as any).trialHeard({ frameSaid: "done", ok: e.data.ok, forVisit: e.data.forVisit === true }); });
+    const status = document.getElementById("status")!;
+    new MutationObserver(() => void (window as any).trialHeard({ windowSaid: status.textContent })).observe(status, { childList: true, characterData: true, subtree: true });
+  });
   await sleep(1500);
   await win.locator("#allow-app").click();
   const yes = await page.evaluate(() => (window as any).pressed);
   await sleep(2000);
-  return { yes, tickShown: shown, words };
+  return { yes, tickShown: shown, words, heard };
 };
 const create = async (w: Locator) => {
   await w.locator('[data-action="goto-create"]').first().click({ timeout: 60_000 });
@@ -185,8 +202,14 @@ const inProfile = async (lock: boolean, work: (context: BrowserContext, restart:
     context = await chromium.launchPersistentContext(dir, {
       executablePath: browserPath,
       headless: false,
+      serviceWorkers: "block",
       args: ["--disable-features=LocalNetworkAccessChecks", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]
     });
+    if (AT.startsWith("https:"))
+      await context.route(`${AT}/**`, (route) => {
+        const got = served(new URL(route.request().url()).pathname);
+        return got ? route.fulfill({ status: 200, headers: got.headers, body: got.body }) : route.fulfill({ status: 404, body: "" });
+      });
     await context.route("https://*.bitblocks.network/**", (route) => {
       const url = new URL(route.request().url());
       const path = url.pathname;
@@ -223,10 +246,61 @@ const beside = async (context: BrowserContext, remember: boolean, spoil = false)
   const allowed = await allow(context, one, remember);
   const afterAllow = await look(one);
   const two = await look(await open(context));
-  return { allowed, afterAllow, secondTab: two, firstTabAfterwards: await look(one) };
+  const firstTabAfterwards = await look(one);
+  await one.reload();
+  await one.waitForFunction(() => (window as any).up === true, undefined, { timeout: 60_000 });
+  await sleep(3000);
+  return { allowed, afterAllow, secondTab: two, firstTabAfterwards, firstTabReloaded: await look(one) };
+};
+
+/** Whether the browser lets BitLogin's frame, and a worker in it, keep anything: each store by itself, and why not. */
+const canKeep = async (page: Page) => {
+  const frame = page.frames().find((f) => f.url().startsWith(`${AT}/signer/`));
+  if (!frame) return "no signer frame";
+  return frame.evaluate(async () => {
+    const inIdb = () => new Promise<string>((ok) => {
+      try {
+        const r = indexedDB.open("lsi-trial", 1);
+        r.onupgradeneeded = () => void r.result.createObjectStore("s");
+        r.onerror = () => ok(`refused: ${r.error?.name}`);
+        r.onsuccess = () => {
+          const had = r.result.transaction("s").objectStore("s").get("k");
+          had.onsuccess = () => {
+            const put = r.result.transaction("s", "readwrite").objectStore("s").put("kept", "k");
+            put.onsuccess = () => ok(had.result === "kept" ? "kept from before" : "written now");
+            put.onerror = () => ok(`write refused: ${put.error?.name}`);
+          };
+          had.onerror = () => ok(`read refused: ${had.error?.name}`);
+        };
+      } catch (e) {
+        ok(`threw: ${(e as Error).name}`);
+      }
+    });
+    let local: string;
+    try {
+      local = localStorage.getItem("lsi-trial") === "kept" ? "kept from before" : (localStorage.setItem("lsi-trial", "kept"), "written now");
+    } catch (e) {
+      local = `threw: ${(e as Error).name}`;
+    }
+    return { indexedDB: await inIdb(), localStorage: local, secure: isSecureContext, saysHasAccess: await document.hasStorageAccess().catch(() => "threw") };
+  });
 };
 
 const cases: Record<string, () => Promise<unknown>> = {
+  "s what the browser lets BitLogin's frame keep": () =>
+    inProfile(false, async (context, restart) => {
+      const one = await open(context);
+      const first = await canKeep(one);
+      const secondTab = await canKeep(await open(context));
+      await one.reload();
+      await one.waitForFunction(() => (window as any).up === true, undefined, { timeout: 60_000 });
+      const reloaded = await canKeep(one);
+      await closeSite(context);
+      await sleep(40_000);
+      const allClosed = await canKeep(await open(context));
+      const again = await restart();
+      return { first, secondTab, reloaded, allClosed, afterRestart: await canKeep(await open(again)) };
+    }),
   "0 a guest first; signed in with Remember on; then a world; then a new tab": () =>
     inProfile(false, async (context) => {
       const world = await openWorld(context);
