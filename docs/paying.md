@@ -530,12 +530,14 @@ page with a local BitLogin; the real address ignores it.
 ## PY17. How much, to whom and from whom, always in sight (2026-12-23)
 
 The question about a purchase ends in a foot that stays at the bottom of the frame while the rest scrolls behind it: the
-whole price once (and the most that routing may add), who gets it, who pays, and "Don't buy" beside "Pay".
+sum that leaves the wallet now, with the most that routing may add, who gets it, who pays, and "Don't buy" beside "Pay".
 
+- **A purchase begun before** shows what is left of it as the sum, and beside it the whole price and what was paid
+  already. With every part paid it says "Paid already", and no sum.
 - **Who pays** is the account as BitLogin itself knows it: picture, name and shortened key. Never a site's word for it.
   With no name, the key stands alone.
 - While something is still behind the foot, it fades there under an arrow.
-- Pay does nothing unless the price, the seller and the payer are whole in the frame at that press. In a frame too short
+- Pay does nothing unless the sum with its fees, the seller and the payer are whole in the frame at that press. In a frame too short
   for the foot, the foot doesn't stay, and Pay says to make the window larger.
 - **For a page that shows the panel (PY15):** a `max-height` on BitLogin's frame is enough. Give it at least 200 px. The
   panel goes on asking for the height of all its content.

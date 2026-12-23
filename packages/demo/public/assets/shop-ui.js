@@ -70,9 +70,9 @@ const fitFoot = () => {
 window.addEventListener("scroll", fitFoot, { passive: true });
 window.addEventListener("resize", fitFoot);
 if (typeof ResizeObserver === "function") for (const part of [$("shop-foot"), $("shop-detail")]) if (part) new ResizeObserver(fitFoot).observe(part);
-/** How much, to whom and from whom, all in the frame as it is drawn now. */
+/** How much, with the most the fees can add, to whom and from whom, all in the frame as it is drawn now. */
 const sumInSight = () =>
-  [$("shop-price"), $("shop-payee"), $("shop-payer")].every((part) => {
+  [$("shop-total"), $("shop-payee"), $("shop-payer")].every((part) => {
     const box = part.getBoundingClientRect();
     return box.height > 0 && box.top >= barBottom() - 1 && box.bottom <= window.innerHeight + 1 && box.left >= -1 && box.right <= window.innerWidth + 1;
   });
@@ -482,7 +482,12 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     drawPayer();
     // Their profile may still be on its way from a relay.
     void me?.changed().then(() => !finished && active() && drawPayer()).catch(() => {});
-    $("shop-price").textContent = plan.totalSats.toLocaleString();
+    // In large, what leaves the wallet now: of a purchase begun before, only what is left of it (PY17).
+    $("shop-price").textContent = owed === 0 ? "Paid already" : owed.toLocaleString();
+    $("shop-unit").hidden = owed === 0;
+    $("shop-unit").textContent = owed === 1 ? " sat" : " sats";
+    $("shop-paid").hidden = owed === 0 || owed === plan.totalSats;
+    $("shop-paid").textContent = `of ${plan.totalSats.toLocaleString()}, ${(plan.totalSats - owed).toLocaleString()} paid already`;
     $("shop-lines").replaceChildren(
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
       ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Routing fees, at most", sats(fees)), line("From", host(mint)), line("You hold", sats(have))] : [])
@@ -528,7 +533,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
       // Nobody pays without how much, to whom and from whom in sight at that moment (PY17).
-      if (!sumInSight()) return say("Nothing was paid. Make this window larger, so that the price, the seller and your account are all in sight, then press again.");
+      if (!sumInSight()) return say("Nothing was paid just now. Make this window larger, so that the price, the seller and your account are all in sight, then press again.");
       $("shop-yes").disabled = true;
       // The page that asked still waits for it, and puts nothing else in its place from here on. A page that answers does
       // so at once: only where it is slow is anything said meanwhile.
@@ -537,13 +542,13 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       clearTimeout(slow);
       if (site === "silent") {
         $("shop-yes").disabled = false;
-        return say("We couldn't reach the site, so nothing was paid. Go back to it, then press again here.");
+        return say("We couldn't reach the site, so nothing was paid just now. Go back to it, then press again here.");
       }
       say("");
       working("Paying.");
-      if (site !== "stands") return stop("The site isn't waiting for this any more, so nothing was paid. Go back to it and ask again.", true);
+      if (site !== "stands") return stop("The site isn't waiting for this any more, so nothing was paid just now. Go back to it and ask again.", true);
       // A sign-out waits for a payment, and lets no new one begin.
-      if (!(await hold())) return stop("You're signing out, so nothing was paid. Sign in again to pay.", true);
+      if (!(await hold())) return stop("You're signing out, so nothing was paid just now. Sign in again to pay.", true);
       try {
         // The order is kept with the account before a sat moves: its id, and the key it was asked with. If that
         // can't be written down, nothing is paid.
@@ -551,7 +556,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey });
         } catch {
           paying(false);
-          return stop("This purchase couldn't be written down first, so nothing was paid.", true);
+          return stop("This purchase couldn't be written down first, so nothing was paid just now.", true);
         }
         // Put away since the press, and its site told so: nothing is paid after that.
         if (!active()) {
@@ -597,7 +602,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
           // is one kept from an earlier try: what became of that payment may still not be known.
           if (!begunBefore && plan.legs.every((leg) => leg.status !== "settled")) await worker.pay.dropOrder(plan.order).catch(() => null);
-          stop(err?.message || "That didn't work, and nothing was paid.");
+          stop(err?.message || "That didn't work, and nothing was paid just now.");
         } finally {
           paying(false, moneyMoved);
         }

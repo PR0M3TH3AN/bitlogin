@@ -10,6 +10,7 @@ would plausibly want. Newest first.
 
 - While a purchase is read, a foot at the bottom keeps the whole price, who gets it, who pays, "Don't buy" and "Pay" in
   sight, and shows when more is behind it. Who pays is new there: the account as BitLogin knows it (docs/paying.md PY17).
+- A purchase begun before shows what is left to pay as the sum, and beside it what was paid already.
 - Pay does nothing unless price, seller and payer are in the frame at that press.
 - A page showing the panel for a purchase may give its frame a `max-height`, of 200 px or more.
 
