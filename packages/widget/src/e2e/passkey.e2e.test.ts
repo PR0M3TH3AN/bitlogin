@@ -138,8 +138,7 @@ function startServer(relayUrls: string[]): Promise<{ server: Server; origin: str
       if (relative === "/connect/index.html" || relative === "/connect/panel/index.html" || relative === "/sites/index.html" || relative === "/pair/index.html" || relative === "/headset/index.html" || relative === "/signer/index.html") {
         body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}"${unlockNamed ? ` data-unlock-service="${unlockNamed}"` : ""}${deviceKeysOn && relative === "/pair/index.html" ? ' data-device-keys="on"' : ""}${vrWayOn && (relative === "/pair/index.html" || relative === "/headset/index.html") ? ' data-vr-way="on"' : ""}>`);
       }
-      // Served so by the server, not by a Playwright route: with this browser's flags the site's service worker reaches
-      // the signer's frame too, and a page's route need not see what goes through it (2026-12-23).
+      // Served by this server and counted, so a red can say whether the site's signer really ran it (2026-12-23).
       if (relative === "/vendor/bitlogin/cryptoWorker.js" && url.searchParams.get("unkept") === "1") {
         unkeptServed++;
         body = `${REFUSE_GRANTS}\n${body.toString("utf8")}`;
