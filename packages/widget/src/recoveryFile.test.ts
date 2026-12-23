@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRecoveryPhraseText, phraseTyped } from "./recoveryFile.js";
+import { buildRecoveryPhraseText, phraseInFile, phraseTyped } from "./recoveryFile.js";
 import { readRestoreFile } from "./restoreFile.js";
 
 const words = ["abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd", "abuse", "access", "accident"];
@@ -44,8 +44,26 @@ describe("the recovery phrase's file", () => {
     expect(phraseTyped("abandon1ability")).toBe("abandon ability");
   });
 
-  it("chosen where an export file is asked for, it is told where its words go", () => {
-    expect(readRestoreFile(text())).toMatchObject({ kind: "unknown", why: expect.stringContaining("Recover account") });
+  it("chosen where an export file is asked for, its words are read, and only when all 12 stand there in order", () => {
+    const phrase = words.join(" ");
+    for (const file of [text(), text({ loginName: "" }), text({ imported: true })]) {
+      expect(readRestoreFile(file)).toEqual({ kind: "phrase", phrase });
+      // Saved again by another program: other line ends, a mark at its start, spaces left at the ends of lines.
+      expect(readRestoreFile(file.replaceAll("\r\n", "\n"))).toEqual({ kind: "phrase", phrase });
+      expect(readRestoreFile(`\ufeff${file.replaceAll("\r\n", "  \r\n")}`)).toEqual({ kind: "phrase", phrase });
+    }
+    // A word gone, two changed round, or two on a line: nothing is guessed, and it says where to type them.
+    const lines = text().split("\r\n");
+    const at = lines.findIndex((line) => /^ *3\. /u.test(line));
+    const gone = lines.filter((_line, i) => i !== at);
+    const round = lines.map((line, i) => (i === at ? lines[at + 1]! : i === at + 1 ? lines[at]! : line));
+    const two = lines.map((line, i) => (i === at ? `${line} ${words[0]}` : line));
+    for (const broken of [gone, round, two]) {
+      expect(phraseInFile(broken.join("\r\n"))).toBeNull();
+      expect(readRestoreFile(broken.join("\r\n"))).toMatchObject({ kind: "unknown", why: expect.stringContaining("Forgot password?") });
+    }
+    // Another file that only quotes the title is not one.
+    expect(phraseInFile(`Notes\n${text()}`)).toBeNull();
   });
 
   it("names the passkey where one signs in, and no login name nobody chose", () => {

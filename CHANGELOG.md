@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The recovery phrase's file fills in its words
+
+- "Restore from an export file" takes the recovery phrase's text file too: its 12 words are put in the field, and
+  Continue is the person's own press. The file is read on the device and kept nowhere.
+- Choosing an export file beside a typed recovery phrase no longer empties the field.
+
 ## Unreleased · The page head on a phone
 
 - On BitLogin's own pages the links take a line of their own on a phone, so none breaks in two or touches the name.

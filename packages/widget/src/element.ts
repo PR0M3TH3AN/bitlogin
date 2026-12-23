@@ -1705,10 +1705,17 @@ export class BitLoginAuthElement extends HTMLElement {
     if (target instanceof HTMLInputElement && target.name === "restoreFile" && target.type === "file") return this.onRestoreFile(target);
     if (!(target instanceof HTMLInputElement) || target.name !== "offlineExportFile" || target.type !== "file") return;
     const file = target.files?.[0];
+    // The words already in the field stay there: the page is drawn anew below.
+    const drawAgain = (): void => {
+      const phrase = this.field("phrase");
+      this.render();
+      const field = this.root.querySelector<HTMLInputElement>('[name="phrase"]');
+      if (field) field.value = phrase;
+    };
     if (!file) {
       this.offlineExportFile = null;
       this.offlineExportFileNotice = undefined;
-      this.render();
+      drawAgain();
       return;
     }
     try {
@@ -1722,7 +1729,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ? `Couldn't read that file: ${err.message}`
           : `Couldn't read that file: ${String(err)}`;
     }
-    this.render();
+    drawAgain();
   }
 
   /**
@@ -1751,6 +1758,18 @@ export class BitLoginAuthElement extends HTMLElement {
       this.rebuildPreview = null;
       this.recoverPhraseInput = "";
       return this.goto("recover-phrase");
+    }
+    if (read.kind === "phrase") {
+      this.offlineExportFile = null;
+      this.offlineExportFileNotice = undefined;
+      this.rebuildPreview = null;
+      this.recoverPhraseInput = "";
+      this.goto("recover-phrase");
+      // Put in the field as if typed, and nowhere else: to be looked at, and sent on by the person's own press.
+      const field = this.root.querySelector<HTMLInputElement>('[name="phrase"]');
+      if (field) field.value = read.phrase;
+      this.root.querySelector<HTMLElement>("[data-phrase-read]")?.removeAttribute("hidden");
+      return;
     }
     if (read.kind === "key") {
       this.setBusy(true);
@@ -3394,7 +3413,7 @@ export class BitLoginAuthElement extends HTMLElement {
               ${optionRow("goto-bunker", OPTION_ICONS.remote, "Remote signer", "Scan a code with Amber or another signer app")}
               ${optionRow("goto-import", OPTION_ICONS.importKey, "Import a Nostr key", "Stores an encrypted copy of your key on public relays")}
               ${optionRow("goto-recover", OPTION_ICONS.recover, "Recover account", "Sign back in with your 12-word recovery phrase")}
-              ${optionRow("goto-restore-file", OPTION_ICONS.recover, "Restore from an export file", "Use a file saved from Export identity")}
+              ${optionRow("goto-restore-file", OPTION_ICONS.recover, "Restore from an export file", "Use a file you saved from BitLogin")}
             </div>`
           : "";
         return `
@@ -3550,11 +3569,12 @@ export class BitLoginAuthElement extends HTMLElement {
       case "restore-file":
         return `
           ${this.renderScreenHead("Restore from an export file")}
-          <p class="sub">Choose a file you saved from "Export identity". BitLogin reads it on this device and takes you to the next step.</p>
+          <p class="sub">Choose a file you saved from BitLogin. It is read on this device, and you are taken to the next step.</p>
           ${this.renderError()}
           <label for="restoreFile">Export file</label>
           <input type="file" name="restoreFile" id="restoreFile" accept=".json,.txt,application/json,text/plain" ${this.busy ? "disabled" : ""} />
           <p class="small"><strong>Recovery export</strong> (bitlogin-recovery-export.json): restores the whole account, saved wallet connections included, even if no relay holds it any more. You will be asked for that account's 12-word recovery phrase: the file is sealed, and can't be opened without it.</p>
+          <p class="small"><strong>Recovery phrase file</strong> (bitlogin-recovery-phrase.txt): its 12 words are filled in for you.</p>
           <p class="small"><strong>Key file</strong> (bitlogin-private-key.txt): holds your private key. BitLogin shows you the identity it belongs to, and you choose a new login name and password for it. It brings back the identity, not the old account's login name or saved wallet connections.</p>
         `;
 
@@ -3747,6 +3767,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <form data-form="recover-phrase">
             <label for="phrase">Recovery phrase</label>
             <input type="text" name="phrase" id="phrase" autocomplete="off" required placeholder="12 words separated by spaces" />
+            <p class="small" data-phrase-read role="status" hidden>Your 12 words were read from the file. Press Continue.</p>
             <label for="offlineExportFile" style="margin-top:14px">Recovery export file (optional)</label>
             <input type="file" name="offlineExportFile" id="offlineExportFile" accept=".json,application/json" />
             <p class="small">Needed if relays are unreachable or have dropped your account; the phrase above is still required either way. The file alone can never recover an account by itself.</p>

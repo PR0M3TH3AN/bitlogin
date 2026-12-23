@@ -223,6 +223,36 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     expect(await signedIn(later)).toBe(npub);
   }, 300_000);
 
+  it("the file itself, chosen under \"Restore from an export file\", fills in its words, and brings the same account back", async () => {
+    const page = await open();
+    await act(page, "goto-create").click();
+    await nameAndPassword(page, "file-chosen");
+    await wordsShown(page);
+    const text = await save(page);
+    const phrase = wordsIn(text).join(" ");
+    expect(phrase.split(" ")).toHaveLength(12);
+    await readIt(page);
+    const npub = await signedIn(page);
+
+    const later = await open();
+    await act(later, "toggle-more").click();
+    await act(later, "goto-restore-file").click();
+    await w(later).locator("#restoreFile").setInputFiles({ name: "bitlogin-recovery-phrase.txt", mimeType: "text/plain", buffer: Buffer.from(text) });
+    const field = w(later).locator('form[data-form="recover-phrase"] input[name="phrase"]');
+    await expect.poll(() => field.inputValue()).toBe(phrase);
+    expect(await w(later).locator("[data-phrase-read]").isVisible()).toBe(true);
+    // In the field, as typed words are, and not in the page's own markup, its address or its storage.
+    expect(await later.evaluate((words) => [document.querySelector("bitlogin-auth")!.shadowRoot!.innerHTML, location.href, JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage })].some((place) => place.includes(words)), phrase)).toBe(false);
+    // An export file chosen beside them, even a wrong one, leaves them there.
+    await w(later).locator("#offlineExportFile").setInputFiles({ name: "other.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+    await w(later).getByText("Couldn't read that file").waitFor();
+    expect(await field.inputValue()).toBe(phrase);
+    await w(later).locator('form[data-form="recover-phrase"] button[type="submit"]').click();
+    await w(later).locator("#newLoginName").fill("file-chosen-again", { timeout: 120_000 });
+    await w(later).locator('form[data-form="recover-new-credentials"] button[type="submit"]:enabled').click({ timeout: 60_000 });
+    expect(await signedIn(later)).toBe(npub);
+  }, 300_000);
+
   it("in a headset's browser, writing down comes first, and it says where a file would stay", async () => {
     const page = await open("chromium", { userAgent: "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0 Chrome/140.0.0.0 VR Safari/537.36" });
     await act(page, "goto-create").click();
