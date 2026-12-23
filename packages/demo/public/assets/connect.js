@@ -12,6 +12,7 @@ import { pageActions } from "./page-actions.js";
 // the client's frames, not the opener's, and tells the client when it is done instead of closing a window. The client
 // is told nothing else: no key, no name, no account.
 import { followReviewDetails, showPermissions } from "./approval.js";
+import { showHeld, TOO_SOON_MS } from "./press-guard.js";
 import {
   ACCOUNT_NAME,
   approvalWindowFeatures,
@@ -285,8 +286,6 @@ const pageCode = (page, what, opening, after = "") =>
 const walletCode = (opening, after) => pageCode(CODE.wallet, "your wallet", opening, after);
 const shopCode = (what, opening, after) => pageCode(CODE.shop, what, opening, after);
 const filesCode = (opening, after) => pageCode(CODE.files, "your files", opening, after);
-/** A press sooner than a person could have read the question was meant for the site, and is ignored. */
-const TOO_SOON_MS = 900;
 
 let found = null;
 let who = null;
@@ -681,6 +680,7 @@ const askApp = () => {
   announce("An application is asking to act as you. Check the address, and read what it asks.");
   $("ask-app").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("allow-app"), $("allow-app-family"));
 };
 
 /**
@@ -788,6 +788,7 @@ const askLook = async () => {
   toClient({ t: "size", size: "menu" });
   $("look").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("look-yes"));
   $("look-no").onclick = () => void answered(DECLINED);
   $("look-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -887,6 +888,7 @@ const askItem = async () => {
   toClient({ t: "size", size: "menu" });
   $("item").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("item-yes"));
   // What it replaces: their own item by that name, where relays answer in time. Said, never a refusal.
   void prepare()
     .then((session) => session.itemCurrent(d))
@@ -947,6 +949,7 @@ const askPostOrFollow = () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("confirm-yes"));
   $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -995,6 +998,7 @@ const askUnseal = () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("confirm-yes"));
   $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -1094,6 +1098,7 @@ const askBacklog = async () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("confirm-yes"));
   no.onclick = () => void answered(DECLINED);
   yes.onclick = async () => {
     if (yes.disabled || performance.now() - askedAt < TOO_SOON_MS || document.visibilityState !== "visible" || !active()) return;
@@ -1149,6 +1154,7 @@ const askSign = async () => {
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
+  showHeld(askedAt, $("confirm-yes"));
   $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -1331,6 +1337,7 @@ const askGuests = async () => {
   $("guests-new").onchange = ready;
   ready();
   const askedNow = performance.now();
+  showHeld(askedNow, $("guests-yes"));
   $("guests-yes").onclick = async () => {
     if (performance.now() - askedNow < TOO_SOON_MS || (starting && !$("guests-new").checked)) return;
     $("guests-yes").disabled = true;
@@ -1535,6 +1542,7 @@ const ask = () => {
   $("ask").hidden = false;
   // Allow is never given the keys unasked: a key meant for the site, pressed as this window came up, must not land on it.
   askedAt = performance.now();
+  showHeld(askedAt, $("allow"), $("allow-family"), $("allow-more"));
 };
 
 /**
@@ -2450,6 +2458,7 @@ let shownAt = 0;
 let release = null;
 const shown = () => {
   shownAt = performance.now();
+  if (inPanel) showHeld(shownAt, document.documentElement);
   delete document.documentElement.dataset.panelHidden;
   clearTimeout(release);
   finished = false;
@@ -2586,6 +2595,8 @@ if (inPanel) {
     // at that size. Nothing is shown before then, so nothing is said about how tall it is.
     holdingSizes = true;
     shown();
+    // The count starts anew at `ready`: faded until then, not full for a moment and faded again.
+    showHeld(Infinity, document.documentElement);
     const until = performance.now() + READY_WAIT_MS;
     // BitLogin's own storage, where the browser gives this frame it, keeps what this page's own store can't.
     keepsNothing = !(await grantedStorageHandle().catch(() => null)) && !(await storageKept());
@@ -2607,6 +2618,7 @@ if (inPanel) {
     }
     // Shown from now, by the client: the first moments in which a press is ignored count from here.
     shownAt = performance.now();
+    showHeld(shownAt, document.documentElement);
     // A client that keeps this panel between openings shows it again, in a mode, and hides it (§SW19.8). Only the
     // page that said hello, at its exact origin, is listened to.
     addEventListener("message", (e) => {

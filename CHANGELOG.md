@@ -12,10 +12,16 @@ would plausibly want. Newest first.
   own windows and in what a site is told (`state().profile.name`). It is for showing: read the kind 0 note itself before
   you write a profile back.
 
+## Unreleased · A button shows when a press on it counts
+
+- BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand
+  slightly faded for that time and come up to full when they work. Hosted pages only: nothing to re-vendor.
+
 ## Unreleased · The price, the seller, the payer and Pay stay in sight
 
 - While a purchase is read, a foot at the bottom keeps the whole price, the item, who gets it, who pays, "Don't buy" and
   "Pay" in sight, and shows when more is behind it. Who pays is new there: the account as BitLogin knows it (docs/paying.md PY17).
+- The list of parts begins with the sum, "You pay", for a page that shows the panel at its full height.
 - A purchase begun before shows what is left to pay as the sum, and beside it what was paid already.
 - Pay does nothing unless price, item, seller and payer are in the frame at that press.
 - With every part paid already, the other button says "Not now". Where some of a purchase was paid, a site that asked is

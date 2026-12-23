@@ -211,6 +211,9 @@ that uses it.
 
 On the window's page, a press on Allow in the first second is ignored: a
 key meant for the site, pressed as the window came up, must not land on it.
+For that time the button stands slightly faded, and comes up to full when a
+press counts (assets/press-guard.js). It is for the eye alone: nothing moves,
+no word changes, and such a press is never carried out later.
 
 **An application** (§SW9) uses BitLogin's own client, which does the frame,
 the window and the checking:
@@ -1466,6 +1469,7 @@ Keeping it changes nothing about how long that session lasts.
 - **Each time it is shown, a press in the first 0.9 s is ignored**, as
   Allow ignores one, so a press meant for the world can't land on Allow,
   Pay or Send.
+  Every button in the panel stands faded until then, the × too.
 - **The client can't read it.** It is another origin, as before. Hidden or
   shown is the client's to say; the panel takes it at its word, and gains
   nothing from it.
