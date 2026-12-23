@@ -100,7 +100,8 @@ account at setup.
   into first-time setup *with the credential it already derived* — fresh
   identity or import — rather than erroring.
 - Setup runs the recovery ceremony before granting a session: phrase shown,
-  three words verified, then the dashboard. The setup screen says so up
+  then saved as a text file the person says they can read, or written down
+  and three words verified, then the dashboard. The setup screen says so up
   front ("Next you'll save a 12-word recovery phrase… it isn't optional"),
   so it reads as part of the flow rather than an interruption. Net secret
   count is still lower than password signup — one phrase, versus a password

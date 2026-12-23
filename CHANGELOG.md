@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The recovery phrase can be saved as a text file
+
+- At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read
+  the words in the file, and no words are asked. The file is made in the page and sent nowhere.
+- In a headset, writing down comes first. An imported key is still shown and confirmed after either way.
+- Recovery takes the words as they are typed or pasted, the file's numbered lines too.
+- Files saved from the account pages wait up to a minute for the browser to take them.
+- The 12 words stand whole, two in a row where three have no room. Links are lighter in dark: `--bl-link` sets their colour.
+
 ## Unreleased · The wallet says what became of an earlier payment
 
 - A payment found paid later is said on the wallet's first screen and in its history. An open wallet asks the mint once

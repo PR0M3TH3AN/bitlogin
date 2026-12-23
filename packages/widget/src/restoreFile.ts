@@ -15,6 +15,7 @@
  *
  * This only reads a file and says which it is. Nothing here uses a key.
  */
+import { RECOVERY_FILE_TITLE } from "./recoveryFile.js";
 import { parseRecoveryExport, type RecoveryExportFile } from "@bitlogin/core/account/light";
 
 export const RESTORE_FILE_LIMITS = {
@@ -41,6 +42,7 @@ export function readRestoreFile(text: unknown): RestoreFile {
       return { kind: "unknown", why: `It looks like a recovery export, but it can't be read: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
+  if (trimmed.startsWith(RECOVERY_FILE_TITLE)) return { kind: "unknown", why: "This is your recovery phrase's file. Open it, and type its 12 words under \"Recover account\"." };
   const keys = [...new Set(trimmed.match(NSEC) ?? [])];
   if (keys.length === 1) return { kind: "key", key: keys[0]! };
   if (keys.length > 1) return { kind: "unknown", why: "The file holds more than one private key. Paste the one you mean under \"Import a Nostr key\"." };

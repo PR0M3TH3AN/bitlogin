@@ -3,6 +3,7 @@ export const WIDGET_STYLES = /* css */ `
   --bl-accent: #6d28d9;
   --bl-accent-hover: #5b21b6;
   --bl-accent-fg: white;
+  --bl-link: var(--bl-accent);
   --bl-bg: #ffffff;
   --bl-fg: #16151a;
   --bl-muted: #6b7280;
@@ -32,6 +33,8 @@ export const WIDGET_STYLES = /* css */ `
     --bl-bg: #17151f;
     --bl-fg: #f4f2f8;
     --bl-muted: #9a94ab;
+    /* The accent as text on a dark card is too dark to read (2.5 to 1): lightened, whatever accent a page has set. */
+    --bl-link: color-mix(in srgb, var(--bl-accent) 45%, white);
     --bl-border: #322d40;
     --bl-input-bg: #201d2b;
     --bl-danger: #fca5a5;
@@ -43,6 +46,7 @@ export const WIDGET_STYLES = /* css */ `
   }
 }
 :host([data-theme="dark"]) {
+  --bl-link: color-mix(in srgb, var(--bl-accent) 45%, white);
   --bl-bg: #17151f;
   --bl-fg: #f4f2f8;
   --bl-muted: #9a94ab;
@@ -56,6 +60,7 @@ export const WIDGET_STYLES = /* css */ `
   --bl-good-bg: #0f2a1a;
 }
 :host([data-theme="light"]) {
+  --bl-link: var(--bl-accent);
   --bl-bg: #ffffff;
   --bl-fg: #16151a;
   --bl-muted: #6b7280;
@@ -178,8 +183,13 @@ input:focus { outline: 2px solid var(--bl-accent); outline-offset: 1px; }
   user-select: all;
 }
 .phrase-grid {
+  /* Three in a row, or as many as have room for "12." and the longest word (8 letters) whole: a word broken over two
+     lines is easily copied wrong. Measured in the words' own letters, by the card's width and not the window's. */
+  --word: max(11ch + 22px, (100% - 13px) / 3);
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--word)), 1fr));
   gap: 6px;
   margin: 10px 0;
 }
@@ -188,17 +198,12 @@ input:focus { outline: 2px solid var(--bl-accent); outline-offset: 1px; }
   border: 1px solid var(--bl-border);
   border-radius: 7px;
   padding: 6px 8px;
-  font-size: 12.5px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   display: flex;
   gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
 }
-.phrase-word span { color: var(--bl-muted); }
-.phrase-word { min-width: 0; overflow-wrap: anywhere; }
-/* The narrowest phones (an iPhone SE's panel is under 300 px): three words a row ran 54 px past the panel's edge. */
-@media (max-width: 340px) {
-  .phrase-grid { grid-template-columns: repeat(2, 1fr); }
-}
+.phrase-word span { flex: none; color: var(--bl-muted); }
 button {
   font-family: inherit;
   font-size: 14px;
@@ -218,7 +223,7 @@ button.secondary:hover { background: var(--bl-input-bg); }
 button.link {
   display: block;
   background: none;
-  color: var(--bl-accent);
+  color: var(--bl-link);
   width: auto;
   padding: 0;
   margin: 12px 0 0;
@@ -275,7 +280,7 @@ button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px;
   padding: 4px 0;
   border: none;
   background: none;
-  color: var(--bl-accent);
+  color: var(--bl-link);
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -362,7 +367,7 @@ button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px;
 }
 .approval-title { text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .wallet-origin { text-align: center; overflow-wrap: anywhere; margin: 0 0 14px; }
-.approval-info summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--bl-accent); cursor: pointer; }
+.approval-info summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--bl-link); cursor: pointer; }
 .approval-title ~ button, .approval-title ~ form button, .approval-info ~ button { min-height: 48px; border-radius: 28px; }
 .approval-title ~ .notice { font-size: 14px; line-height: 1.45; border-radius: 13px; overflow-wrap: anywhere; }
 .notice.warn { background: var(--bl-warn-bg); color: var(--bl-warn); }
@@ -467,7 +472,7 @@ button.relay-act:disabled { opacity: 0.55; cursor: default; }
   padding: 4px 0;
   border: none;
   background: none;
-  color: var(--bl-accent);
+  color: var(--bl-link);
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -554,7 +559,7 @@ button.relay-act:disabled { opacity: 0.55; cursor: default; }
 }
 .approval-title { text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .wallet-origin { text-align: center; overflow-wrap: anywhere; margin: 0 0 14px; }
-.approval-info summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--bl-accent); cursor: pointer; }
+.approval-info summary { display: list-item; min-height: 44px; padding-block: 12px; color: var(--bl-link); cursor: pointer; }
 .approval-title ~ button, .approval-title ~ form button, .approval-info ~ button { min-height: 48px; border-radius: 28px; }
 .approval-title ~ .notice { font-size: 14px; line-height: 1.45; border-radius: 13px; overflow-wrap: anywhere; }
 .notice.warn { background: var(--bl-warn-bg); color: var(--bl-warn); }
