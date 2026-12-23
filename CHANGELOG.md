@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Purchases in VR follow the payment limit
+
+- With BitLogin inside VR, a purchase is held to the limit a payment has: 1,000 sats unless the person chose another.
+  Over it, the world hears `refused` with words that name the price, the limit and BitLogin's own page. What is held
+  already opens at any price (docs/vr-way.md). In BitLogin's signer: nothing to re-vendor.
+
 ## Unreleased · The recovery phrase's file fills in its words
 
 - "Restore from an export file" takes the recovery phrase's text file too: its 12 words are put in the field, and
