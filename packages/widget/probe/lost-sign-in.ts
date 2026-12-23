@@ -64,10 +64,55 @@ const sitePage = `<!doctype html><meta charset="utf-8"><title>a site</title><but
   window.up = true;
 </script>`;
 
+/** A world of the family, as its kit asks: nothing but the family, and its guest where nobody is signed in. */
+const WORLD = "https://world.bitblocks.network";
+const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title><script type="module">
+  window.said = [];
+  addEventListener("message", (e) => { if (e.origin === "${AT}" && e.data?.nswp === "nswp-signer" && (e.data.t === "state" || e.data.t === "ready")) window.said.push(e.data); });
+  window.askWorld = (m) => { const id = "w" + (window.nth = (window.nth ?? 0) + 1); document.getElementById("kit").contentWindow.postMessage({ nswp: "nswp-signer", v: 1, id, ...m }, "${AT}"); return id; };
+  window.kit = () => { const f = document.createElement("iframe"); f.id = "kit"; f.src = "${AT}/signer/"; f.style.cssText = "width:1px;height:1px;border:0"; f.onload = () => setTimeout(() => window.askWorld({ t: "want", family: "https://*.bitblocks.network", guest: true }), 300); document.body.append(f); };
+  if (location.hostname.startsWith("world.")) window.kit();
+  window.up = true;
+</script>`;
+
 const brief = (s: any) => ({ signedIn: s.signedIn, needsMore: !!s.needsMore, guest: !!s.guest, remembered: s.remembered, familyTaken: s.familyTaken, canAsk: s.canAsk });
 const look = async (page: Page) => {
   const got = await page.evaluate(() => ({ first: (window as any).first, now: (window as any).c.state(), said: (window as any).said, note: !!localStorage.getItem("note") }));
   return { answerToWant: brief(got.first), now: brief(got.now), noteKept: got.note, frameSaid: got.said };
+};
+/** The names of what is kept, never what is in it: in each signer frame's own store on a page, and in BitLogin's own. */
+const keptNames = () =>
+  new Promise<string[]>((ok) => {
+    const r = indexedDB.open("bitlogin");
+    r.onerror = () => ok(["unreadable"]);
+    r.onsuccess = () => {
+      if (!r.result.objectStoreNames.contains("kv")) return ok([]);
+      const q = r.result.transaction("kv").objectStore("kv").getAllKeys();
+      q.onsuccess = () => ok(q.result.map(String).filter((k) => /grant:|guest/u.test(k)));
+      q.onerror = () => ok(["unreadable"]);
+    };
+  });
+const store = async (page: Page) => {
+  const frames = [];
+  for (const f of page.frames()) if (f.url().startsWith(`${AT}/signer/`)) frames.push(await f.evaluate(keptNames).catch(() => ["unreadable"]));
+  const top = await page.context().newPage();
+  await top.goto(`${AT}/connect/widget-test.html`);
+  const own = await top.evaluate(keptNames);
+  await top.close();
+  return { inFrames: frames, bitloginsOwn: own };
+};
+const openWorld = async (context: BrowserContext) => {
+  const page = await context.newPage();
+  await page.goto(`${WORLD}/`);
+  await page.waitForFunction(() => (window as any).said.some((d: any) => d.id && d.t === "state"), undefined, { timeout: 60_000 });
+  await sleep(2000);
+  return page;
+};
+const worldSays = async (page: Page) => {
+  const id = await page.evaluate(() => (window as any).askWorld({ t: "state" }) as string);
+  await page.waitForFunction((i) => (window as any).said.some((d: any) => d.id === i), id, { timeout: 30_000 });
+  const d = await page.evaluate((i) => (window as any).said.find((x: any) => x.id === i), id);
+  return { unlocked: d.unlocked, guest: !!d.guest, remembered: d.remembered, set: !!d.permissions, known: !!d.known, untilMinutes: d.until ? Math.round((d.until - Date.now() / 1000) / 60) : null };
 };
 const open = async (context: BrowserContext, messages = false, spoil = false) => {
   const page = await context.newPage();
@@ -138,8 +183,10 @@ const inProfile = async (lock: boolean, work: (context: BrowserContext, restart:
       headless: false,
       args: ["--disable-features=LocalNetworkAccessChecks", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]
     });
-    await context.route(`${SITE}/**`, (route) => {
-      const path = new URL(route.request().url()).pathname;
+    await context.route("https://*.bitblocks.network/**", (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname;
+      if (url.origin === WORLD && !path.startsWith("/vendor/")) return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: worldPage });
       if (path.startsWith("/vendor/bitlogin/")) return route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: readFileSync(join(DIST, path)) });
       return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: sitePage });
     });
@@ -176,6 +223,43 @@ const beside = async (context: BrowserContext, remember: boolean, spoil = false)
 };
 
 const cases: Record<string, () => Promise<unknown>> = {
+  "0 a guest first; signed in with Remember on; then a world; then a new tab": () =>
+    inProfile(false, async (context) => {
+      const world = await openWorld(context);
+      const asGuest = { world: await worldSays(world), store: await store(world) };
+      const page = await open(context);
+      const before = { page: await look(page), store: await store(page) };
+      const allowed = await allow(context, page, true);
+      const afterAllow = { page: await look(page), store: await store(page), firstWorld: await worldSays(world) };
+      const second = await openWorld(context);
+      const afterWorld = { world: await worldSays(second), store: await store(second), page: await look(page) };
+      const fresh = await open(context);
+      return { asGuest, before, allowed, afterAllow, afterWorld, newTab: await look(fresh), newTabStore: await store(fresh), firstTabAfterwards: await look(page) };
+    }),
+  "a a family frame at the site's own address, a guest, reaches its 24 hours": () =>
+    inProfile(false, async (context) => {
+      const page = await open(context);
+      const allowed = await allow(context, page, true);
+      // The kit's frame beside the page's own, as a room on this address has it: it holds the guest, with an end.
+      await page.evaluate((at) => {
+        const w = window as any;
+        w.kitSaid = [];
+        addEventListener("message", (e) => { if (e.origin === at && e.source === (document.getElementById("kit") as HTMLIFrameElement | null)?.contentWindow) w.kitSaid.push(e.data); });
+        const f = document.createElement("iframe");
+        f.id = "kit";
+        f.src = `${at}/signer/`;
+        f.onload = () => setTimeout(() => f.contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: "k1", t: "want", family: "https://*.bitblocks.network", guest: true }, at), 300);
+        document.body.append(f);
+      }, AT);
+      await page.waitForFunction(() => (window as any).kitSaid.some((d: any) => d.id === "k1"), undefined, { timeout: 60_000 });
+      const kit = await page.evaluate(() => { const d = (window as any).kitSaid.find((x: any) => x.id === "k1"); return { unlocked: d.unlocked, guest: !!d.guest, set: !!d.permissions }; });
+      const before = await store(page);
+      const frame = await (await page.locator("#kit").elementHandle())!.contentFrame();
+      await frame!.evaluate(() => { const real = Date.now.bind(Date); Date.now = () => real() + 25 * 3600_000; });
+      await page.evaluate((at) => (document.getElementById("kit") as HTMLIFrameElement).contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id: "k2", t: "state" }, at), AT);
+      await sleep(4000);
+      return { allowed, kit, before, afterItsEnd: await store(page), firstTab: await look(page), newTab: await look(await open(context)) };
+    }),
   "1 remember on: a second tab beside the first; 2 all closed, a minute; 3 the browser started again": () =>
     inProfile(false, async (context, restart) => {
       const first = await beside(context, true);
