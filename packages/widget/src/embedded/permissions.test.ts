@@ -10,6 +10,8 @@ import {
   mayDecryptFrom,
   mayEncryptTo,
   mayHold,
+  NAMED_ADDRESSES,
+  nameOfAddress,
   RESERVED_KINDS,
   NEVER_FOR_APPS,
   prepareForApp,
@@ -22,6 +24,7 @@ import {
   readPermissions,
   type AppPermissions
 } from "./permissions.js";
+import { knownAppsIn, vrAllowedFor } from "./vrWay.js";
 
 const SITE = "https://app.example";
 const ME = "a".repeat(64);
@@ -289,6 +292,22 @@ describe("kinds reserved to a named address", () => {
     expect(Object.entries(KNOWN_APPS).filter(([, app]) => app.reserved?.length).map(([site]) => site)).toEqual([PORTAL, "https://bitportal.network", "https://www.bitportal.network"]);
     expect(new Set(Object.entries(KNOWN_APPS).filter(([, app]) => app.reserved?.length).map(([, app]) => app.name))).toEqual(new Set(["BitPortal"]));
     for (const site of Object.keys(KNOWN_APPS)) expect(site, site).toMatch(/^https:\/\/[a-z0-9.-]+$/u);
+  });
+
+  it("knows some addresses by name alone, and lets them do nothing more for it", () => {
+    expect(nameOfAddress("https://pulse.bitblocks.network")).toBe("BitPulse");
+    expect(nameOfAddress("https://www.combatrig.net")).toBe("COMBATRIG");
+    expect(nameOfAddress(PORTAL)).toBe("BitPortal");
+    // Not a look-alike, not the family's other sites, and nothing on Object.prototype.
+    for (const not of ["https://pulse.bitblocks.network.evil.example", "http://pulse.bitblocks.network", "https://other.bitblocks.network", "https://bitblocks.network", "https://combatrig.net", "constructor", "__proto__"]) expect(nameOfAddress(not), not).toBeNull();
+    for (const site of Object.keys(NAMED_ADDRESSES)) {
+      expect(site, site).toMatch(/^https:\/\/[a-z0-9.-]+$/u);
+      expect(knownAppName(site), `${site} is an application BitLogin trusts with more`).toBeNull();
+      expect(vrAllowedFor(site, undefined), `${site} alone is offered BitLogin inside VR`).toBe(false);
+      for (const kind of RESERVED_KINDS) expect(mayHold(site, { ...passes, sign: [kind] }), `${site}: ${kind}`).toBe(false);
+    }
+    // What the phone says of the applications in a family names the ones it can matter for, as before.
+    expect(knownAppsIn("https://*.bitblocks.network")).toEqual(["BitPortal", "Tessera"]);
   });
 
   it("says in the window what a pass or a grant is, with the sensitive ones", () => {
