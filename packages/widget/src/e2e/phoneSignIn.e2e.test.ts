@@ -22,6 +22,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { VR_LISTED } from "../embedded/vrWay.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -491,7 +492,7 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
         // Said before the press: which part is which, and one address can't keep both, so the site alone isn't offered.
         expect(await pair.locator("#ask-app-title").textContent()).toMatch(/^What .+ can do without asking again$/u);
         expect(await pair.locator("#vr-where").textContent()).toBe("For every bitblocks.network world, on this device.");
-        expect(await pair.locator("#vr-adds li").count()).toBe(4);
+        expect(await pair.locator("#vr-adds li").allInnerTexts()).toEqual([...VR_LISTED]);
         expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
         // For the owner's question (2026-12-23): the phone's screen as it stands before the one press.
         if (SHOTS && o.twoFrames) {

@@ -51,6 +51,8 @@ export const VR_ADDS = ["act on your wallet", "read your files and save to them"
 
 /** What holds a world in VR, as it is: each ask by itself (docs/vr-way.md; vrSigner.ts `askPay`, `askBuy`). */
 export const VR_LIMIT_LINE = "No single payment or purchase can be over your limit.";
+/** The phone's list, one thing a line: what a world can do there, and what it can find out. */
+export const VR_LISTED: readonly string[] = [...VR_ADDS, ...(VR_SHOWS_BOUGHT_ELSEWHERE ? ["find out what you bought elsewhere"] : [])];
 
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {

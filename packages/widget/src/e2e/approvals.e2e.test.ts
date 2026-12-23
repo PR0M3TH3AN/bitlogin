@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
 import { describePermissions, readPermissions } from "../embedded/permissions.js";
-import { VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_LIMIT_LINE, VR_WITH_SET } from "../embedded/vrWay.js";
+import { VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WITH_SET } from "../embedded/vrWay.js";
 
 const root = join(import.meta.dirname, "../../../demo/public");
 const site = "https://portal.bitblocks.network";
@@ -141,16 +141,16 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
         el("vr-inside").setAttribute("aria-pressed", "true");
         el("vr-out").setAttribute("aria-pressed", "false");
         (el("ask-site-only") as HTMLButtonElement).disabled = true;
-        el("vr-line").textContent = "Inside VR is convenient. A world you're in could show you anything, and:";
+        el("vr-line").textContent = "Inside VR is convenient, but a world you're in could show you anything. It could also:";
         el("vr-adds").replaceChildren(...adds.map((textContent) => Object.assign(document.createElement("li"), { textContent })));
         el("vr-limits").textContent = limits;
         el("vr-apps").textContent = both;
         el("ask-family").textContent = "Stay signed in at every bitblocks.network site";
         el("ask-site-only").textContent = "Just this site";
         el("ask-first").hidden = false;
-        el("ask-first").textContent = "Just this site isn't possible with BitLogin inside VR.";
+        el("ask-first").textContent = "“Just this site” isn't possible with BitLogin inside VR.";
         scrollTo(0, 0);
-      }, { words, inside: VR_CHOICES.inside.label, out: VR_CHOICES.out.label, adds: [...VR_ADDS], limits: `${VR_LIMIT_LINE} ${VR_ELSEWHERE_LINE}`, both: VR_WITH_SET.phone("BitPortal", ["Tessera"]) });
+      }, { words, inside: VR_CHOICES.inside.label, out: VR_CHOICES.out.label, adds: [...VR_LISTED], limits: VR_LIMIT_LINE, both: VR_WITH_SET.phone("BitPortal", ["Tessera"]) });
     await page.setViewportSize({ width: 375, height: 650 });
     await draw(said());
     for (const colorScheme of ["light", "dark"] as const) {
