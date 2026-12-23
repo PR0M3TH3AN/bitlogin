@@ -3,9 +3,10 @@
  * A browser may let go of what a site's frames keep once the site's last tab is closed (measured in Brave). Here the
  * frame's stores are emptied by the test, in a browser that keeps a site's frames apart from BitLogin's own pages:
  * - pressed again, BitLogin's window hands over the same again, with the date it was allowed on, and closes;
+ * - what they bought there is known at the site again;
  * - the whole question is put after the person signed out there, where the site wants more than it was allowed, where it
  *   was taken back, where relays don't answer, and for a site never allowed.
- * Stand-in relays and one throwaway account.
+ * Stand-in relays, BitUnlock's API stood in with pretend sats, and two throwaway accounts.
  */
 import { createServer, type Server } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, BrowserContext, Locator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -57,6 +59,7 @@ const create = async (w: Locator, name: string) => {
 
 describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep it", () => {
   let relays: MockRelay[] = [];
+  let unlock: MockUnlock;
   let server: Server;
   let at = "";
   let browser: Browser;
@@ -65,6 +68,7 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
   beforeAll(async () => {
     relays = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
     const list = relays.map((r) => r.url).join(",");
+    unlock = await startMockUnlock({ invoice: () => "", paid: () => false }, { sandbox: true });
     server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
       const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
@@ -72,7 +76,7 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
       if (!existsSync(file)) return void res.writeHead(404).end();
       let body: Buffer | string = await readFile(file);
       if (relative === "/demo.html") body = body.toString("utf8").replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${list}" discovery-relays="${list}">`);
-      if (["/connect/index.html", "/signer/index.html", "/sites/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${list}" data-discovery-relays="${list}">`);
+      if (["/connect/index.html", "/signer/index.html", "/sites/index.html"].includes(relative)) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${list}" data-discovery-relays="${list}" data-listing-relays="${list}" data-unlock-service="${unlock.named}">`);
       res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -96,6 +100,7 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
   afterAll(async () => {
     await browser?.close();
     server?.close();
+    await unlock?.close();
     await Promise.all(relays.map((r) => r.close()));
   });
 
@@ -145,6 +150,17 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await signedIn(page);
     if (!win.isClosed()) await win.waitForEvent("close", { timeout: 15_000 });
   };
+  /** What the site's signer says it holds for a listing, asked as a client asks it, with no question put. */
+  const have = (page: Page, listing: string) =>
+    page.evaluate(
+      ({ l, origin }) =>
+        new Promise<string>((ok) => {
+          const id = crypto.randomUUID();
+          addEventListener("message", (e) => e.origin === origin && e.data?.id === id && ok(e.data.t));
+          for (const f of document.querySelectorAll("iframe")) if (f.src.startsWith(`${origin}/signer/`)) f.contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id, t: "have", listing: l }, origin);
+        }),
+      { l: listing, origin: at }
+    );
   const list = async () => {
     const page = await context.newPage();
     await page.goto(`${at}/sites/`, { waitUntil: "domcontentloaded" });
@@ -173,13 +189,40 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await allowInFull(page);
     const who = await page.evaluate(() => (window as any).c.state().pubkey);
     const before = await list();
+    // And they buy there: the first thing this account ever bought.
+    const lamp = unlock.listing({ d: "a-lamp", priceSats: 500, title: "A lamp" });
+    await Promise.all(
+      relays.map(
+        ({ url }) =>
+          new Promise<void>((ok, no) => {
+            const socket = new WebSocket(url);
+            socket.onerror = () => no(new Error("the stand-in relay refused a connection"));
+            socket.onopen = () => socket.send(JSON.stringify(["EVENT", lamp.event]));
+            socket.onmessage = () => (socket.close(), ok());
+          })
+      )
+    );
+    expect(await have(page, lamp.coordinate)).toBe("none");
+    await page.evaluate((l) => {
+      const button = document.body.appendChild(document.createElement("button"));
+      button.id = "buy";
+      button.onclick = () => void (window as any).c.buy(l);
+    }, lamp.coordinate);
+    const [shop] = await Promise.all([context.waitForEvent("page"), page.locator("#buy").click()]);
+    await shop.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+    await shop.waitForTimeout(1500);
+    await shop.locator("#shop-yes").click();
+    await expect.poll(() => have(page, lamp.coordinate), { timeout: 60_000 }).toBe("receipt");
+    if (!shop.isClosed()) await shop.waitForEvent("close", { timeout: 30_000 });
     expect(before.map((e) => e.site).sort()).toEqual(["https://*.bitblocks.network", SITE]);
     await lose(page);
 
     page = await open(SITE);
     expect(await page.evaluate(() => (window as any).c.state())).toMatchObject({ signedIn: false, guest: true });
-    expect(await again(page)).toMatch(/^You allowed this site on .+, but this browser didn't keep it\. You're signed in at https:\/\/portal\.bitblocks\.network again\.$/u);
+    expect(await again(page)).toMatch(/^You allowed this site on .+, but this browser didn't keep it\. You're signed in as [^ ]+ at https:\/\/portal\.bitblocks\.network again\.$/u);
     expect(await page.evaluate(() => (window as any).c.state())).toMatchObject({ signedIn: true, remembered: true, pubkey: who });
+    // What they bought there is known again, and isn't offered for sale a second time.
+    await expect.poll(() => have(page, lamp.coordinate), { timeout: 30_000 }).toBe("receipt");
     // Nothing new was allowed: the list is as it was. And it is kept, as before: a new tab is signed in.
     expect(await list()).toEqual(before);
     const beside = await open(SITE);
@@ -262,4 +305,28 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await inFull(site);
     await site.close();
   }, 180_000);
+
+  it("puts the whole question where two accounts were allowed there: which one is for the person to say", async () => {
+    // The first, anew: it was taken back above.
+    let page = await open(SITE);
+    await allowInFull(page);
+    const first = await page.evaluate(() => (window as any).c.state().pubkey);
+    await lose(page);
+    // Then the second, chosen in the window of another application.
+    const other = await open(PULSE);
+    const choosing = await press(other);
+    await choosing.locator("#switch-app").click();
+    await choosing.locator(`#accounts [data-pubkey]:not([data-pubkey="${first}"])`).click();
+    await choosing.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
+    await choosing.close();
+    await other.close();
+    page = await open(SITE);
+    await allowInFull(page);
+    expect(await page.evaluate(() => (window as any).c.state().pubkey)).not.toBe(first);
+    expect((await list()).filter((e) => e.site === SITE)).toHaveLength(2);
+    await lose(page);
+    page = await open(SITE);
+    await inFull(page);
+    await page.close();
+  }, 300_000);
 });

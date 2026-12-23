@@ -1203,16 +1203,17 @@ for what was built to get round the first):
 go of what a site's frames keep once the site's last tab is closed (measured
 in Brave 159 with its own defaults). The site then asks again, though this
 list still has it as allowed. The window reads the list, says "You allowed
-this site on <date>, but this browser didn't keep it.", hands over the same
-again, and closes: the press at the site is the one press. Only for the same
-account and the same address, only what was remembered with no end of its own,
-and never more than was allowed: an application that wants more is asked about
-in full. Relays are asked first whether it was taken back, and what can't be
-learned counts as no. The date stays the one it was allowed on, so a take-back
+this site on <date>, but this browser didn't keep it.", names the account it
+signs in, hands over the same again with what they bought, and closes: the
+press at the site is the one press. Only for the same account and the same
+address, only what was remembered with no end of its own, and never more than
+was allowed: an application that wants more is asked about in full. Relays are
+asked first whether it was taken back, and what can't be learned within five
+seconds counts as no. The date stays the one it was allowed on, so a take-back
 since then still ends it. The whole question comes, as before, after a
 sign-out at the site, with the lock on, after "Remove from this list", and
-where another account was allowed there too: which one is for them to say.
-A sign-out is remembered where the site's frame keeps things: a browser that
+where another account was allowed there too: which one is for them to say. A
+sign-out is remembered where the site's frame keeps things: a browser that
 lets go of those lets go of it too.
 
 **A real "remove" is built on `beta`** (2026-11-19): `docs/take-back.md`.
