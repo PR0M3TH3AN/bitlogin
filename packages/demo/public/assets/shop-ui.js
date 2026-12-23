@@ -40,6 +40,43 @@ const span = (seconds) => {
 const until = (seconds) => (seconds - Date.now() / 1000 < 172_800 ? new Date(seconds * 1000).toLocaleString(undefined, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }) : day(seconds));
 const lasts = (receipt) => (receipt.expiresAt ? `Yours until ${until(receipt.expiresAt)}.` : "Yours to keep.");
 
+const shortKey = (npub) => `${npub.slice(0, 11)}…${npub.slice(-6)}`;
+/** A person's picture, from an https address alone; their first letter until it is here, and where it doesn't load. */
+const drawPicture = (pic, { name, picture }) => {
+  const letter = () => pic.replaceChildren(document.createTextNode((name || "?").trim().slice(0, 1).toUpperCase()));
+  letter();
+  if (typeof picture !== "string" || !/^https:\/\//u.test(picture)) return;
+  const img = new Image();
+  img.alt = "";
+  img.referrerPolicy = "no-referrer";
+  img.onload = () => pic.replaceChildren(img);
+  img.onerror = letter;
+  img.src = picture;
+};
+
+/** Where the page begins to be free: under the panel's own bar, which stays at the top. */
+const barBottom = () => (document.body.classList.contains("panel") ? (document.querySelector(".nav")?.getBoundingClientRect().bottom ?? 0) : 0);
+/**
+ * The foot of the question (docs/paying.md PY17) stays at the bottom of the frame while what is above it scrolls. Here:
+ * - it says so while something is still under it (`more`);
+ * - where the frame is too short for the whole of it, it doesn't stay, so that nothing of it is out of reach (`loose`).
+ */
+const fitFoot = () => {
+  const foot = $("shop-foot");
+  if (!foot || foot.offsetHeight === 0) return;
+  foot.classList.toggle("loose", foot.offsetHeight > window.innerHeight - barBottom());
+  foot.classList.toggle("more", !foot.classList.contains("loose") && $("shop-detail").getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4);
+};
+window.addEventListener("scroll", fitFoot, { passive: true });
+window.addEventListener("resize", fitFoot);
+if (typeof ResizeObserver === "function") for (const part of [$("shop-foot"), $("shop-detail")]) if (part) new ResizeObserver(fitFoot).observe(part);
+/** How much, to whom and from whom, all in the frame as it is drawn now. */
+const sumInSight = () =>
+  [$("shop-price"), $("shop-payee"), $("shop-payer")].every((part) => {
+    const box = part.getBoundingClientRect();
+    return box.height > 0 && box.top >= barBottom() - 1 && box.bottom <= window.innerHeight + 1 && box.left >= -1 && box.right <= window.innerWidth + 1;
+  });
+
 let lib = null;
 let tries = 0;
 /** What does the work here, fetched once: given up on after 20 seconds, and after a failure asked for anew (2026-12-22). */
@@ -164,7 +201,7 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   settling    (work) => work: each payment the wallet makes, so that it is seen through after this stops waiting
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work, client: shownBy = "" }, lookedAtService = false) {
+export async function openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work, client: shownBy = "" }, lookedAtService = false) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
@@ -192,7 +229,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     finished = true;
     $("shop").hidden = true;
     if (again) again();
-    else void openShop({ worker, pubkey, resize, request, done, openWallet, active, paying, hold, begin, settling, client: shownBy }, lookedAtService);
+    else void openShop({ worker, pubkey, resize, request, me, done, openWallet, active, paying, hold, begin, settling, client: shownBy }, lookedAtService);
   };
   const working = (text) => {
     if (!active()) return;
@@ -338,7 +375,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       await worker.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
       if (!active()) return;
       $("shop").hidden = true;
-      return void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, true);
+      return void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, true);
     }
 
     if (!pretend) {
@@ -421,26 +458,37 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     // The seller as every site shows a person (the owner's rule): picture and name, the npub shortened below, and the
     // short npub as the name where they have no profile.
     const npub = lib.encodeNpub(listing.seller);
-    const shortNpub = `${npub.slice(0, 11)}…${npub.slice(-6)}`;
+    const shortNpub = shortKey(npub);
     $("shop-seller").textContent = seller.name || shortNpub;
     $("shop-seller-key").textContent = shortNpub;
     $("shop-seller-key").title = npub;
-    const pic = $("shop-seller-pic");
-    const letter = () => pic.replaceChildren(document.createTextNode((seller.name || "?").trim().slice(0, 1).toUpperCase()));
-    letter();
-    if (typeof seller.picture === "string" && /^https:\/\//u.test(seller.picture)) {
-      const img = new Image();
-      img.alt = "";
-      img.referrerPolicy = "no-referrer";
-      img.onload = () => pic.replaceChildren(img);
-      img.onerror = letter;
-      img.src = seller.picture;
-    }
+    // Said once where they have no name: the name line is the key then.
+    $("shop-seller-key").hidden = !seller.name;
+    drawPicture($("shop-seller-pic"), seller);
+    // Below, always in sight: to whom, and from whom.
+    $("shop-to").textContent = seller.name || shortNpub;
+    $("shop-to").title = npub;
+    const others = plan.legs.filter((leg) => leg.role === "share").length;
+    $("shop-to-more").hidden = others === 0;
+    $("shop-to-more").textContent = others === 1 ? "and one other" : `and ${others} others`;
+    const drawPayer = () => {
+      const mine = me?.now() ?? { npub: lib.encodeNpub(pubkey), name: "", picture: "" };
+      $("shop-me").textContent = mine.name;
+      $("shop-me").hidden = !mine.name;
+      $("shop-me-key").textContent = shortKey(mine.npub);
+      $("shop-payer").title = mine.npub;
+      drawPicture($("shop-me-pic"), mine);
+    };
+    drawPayer();
+    // Their profile may still be on its way from a relay.
+    void me?.changed().then(() => !finished && active() && drawPayer()).catch(() => {});
     $("shop-price").textContent = plan.totalSats.toLocaleString();
     $("shop-lines").replaceChildren(
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
       ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Routing fees, at most", sats(fees)), line("From", host(mint)), line("You hold", sats(have))] : [])
     );
+    $("shop-fees").hidden = pretend || fees === 0;
+    $("shop-fees").textContent = `and at most ${fees.toLocaleString()} in fees`;
     $("shop-service").textContent = host(listing.service.endpoint);
     $("shop-lasts").textContent = listing.termSeconds ? `It lasts ${span(listing.termSeconds)}.` : "The receipt says how long it lasts.";
     // With every part paid there is nothing to quote and nothing to hold: it is only finished.
@@ -457,6 +505,7 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
     $("shop-wallet").hidden = !short;
     show("confirm");
     resize("tall");
+    fitFoot();
     const askedAt = performance.now();
     $("shop-no").onclick = () => finish(begunBefore ? null : { declined: true });
     $("shop-wallet").onclick = () => {
@@ -465,17 +514,22 @@ export async function openShop({ worker, pubkey, resize, request, done, openWall
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, lookedAtService));
+      openWallet(() => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, lookedAtService));
+    };
+    const say = (text) => {
+      $("shop-short").textContent = text;
+      $("shop-short").hidden = !text;
+      fitFoot();
+      // In a short frame the words themselves can leave no room for the rest: they go again, or nobody could pay there.
+      if (text && $("shop-foot").classList.contains("loose")) setTimeout(() => !finished && $("shop-short").textContent === text && say(""), 10_000);
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
+      // Nobody pays without how much, to whom and from whom in sight at that moment (PY17).
+      if (!sumInSight()) return say("Nothing was paid. Make this window larger, so that the price, the seller and your account are all in sight, then press again.");
       $("shop-yes").disabled = true;
       // The page that asked still waits for it, and puts nothing else in its place from here on. A page that answers does
       // so at once: only where it is slow is anything said meanwhile.
-      const say = (text) => {
-        $("shop-short").textContent = text;
-        $("shop-short").hidden = !text;
-      };
       const slow = setTimeout(() => say("Asking the site whether it still waits."), 1500);
       const site = await begin();
       clearTimeout(slow);
@@ -565,7 +619,7 @@ const askedAlone = new Set();
 /** Which opening of Purchases is on screen: an earlier one draws nothing. */
 let libraryTurn = 0;
 /** What the person has bought, opened on its own from the account page. */
-export async function openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling }) {
+export async function openLibrary({ worker, pubkey, resize, me, done, active, paying, hold, settling }) {
   const turn = ++libraryTurn;
   const here = () => turn === libraryTurn && (!active || active());
   $("library").hidden = false;
@@ -675,10 +729,10 @@ export async function openLibrary({ worker, pubkey, resize, done, active, paying
       go.onclick = () => {
         libraryTurn++;
         $("library").hidden = true;
-        void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, active, paying, hold, settling, done: () => {
+        void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, me, active, paying, hold, settling, done: () => {
           paying?.(false);
           if (active && !active()) return;
-          void openLibrary({ worker, pubkey, resize, done, active, paying, hold, settling });
+          void openLibrary({ worker, pubkey, resize, me, done, active, paying, hold, settling });
         } });
       };
       row.append(what, go);

@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The price, the seller, the payer and Pay stay in sight
+
+- While a purchase is read, a foot at the bottom keeps the whole price, who gets it, who pays, "Don't buy" and "Pay" in
+  sight, and shows when more is behind it. Who pays is new there: the account as BitLogin knows it (docs/paying.md PY17).
+- Pay does nothing unless price, seller and payer are in the frame at that press.
+- A page showing the panel for a purchase may give its frame a `max-height`, of 200 px or more.
+
 ## Unreleased · The recovery phrase can be saved as a text file
 
 - At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read

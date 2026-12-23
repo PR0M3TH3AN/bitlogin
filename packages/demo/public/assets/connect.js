@@ -1205,6 +1205,8 @@ const askPay = async () => {
     done: (paid) => void answered(!paid ? null : paid.declined ? DECLINED : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
   });
 };
+/** Who pays, for the question about a purchase: as this page itself knows them, never in a site's words (PY17). */
+const payer = () => ({ now: () => ({ npub: who.npub, name: profile?.name || who.name || "", picture: profile?.picture || "" }), changed: () => profileLoaded });
 /**
  * A site asked to buy something (docs/paying.md). BitLogin runs the whole purchase here, as the buyer: the site
  * named a listing and nothing else, and learns the receipt.
@@ -1224,6 +1226,7 @@ const askBuy = async () => {
     pubkey: buyer,
     resize: (size) => toClient({ t: "size", size }),
     request: { site: question.site, listing: question.ask.listing },
+    me: payer(),
     // "Try again" starts from a new worker, so whatever was wrong with this one isn't met again.
     again: () => {
       endWorker(session);
@@ -1344,7 +1347,7 @@ const askGuests = async () => {
 const ownPayment = () => {
   const what = {};
   const mine = showing;
-  return { active: () => mine === showing, settling, hold: holdPayment, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
+  return { me: payer(), active: () => mine === showing, settling, hold: holdPayment, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
 };
 const showLibrary = async () => {
   $("account").hidden = true;

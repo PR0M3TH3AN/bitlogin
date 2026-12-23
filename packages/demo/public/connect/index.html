@@ -450,6 +450,7 @@
     </div>
     <div data-shop="loading"><p id="shop-loading" class="ecash-waiting" role="status">Looking up what is for sale.</p></div>
     <div data-shop="confirm" class="approval-transaction" hidden>
+      <div id="shop-detail" class="shop-detail">
       <div class="shop-product">
         <h1>Buy this?</h1>
         <p id="shop-title" class="shop-title"></p>
@@ -458,12 +459,22 @@
         <p id="shop-seller-key" class="connect-key"></p>
       </div>
       <div class="shop-payment">
-        <p class="ecash-figure"><span id="shop-price">0</span> <span class="ecash-unit">sats</span></p>
         <dl id="shop-lines" class="ecash-lines"></dl>
         <p class="ecash-plain">You get a receipt, signed by <span id="shop-service"></span> and kept with your account. <span id="shop-lasts"></span></p>
-        <p id="shop-short" class="connect-warning" hidden></p>
         <p id="shop-finish-words" class="ecash-plain" hidden></p>
         <p class="connect-small">A Lightning payment can't be taken back. A refund is the seller's to give.</p>
+      </div>
+      </div>
+      <!-- Always in sight, however short the frame: how much, to whom, from whom, and the two answers (docs/paying.md PY17). -->
+      <div id="shop-foot" class="shop-foot">
+        <div class="shop-sum">
+          <p class="shop-total"><strong><span id="shop-price">0</span> sats</strong> <span id="shop-fees" class="shop-fees" hidden></span></p>
+          <dl class="shop-parties">
+            <div id="shop-payee"><dt>To</dt><dd><bdi id="shop-to"></bdi> <span id="shop-to-more" hidden></span></dd></div>
+            <div id="shop-payer"><dt>From</dt><dd><span id="shop-me-pic" class="connect-avatar" aria-hidden="true"></span><bdi id="shop-me" hidden></bdi><span id="shop-me-key" class="connect-key"></span></dd></div>
+          </dl>
+        </div>
+        <p id="shop-short" class="connect-warning" role="status" hidden></p>
         <div class="cta-row">
           <button id="shop-no" class="btn secondary" type="button">Don't buy</button>
           <button id="shop-yes" class="btn primary" type="button">Pay</button>
