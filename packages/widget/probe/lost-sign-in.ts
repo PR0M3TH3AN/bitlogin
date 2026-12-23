@@ -56,7 +56,8 @@ const sitePage = `<!doctype html><meta charset="utf-8"><title>a site</title><but
     window.said.push({ ms: Math.round(performance.now() - began), t: d.t, asked: !!d.id, unlocked: d.unlocked, guest: d.guest, remembered: d.remembered, set: d.permissions ? d.permissions.sign.length : 0, familyTaken: d.familyTaken, known: !!d.known });
   });
   const sign = [1, 27300, 27302, 27303, 30004, 30078, 37300, 37305, ...(more ? [13, 10050, 22242] : [])].sort((a, b) => a - b);
-  const c = window.c = createBitLoginClient({ at: "${AT}", permissions: { name: "BitPortal", sign, appData: ["bitportal/"], read: more ? [13, 1059, 30078] : [30078] }, family: "https://*.bitblocks.network", guest: true });
+  // At BitPulse's address, BitPulse's own request (its apps/inbox/app.js): one kind, one peer, no family and no guest.
+  const c = window.c = createBitLoginClient(location.hostname.startsWith("pulse.") ? { at: "${AT}", permissions: { name: "BitPulse", sign: [27235], peers: ["79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"] } } : { at: "${AT}", permissions: { name: "BitPortal", sign, appData: ["bitportal/"], read: more ? [13, 1059, 30078] : [30078] }, family: "https://*.bitblocks.network", guest: true });
   // BitPortal's note of who is signed in, kept as keepRecord does: every tab of the site shares it.
   const keep = (s) => s.signedIn ? localStorage.setItem("note", s.pubkey) : localStorage.removeItem("note");
   // Which came first in this tab, by the clock: its own frame's word, or another tab changing the shared note.
@@ -143,6 +144,19 @@ const open = async (context: BrowserContext, messages = false, spoil = false) =>
   await page.waitForFunction(() => (window as any).up === true, undefined, { timeout: 60_000 });
   await sleep(3000);
   return page;
+};
+/** BitPulse's address: another application under the same top site, so the browser gives its frame the same store. */
+const PULSE = "https://pulse.bitblocks.network";
+const openPulse = async (context: BrowserContext) => {
+  const page = await context.newPage();
+  await page.goto(`${PULSE}/`);
+  await page.waitForFunction(() => (window as any).up === true, undefined, { timeout: 60_000 });
+  await sleep(3000);
+  return page;
+};
+const closeFamily = async (context: BrowserContext) => {
+  await context.newPage();
+  for (const p of context.pages()) if (/^https:\/\/[a-z]+\.bitblocks\.network\//u.test(p.url())) await p.close();
 };
 const allow = async (context: BrowserContext, page: Page, remember: boolean) => {
   const coming = context.waitForEvent("page", { timeout: 60_000 });
@@ -423,6 +437,53 @@ const cases: Record<string, () => Promise<unknown>> = {
       const allClosed = await look(await open(context));
       const again = await restart();
       return { ...first, afterAllClosed: allClosed, afterRestart: await look(await open(again)) };
+    }),
+  "d two addresses, a tab of the first left open: allowed at one, then at the other, then the first again; then all closed": () =>
+    inProfile(false, async (context) => {
+      const seen = async (page: Page) => ({ page: await look(page), store: await store(page) });
+      const left = await openPulse(context);
+      const one = await openPulse(context);
+      const allowedPulse = await allow(context, one, true);
+      const afterAllow = await seen(one);
+      await one.close();
+      await sleep(45_000);
+      const two = await openPulse(context);
+      const beforeTheOther = await seen(two);
+      await two.close();
+      const portal = await open(context);
+      const portalBefore = await seen(portal);
+      const allowedPortal = await allow(context, portal, true);
+      const portalAfter = await seen(portal);
+      const three = await openPulse(context);
+      const afterTheOther = await seen(three);
+      const tabLeftOpen = await look(left);
+      await closeFamily(context);
+      await sleep(60_000);
+      const pulseAllClosed = await seen(await openPulse(context));
+      return { allowedPulse, afterAllow, beforeTheOther, portalBefore, allowedPortal, portalAfter, afterTheOther, tabLeftOpen, pulseAllClosed, portalAllClosed: await seen(await open(context)) };
+    }),
+  "e two addresses, all tabs closed in between: the first again before the other is allowed, and after": () =>
+    inProfile(false, async (context) => {
+      const seen = async (page: Page) => ({ page: await look(page), store: await store(page) });
+      const allowIfAsked = async (page: Page) => ((await look(page)).now.signedIn ? "still signed in, nothing asked" : allow(context, page, true));
+      const allClosed = async () => {
+        await closeFamily(context);
+        await sleep(60_000);
+      };
+      const one = await openPulse(context);
+      const allowedPulse = await allow(context, one, true);
+      const afterAllow = await seen(one);
+      await allClosed();
+      const two = await openPulse(context);
+      const beforeTheOther = await seen(two);
+      const allowedAgain = await allowIfAsked(two);
+      await allClosed();
+      const portal = await open(context);
+      const portalBefore = await seen(portal);
+      const allowedPortal = await allow(context, portal, true);
+      await allClosed();
+      const afterTheOther = await seen(await openPulse(context));
+      return { allowedPulse, afterAllow, beforeTheOther, allowedAgain, portalBefore, allowedPortal, afterTheOther, portalAtTheEnd: await seen(await open(context)) };
     }),
   "4 remember off": () => inProfile(false, (context) => beside(context, false)),
   "5 remember on, BitLogin's lock on": () => inProfile(true, (context) => beside(context, true)),
