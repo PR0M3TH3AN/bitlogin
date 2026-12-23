@@ -11,6 +11,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { MockRelay } from "../../core/src/test-support/mockRelay.js";
 import { liveHeaders } from "../src/e2e/liveHeaders.js";
+import { startMockUnlock } from "../src/pay/mockUnlock.js";
 
 const [browserPath, label = "browser", only = ""] = process.argv.slice(2);
 if (!browserPath || !existsSync(browserPath)) throw new Error("name the browser's path");
@@ -21,6 +22,8 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const relaySet = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
 const relays = relaySet.map((r) => r.url).join(",");
+/** BitUnlock's API stood in, with pretend sats. BitLogin's pages take it only at a local address (LSI_AT, case l). */
+const unlock = await startMockUnlock({ invoice: () => "", paid: () => false }, { sandbox: true });
 const own = `<!doctype html><meta charset="utf-8"><title>BitLogin's own widget</title><bitlogin-auth vault-relays="${relays}" discovery-relays="${relays}"></bitlogin-auth><script type="module" src="/vendor/bitlogin/bitlogin.js"></script>`;
 /** BitLogin's built files at any address: null where there is none. */
 const served = (pathname: string): { headers: Record<string, string>; body: Buffer | string } | null => {
@@ -29,7 +32,7 @@ const served = (pathname: string): { headers: Record<string, string>; body: Buff
   const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
   if (!existsSync(file)) return null;
   let body: Buffer | string = readFileSync(file);
-  if (relative.endsWith("/index.html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+  if (relative.endsWith("/index.html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}" data-listing-relays="${relays}" data-unlock-service="${unlock.named}">`);
   return { headers: { ...liveHeaders(pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }, body };
 };
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -42,7 +45,7 @@ await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
  * BitLogin's own address by name, as people have it, answered from this build by the browser's own route and never by the
  * live site (no name outside this machine is found). LSI_LOCAL=1 puts it at localhost instead, to tell the two apart.
  */
-const AT = !process.env.LSI_LOCAL ? "https://bitlogin.network" : `http://localhost:${(server.address() as { port: number }).port}`;
+const AT = process.env.LSI_AT ? process.env.LSI_AT : !process.env.LSI_LOCAL ? "https://bitlogin.network" : `http://localhost:${(server.address() as { port: number }).port}`;
 
 /** BitPortal's own request (src/shared/session.ts, permissionsFor), with "messages" where the address says so. */
 const sitePage = `<!doctype html><meta charset="utf-8"><title>a site</title><button id="in">Sign in with BitLogin</button><script type="module">
@@ -678,36 +681,103 @@ cases["i a frame of the page's own family against one of another, by made-up nam
     return { first, otherAddressOfTheFamily, allClosed, afterRestartWithNothingOpen, ownPageOfTheSameFamily: await canKeep(alone, `${near}/keep`) };
   });
 
-/** Only for a build that has it (BITLOGIN_PANEL_DIST): allowed, all closed, and one press at the site. */
-cases["j all closed, then one press at the site"] = () =>
+/** One press at the site after all was closed, watched until BitLogin's window closes or puts the whole question. */
+const onePress = async (context: BrowserContext, back: Page) => {
+  await back.bringToFront();
+  const coming = context.waitForEvent("page", { timeout: 60_000 });
+  await back.locator("#in").click();
+  const win = await coming;
+  const said: string[] = [];
+  let question = false;
+  const began = Date.now();
+  while (!win.isClosed() && Date.now() - began < 40_000) {
+    const now = await win.evaluate(() => ({ words: document.getElementById("status")?.textContent ?? "", asks: document.getElementById("ask-app")?.hidden === false })).catch(() => null);
+    if (now?.words && !said.at(-1)?.endsWith(now.words)) said.push(`${Math.round((Date.now() - began) / 10) / 100} s: ${now.words}`);
+    if (now?.asks) {
+      question = true;
+      break;
+    }
+    await sleep(50);
+  }
+  const seconds = Math.round((Date.now() - began) / 100) / 10;
+  await sleep(1500);
+  const closed = win.isClosed();
+  if (!closed) await win.close();
+  return { windowSaid: said, wholeQuestionShown: question, windowClosedItself: closed, seconds, afterwards: await look(back) };
+};
+const allGone = async (context: BrowserContext) => {
+  await closeFamily(context);
+  await sleep(60_000);
+  const back = await open(context);
+  return { back, lost: await look(back) };
+};
+
+/** Only for a build that has it (BITLOGIN_PANEL_DIST): allowed, all closed, and one press at the site; again, with one relay of three silent. */
+cases["j all closed, then one press at the site; the same with one silent relay"] = () =>
   inProfile(false, async (context) => {
     const page = await open(context);
     const allowed = await allow(context, page, true, true);
     const before = await look(page);
-    await closeFamily(context);
-    await sleep(60_000);
-    const back = await open(context);
-    const lost = await look(back);
-    await back.bringToFront();
-    const coming = context.waitForEvent("page", { timeout: 60_000 });
-    await back.locator("#in").click();
-    const win = await coming;
-    const said: string[] = [];
-    let question = false;
-    const began = Date.now();
-    while (!win.isClosed() && Date.now() - began < 40_000) {
-      const now = await win.evaluate(() => ({ words: document.getElementById("status")?.textContent ?? "", asks: document.getElementById("ask-app")?.hidden === false })).catch(() => null);
-      if (now?.words && said.at(-1) !== now.words) said.push(now.words);
-      if (now?.asks) {
-        question = true;
-        break;
-      }
-      await sleep(100);
-    }
-    const seconds = Math.round((Date.now() - began) / 1000);
-    await sleep(1500);
-    return { allowed, before, lost, windowSaid: said, wholeQuestionShown: question, windowClosedItself: win.isClosed(), seconds, afterwards: await look(back), newTab: await look(await open(context)) };
+    const one = await allGone(context);
+    const first = await onePress(context, one.back);
+    const newTab = await look(await open(context));
+    const two = await allGone(context);
+    relaySet[2]!.stalled = true;
+    const silent = await onePress(context, two.back).finally(() => (relaySet[2]!.stalled = false));
+    return { allowed, before, lost: one.lost, first, newTab, lostAgain: two.lost, oneSilentRelay: silent };
   });
+
+/** The same build, with LSI_AT=https://localhost: something bought there, all closed, one press, and whether it is known. */
+if (AT === "https://localhost")
+  cases["l bought there, all closed, one press: is it still known"] = () =>
+    inProfile(false, async (context) => {
+      const page = await open(context);
+      const allowed = await allow(context, page, true, true);
+      const lamp = unlock.listing({ d: "a-lamp", priceSats: 500, title: "A lamp" });
+      await Promise.all(
+        relaySet.map(
+          ({ url }) =>
+            new Promise<void>((ok, no) => {
+              const socket = new WebSocket(url);
+              socket.onerror = () => no(new Error("the stand-in relay refused a connection"));
+              socket.onopen = () => socket.send(JSON.stringify(["EVENT", lamp.event]));
+              socket.onmessage = () => (socket.close(), ok());
+            })
+        )
+      );
+      const have = (on: Page) =>
+        on.evaluate(
+          ({ l, origin }) =>
+            Promise.race([
+              new Promise<string>((ok) => {
+                const id = crypto.randomUUID();
+                addEventListener("message", (e) => e.origin === origin && e.data?.id === id && ok(e.data.t));
+                for (const f of document.querySelectorAll("iframe")) if (f.src.startsWith(`${origin}/signer/`)) f.contentWindow!.postMessage({ nswp: "nswp-signer", v: 1, id, t: "have", listing: l }, origin);
+              }),
+              new Promise<string>((ok) => setTimeout(() => ok("no answer"), 5000))
+            ]),
+          { l: lamp.coordinate, origin: AT }
+        );
+      const beforeBuying = await have(page);
+      await page.evaluate((l) => {
+        const button = document.body.appendChild(document.createElement("button"));
+        button.id = "buy";
+        button.onclick = () => void (window as any).c.buy(l);
+      }, lamp.coordinate);
+      const coming = context.waitForEvent("page", { timeout: 60_000 });
+      await page.locator("#buy").click();
+      const shop = await coming;
+      await shop.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+      await sleep(1500);
+      await shop.locator("#shop-yes").click();
+      let bought = "none";
+      for (let i = 0; i < 60 && bought !== "receipt"; i++) (await sleep(500), (bought = await have(page)));
+      await sleep(3000);
+      const gone = await allGone(context);
+      const knownWhileSignedOut = await have(gone.back);
+      const pressed = await onePress(context, gone.back);
+      return { allowed, beforeBuying, bought, lost: gone.lost, knownWhileSignedOut, pressed, knownAfterThePress: await have(gone.back) };
+    });
 
 const report: Record<string, unknown> = { browser: label };
 for (const [name, run] of Object.entries(cases)) {
@@ -722,5 +792,6 @@ for (const [name, run] of Object.entries(cases)) {
   writeFileSync(`lost-sign-in-${label}.json`, JSON.stringify(report, null, 1));
 }
 server.close();
+await unlock.close();
 await Promise.all(relaySet.map((r) => r.close()));
 process.exit(0);
