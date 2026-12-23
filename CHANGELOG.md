@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A button shows when a press on it counts
+
+- BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand
+  slightly faded for that time and come up to full when they work. Hosted pages only: nothing to re-vendor.
+
 ## Unreleased · The price, the seller, the payer and Pay stay in sight
 
 - While a purchase is read, a foot at the bottom keeps the whole price, the item, who gets it, who pays, "Don't buy" and

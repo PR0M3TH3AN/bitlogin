@@ -179,3 +179,10 @@ html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not(
 #public-profile .profile-before::before { content:"Before  ·  "; color:#b2c7df; }
 #public-profile .profile-after { margin:.4rem 0 .65rem; padding:.52rem .75rem; }
 #public-profile strong { margin:.6rem 0 .2rem; }
+
+/* A press here doesn't count yet (press-guard.js): in a panel every button, elsewhere a question's own yes. The words
+   stay readable, nothing moves, and it comes up to full once a press counts. */
+.btn[data-held]:not(:disabled), html[data-held] body.panel button:not(:disabled) { opacity: .7; }
+.btn.primary[data-held]:not(:disabled), html[data-held] body.panel .btn.primary:not(:disabled) { opacity: .8; filter: saturate(.5); }
+.panel-close { transition: opacity .15s ease; }
+@media (prefers-reduced-motion: reduce) { .btn, .panel-close { transition: none; } }

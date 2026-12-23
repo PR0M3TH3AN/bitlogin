@@ -4,6 +4,7 @@
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
+import { showHeld, TOO_SOON_MS } from "./press-guard.js";
 import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
@@ -12,14 +13,16 @@ if (inHeadsetBrowser(navigator.userAgent)) document.documentElement.classList.ad
 const $ = (id) => document.getElementById(id);
 followReviewDetails(document);
 const STEPS = ["step-out", "step-holding", "step-code", "step-qr", "step-number", "step-type", "step-create", "step-secure", "step-ask"];
+/** Every button in these is held for its first moments, and shows it (press-guard.js). */
+const HELD_STEPS = new Set(["step-holding", "step-number", "step-type", "step-create", "step-ask"]);
 /** The press guard, as on Allow: a button shown less than this long ago does nothing (a tap meant for what was there). */
-const GUARD_MS = 900;
 let shownAt = 0;
 const show = (step) => {
   for (const id of STEPS) $(id).hidden = id !== step;
-  shownAt = Date.now();
+  shownAt = performance.now();
+  if (HELD_STEPS.has(step)) showHeld(shownAt, ...$(step).querySelectorAll("button.btn"));
 };
-const shownLongEnough = () => Date.now() - shownAt >= GUARD_MS;
+const shownLongEnough = () => performance.now() - shownAt >= TOO_SOON_MS;
 const say = (text) => {
   $("said").textContent = text;
   $("said").hidden = !text;

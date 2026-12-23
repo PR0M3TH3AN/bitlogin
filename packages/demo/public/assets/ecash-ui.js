@@ -2,6 +2,8 @@
 // is bitlogin-ecash.js, loaded only when a wallet is opened, and the worker keeps what it holds.
 //
 // Nothing a mint, a token or an invoice says is ever put on the page as markup: every word is written as text.
+import { showHeld, TOO_SOON_MS } from "./press-guard.js";
+
 const $ = (id) => document.getElementById(id);
 const sats = (n) => `${Number(n).toLocaleString()} ${n === 1 ? "sat" : "sats"}`;
 const host = (url) => {
@@ -12,8 +14,6 @@ const host = (url) => {
     return url;
   }
 };
-/** A press sooner than a person could have read the amount is ignored, as Allow is. */
-const TOO_SOON_MS = 900;
 /** How long the mint is waited for on one payment, as a purchase waits (pay/unlock.ts): past it, it isn't known. */
 const PAY_WAIT_MS = 90_000;
 const answersWithin = (work, ms) =>
@@ -301,6 +301,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       $("ecash-trial-yes").textContent = "Test this mint";
       show("trial");
       trialAt = performance.now();
+      showHeld(trialAt, $("ecash-trial-yes"));
     };
     return [line, testIt];
   };
@@ -459,6 +460,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     show("confirm");
     resize("menu");
     askedAt = performance.now();
+    showHeld(askedAt, $("ecash-pay-yes"));
   };
 
   $("ecash-pay-yes").onclick = async () => {
