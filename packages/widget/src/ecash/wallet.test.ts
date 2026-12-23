@@ -185,18 +185,62 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       }
     });
 
-    it("a payment its own page finished, with only its note left behind, isn't said twice", async () => {
-      const { store } = await funded(20, first);
+    it("a payment its own page finished, with only its note left behind, isn't said twice: change held, change spent, or none", async () => {
+      for (const how of ["held", "spent", "none"] as const) {
+        const { store, events, signer } = await funded(how === "none" ? 12 : 40, first);
+        const now = () => Date.now() / 1000 + 3600;
+        const lines = () => [...events.values()].filter((e) => e.kind === 7376).map((e) => readHistory(signer.nip44Decrypt(signer.getPublicKey(), e.content))!).filter((line) => line.direction === "out").length;
+        const page: EcashStore = { ...store, begun: (change) => (change.done?.length ? Promise.reject(new Error("closed")) : store.begun!(change)) };
+        const wallet = createEcashWallet(page);
+        await wallet.open();
+        const reached = globalThis.fetch;
+        // A mint that keeps the whole reserve has no change to give.
+        if (how === "none")
+          globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const said = await reached(input, init);
+            const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+            if (path === "/v1/melt/bolt11") return new Response(JSON.stringify({ ...((await said.json()) as object), change: [] }), { status: said.status, headers: { "content-type": "application/json" } });
+            if (path === "/v1/restore") return new Response(JSON.stringify({ outputs: [], signatures: [] }), { status: 200, headers: { "content-type": "application/json" } });
+            return said;
+          }) as typeof fetch;
+        try {
+          await wallet.pay(await wallet.quote(first.invoice(10)));
+          let paid = 1;
+          if (how === "spent") {
+            const rest = createEcashWallet({ ...store, begun: undefined });
+            await rest.open({ check: false });
+            while (rest.balance() > 4) {
+              await rest.pay(await rest.quote(first.invoice(rest.balance() >= 12 ? 10 : rest.balance() - 2)));
+              paid++;
+            }
+          }
+          expect(lines(), how).toBe(paid);
+          expect(await store.begun!({}), how).not.toHaveLength(0);
+          const again = createEcashWallet(store, { now });
+          await again.open();
+          await again.mended();
+          expect([again.settled(), lines(), (await store.begun!({})).filter((one) => one.quote)], how).toEqual([0, paid, []]);
+        } finally {
+          globalThis.fetch = reached;
+        }
+      }
+    });
+
+    it("an opening cut off after it wrote the line doesn't write it again at the next", async () => {
+      const { store } = await cut(20);
+      first.settlePending();
       const now = () => Date.now() / 1000 + 3600;
-      const page: EcashStore = { ...store, begun: (change) => (change.done?.length ? Promise.reject(new Error("closed")) : store.begun!(change)) };
-      const wallet = createEcashWallet(page);
-      await wallet.open();
-      await wallet.pay(await wallet.quote(first.invoice(10)));
+      const lines: number[] = [];
+      const seen: EcashStore = { ...store, roll: (roll, sealed) => (roll.history && lines.push(roll.history.amount), store.roll(roll, sealed)) };
+      const closed = createEcashWallet({ ...seen, begun: (change) => (change.done?.length ? Promise.reject(new Error("closed")) : store.begun!(change)) }, { now });
+      await closed.open();
+      await closed.mended();
+      expect(lines).toEqual([12]);
       expect(await store.begun!({})).not.toHaveLength(0);
-      const again = createEcashWallet(store, { now });
+      const again = createEcashWallet(seen, { now });
       await again.open();
       await again.mended();
-      expect([again.balance(), again.settled(), await store.begun!({})]).toEqual([9, 0, []]);
+      expect([lines, again.settled(), again.balance(), await store.begun!({})]).toEqual([[12], 0, 8, []]);
     });
 
     it("what a mint says of records a payment has replaced meanwhile is not written over that payment", async () => {

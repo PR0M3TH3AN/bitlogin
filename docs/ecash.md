@@ -120,7 +120,8 @@ and on **Pay** the mint pays the invoice. The site then hears
   are written down in this browser before the payment is sent. Which proofs are held is asked of the mint, so another
   device leaves them out too. Each opening asks again: paid, the sats are gone and any change is fetched; unpaid, they
   are free. One found paid is said once on the wallet's first screen, and leaves a line of history (kind 7376) like any
-  other: what left the wallet, less the change. A note written before this version has no amount, so its payment has no
+  other: what left the wallet, less the change. The note is marked before the line is written, so a page that closes in
+  between leaves the line out rather than having it written twice. A note written before this version has no amount, so its payment has no
   such line.
 - **Looked at again,** an open wallet with sats that wait asks their mint once. There is no timer.
 - **A payment at a mint that doesn't answer** is asked about at each opening, and its note let go 30 days after it was
