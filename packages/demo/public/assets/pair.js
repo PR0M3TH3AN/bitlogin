@@ -364,7 +364,8 @@ const ask = () => {
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
   // VR way: two presses of equal weight, no default. Sign-in waits until one is pressed.
-  const offerVr = vrOn && !!offer.to && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
+  // Beside an application's set only where a family can be chosen: the set and VR way are two grants, at two names.
+  const offerVr = vrOn && !!offer.to && (!app || offerFamily) && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
   vrChoice = offerVr ? null : "out";
   $("ask-vr").hidden = !offerVr;
   if (offerVr) {
@@ -378,13 +379,30 @@ const ask = () => {
   show("step-ask");
 };
 
+/** The worker's own words where this phone's account was itself handed over (cryptoWorker.ts, pairAnswer). */
+const NEEDS_PASSWORD = "Sign in to BitLogin on this phone with your password first.";
+/** How long the device is given to be told that this phone gave up, before this page says so. */
+const TELL_END_MS = 8_000;
+
 const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
   show(null);
   say("Signing the device in.");
   try {
     const inVr = vrChoice === "inside";
-    const { device, deviceKey, account } = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
+    let sent;
+    try {
+      sent = await worker.pairAnswer(offer.id, number, asFamily ? family : undefined, inVr);
+    } catch (err) {
+      // Nothing went out. The device is told this phone has given up, so it stops waiting, and why is said here.
+      await within(worker.pairEnd(offer.id, true), TELL_END_MS).catch(() => {});
+      return end(
+        err?.message === NEEDS_PASSWORD
+          ? `${NEEDS_PASSWORD} Nothing was signed in.`
+          : `This phone couldn't make the sign-in, so nothing was sent and nothing was signed in. Start again on the other device.${inVr ? ` If this comes back, choose "${VR_CHOICES.out.label}".` : ""}`
+      );
+    }
+    const { device, deviceKey, account } = sent;
     // The whole account alone: nothing to record under Sites you allowed, which lists sites' grants. The device says
     // whether it took it.
     if (offer.account && !offer.to) {
@@ -423,7 +441,8 @@ const answer = async (asFamily) => {
           : `Sent, but the device hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
     );
   } catch {
-    end("That didn't work, and nothing was signed in. Start again on the other device.");
+    // Past this the sign-in has gone out: never said as if it hadn't.
+    end("The sign-in was sent, but this phone couldn't follow how it ended. Look at the other device: it says whether it is signed in.");
   }
 };
 $("ask-family").addEventListener("click", () => void answer(true));
@@ -445,11 +464,16 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     $("vr-line").textContent = choice === "inside" ? VR_CHOICES.inside.line : VR_CHOICES.out.line;
     // An application in these worlds that has, or is later given, its own permissions has both: named, before the press.
     const apps = choice === "inside" ? knownAppsIn(family && knownFamily(family) ? family : undefined) : [];
-    $("vr-apps").hidden = apps.length === 0;
-    $("vr-apps").textContent = apps.length ? VR_WITH_SET.pairing(apps) : "";
+    // Where this very press allows the application here its set, that is said first, in the window's own words.
+    const here = choice === "inside" && offer.wants ? knownAppName(offer.site) ?? offer.site : "";
+    const others = apps.filter((name) => name !== here);
+    const words = [here ? VR_WITH_SET.allow(here) : "", others.length ? VR_WITH_SET.pairing(others) : ""].filter(Boolean).join(" ");
+    $("vr-apps").hidden = !words;
+    $("vr-apps").textContent = words;
     $("ask-family").disabled = false;
-    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be.
-    $("ask-site-only").disabled = choice === "inside" && knownAppName(offer.site) === null;
+    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
+    // application's set: one address keeps one grant.
+    $("ask-site-only").disabled = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
   });
 }
 

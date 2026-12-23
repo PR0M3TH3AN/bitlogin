@@ -280,6 +280,9 @@ interface SessionState {
   deviceGrant: NostrEvent | null;
   /** VR way, chosen at the pairing: the wallet's and the files' own actions are open to this signer frame too. */
   vr: boolean;
+  /** The set an application at this site was allowed in the same press as VR way: kept as its own grant, by `signerKeep`,
+   *  and used by nothing in this session. Null once kept, and in every other session. */
+  beside: AppPermissions | null;
   /** For a signer-only session serving a world: what the user let it do beyond a note and a reaction, by name. */
   more: readonly string[];
 }
@@ -313,6 +316,7 @@ const session: SessionState = {
   device: null,
   deviceGrant: null,
   vr: false,
+  beside: null,
   more: []
 };
 
@@ -729,6 +733,7 @@ function clearSession(): void {
   session.device = null;
   session.deviceGrant = null;
   session.vr = false;
+  session.beside = null;
   session.more = [];
   if (session.pendingRecovery) {
     session.pendingRecovery.recoveryPrivateKey.fill(0);
@@ -1630,6 +1635,30 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
             now
           )) && kept;
       }
+      // The application at this address, allowed on the phone in the same press as VR way (docs/vr-way.md): its own
+      // grant beside the family's, as `vrAllowApp` writes it after a press in VR. Never in this session.
+      const beside = session.beside;
+      session.beside = null;
+      if (kept && beside && session.vr && session.family && !session.deviceGrant && mayHold(p.site, beside)) {
+        await saveSignerGrant(
+          store,
+          {
+            site: p.site,
+            everydayPrivateKey,
+            until: p.until,
+            ...(p.name ? { name: p.name } : {}),
+            ...(session.profile ? { profile: session.profile } : {}),
+            at: session.grantAt ?? Math.floor(now),
+            ...(session.relays.length ? { relays: session.relays } : {}),
+            signed: [],
+            memberOf: session.family,
+            ...(session.device ? { device: session.device } : {}),
+            permissions: beside,
+            signedSensitive: []
+          },
+          now
+        );
+      }
       return { kept };
     }
 
@@ -2277,7 +2306,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         pairedOffer = pageOffer;
         pageOffer = null;
       }
-      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.failed ? { failed: true } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
     }
     // Way 1, after the hand-off: whether the world took the grant, told to the phone that sent it, so the phone says
     // "Signed in on the headset" rather than "Sent." (2026-12-07). Once; the key is wiped after.
@@ -2454,7 +2483,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const offer = phonePaired?.offers.get(String((payload as { offer?: unknown }).offer ?? ""));
       if (!phonePaired || !offer) throw new Error("That headset isn't being paired here.");
       if (action === "pairEnd") {
-        await phonePaired.phone.end(offer);
+        await phonePaired.phone.end(offer, (payload as { failed?: unknown }).failed === true);
         phonePaired = null;
         return {};
       }
@@ -2519,7 +2548,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       try {
         // The application's set, where the offer carried one and the phone showed it before this Allow: the world is
         // then signed in for all it asked, with nothing more to allow in the headset. Never with a headset's own key.
-        const app = offer.wants && offer.to && !own ? { site: offer.site, permissions: offer.wants } : undefined;
+        // With VR way the set isn't this grant's: it goes beside it, and the headset keeps two (docs/vr-way.md).
+        const app = offer.wants && offer.to && !own && !vr ? { site: offer.site, permissions: offer.wants } : undefined;
         // The whole account, beside the world's grant or alone, sealed to the page's own worker's key (W1).
         const accountSealed =
           offer.account && offer.page && whole
@@ -2553,7 +2583,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           relays: session.relays,
           device,
           ...(deviceGrant ? { deviceGrant } : {}),
-          ...(vr ? { vr: true } : {})
+          ...(vr ? { vr: true, ...(offer.wants ? { beside: offer.wants } : {}) } : {})
         });
         await phonePaired.phone.answer(offer, sealed, accountSealed);
         }
@@ -2868,11 +2898,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.device = opened.device ?? null;
       session.deviceGrant = opened.deviceGrant ?? null;
       session.vr = opened.vr === true;
+      session.beside = opened.beside ?? null;
       session.more = opened.deviceGrant ? [] : opened.more;
       return {
         everydayPublicKey: session.signer.getPublicKey(),
         ...(opened.deviceGrant ? { deviceGrant: opened.deviceGrant, identity: opened.deviceGrant.pubkey } : {}),
         ...(opened.vr ? { vr: true } : {}),
+        ...(opened.beside ? { beside: true } : {}),
         ...(opened.app ? { app: opened.app } : {}),
         ...(opened.site ? { site: opened.site } : {}),
         ...(opened.profile ? { profile: opened.profile } : {}),

@@ -131,6 +131,17 @@ describe("VR way in the hand-off and the worker", () => {
     const portal = "https://portal.bitblocks.network";
     expect(openAppHandoff(seal({ site: portal, remember: true, family: "https://*.bitblocks.network", vr: true }), recipient)).toMatchObject({ vr: true, app: null, site: portal });
     expect(() => sealHandoff(generatePrivateKey(), to, generatePrivateKey(), { site: portal, permissions: { sign: [27300] } }, { site: portal, remember: true, family: "https://*.bitblocks.network", vr: true })).toThrow("VR way isn't offered for this.");
+    // Allowed in the same press on the phone, the set goes beside it: opened apart, never as this session's own.
+    const family = "https://*.bitblocks.network";
+    const set = { name: "BitPortal", sign: [1, 27300] };
+    const opened = openAppHandoff(seal({ site: portal, remember: true, family, vr: true, beside: set }), recipient);
+    expect(opened).toMatchObject({ vr: true, app: null, site: portal, family, beside: { sign: [1, 27300] } });
+    // Only with VR way, only for a family that is kept, and only a set the site may hold.
+    expect(() => seal({ site: portal, remember: true, family, beside: set })).toThrow("may be given");
+    expect(() => seal({ site: portal, remember: true, vr: true, beside: set })).toThrow("may be given");
+    expect(() => seal({ site: portal, visitOnly: true, remember: true, family, vr: true, beside: set })).toThrow();
+    expect(() => seal({ site: portal, remember: true, family, vr: true, beside: { sign: "all" } })).toThrow("may be given");
+    expect(() => seal({ site: "https://w1.bitblocks.network", remember: true, family, vr: true, beside: { sign: [27300] } })).toThrow("may be given");
     // A site BitLogin doesn't know, or anything but `true`: refused whole.
     expect(() => seal({ site: "https://stranger.example", remember: true, vr: true })).toThrow();
     expect(() => seal({ site: "https://w1.bitblocks.network", remember: true, family: "https://*.bitblocks.network", vr: "yes" })).toThrow();

@@ -139,7 +139,7 @@ export interface HeadsetPairing {
   readonly code: string;
   /** When it stops being offered, in seconds. */
   readonly expires: number;
-  state(): { status: HeadsetStatus; number?: number; opened?: Opened; sealed?: SealedHandoff; /** The whole account, sealed to this page's own worker's key (W1), where the offer asked for it and the phone sent it. */ account?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
+  state(): { status: HeadsetStatus; number?: number; /** Ended by a phone that couldn't finish, after its person's yes. */ failed?: boolean; opened?: Opened; sealed?: SealedHandoff; /** The whole account, sealed to this page's own worker's key (W1), where the offer asked for it and the phone sent it. */ account?: SealedHandoff; /** Once picked: the phone's throwaway key, which the guest's phrase is sealed to. */ phone?: string };
   /** A note to the phone that typed the right number, and to no other: the guest's phrase, sealed to its key. */
   send(content: string): Promise<void>;
   /** Stop: the one-time key is dropped, and nothing more is heard. */
@@ -201,6 +201,8 @@ export async function startHeadsetPairing(opts: {
   const pool = new RelayPool([...opts.relayUrls]);
   let status: HeadsetStatus = "waiting";
   let number: number | undefined;
+  /** Ended by a phone that said it couldn't finish. */
+  let failed = false;
   let opened: Opened | undefined;
   let kept: SealedHandoff | undefined;
   let keptAccount: SealedHandoff | undefined;
@@ -332,7 +334,10 @@ export async function startHeadsetPairing(opts: {
       ending = setTimeout(() => stop("expired"), CREATE_WAIT_SEC * 1000);
       return;
     }
-    if (said.end === true && event.pubkey === phone) stop("ended");
+    if (said.end === true && event.pubkey === phone) {
+      if ((said as { failed?: unknown }).failed === true && (status === "found" || status === "picked")) failed = true;
+      stop("ended");
+    }
   });
   offer();
   timer = setInterval(offer, opts.republishMs ?? 2000);
@@ -341,7 +346,7 @@ export async function startHeadsetPairing(opts: {
   return {
     code,
     expires,
-    state: () => ({ status, ...(number !== undefined ? { number } : {}),  ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(keptAccount ? { account: keptAccount } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
+    state: () => ({ status, ...(number !== undefined ? { number } : {}), ...(failed ? { failed: true } : {}), ...(opened ? { opened } : {}), ...(kept ? { sealed: kept } : {}), ...(keptAccount ? { account: keptAccount } : {}), ...(status === "picked" && phone ? { phone } : {}) }),
     async send(content) {
       if (status !== "picked" || !phone) throw new Error("No phone typed this headset's number.");
       const event = signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [["p", phone], ["expiration", String(now() + ANSWER_TTL_SEC)]], content });
@@ -369,8 +374,8 @@ export interface PhonePairing {
   find(code: string, opts?: { waitMs?: number; settleMs?: number }): Promise<PairOffer[]>;
   /** Tell the headset a number to show, with the code it shows (sealed to its key), and say the number here: the person taps the same. */
   found(offer: PairOffer): Promise<number>;
-  /** A wrong tap, or "Not this one": the headset stops. */
-  end(offer: PairOffer): Promise<void>;
+  /** A wrong tap, or "Not this one": the headset stops. `failed`: the person said yes, and this phone couldn't do it. */
+  end(offer: PairOffer, failed?: boolean): Promise<void>;
   /** The sealed hand-off, to the headset's one-time key; and the whole account, sealed to its page's own key (W1). */
   answer(offer: PairOffer, sealed: SealedHandoff | null, account?: SealedHandoff): Promise<void>;
   /**
@@ -513,8 +518,8 @@ export function phonePairing(opts: { relayUrls: readonly string[] }): PhonePairi
       await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ found: n, code })), FOUND_REPEAT_MS);
       return n;
     },
-    async end(offer) {
-      await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ end: true })));
+    async end(offer, failed = false) {
+      await note(offer, signer.nip44Encrypt(offer.key, JSON.stringify({ end: true, ...(failed ? { failed: true } : {}) })));
     },
     async answer(offer, sealed, account) {
       await listenForOutcome(offer).catch(() => {});

@@ -150,6 +150,13 @@ application's page may hold two of BitLogin's signers, and so both.
 - So a page at a known application's address that declares no set, kit or not, gets what a family site gets and
   nothing of the application's. A frame is the application only from the moment its page declares a set that
   address may hold; until then it too is a site of the family.
+- **Both from one press on the phone (2026-12-22).** Where the offer carries the application's set and the person
+  chooses BitLogin inside VR, the phone's one Allow gives both, as it shows them. The hand-off is the family's, with VR
+  way and no set; the set is sealed in it apart (`beside`). The headset's worker keeps two grants: the family's with VR
+  way, and the application's own at its address, as `vrAllowApp` writes it. No session holds both. The phone says the
+  Allow screen's words for it before the press. One address keeps one grant, so with a set "inside VR" goes with the
+  family only: "Just this site" can't be pressed, and where no family can be kept (the lock is on) the choice isn't
+  offered.
 - Each keeps the other's grant whole: a family sign-in never deletes the application's set, and an application
   allowed with its family leaves the family's grant of the same account as it stands.
 - **Where two signers are on a page:** the sign-in window answers the one with something to put (a question, or a

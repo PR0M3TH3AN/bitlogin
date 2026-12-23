@@ -415,7 +415,7 @@ const look = async () => {
   if (now.status === "ended" || now.status === "expired" || now.status === "paired") {
     $("step-code").hidden = true;
     $("scan-number-line").hidden = true;
-    say(now.status === "expired" ? (creating ? "This ran out of time. Your guest account is as it was." : "The code ran out. Nothing was signed in.") : creating ? "The phone said no, or the number typed there wasn't this page's. Your guest account is as it was." : "The phone said no, so nothing was signed in.");
+    say(now.status === "expired" ? (creating ? "This ran out of time. Your guest account is as it was." : "The code ran out. Nothing was signed in.") : creating ? "The phone said no, or the number typed there wasn't this page's. Your guest account is as it was." : now.failed ? "Your phone couldn't finish it, so nothing was signed in. Your phone says why. Press Show a new code to try again." : "The phone said no, so nothing was signed in.");
     $("again").hidden = false;
     return;
   }

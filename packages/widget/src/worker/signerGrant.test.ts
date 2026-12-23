@@ -241,6 +241,13 @@ describe("which grant a signer frame takes up at an application's address (the r
     expect(keep).toContain("if (standing && getPublicKeyHex(standing.everydayPrivateKey) === getPublicKeyHex(everydayPrivateKey)) continue;");
     // VR way is written only from a session that has it, and an application's session never does (handoff.ts).
     expect(keep).toContain("...(session.vr ? { vr: true } : {}),");
+    // A set allowed on the phone beside VR way is written as the application's own grant, with no VR way in it, and the
+    // phone never seals both into one session.
+    const besideKept = keep.slice(keep.indexOf("const beside = session.beside;"));
+    expect(besideKept).toContain("permissions: beside,");
+    expect(besideKept).toContain("memberOf: session.family,");
+    expect(besideKept).not.toContain("vr: true");
+    expect(worker).toContain("const app = offer.wants && offer.to && !own && !vr ? {");
     const forget = worker.slice(worker.indexOf('case "signerForget"'), worker.indexOf('case "signerHold"'));
     // Forget: signing out at the address ends its own grant and the family's of the same account, so both frames.
     expect(forget).toContain("const family = session.family ?? session.memberOf ?? (same ? named! : null);");

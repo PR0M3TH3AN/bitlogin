@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · One press on the phone covers BitLogin inside VR and an application's permissions
+
+- Signing in a headset from a phone: an application's permissions and "Use BitLogin inside VR" are given together, each
+  as a grant of its own. Nothing is left to allow in the headset.
+- A phone that can't finish says why, and the headset stops waiting.
+
 ## Unreleased · The wallet leaves out sats that wait on an earlier payment
 
 - The next payment uses the others, and the page says how many wait where the rest isn't enough.

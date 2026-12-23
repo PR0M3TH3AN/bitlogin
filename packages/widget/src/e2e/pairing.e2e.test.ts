@@ -251,6 +251,23 @@ describe("pairing a headset from a phone", () => {
     }
   }, 30_000);
 
+  it("tells the headset where the phone couldn't finish, apart from a no (2026-12-22)", async () => {
+    for (const failed of [true, false]) {
+      const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300 });
+      try {
+        const phone = phonePairing({ relayUrls: urls });
+        const [offer] = await phone.find(headset.code, { waitMs: 2500, settleMs: 600 });
+        await phone.found(offer!);
+        expect(await until(() => headset.state().status === "found")).toBe(true);
+        await phone.end(offer!, failed);
+        expect(await until(() => headset.state().status === "ended")).toBe(true);
+        expect(headset.state().failed).toBe(failed ? true : undefined);
+      } finally {
+        headset.cancel();
+      }
+    }
+  }, 30_000);
+
   it("hears only the phone that found it first", async () => {
     const headset = await startHeadsetPairing({ relayUrls: urls, site: SITE, device: "a browser", republishMs: 300 });
     try {
