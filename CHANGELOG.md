@@ -6,6 +6,10 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The page head on a phone
+
+- On BitLogin's own pages the links take a line of their own on a phone, so none breaks in two or touches the name.
+
 ## Unreleased · The recovery phrase can be saved as a text file
 
 - At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read
