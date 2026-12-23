@@ -508,6 +508,77 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     }
   }, 300_000);
 
+  it("shows the buttons faded for as long as a press isn't taken, moves nothing, and never carries such a press out later", async () => {
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      // In BitLogin's frame, from the first moment Pay is drawn: what is pressed is what the shop's page asks for by name.
+      await context.addInitScript(() => {
+        if (!location.pathname.startsWith("/connect/panel/")) return;
+        const g = (id: string) => document.getElementById(id) as HTMLButtonElement;
+        const look = () => {
+          const buttons = [g("shop-no"), g("shop-yes"), g("close")];
+          return {
+            held: document.documentElement.dataset.held !== undefined || g("shop-yes").dataset.held !== undefined,
+            opacity: buttons.map((b) => Number(getComputedStyle(b).opacity)),
+            boxes: buttons.map((b) => { const r = b.getBoundingClientRect(); return [r.x, r.width, r.height].map(Math.round); }),
+            told: buttons.map((b) => [b.disabled, b.getAttribute("aria-disabled"), b.textContent]),
+            open: !g("shop").hidden
+          };
+        };
+        const seen: Record<string, unknown> = ((window as any).seen = {});
+        const wait = () => {
+          if (!g("shop-yes")?.offsetHeight) return void setTimeout(wait, 5);
+          seen.first = look();
+          if (!sessionStorage.getItem("free")) for (const b of [g("shop-yes"), g("shop-no"), g("close")]) b.click();
+          seen.pressed = look();
+          const end = () => {
+            if (look().held) return void setTimeout(end, 5);
+            seen.free = { open: look().open };
+            if (sessionStorage.getItem("free")) return g("shop-no").click();
+            setTimeout(() => (seen.later = look()), 1500);
+          };
+          end();
+        };
+        addEventListener("DOMContentLoaded", wait);
+      });
+      const page = await signedIn(context);
+      const listing = unlock.listing({ d: "held", priceSats: 500, title: "A lamp" });
+      await send(listing.event);
+      const paid = unlock.requests.length;
+      const frame = await ask(page, listing.coordinate);
+      await frame.waitForFunction(() => !!(window as any).seen.later, null, { timeout: 20_000 });
+      const { first, pressed, later } = await frame.evaluate(() => (window as any).seen);
+      expect(first.held).toBe(true);
+      for (const one of first.opacity) expect(one).toBeLessThan(0.9);
+      for (const one of first.opacity) expect(one).toBeGreaterThanOrEqual(0.7);
+      expect(later).toMatchObject({ held: false, opacity: [1, 1, 1], open: true });
+      // Nothing moved, no word changed, and a screen reader is told nothing new.
+      expect(later.boxes).toEqual(first.boxes);
+      expect(later.told).toEqual(first.told);
+      // Pay, Don't buy and the × were each pressed at once: nothing happened then, nor by itself since.
+      expect(pressed.open).toBe(true);
+      expect(await page.evaluate(() => String((window as any).result))).toBe("undefined");
+      expect(unlock.requests.slice(paid).some((r) => r.endsWith("/unlock"))).toBe(false);
+      if (SHOTS) {
+        await fit(page, [375, 650], [295, 440]);
+        for (const held of [true, false]) {
+          await frame.evaluate((on) => { if (on) document.documentElement.dataset.held = ""; else delete document.documentElement.dataset.held; }, held);
+          await page.screenshot({ path: join(SHOTS, `pay-in-view-buttons-${held ? "held" : "free"}.png`), animations: "disabled" });
+        }
+      }
+      // The next question: Don't buy, pressed the moment it stands in full, counts.
+      await frame.evaluate(() => sessionStorage.setItem("free", "1"));
+      await refuse(page, frame, "held");
+      await turn(page);
+      await page.evaluate((l) => (window as any).buy(l), listing.coordinate);
+      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 60_000 });
+      expect(await page.evaluate(() => (window as any).why)).toBe("declined");
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
   it.each([
     [20, SIZES.filter(([size]) => size === "375x650")],
     [24, SIZES.filter(([size]) => size !== "least")]

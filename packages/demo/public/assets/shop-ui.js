@@ -4,6 +4,8 @@
 // receipt with the account, and hands the site the receipt. The site never signs as the buyer and never sees the wallet.
 //
 // Nothing a listing, a seller or a service says is ever put on the page as markup: every word is written as text.
+import { showHeld, TOO_SOON_MS } from "./press-guard.js";
+
 const $ = (id) => document.getElementById(id);
 const sats = (n) => `${Number(n).toLocaleString()} ${n === 1 ? "sat" : "sats"}`;
 const host = (url) => {
@@ -13,7 +15,6 @@ const host = (url) => {
     return url;
   }
 };
-const TOO_SOON_MS = 900;
 /**
  * A local copy of BitLogin (on this machine, or a private network) may be tried against a selling service there.
  * The real address never is.
@@ -280,6 +281,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const went = { order: begun.order, paidSats: paid.sats };
     // Paid already, so a site is told that, never "no".
     moneyMoved = went;
+    showHeld(askedAt, $("shop-collect-yes"));
     $("shop-collect-no").onclick = () => finish({ unconfirmed: went });
     $("shop-collect-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -338,6 +340,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       show("held");
       resize("menu");
       const askedAt = performance.now();
+      showHeld(askedAt, $("shop-show"));
       $("shop-hide").onclick = () => finish(null);
       $("shop-show").onclick = () => performance.now() - askedAt >= TOO_SOON_MS && finish({ receipt: held.event });
       return;
@@ -529,6 +532,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     resize("tall");
     fitFoot();
     const askedAt = performance.now();
+    showHeld(askedAt, $("shop-yes"));
     // "Declined" says that nothing was paid: never where some of it was, here or in another browser.
     $("shop-no").onclick = () => finish(begunBefore || owed < plan.totalSats ? null : { declined: true });
     $("shop-wallet").onclick = () => {
