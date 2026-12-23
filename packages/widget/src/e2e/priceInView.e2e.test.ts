@@ -8,8 +8,9 @@
  * - Pay and "Don't buy" are at least 44 px tall and 8 px apart, and a press as the question appears, as the second of a
  *   double click at the shop's own button, pays nothing;
  * - in BitLogin's own window too, light and dark.
- * Three states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest,
- * "Open my wallet" in Pay's place, and an account with no name at all. newAccountBuys.e2e has the fee line as it really comes.
+ * Four states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest,
+ * "Open my wallet" in Pay's place, an account with
+ * no name at all, and a list of payments that grows while the page is open. newAccountBuys.e2e has the fee line as it really comes.
  * Every measure is soft: one run shows them all, and any of them still fails its case.
  * Stand-in relays, BitUnlock's API stood in with pretend sats, throwaway accounts. Pictures with BITLOGIN_SHOTS.
  */
@@ -288,6 +289,28 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       await fit(page, [375, 650], [295, 440]);
       frame = await ask(page, long.coordinate);
       await frame.locator("#shop-me", { hasText: "Bartholomew" }).waitFor({ state: "visible", timeout: 30_000 });
+      // As a person meets it, before any scrolling: Pay's lower edge is inside the frame, and the frame inside the window.
+      // Then the list grows while the page is open, and it still is.
+      const unscrolled = async (where: string) => {
+        const state = await seen(frame);
+        await shot(page, `375x650-${where}`);
+        const box = (await page.locator("#slot iframe").boundingBox())!;
+        const pay = (await frame.locator("#shop-yes").boundingBox())!;
+        const lines = await frame.evaluate(() => ({ scrolled: scrollY, tall: document.getElementById("shop-lines")!.getBoundingClientRect().height }));
+        expect.soft(lines.scrolled, `${where}: nothing was scrolled`).toBe(0);
+        expect.soft(pay.y + pay.height, `${where}: Pay's lower edge in the frame`).toBeLessThanOrEqual(box.y + box.height);
+        expect.soft(pay.y + pay.height, `${where}: Pay's lower edge in the window`).toBeLessThanOrEqual(650);
+        expect.soft(state.whole, `${where}: ${JSON.stringify(state)}`).toEqual(ALL);
+        expect.soft([state.behind, state.says], `${where}: more is behind, and it says so`).toEqual([true, true]);
+        return lines.tall;
+      };
+      const before = await unscrolled("before-scrolling");
+      await frame.evaluate(() => {
+        const list = document.getElementById("shop-lines")!;
+        const rows = [...list.children].map((row) => row.cloneNode(true));
+        for (let i = 0; i < 6; i++) list.append(...rows.map((row) => row.cloneNode(true)));
+      });
+      expect(await unscrolled("list-grown")).toBeGreaterThan(before * 3);
       const longHeights: Record<string, unknown> = {};
       for (const [name, window_, box] of SIZES) {
         await fit(page, window_, box);
