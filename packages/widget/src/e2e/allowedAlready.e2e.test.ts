@@ -344,10 +344,10 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await allowInFull(page);
     const first = await page.evaluate(() => (window as any).c.state().pubkey);
     await lose(page);
-    // Then the second, chosen in the window of another application.
+    // Then the second, chosen in the window of another application: never allowed, and two are kept, so it opens with the
+    // accounts to choose from.
     const other = await open(PULSE);
     const choosing = await press(other);
-    await choosing.locator("#switch-app").click();
     await choosing.locator(`#accounts [data-pubkey]:not([data-pubkey="${first}"])`).click();
     await choosing.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
     await choosing.close();
