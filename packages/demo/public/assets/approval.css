@@ -227,6 +227,65 @@
 
 /* How a purchase ended is set as the rest of the panel is, not in the site's display serif. */
 .shop .ecash-done { font: 600 1.2em/1.35 var(--font-body); }
+/* The foot of a purchase (docs/paying.md PY17): how much, what for, to whom, from whom, and the two answers, at the bottom of the
+   frame while the rest scrolls behind it. Lengths are in em and rem, so that it fits larger text too. */
+body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-foot { display: none; }
+.shop-foot {
+  position: sticky; bottom: 0; z-index: 1; box-sizing: border-box; color: var(--fg);
+  padding: .6rem .9rem max(.7rem, env(safe-area-inset-bottom));
+  background: var(--ink-soft); border-top: 1px solid var(--line-strong); overflow-wrap: anywhere;
+}
+/* BitLogin's own window: as wide as the card above it, and a card itself. */
+.connect:not(.panel) .shop-foot { width: calc(100% - 24px); max-width: 498px; margin: 0 auto .8rem; padding-inline: var(--review-pad); border: 1px solid var(--line-strong); border-radius: 16px; }
+.shop-foot.loose { position: static; }
+/* Something is still behind it: it fades there, under an arrow that points on. */
+.shop-foot.more::before {
+  content: ""; position: absolute; inset: auto 0 100%; height: 2.6rem; pointer-events: none;
+  background: linear-gradient(transparent, var(--ink-soft));
+}
+.shop-foot.more::after {
+  content: ""; position: absolute; left: 50%; bottom: calc(100% + .5rem); width: .6rem; height: .6rem; pointer-events: none;
+  border: solid var(--fg); border-width: 0 2px 2px 0; transform: translateX(-50%) rotate(45deg);
+}
+/* No room above it for the arrow: it stands in the foot's own corner. */
+.shop-foot.tight::before { content: none; }
+.shop-foot.tight::after { left: auto; right: 1.2rem; bottom: auto; top: .4rem; transform: rotate(45deg); }
+.shop-sum { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .15rem 1.4rem; }
+.connect .shop-total { margin: 0; line-height: 1.2; }
+.shop-total strong { font-size: 1.4rem; font-weight: 680; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shop-fees { display: block; color: var(--muted); font-size: .85rem; }
+.shop-parties { margin: 0; display: grid; gap: .1rem; font-size: .95rem; line-height: 1.2; }
+.shop-parties > div { display: grid; grid-template-columns: 2.9em minmax(0, 1fr); align-items: center; }
+.shop-parties dt { color: var(--muted); }
+.shop-parties dd { margin: 0; min-width: 0; display: flex; align-items: center; gap: .4rem; }
+.shop-parties bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.shop-parties dd > span { flex: none; }
+.shop-foot .connect-avatar { width: 1.4rem; height: 1.4rem; font-size: .75rem; }
+.shop-foot .connect-key { font-size: .78rem; line-height: 1.25; }
+.shop-foot #shop-short { margin: .5rem 0 0; padding: .45em .7em; max-height: 6.4em; overflow-y: auto; font-size: .9rem; line-height: 1.25; }
+.connect .shop-foot .cta-row { margin-top: .5rem; }
+.connect #shop-foot .btn { padding-block: .45em; line-height: 1.15; }
+@media (max-width: 30em) {
+  .shop-sum { grid-template-columns: minmax(0, 1fr); }
+  .shop-fees { display: inline; }
+}
+/* Narrower than a phone, or larger text: the account's key takes the line under its name, and breaks rather than run out. */
+@media (max-width: 23em) and (min-height: 16em) {
+  #shop-payer dd { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .4rem; row-gap: 0; }
+  #shop-me-pic { grid-row: span 2; }
+  #shop-me-key { min-width: 0; }
+  #shop-me[hidden] + #shop-me-key { grid-row: span 2; align-self: center; }
+}
+/* A short frame: the same, closer together. */
+@media (max-height: 26em) {
+  .shop-foot { padding-block: .3rem .4rem; }
+  .shop-total strong { font-size: 1.1rem; }
+  .shop-parties { font-size: .85rem; line-height: 1.18; gap: 0; }
+  .shop-foot .connect-avatar { width: 1.1rem; height: 1.1rem; font-size: .6rem; }
+  .shop-foot #shop-short { max-height: 3.6em; margin-top: .25rem; }
+  .connect .shop-foot .cta-row { margin-top: .3rem; }
+  .connect #shop-foot .btn { min-height: 44px; padding-block: .15em; font-size: .95rem; line-height: 1.1; }
+}
 /* Keep the full payment split together, opposite the item and seller. */
 .approval-transaction .shop-title { margin-block: .55em; font: 600 1.2em/1.3 "Ubuntu Sans", var(--font-body); }
 @media (min-width: 740px) {

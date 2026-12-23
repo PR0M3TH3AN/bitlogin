@@ -524,6 +524,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
       const panel = page.frameLocator("#panel");
       await panel.locator("#shop-yes").waitFor({ state: "visible" });
+      // The most it can cost stands beside the price: what the mint keeps ready for each of the two parts.
+      expect(await panel.locator("#shop-foot #shop-fees").innerText()).toBe("and at most 7 in fees");
       await page.waitForTimeout(1200);
       await panel.locator("#shop-yes").click();
       await asked;
