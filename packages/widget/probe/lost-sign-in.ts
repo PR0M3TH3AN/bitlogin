@@ -210,6 +210,7 @@ const inProfile = async (lock: boolean, work: (context: BrowserContext, restart:
         const got = served(new URL(route.request().url()).pathname);
         return got ? route.fulfill({ status: 200, headers: got.headers, body: got.body }) : route.fulfill({ status: 404, body: "" });
       });
+    await context.route(`${ELSEWHERE}/**`, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: `<!doctype html><meta charset="utf-8"><title>another site</title><iframe src="${AT}/signer/"></iframe>` }));
     await context.route("https://*.bitblocks.network/**", (route) => {
       const url = new URL(route.request().url());
       const path = url.pathname;
@@ -286,7 +287,83 @@ const canKeep = async (page: Page) => {
   });
 };
 
+/** A site that has nothing to do with the family. */
+const ELSEWHERE = "https://shop.elsewhere-trial.example";
+/** BitLogin's frame on a page, listening on a channel, and on a shared worker, of this trial's own. */
+const listenIn = async (page: Page) => {
+  let frame = page.frames().find((f) => f.url().startsWith(`${AT}/signer/`));
+  for (let i = 0; !frame && i < 40; i++) {
+    await sleep(250);
+    frame = page.frames().find((f) => f.url().startsWith(`${AT}/signer/`));
+  }
+  if (!frame) throw new Error(`no signer frame on ${new URL(page.url()).host}`);
+  await frame.waitForLoadState("load");
+  await frame.evaluate(() => {
+    const w = window as any;
+    w.lsi = { channel: [] as string[], shared: [] as string[], key: "none came" };
+    try {
+      w.lsiChannel = new BroadcastChannel("lsi-trial");
+      w.lsiChannel.onmessage = async (e: MessageEvent) => {
+        w.lsi.channel.push(e.data.words);
+        if (!e.data.key) return;
+        try {
+          const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: e.data.iv }, e.data.key, e.data.sealed);
+          const out = await crypto.subtle.exportKey("raw", e.data.key).then(() => "COULD BE READ", () => "can't be read");
+          w.lsi.key = `opened "${new TextDecoder().decode(plain)}", extractable ${e.data.key.extractable}, ${out}`;
+        } catch (err) {
+          w.lsi.key = `came, but failed: ${(err as Error).name}`;
+        }
+      };
+      w.lsiChannel.onmessageerror = () => void (w.lsi.key = "message could not be read");
+    } catch (err) {
+      w.lsi.channel.push(`refused: ${(err as Error).name}`);
+    }
+    try {
+      const code = "const all=[];onconnect=(e)=>{const p=e.ports[0];all.push(p);p.onmessage=(m)=>all.forEach((o)=>o!==p&&o.postMessage(m.data));p.start()}";
+      const shared = new SharedWorker(`data:text/javascript,${encodeURIComponent(code)}`, "lsi-trial");
+      shared.onerror = () => void w.lsi.shared.push("worker refused");
+      shared.port.onmessage = (e) => void w.lsi.shared.push(e.data);
+      shared.port.start();
+      w.lsiShared = shared;
+    } catch (err) {
+      w.lsi.shared.push(`refused: ${(err as Error).name}`);
+    }
+  });
+  return frame;
+};
+
 const cases: Record<string, () => Promise<unknown>> = {
+  "c whether BitLogin's frames in two tabs reach each other, and who else hears": () =>
+    inProfile(false, async (context) => {
+      const first = await listenIn(await open(context));
+      const second = await listenIn(await open(context));
+      // Another address of the same registrable site (a world), and a site with nothing to do with it.
+      const sister = await listenIn(await openWorld(context));
+      const strangerPage = await context.newPage();
+      await strangerPage.goto(`${ELSEWHERE}/`);
+      const stranger = await listenIn(strangerPage);
+      const ownPageTop = await context.newPage();
+      await ownPageTop.goto(`${AT}/signer/`);
+      const top = await listenIn(ownPageTop);
+      await sleep(1500);
+      const sent = await first.evaluate(async () => {
+        const w = window as any;
+        try {
+          const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+          const iv = crypto.getRandomValues(new Uint8Array(12));
+          const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode("a trial"));
+          w.lsiChannel.postMessage({ words: "plain" });
+          w.lsiChannel.postMessage({ words: "with a key", key, iv, sealed });
+          w.lsiShared?.port.postMessage("through the shared worker");
+          return "sent";
+        } catch (err) {
+          return `failed: ${(err as Error).name} ${(err as Error).message}`;
+        }
+      });
+      await sleep(3000);
+      const heard = (frame: typeof first) => frame.evaluate(() => (window as any).lsi);
+      return { sent, secondTabSameSite: await heard(second), worldOfTheSameSite: await heard(sister), anotherSite: await heard(stranger), bitloginsOwnPage: await heard(top) };
+    }),
   "s what the browser lets BitLogin's frame keep": () =>
     inProfile(false, async (context, restart) => {
       const one = await open(context);
