@@ -36,7 +36,7 @@ try {
 const sitePage = (at: string) => `<!doctype html><meta charset="utf-8"><title>a site</title><button id="in">Sign in with BitLogin</button><script type="module">
   import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
   const sign = location.hash === "#more" ? [1, 7, 30078] : [1, 30078];
-  const c = window.c = createBitLoginClient({ at: "${at}", permissions: { name: "A site", sign, appData: ["a-site/"], read: [30078] }, family: "https://*.bitblocks.network", guest: true });
+  const c = window.c = createBitLoginClient({ at: "${at}", permissions: { name: "A site", sign, appData: ["test-site/"], read: [30078] }, family: "https://*.bitblocks.network", guest: true });
   await c.ready();
   document.getElementById("in").onclick = () => { window.pressed = c.signIn(); };
   window.up = true;
