@@ -47,7 +47,7 @@ const shopPage = (at: string, service: string) => `<!doctype html><meta charset=
   import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
   const c = window.c = createBitLoginClient({ at: "${at}", permissions: { name: "A shop", sign: [0, 1] }, localUnlockService: "${service}" });
   const slot = document.getElementById("slot");
-  addEventListener("message", (e) => { if (e.origin === "${at}" && e.data?.bitlogin === "bitlogin-panel" && e.data.t === "size") window.said = e.data.height; });
+  addEventListener("message", (e) => { if (e.origin === "${at}" && e.data?.bitlogin === "bitlogin-panel" && e.data.t === "size") { window.said = e.data.height; window.saidAt = Date.now(); } });
   window.buyInWindow = (listing) => { window.result = undefined; void c.buy(listing).then((r) => (window.result = r ?? null)); };
   window.buy = (listing) => { window.result = undefined; window.why = ""; void c.buy(listing, { panel: slot, why: (w) => (window.why = w) }).then((r) => (window.result = r ?? null)); };
 </script>`;
@@ -153,12 +153,26 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     asked.set(page, [...times, Date.now()]);
   };
   /** The purchase asked for, its question in the panel. */
-  const ask = async (page: Page, listing: string) => {
+  const ask = async (page: Page, listing: string, text = 0) => {
     await turn(page);
-    await page.evaluate((l) => ((window as any).said = undefined, (window as any).buy(l)), listing);
+    await page.evaluate((l) => ((window as any).said = undefined, (window as any).saidAt = 0, (window as any).buy(l)), listing);
+    const panel = () => page.frames().find((f) => f.url().startsWith(`${at}/connect/panel/`));
+    await expect.poll(() => !!panel(), { timeout: 30_000 }).toBe(true);
+    // The browser's own text size, as a person sets it, before the question is drawn. BitLogin's frame is another site's,
+    // so it is a target of its own.
+    if (text) await (await page.context().newCDPSession(panel()!)).send("Page.setFontSizes", { fontSizes: { standard: text, fixed: text - 3 } });
+    const drawnAt = panel()!.evaluate(
+      () => new Promise<number>((done) => {
+        const look = () => (document.getElementById("shop-yes")?.offsetHeight ? done(Date.now()) : void setTimeout(look, 10));
+        look();
+      })
+    ).catch(() => NaN);
     await page.frameLocator("#slot iframe").locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
-    // The question is drawn a moment before BitLogin says how tall it is; until then the frame has the height it began with.
-    await page.waitForFunction(() => (window as any).said > 0, null, { timeout: 10_000 });
+    // The question is drawn a moment before BitLogin says how tall it is; until then the frame has the height it began
+    // with, or that of the line shown while it loaded. Waited for: the height said is the one of what is drawn.
+    const drawn = () => panel()!.evaluate(() => Math.ceil([".nav", "main", "#shop-foot"].reduce((sum, part) => sum + document.querySelector(part)!.getBoundingClientRect().height, 0)) + 2);
+    await expect.poll(async () => Math.abs(((await page.evaluate(() => (window as any).said)) ?? 0) - (await drawn())), { timeout: 10_000, message: "the height said is the question's" }).toBeLessThanOrEqual(4);
+    console.log(`the height came ${(await page.evaluate(() => (window as any).saidAt)) - (await drawnAt)} ms after Pay was drawn${text ? `, text ${text}` : ""}`);
     return page.frames().find((f) => f.url().startsWith(`${at}/connect/panel/`))!;
   };
   const fit = async (page: Page, [w, h]: readonly [number, number], [width, most]: readonly [number, number]) => {
@@ -505,10 +519,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       const listing = unlock.listing({ d: `large-text-${text}`, priceSats: 12_500, title: LONG_TITLE });
       await send(listing.event);
       await send(listing.seller.signEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify({ name: LONG_NAME }) }));
-      const frame = await ask(page, listing.coordinate);
-      // The browser's own text size, as a person sets it. BitLogin's frame is another site's, so it is a target of its own.
-      const cdp = await context.newCDPSession(frame);
-      await cdp.send("Page.setFontSizes", { fontSizes: { standard: text, fixed: text - 3 } });
+      const frame = await ask(page, listing.coordinate, text);
       expect(await frame.evaluate(() => getComputedStyle(document.documentElement).fontSize), "the text size BitLogin's frame is drawn at").toBe(`${text}px`);
       const heights: Record<string, unknown> = {};
       for (const [name, window_, box] of sizes) {
