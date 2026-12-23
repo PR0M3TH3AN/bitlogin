@@ -419,12 +419,15 @@ const look = async () => {
       now.status === "expired"
         ? (creating ? "This ran out of time. Your guest account is as it was." : "The code ran out. Nothing was signed in.")
         : now.failed
-          ? "Your phone couldn't finish it, so nothing was signed in here. Your phone says why. Press Show a new code to try again."
+          ? creating
+            ? "Your account is made, but your phone couldn't sign it in here. Go back to the world, press Sign In using Phone, and use the same phone."
+            : "Your phone couldn't finish it, so nothing was signed in here. Your phone says why. Press Show a new code to try again."
           : creating
             ? "The phone said no, or the number typed there wasn't this page's. Your guest account is as it was."
             : "The phone said no, so nothing was signed in."
     );
-    $("again").hidden = false;
+    // Made already: a new code here would only make another.
+    $("again").hidden = creating && now.status === "ended" && now.failed === true;
     return;
   }
   polling = setTimeout(look, 700);
