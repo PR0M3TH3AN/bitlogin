@@ -2064,8 +2064,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // for this site, with a world's whole scope, and nothing written: the per-world Allow is gone, not made for
       // them. An account wins over a guest. Never for an application's own frame: its set is still approved.
       // BitBlocks' own apps (docs/no-allow.md NA9): the same, with the set the page declared, where it may hold it.
+      if (p.onlyGuest === true && grant) return { restored: false };
       const familyApp = p.asApplication === true && noAllowApp(p.site) ? readPermissions(p.permissions) : null;
-      if (!grant && p.visitor === true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
+      if (!grant && p.visitor === true && p.onlyGuest !== true && onOwnStorage && (p.asApplication !== true || (familyApp && mayHold(p.site, familyApp)))) {
         const visiting = await visitorSession(p.site, familyApp);
         if (visiting) return visiting;
       }

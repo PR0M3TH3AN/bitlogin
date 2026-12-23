@@ -415,6 +415,11 @@ export interface SignerSitePayload {
    * itself, on BitLogin's own storage (docs/no-allow.md, the owner 2026-12-16: signed in means signed in).
    */
   visitor?: boolean;
+  /**
+   * For signerRestore: the family's guest and nothing else (after a sign-out, docs/guest-accounts.md).
+   * Where a grant still stands for the site or its family, nobody: an account wins over a guest, and isn't taken up.
+   */
+  onlyGuest?: boolean;
 }
 
 /** What is counted for a site, each apart: its notes and reactions, its room passes, and an application's own two. */

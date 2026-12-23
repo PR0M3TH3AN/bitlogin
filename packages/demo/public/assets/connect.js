@@ -2055,13 +2055,13 @@ const allow = async (button, forFamily = false, withMore = false) => {
     session = await prepare();
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
     // Choosing the family is itself the remembering: a family is never for one visit.
-    const remember = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
+    const asked = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
     // What they bought from this site (docs/paying.md) is looked up while the key is handed over, so the site's
     // signer can say "they have this" with no question. Only this site's own listings, and only if they let it.
     const receipts = codeOf(CODE.shop)
       .then(({ receiptsFor }) => receiptsFor(session, who.pubkey, found.site))
       .catch(() => []);
-    const ok = await found.grant(session, who.name, remember, asFamily, withMore);
+    const ok = await found.grant(session, who.name, asked, asFamily, withMore);
     $("ask").hidden = true;
     $("ask-app").hidden = true;
     if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
@@ -2070,7 +2070,11 @@ const allow = async (button, forFamily = false, withMore = false) => {
     if (held.length) found.hold(held);
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
-    if (asFamily) {
+    // The site's own frame has said whether it could keep it: where this browser gave it nothing to keep it in, it is
+    // for this visit, whatever was ticked, and is said and written down as that.
+    const visitOnly = asked && found.forVisit === true;
+    const remember = asked && !visitOnly;
+    if (asFamily && !visitOnly) {
       recordAllowed({ site: found.family, members: [found.site, ...(offer ? [offer.site] : [])], pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true });
       // An application allowed with its family keeps its own grant too, with its set: listed as its own.
       if (found.wants) recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true, wants: found.wants });
@@ -2081,9 +2085,10 @@ const allow = async (button, forFamily = false, withMore = false) => {
     // A site let read private messages is kept seven days at most, as the signer keeps it.
     const messages = [...found.has, ...(withMore ? found.more : [])].includes("messages");
     recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: remember ? (messages ? at + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil) : at + SIGN_LIMITS.visitSec, remembered: remember, ...(found.wants ? { wants: found.wants } : {}) });
-    const how = remember ? "until you sign out of it" : "for this visit";
+    const how = remember ? "until you sign out of it" : visitOnly ? "for this visit. This browser won't keep it: you'll be asked again next time" : "for this visit";
     status(found.wants ? `Done. That application can act as you, as you allowed, ${how}.` : withMore ? `Done. That site can sign notes as you, and do what you just allowed, ${how}.` : `Done. That site can sign notes as you ${how}.`);
-    setTimeout(() => leave(true), 700);
+    // Long enough to read where there is something new to read. The site is signed in already.
+    setTimeout(() => leave(true), visitOnly ? 4000 : 700);
   } catch {
     $("ask").hidden = true;
     $("ask-app").hidden = true;

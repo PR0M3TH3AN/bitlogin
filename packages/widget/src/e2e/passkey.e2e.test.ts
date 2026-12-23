@@ -744,6 +744,38 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await ask({ t: "state" })).toMatchObject({ t: "state", unlocked: false });
         expect((await ask({ t: "sign", event: { kind: 1, content: "after the visit", tags: [] } })).t).toBe("refused");
 
+        // The tick left on, in a browser that gives the site's frame nothing to keep it in: the window says it is for this
+        // visit, and /sites/ is told the same, whatever was ticked.
+        const unkept = await context.newPage();
+        await unkept.addInitScript(() => {
+          if (!location.pathname.startsWith("/signer/")) return;
+          const Real = window.Worker;
+          (window as any).Worker = function (url: URL | string, options?: WorkerOptions) {
+            const marked = new URL(String(url), location.href);
+            marked.searchParams.set("unkept", "1");
+            return new Real(marked, options);
+          } as never;
+        });
+        await unkept.route(/\/vendor\/bitlogin\/cryptoWorker\.js\?unkept=1$/u, async (route) => {
+          const res = await route.fetch();
+          // Everything works but writing a site's grant (as in phoneSignIn.e2e's `unkept`).
+          const refuse = `{ const P = "bitlogin:signer-grant:v1:"; const has = (a) => typeof a === "string" ? a.startsWith(P) : !!a && typeof a === "object" && Object.values(a).some((v) => typeof v === "string" && v.startsWith(P)); for (const name of ["put", "add"]) { const real = IDBObjectStore.prototype[name]; IDBObjectStore.prototype[name] = function (...args) { if (args.some(has)) throw new DOMException("The operation is insecure.", "SecurityError"); return real.apply(this, args); }; } }`;
+          return route.fulfill({ response: res, body: `${refuse}\n${await res.text()}` });
+        });
+        await unkept.goto(`${site}/`);
+        await unkept.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
+        const [unkeptWindow] = await Promise.all([context.waitForEvent("page"), unkept.click("#open")]);
+        await unkeptWindow.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await unkeptWindow.locator("#remember").isChecked()).toBe(true);
+        await unkeptWindow.waitForTimeout(1000);
+        await unkeptWindow.locator("#allow").click();
+        await unkeptWindow.locator("#status", { hasText: "This browser won't keep it" }).waitFor({ timeout: 30_000 });
+        expect(await unkeptWindow.locator("#status").textContent()).not.toContain("until you sign out");
+        expect(await unkeptWindow.evaluate(([key, at]) => JSON.parse(localStorage.getItem(key!)!).find((e: any) => e.site === at)?.remembered, ["bitlogin:allowed-sites:v1", site])).toBe(false);
+        expect(await unkept.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+        await unkept.close();
+        if (!unkeptWindow.isClosed()) await unkeptWindow.close();
+
         // Asked again, and this time the tick is left on. The first window closes itself a moment after Allow.
         if (!popup.isClosed()) await popup.waitForEvent("close", { timeout: 10_000 }).catch(() => popup.close());
         const [popupAgain] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
@@ -6914,6 +6946,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(again).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(again.guest).toBeUndefined();
         expect(await world.evaluate(() => (window as any).askClient({ t: "want", permissions: { sign: [1, 7] } }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        // Signed out in the world that asked for the guest: a guest at once, with no reload, and not the person's key.
+        const signedOut = await world.evaluate(() => (window as any).ask({ t: "lock" }));
+        expect(signedOut).toMatchObject({ unlocked: true, guest: true });
+        expect(JSON.stringify(signedOut)).not.toContain(guest.pubkey);
       } finally {
         vrWayOn = false;
         for (const relay of relays) relay.keepsEphemeral = true;

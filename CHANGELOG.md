@@ -12,6 +12,11 @@ would plausibly want. Newest first.
   where that isn't known. `needsMore` is no longer said of a guest.
 - BitLogin's question says that a new tab asks again too, where a sign-in is for one visit.
 
+## Unreleased · After a sign-out, the guest a page asked for
+
+- A page that asked for its family's guest is answered with the guest at a sign-out, not only once it is loaded again.
+- BitLogin's window says so where this browser won't keep a sign-in for the site.
+
 ## Unreleased · A purchase in the panel tells its page why too
 
 - `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.
