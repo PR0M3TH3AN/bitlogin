@@ -108,6 +108,10 @@ async function typedCodeBox(pair: import("playwright").Page): Promise<void> {
 let deviceKeysOn = false;
 /** VR way's switch, for one test: told to /pair/ and /headset/, whose workers take it only at a local address. */
 let vrWayOn = false;
+/** How often the signer's worker was served as one that can't keep a site's grant: a page asks for it by `?unkept=1`. */
+let unkeptServed = 0;
+/** Everything works but writing a site's grant (as in phoneSignIn.e2e's `unkept`). */
+const REFUSE_GRANTS = `{ const P = "bitlogin:signer-grant:v1:"; const has = (a) => typeof a === "string" ? a.startsWith(P) : !!a && typeof a === "object" && Object.values(a).some((v) => typeof v === "string" && v.startsWith(P)); for (const name of ["put", "add"]) { const real = IDBObjectStore.prototype[name]; IDBObjectStore.prototype[name] = function (...args) { if (args.some(has)) throw new DOMException("The operation is insecure.", "SecurityError"); return real.apply(this, args); }; } }`;
 function startServer(relayUrls: string[]): Promise<{ server: Server; origin: string }> {
   const relayList = relayUrls.join(",");
   const server = createServer(async (req, res) => {
@@ -133,6 +137,12 @@ function startServer(relayUrls: string[]): Promise<{ server: Server; origin: str
       // signer reads it. Each is given the mock relays, as the account page is.
       if (relative === "/connect/index.html" || relative === "/connect/panel/index.html" || relative === "/sites/index.html" || relative === "/pair/index.html" || relative === "/headset/index.html" || relative === "/signer/index.html") {
         body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relayList}" data-discovery-relays="${relayList}"${unlockNamed ? ` data-unlock-service="${unlockNamed}"` : ""}${deviceKeysOn && relative === "/pair/index.html" ? ' data-device-keys="on"' : ""}${vrWayOn && (relative === "/pair/index.html" || relative === "/headset/index.html") ? ' data-vr-way="on"' : ""}>`);
+      }
+      // Served so by the server, not by a Playwright route: with this browser's flags the site's service worker reaches
+      // the signer's frame too, and a page's route need not see what goes through it (2026-12-23).
+      if (relative === "/vendor/bitlogin/cryptoWorker.js" && url.searchParams.get("unkept") === "1") {
+        unkeptServed++;
+        body = `${REFUSE_GRANTS}\n${body.toString("utf8")}`;
       }
       res.writeHead(200, {
         // The live site's headers, as vercel.json gives them (liveHeaders.ts): COOP on /headset/ went unseen here once.
@@ -756,17 +766,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             return new Real(marked, options);
           } as never;
         });
-        await unkept.route(/\/vendor\/bitlogin\/cryptoWorker\.js\?unkept=1$/u, async (route) => {
-          const res = await route.fetch();
-          // Everything works but writing a site's grant (as in phoneSignIn.e2e's `unkept`).
-          const refuse = `{ const P = "bitlogin:signer-grant:v1:"; const has = (a) => typeof a === "string" ? a.startsWith(P) : !!a && typeof a === "object" && Object.values(a).some((v) => typeof v === "string" && v.startsWith(P)); for (const name of ["put", "add"]) { const real = IDBObjectStore.prototype[name]; IDBObjectStore.prototype[name] = function (...args) { if (args.some(has)) throw new DOMException("The operation is insecure.", "SecurityError"); return real.apply(this, args); }; } }`;
-          return route.fulfill({ response: res, body: `${refuse}\n${await res.text()}` });
-        });
+        const servedBefore = unkeptServed;
         await unkept.goto(`${site}/`);
         await unkept.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
         const [unkeptWindow] = await Promise.all([context.waitForEvent("page"), unkept.click("#open")]);
         await unkeptWindow.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
         expect(await unkeptWindow.locator("#remember").isChecked()).toBe(true);
+        expect(unkeptServed, "the site's signer runs the worker that can't keep a grant").toBeGreaterThan(servedBefore);
         await unkeptWindow.waitForTimeout(1000);
         await unkeptWindow.locator("#allow").click();
         await unkeptWindow.locator("#status", { hasText: "This browser won't keep it" }).waitFor({ timeout: 30_000 });
