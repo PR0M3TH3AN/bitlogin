@@ -103,8 +103,8 @@ function syncOwnDoor(mode) {
 }
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
 let client = null;
-/** How tall this page's content is: the bar, and what is under it. Not the frame's own height, which is the client's. */
-const contentHeight = () => Math.ceil((document.querySelector(".nav")?.getBoundingClientRect().height ?? 0) + (document.querySelector("main")?.getBoundingClientRect().height ?? 0)) + 2;
+/** How tall this page's content is: the bar, what is under it, and a purchase's foot while there is one. Not the frame's own height, which is the client's. */
+const contentHeight = () => Math.ceil([".nav", "main", "#shop-foot"].reduce((sum, part) => sum + (document.querySelector(part)?.getBoundingClientRect().height ?? 0), 0)) + 2;
 let lastSize = "menu";
 let lastHeight = 0;
 /**
@@ -173,7 +173,7 @@ const heightStill = (until) =>
 /** The content grew or shrank (a list arrived, a step changed): the client is told the new height. */
 if (inPanel && typeof ResizeObserver === "function") {
   let waiting = false;
-  new ResizeObserver(() => {
+  const heights = new ResizeObserver(() => {
     // Hidden, nothing is said: its screens were put away, and the bar alone would become the height said last, to be
     // said again at the next showing (2026-11-24).
     if (waiting || !client || document.documentElement.dataset.panelHidden) return;
@@ -182,7 +182,8 @@ if (inPanel && typeof ResizeObserver === "function") {
       waiting = false;
       if (Math.abs(contentHeight() - lastHeight) > 4) toClient({ t: "size", size: lastSize });
     });
-  }).observe(document.querySelector("main"));
+  });
+  for (const part of ["main", "#shop-foot"]) heights.observe(document.querySelector(part));
 }
 /** What a press that ends the question says to the person: a window they close, or a panel. */
 const here = inPanel ? "panel" : "window";

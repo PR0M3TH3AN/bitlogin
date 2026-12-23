@@ -65,11 +65,11 @@ const fitFoot = () => {
   const foot = $("shop-foot");
   if (!foot || foot.offsetHeight === 0) return;
   foot.classList.toggle("loose", foot.offsetHeight > window.innerHeight - barBottom());
-  foot.classList.toggle("more", !foot.classList.contains("loose") && $("shop-detail").getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4);
+  foot.classList.toggle("more", !foot.classList.contains("loose") && document.querySelector("main").getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4);
 };
 window.addEventListener("scroll", fitFoot, { passive: true });
 window.addEventListener("resize", fitFoot);
-if (typeof ResizeObserver === "function") for (const part of [$("shop-foot"), $("shop-detail")]) if (part) new ResizeObserver(fitFoot).observe(part);
+if (typeof ResizeObserver === "function") for (const part of [$("shop-foot"), document.querySelector("main")]) if (part) new ResizeObserver(fitFoot).observe(part);
 /** How much, with the most the fees can add, to whom and from whom, all in the frame as it is drawn now. */
 const sumInSight = () =>
   [$("shop-total"), $("shop-payee"), $("shop-payer")].every((part) => {
@@ -499,7 +499,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // With every part paid there is nothing to quote and nothing to hold: it is only finished.
     const short = !pretend && owed > 0 && (quotes.size === 0 || have - waits < owed + fees);
     $("shop-short").hidden = !short;
-    $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : have >= owed + fees ? `This needs up to ${sats(owed + fees)}. You hold ${sats(have)}, but ${sats(waits)} of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended. Then ask again.` : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
+    $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : have >= owed + fees ? `This needs up to ${sats(owed + fees)}. Of the ${have.toLocaleString()} you hold, ${waits.toLocaleString()} wait on an earlier payment. Ask again once that is settled.` : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
     // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
     const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;

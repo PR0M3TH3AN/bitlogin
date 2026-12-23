@@ -8,8 +8,8 @@
  * - Pay and "Don't buy" are at least 44 px tall and 8 px apart, and a press as the question appears, as the second of a
  *   double click at the shop's own button, pays nothing;
  * - in BitLogin's own window too, light and dark.
- * Two states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest, and
- * "Open my wallet" in Pay's place. newAccountBuys.e2e has the fee line as it really comes.
+ * Three states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest,
+ * "Open my wallet" in Pay's place, and an account with no name at all. newAccountBuys.e2e has the fee line as it really comes.
  * Stand-in relays, BitUnlock's API stood in with pretend sats, throwaway accounts. Pictures with BITLOGIN_SHOTS.
  */
 import { createServer, type Server } from "node:http";
@@ -125,7 +125,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       )
     );
 
-  /** A shop with a throwaway account signed in, which has no name. */
+  /** A shop with a throwaway account signed in, which has no profile. */
   const signedIn = async (context: BrowserContext) => {
     const account = await context.newPage();
     await account.goto(`${at}/demo.html`, { waitUntil: "domcontentloaded" });
@@ -178,7 +178,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       };
       return {
         whole: Object.fromEntries(["shop-total", "shop-payee", "shop-payer", "shop-no", "shop-yes"].map((id) => [id, whole(id)])),
-        behind: document.getElementById("shop-detail")!.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4,
+        behind: document.querySelector("main")!.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4,
         says: foot.classList.contains("more"),
         foot: Math.round(foot.getBoundingClientRect().height),
         frame: [innerWidth, innerHeight],
@@ -228,12 +228,14 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       await send(plain.seller.signEvent({ kind: 0, created_at: now, tags: [], content: JSON.stringify({ name: "Ada's lamps" }) }));
       await send(long.seller.signEvent({ kind: 0, created_at: now, tags: [], content: JSON.stringify({ name: LONG_NAME }) }));
 
-      // An account with no name: its key, once.
+      // An account with no profile has the name BitLogin itself knows it by.
       let frame = await ask(page, plain.coordinate);
       expect(await frame.locator("#shop-price").innerText()).toBe("500");
       expect(await frame.locator("#shop-to").innerText()).toBe("Ada's lamps");
-      expect(await frame.locator("#shop-me").isVisible()).toBe(false);
+      expect(await frame.locator("#shop-me").innerText()).toMatch(/^foot-/u);
       expect(await frame.locator("#shop-me-key").innerText()).toMatch(/^npub1[a-z0-9]{6}…[a-z0-9]{6}$/u);
+      // With no name at all, its key stands alone: drawn by the test.
+      await frame.evaluate(() => void (document.getElementById("shop-me")!.hidden = true));
       const heights: Record<string, unknown> = {};
       for (const [name, window_, box] of SIZES) {
         await fit(page, window_, box);
@@ -323,7 +325,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       const long = unlock.listing({ d: "an-atlas-again", priceSats: 1_250_000, title: LONG_TITLE, termSeconds: 30 * 86_400 });
       await send(long.event);
       await send(long.seller.signEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify({ name: LONG_NAME }) }));
-      // Everything the foot can hold at once, at the smallest size: a long seller, a payer with no name, the most the fees
+      // Everything the foot can hold at once, at the smallest size: a long seller, the most the fees
       // can be, and the longest message. It leaves half the window, and something to read above it.
       const frame = await ask(page, long.coordinate);
       await fit(page, [375, 650], [295, 528]);
@@ -335,7 +337,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         paid.textContent = "of 2,500,000, 1,250,000 paid already";
         paid.hidden = false;
         const words = document.getElementById("shop-short")!;
-        words.textContent = "This needs up to 1,262,502 sats. You hold 1,300,000 sats, but 1,250,000 sats of them wait on an earlier payment. They come free, or count as spent, once the mint knows how it ended. Then ask again.";
+        words.textContent = "This needs up to 1,262,502 sats. Of the 1,300,000 you hold, 1,250,000 wait on an earlier payment. Ask again once that is settled.";
         words.hidden = false;
         scrollTo(0, 0);
       });
