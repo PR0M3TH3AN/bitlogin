@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A purchase in the panel tells its page why too
+
+- `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.
+- Docs: `null` means not confirmed; `llms.txt` begins with BitLogin's own window.
+
 ## Unreleased · The phone says what a sign-in gives
 
 - With "Use BitLogin inside VR", an application's own permissions are asked for on the device, and the phone says so.
