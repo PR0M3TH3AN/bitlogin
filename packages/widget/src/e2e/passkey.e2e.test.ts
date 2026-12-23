@@ -6875,8 +6875,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(now.guest).toBeUndefined();
         expect(!!now.vr).toBe(inside);
-        expect(now.permissions).toBeUndefined();
         if (inside) {
+          // Never VR way and a set in one session. (Stepping out, the world signer that took the hand-off may still say
+          // the set it carried, until it takes up again what is kept: as before 2026-12-22, and without VR way.)
+          expect(now.permissions).toBeUndefined();
           // The application's client: the same account, with no set and VR way's Allow offered. That Allow gives the set.
           await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && !m.guest && m.allowInVr), null, { timeout: 30_000 });
           const before = await world.evaluate(() => (window as any).askClient({ t: "state" }));
