@@ -269,8 +269,8 @@ const beside = async (context: BrowserContext, remember: boolean, spoil = false)
 };
 
 /** Whether the browser lets BitLogin's frame, and a worker in it, keep anything: each store by itself, and why not. */
-const canKeep = async (page: Page) => {
-  const frame = page.frames().find((f) => f.url().startsWith(`${AT}/signer/`));
+const canKeep = async (page: Page, address = `${AT}/signer/`) => {
+  const frame = page.frames().find((f) => f.url().startsWith(address));
   if (!frame) return "no signer frame";
   return frame.evaluate(async () => {
     const inIdb = () => new Promise<string>((ok) => {
@@ -557,6 +557,102 @@ const second = (alone: boolean) =>
   });
 cases["8 a second frame asks for the page's set and files"] = () => second(false);
 cases["9 a second frame asks for files alone"] = () => second(true);
+
+/** The only tab of the family, loaded again: at once, with a slow page, and with BitLogin's frame long in coming. */
+cases["h the only tab, loaded again: at once, slowly, and with a slow frame"] = () =>
+  inProfile(false, async (context) => {
+    const page = await open(context);
+    const allowed = await allow(context, page, true, true);
+    const again = async () => {
+      await page.reload({ timeout: 120_000 });
+      await page.waitForFunction(() => (window as any).up === true, undefined, { timeout: 120_000 });
+      await sleep(3000);
+      return { page: await look(page), familyTabs: context.pages().filter((p) => p.url().includes("bitblocks.network")).length };
+    };
+    const late = async (what: string, ms: number) => {
+      const wait = async (route: import("playwright").Route) => {
+        await sleep(ms);
+        await route.fallback();
+      };
+      await context.route(what, wait);
+      try {
+        return await again();
+      } finally {
+        await context.unroute(what, wait);
+      }
+    };
+    return { allowed, atOnce: await again(), pageAfter8s: await late(`${SITE}/agents/**`, 8000), pageAfter45s: await late(`${SITE}/agents/**`, 45_000), frameAfter45s: await late(`${AT}/signer/**`, 45_000), atOnceAgain: await again() };
+  });
+
+/**
+ * A frame under the page's own registrable name against one under another: made-up names, a bare page in each frame, and
+ * nothing of BitLogin's. What each keeps with another address of the family, once the last tab is closed, and over restarts.
+ */
+cases["i a frame of the page's own family against one of another, by made-up names"] = () =>
+  inProfile(false, async (context, restart) => {
+    const [page, sister, near, far] = ["https://portal.family-trial.example", "https://world.family-trial.example", "https://login.family-trial.example", "https://login.other-trial.example"] as const;
+    const route = (c: BrowserContext) =>
+      c.route(/^https:\/\/[a-z]+\.(?:family|other)-trial\.example\//u, (r) => {
+        const framed = r.request().url().includes("/keep");
+        return r.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: `<!doctype html><meta charset="utf-8"><title>${framed ? "a frame" : "a page"}</title>${framed ? "" : `<iframe src="${near}/keep"></iframe><iframe src="${far}/keep"></iframe>`}` });
+      });
+    await route(context);
+    const at = async (c: BrowserContext, url: string) => {
+      const p = await c.newPage();
+      await p.goto(`${url}/`, { waitUntil: "load" });
+      await sleep(1000);
+      return { sameFamily: await canKeep(p, `${near}/keep`), another: await canKeep(p, `${far}/keep`) };
+    };
+    const closeAll = async (c: BrowserContext) => {
+      await c.newPage();
+      for (const p of c.pages()) if (p.url().includes("-trial.example")) await p.close();
+    };
+    const first = await at(context, page);
+    const otherAddressOfTheFamily = await at(context, sister);
+    await closeAll(context);
+    await sleep(60_000);
+    const allClosed = await at(context, page);
+    await closeAll(context);
+    await sleep(60_000);
+    const once = await restart();
+    await route(once);
+    const afterRestartWithNothingOpen = await at(once, page);
+    // The frame's own address, opened as a page by itself: whether it has what its frame kept.
+    const alone = await once.newPage();
+    await alone.goto(`${near}/keep`);
+    return { first, otherAddressOfTheFamily, allClosed, afterRestartWithNothingOpen, ownPageOfTheSameFamily: await canKeep(alone, `${near}/keep`) };
+  });
+
+/** Only for a build that has it (BITLOGIN_PANEL_DIST): allowed, all closed, and one press at the site. */
+cases["j all closed, then one press at the site"] = () =>
+  inProfile(false, async (context) => {
+    const page = await open(context);
+    const allowed = await allow(context, page, true, true);
+    const before = await look(page);
+    await closeFamily(context);
+    await sleep(60_000);
+    const back = await open(context);
+    const lost = await look(back);
+    await back.bringToFront();
+    const coming = context.waitForEvent("page", { timeout: 60_000 });
+    await back.locator("#in").click();
+    const win = await coming;
+    const said: string[] = [];
+    let question = false;
+    const began = Date.now();
+    while (!win.isClosed() && Date.now() - began < 40_000) {
+      const now = await win.evaluate(() => ({ words: document.getElementById("status")?.textContent ?? "", asks: document.getElementById("ask-app")?.hidden === false })).catch(() => null);
+      if (now?.words && said.at(-1) !== now.words) said.push(now.words);
+      if (now?.asks) {
+        question = true;
+        break;
+      }
+      await sleep(100);
+    }
+    const seconds = Math.round((Date.now() - began) / 1000);
+    await sleep(1500);
+    return { allowed, before, lost, windowSaid: said, wholeQuestionShown: question, windowClosedItself: win.isClosed(), seconds, afterwards: await look(back), newTab: await look(await open(context)) };
+  });
 
 const report: Record<string, unknown> = { browser: label };
 for (const [name, run] of Object.entries(cases)) {
