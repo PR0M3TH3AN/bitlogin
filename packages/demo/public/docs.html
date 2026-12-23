@@ -276,9 +276,10 @@ if (window.bitlogin?.releaseSigner()) {
       custom properties on <code>:host</code> — and custom properties inherit through the shadow boundary, so your
       page's own CSS can override every one of them without touching the widget's internals:</p>
       <pre><code>bitlogin-auth {
-  --bl-accent: #3d9bff;       /* primary button / link / focus ring color */
+  --bl-accent: #3d9bff;       /* primary button / focus ring color */
   --bl-accent-hover: #2f86e0; /* primary button hover */
   --bl-accent-fg: #04101f;    /* text color on top of --bl-accent */
+  --bl-link: #3d9bff;         /* links; default: the accent, lighter in dark */
   --bl-bg: #12151f;           /* card background */
   --bl-fg: #eaeef6;           /* body text */
   --bl-muted: #98a2b6;        /* secondary text */

@@ -231,8 +231,36 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     expect(await act(page, "goto-verify-phrase").getAttribute("class")).toBe("primary");
     expect(await act(page, "download-phrase").getAttribute("class")).toBe("secondary");
     expect((await act(page, "goto-verify-phrase").boundingBox())!.y).toBeLessThan((await act(page, "download-phrase").boundingBox())!.y);
-    expect(await w(page).textContent()).toContain("stays in this headset");
+    expect(await w(page).getByText("stays in this headset").isVisible()).toBe(true);
     await shoot(page, "headset");
+  }, 240_000);
+
+  it("keeps each word on one line, the longest ones too, on phones and on a computer", async () => {
+    const page = await open("chromium", { viewport: { width: 1280, height: 800 } });
+    await act(page, "goto-create").click();
+    await nameAndPassword(page, "file-lines");
+    await wordsShown(page);
+    // The list's longest words have eight letters: every box is given one, so it doesn't hang on the draw.
+    const columns: number[] = [];
+    for (const width of [1280, 375, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const boxes = await w(page)
+        .locator(".phrase-word")
+        .evaluateAll((all: Element[]) =>
+          all.map((box) => {
+            box.lastChild!.textContent = "midnight";
+            const text = document.createRange();
+            text.selectNodeContents(box);
+            const [own, number] = [box.getBoundingClientRect(), box.querySelector("span")!];
+            const lines = new Set([...text.getClientRects()].map((r) => Math.round(r.top)));
+            return { left: Math.round(own.left), lines: lines.size, over: text.getBoundingClientRect().right > own.right, number: number.getClientRects().length };
+          })
+        );
+      expect(boxes).toHaveLength(12);
+      for (const box of boxes) expect(box).toMatchObject({ lines: 1, over: false, number: 1 });
+      columns.push(new Set(boxes.map((box) => box.left)).size);
+    }
+    expect(columns).toEqual([3, 2, 2]);
   }, 240_000);
 
   it.skipIf(!SHOTS)("pictures of both screens, on a phone and on a computer, light and dark", async () => {
