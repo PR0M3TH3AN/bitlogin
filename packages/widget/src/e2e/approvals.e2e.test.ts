@@ -148,7 +148,7 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
         el("ask-family").textContent = "Stay signed in at every bitblocks.network site";
         el("ask-site-only").textContent = "Just this site";
         el("ask-first").hidden = false;
-        el("ask-first").textContent = "Inside VR goes with every bitblocks.network site, not with one alone.";
+        el("ask-first").textContent = "Just this site isn't possible with BitLogin inside VR.";
         scrollTo(0, 0);
       }, { words, inside: VR_CHOICES.inside.label, out: VR_CHOICES.out.label, adds: [...VR_ADDS], limits: `${VR_LIMIT_LINE} ${VR_ELSEWHERE_LINE}`, both: VR_WITH_SET.phone("BitPortal", ["Tessera"]) });
     await page.setViewportSize({ width: 375, height: 650 });

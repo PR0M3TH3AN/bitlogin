@@ -411,7 +411,8 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         await win.waitForTimeout(1300);
         const wake = await sleeper(page);
         await win.locator("#shop-yes").click();
-        await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid." }).waitFor({ state: "visible", timeout: 30_000 });
+        // "Just now": of a purchase begun before, a part may be paid already (2026-12-23).
+        await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid just now." }).waitFor({ state: "visible", timeout: 30_000 });
         expect(mint.paid).toEqual([]);
         await wake();
         await win.locator("#shop-yes").click();

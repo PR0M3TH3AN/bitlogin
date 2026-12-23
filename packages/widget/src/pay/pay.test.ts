@@ -140,6 +140,11 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     const made = service.listing({ d: "season-pass", priceSats: 500, title: `Season pass${String.fromCodePoint(0x202e)}`, tags: [["nswp:for", `37300:${"cd".repeat(32)}:foundry`], ["nswp:term", "86400"]] });
     expect(cleanCoordinate(made.coordinate)).toBe(made.coordinate);
     expect(readListing(made.event, made.coordinate, services)).toEqual({ coordinate: made.coordinate, seller: made.seller.getPublicKey(), title: "Season pass", priceSats: 500, service: services[0], for: `37300:${"cd".repeat(32)}:foundry`, termSeconds: 86400, nswp: true, shared: false, shares: [] });
+    // Over 80 characters it is cut, and says so with dots; 80 stand as they are, and no character is cut in half.
+    const titled = (d: string, title: string) => { const one = service.listing({ d, priceSats: 500, title }); return readListing(one.event, one.coordinate, services)!.title; };
+    expect(titled("long", "a".repeat(81))).toBe(`${"a".repeat(79)}…`);
+    expect(titled("just", "a".repeat(80))).toBe("a".repeat(80));
+    expect(titled("emoji", "😀".repeat(90))).toBe(`${"😀".repeat(79)}…`);
     // A listing whose price is divided between several people says so, and is not sold while that isn't built.
     const split = service.listing({ d: "shared-thing", priceSats: 1000, tags: [["nswp:share", made.seller.getPublicKey(), "9000"], ["nswp:share", "client", "1000"]] });
     expect(readListing(split.event, split.coordinate, services)).toMatchObject({ shared: true, nswp: true });

@@ -93,9 +93,10 @@ const tag = (event: { tags: string[][] }, name: string): string => {
   const found = event.tags.find((t) => t[0] === name);
   return typeof found?.[1] === "string" ? found[1] : "";
 };
-const cleanWords = (input: unknown, most: number): string =>
-  typeof input === "string"
-    ? Array.from(input.normalize("NFC"))
+const cleanWords = (input: unknown, most: number): string => {
+  if (typeof input !== "string") return "";
+  const words = Array.from(
+    Array.from(input.normalize("NFC"))
         .filter((ch) => {
           const c = ch.codePointAt(0)!;
           // No control or direction-changing characters: a title can't rearrange the line it is shown on.
@@ -103,8 +104,10 @@ const cleanWords = (input: unknown, most: number): string =>
         })
         .join("")
         .trim()
-        .slice(0, most)
-    : "";
+  );
+  // Cut, it says so.
+  return words.length > most ? `${words.slice(0, most - 1).join("").trimEnd()}…` : words.join("");
+};
 
 /**
  * Read a listing a relay gave. Null unless it is really the one asked for:

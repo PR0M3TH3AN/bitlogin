@@ -103,8 +103,8 @@ function syncOwnDoor(mode) {
 }
 /** The client showing the panel: the browser's word for its origin, checked against BitLogin's list. */
 let client = null;
-/** How tall this page's content is: the bar, and what is under it. Not the frame's own height, which is the client's. */
-const contentHeight = () => Math.ceil((document.querySelector(".nav")?.getBoundingClientRect().height ?? 0) + (document.querySelector("main")?.getBoundingClientRect().height ?? 0)) + 2;
+/** How tall this page's content is: the bar, what is under it, and a purchase's foot while there is one. Not the frame's own height, which is the client's. */
+const contentHeight = () => Math.ceil([".nav", "main", "#shop-foot"].reduce((sum, part) => sum + (document.querySelector(part)?.getBoundingClientRect().height ?? 0), 0)) + 2;
 let lastSize = "menu";
 let lastHeight = 0;
 /**
@@ -173,7 +173,7 @@ const heightStill = (until) =>
 /** The content grew or shrank (a list arrived, a step changed): the client is told the new height. */
 if (inPanel && typeof ResizeObserver === "function") {
   let waiting = false;
-  new ResizeObserver(() => {
+  const heights = new ResizeObserver(() => {
     // Hidden, nothing is said: its screens were put away, and the bar alone would become the height said last, to be
     // said again at the next showing (2026-11-24).
     if (waiting || !client || document.documentElement.dataset.panelHidden) return;
@@ -182,7 +182,8 @@ if (inPanel && typeof ResizeObserver === "function") {
       waiting = false;
       if (Math.abs(contentHeight() - lastHeight) > 4) toClient({ t: "size", size: lastSize });
     });
-  }).observe(document.querySelector("main"));
+  });
+  for (const part of ["main", "#shop-foot"]) heights.observe(document.querySelector(part));
 }
 /** What a press that ends the question says to the person: a window they close, or a panel. */
 const here = inPanel ? "panel" : "window";
@@ -1205,6 +1206,8 @@ const askPay = async () => {
     done: (paid) => void answered(!paid ? null : paid.declined ? DECLINED : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
   });
 };
+/** Who pays, for the question about a purchase: as this page itself knows them, never in a site's words (PY17). */
+const payer = () => ({ now: () => ({ npub: who.npub, name: profile?.name || who.name || "", picture: profile?.picture || "" }), changed: () => profileLoaded });
 /**
  * A site asked to buy something (docs/paying.md). BitLogin runs the whole purchase here, as the buyer: the site
  * named a listing and nothing else, and learns the receipt.
@@ -1224,6 +1227,7 @@ const askBuy = async () => {
     pubkey: buyer,
     resize: (size) => toClient({ t: "size", size }),
     request: { site: question.site, listing: question.ask.listing },
+    me: payer(),
     // "Try again" starts from a new worker, so whatever was wrong with this one isn't met again.
     again: () => {
       endWorker(session);
@@ -1344,7 +1348,7 @@ const askGuests = async () => {
 const ownPayment = () => {
   const what = {};
   const mine = showing;
-  return { active: () => mine === showing, settling, hold: holdPayment, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
+  return { me: payer(), active: () => mine === showing, settling, hold: holdPayment, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
 };
 const showLibrary = async () => {
   $("account").hidden = true;

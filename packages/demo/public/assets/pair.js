@@ -497,7 +497,7 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     const familyOnly = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
     $("ask-site-only").disabled = familyOnly;
     $("ask-first").hidden = !familyOnly || $("ask-family").hidden;
-    $("ask-first").textContent = familyOnly && family ? `Inside VR goes with every ${familyDomain(family)} site, not with one alone.` : "";
+    $("ask-first").textContent = familyOnly && family ? "Just this site isn't possible with BitLogin inside VR." : "";
   });
 }
 
