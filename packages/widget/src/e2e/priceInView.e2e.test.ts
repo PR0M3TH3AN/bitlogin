@@ -166,9 +166,17 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       slot.style.width = `${wide}px`;
       slot.style.setProperty("--most", `${tall}px`);
     }, [width, most] as const);
-    // BitLogin's frame is drawn by a process of its own, which hears of its new size a moment later.
-    const frame = page.frames().find((f) => f.url().startsWith(`${at}/connect/panel/`))!;
-    await frame.waitForFunction(([wide, tall]) => innerWidth === wide && innerHeight <= tall, [width, most] as const, { timeout: 10_000 });
+    // BitLogin's frame is drawn by a process of its own, which hears of its new size a moment later: waited for, where
+    // there is a frame (between two questions there is none).
+    const frame = page.frames().find((f) => f.url().startsWith(`${at}/connect/panel/`));
+    if (!frame) return;
+    await expect
+      .poll(async () => {
+        const box = await page.evaluate(() => { const e = document.querySelector<HTMLElement>("#slot iframe"); return e && [e.clientWidth, e.clientHeight]; });
+        const inside = await frame.evaluate(() => [innerWidth, innerHeight]);
+        return !!box && box[0] === width && box[1]! <= most && box[0] === inside[0] && box[1] === inside[1];
+      }, { timeout: 10_000, message: `the frame at ${width} by at most ${most}` })
+      .toBe(true);
   };
   /** What of the question is in the frame as drawn, once two frames were drawn. */
   const seen = (frame: Frame) =>
