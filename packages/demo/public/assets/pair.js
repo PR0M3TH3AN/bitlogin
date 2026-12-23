@@ -466,7 +466,8 @@ $("ask-site-only").addEventListener("click", () => void answer(false));
 $("ask-no").addEventListener("click", async () => {
   if (!shownLongEnough()) return;
   show(null);
-  await worker.pairEnd(offer.id).catch(() => {});
+  // With an account just made here, the device is told that, not that its guest is as it was.
+  await worker.pairEnd(offer.id, offer.create === true).catch(() => {});
   end(offer.create ? "Your account is made, and you can use it: sign in with what you just saved. The device wasn't signed in, and was told." : "Nothing was signed in, and the device was told.");
 });
 

@@ -17,6 +17,11 @@ would plausibly want. Newest first.
 - A page that asked for its family's guest is answered with the guest at a sign-out, not only once it is loaded again.
 - BitLogin's window says so where this browser won't keep a sign-in for the site.
 
+## Unreleased · An account made from a headset's guest is said to be made
+
+- Where the headset then isn't signed in, its page and the phone both say the account is made and how to sign in with it,
+  and the headset's page offers no code for another.
+
 ## Unreleased · A purchase in the panel tells its page why too
 
 - `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.

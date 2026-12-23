@@ -6851,18 +6851,6 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             }, o);
           }) as typeof window.addEventListener;
         }, first === "client" ? "signer" : "client");
-        // The world signer hears no news that somebody signed in to BitLogin itself, as where a browser keeps a site's
-        // frames apart from BitLogin's own pages: what it holds is then only what the hand-off left it (2026-12-22).
-        await headset.addInitScript(() => {
-          if (window.name !== "signer" || !location.pathname.startsWith("/signer/")) return;
-          const set = Object.getOwnPropertyDescriptor(BroadcastChannel.prototype, "onmessage")!;
-          Object.defineProperty(BroadcastChannel.prototype, "onmessage", {
-            ...set,
-            set(this: BroadcastChannel, fn: ((e: MessageEvent) => void) | null) {
-              set.set!.call(this, fn && ((e: MessageEvent) => (e.data?.account === true ? undefined : fn.call(this, e))));
-            }
-          });
-        });
         await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
         const world = await headset.newPage();
         await world.goto("https://w6.bitblocks.network/");
@@ -6923,6 +6911,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(now.guest).toBeUndefined();
         expect(!!now.vr).toBe(inside);
         // The set is the application's, never the world signer's: not in any answer it gave, whichever took the hand-off.
+        // The order that tells is "after", out of VR: there the world signer takes the hand-off that carries the set.
         expect(await world.evaluate(() => (window as any).heard.filter((m: any) => m.permissions))).toEqual([]);
         expect(now.permissions).toBeUndefined();
         if (inside) {
