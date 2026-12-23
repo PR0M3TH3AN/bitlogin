@@ -166,6 +166,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       slot.style.width = `${wide}px`;
       slot.style.setProperty("--most", `${tall}px`);
     }, [width, most] as const);
+    // BitLogin's frame is drawn by a process of its own, which hears of its new size a moment later.
+    const frame = page.frames().find((f) => f.url().startsWith(`${at}/connect/panel/`))!;
+    await frame.waitForFunction(([wide, tall]) => innerWidth === wide && innerHeight <= tall, [width, most] as const, { timeout: 10_000 });
   };
   /** What of the question is in the frame as drawn, once two frames were drawn. */
   const seen = (frame: Frame) =>
@@ -196,13 +199,26 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         sideways: document.documentElement.scrollWidth > innerWidth
       };
     });
-  /** Don't buy, as a person presses it, and the page hears no. Where it doesn't, what came of the press is told. */
+  /**
+   * Don't buy, pressed, and the page hears no. A panel lets no press through in its first moments (TOO_SOON_MS in
+   * connect.js, for a click meant for the site): such a press leaves the question open and answers nothing, and the
+   * next one, as a person makes it, counts. A press that was let through and wasn't heard is a fault.
+   */
   const refuse = async (page: Page, frame: Frame, where: string) => {
     await frame.evaluate(() => {
-      const heard: string[] = ((window as any).heardPresses = []);
-      for (const kind of ["pointerdown", "pointerup", "click"]) document.addEventListener(kind, (e) => void heard.push(`${kind} ${(e.target as HTMLElement).id || (e.target as HTMLElement).tagName}`), true);
+      const heard: { kind: string; on: string; held: boolean }[] = ((window as any).heardPresses = []);
+      for (const kind of ["pointerdown", "pointerup", "click"]) document.addEventListener(kind, (e) => void heard.push({ kind, on: (e.target as HTMLElement).id || (e.target as HTMLElement).tagName, held: e.defaultPrevented }), true);
     });
-    await frame.locator("#shop-no").click();
+    const button = frame.locator("#shop-no");
+    await button.click();
+    const held = await frame.evaluate(() => (window as any).heardPresses.some((one: any) => one.kind === "click" && one.held)).catch(() => false);
+    if (held) {
+      console.log(`${where}: pressed in the panel's first moments, and held`);
+      expect(await page.evaluate(() => String((window as any).result)), `${where}: a press that was held answers nothing`).toBe("undefined");
+      expect(await button.isVisible(), `${where}: the question is still open`).toBe(true);
+      await frame.waitForTimeout(1000);
+      await button.click();
+    }
     await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 }).catch(async () => {
       const there = await page.evaluate(() => ({ result: (window as any).result ?? String((window as any).result), why: (window as any).why, frame: !!document.querySelector("#slot iframe") }));
       const inside = frame.isDetached() ? "gone" : await frame.evaluate(() => ({ heard: (window as any).heardPresses, shop: !document.getElementById("shop")!.hidden, status: document.getElementById("status")!.textContent }));
