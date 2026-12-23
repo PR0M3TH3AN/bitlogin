@@ -44,7 +44,7 @@ import {
   keepersOf,
   readOwnerList,
   scopeOf,
-  knownAppName,
+  nameOfAddress,
   loadAllowed,
   standingFor,
   recordAllowed,
@@ -646,7 +646,7 @@ const askApp = () => {
   const words = describePermissions(found.wants, found.site);
   $("app-site").textContent = found.site;
   // What BitLogin knows comes from the address, never from what the application says of itself.
-  const known = knownAppName(found.site);
+  const known = nameOfAddress(found.site);
   const title = known || "this application";
   $("app-title-name").textContent = title;
   $("app-access").textContent = `What ${title} can do without asking again`;
