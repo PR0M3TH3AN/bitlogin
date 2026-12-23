@@ -2277,7 +2277,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         pairedOffer = pageOffer;
         pageOffer = null;
       }
-      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
+      return { status: state.status, ...(state.number !== undefined ? { number: state.number } : {}), ...(state.failed ? { failed: true } : {}), ...(state.sealed ? { sealed: state.sealed } : {}), ...(state.account ? { account: state.account } : {}), ...(state.phone ? { phone: state.phone } : {}) };
     }
     // Way 1, after the hand-off: whether the world took the grant, told to the phone that sent it, so the phone says
     // "Signed in on the headset" rather than "Sent." (2026-12-07). Once; the key is wiped after.
@@ -2454,7 +2454,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const offer = phonePaired?.offers.get(String((payload as { offer?: unknown }).offer ?? ""));
       if (!phonePaired || !offer) throw new Error("That headset isn't being paired here.");
       if (action === "pairEnd") {
-        await phonePaired.phone.end(offer);
+        await phonePaired.phone.end(offer, (payload as { failed?: unknown }).failed === true);
         phonePaired = null;
         return {};
       }
@@ -2519,7 +2519,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       try {
         // The application's set, where the offer carried one and the phone showed it before this Allow: the world is
         // then signed in for all it asked, with nothing more to allow in the headset. Never with a headset's own key.
-        const app = offer.wants && offer.to && !own ? { site: offer.site, permissions: offer.wants } : undefined;
+        // Nor with VR way, which no session holds together with a set (docs/vr-way.md): the world is signed in as a site
+        // of the family, and its application asks for its set there. The phone says so before the press.
+        const app = offer.wants && offer.to && !own && !vr ? { site: offer.site, permissions: offer.wants } : undefined;
         // The whole account, beside the world's grant or alone, sealed to the page's own worker's key (W1).
         const accountSealed =
           offer.account && offer.page && whole
