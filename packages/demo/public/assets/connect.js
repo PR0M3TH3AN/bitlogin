@@ -1458,6 +1458,8 @@ const handOverBought = async (bought) => {
  * taken back, all within five seconds. True where this window has done its work.
  */
 const ALLOWED_CHECK_MS = 5000;
+/** Of it, what the profile and their own relay list may take. The round after it has two and a half seconds of its own. */
+const ALLOWED_PROFILE_MS = 1500;
 const allowedAlready = async () => {
   if (!who || lockOn || inPanel || found.full || found.ask || found.turnedDown || found.more.length || found.has.length) return false;
   const stands = standingFor(loadAllowed(), { site: found.site, pubkey: who.pubkey, wants: found.wants, family: found.family, familyAsked: found.familyAsked });
@@ -1474,7 +1476,7 @@ const allowedAlready = async () => {
     // Their own relays, read with the profile, are asked too.
     const stillStands = (async () => {
       session = await prepare();
-      await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
+      await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, ALLOWED_PROFILE_MS))]);
       return session.allowedStands({ site: found.site, ...(stands.family ? { family: found.family } : {}), at: stands.at });
     })();
     stillStands.catch(() => {});

@@ -240,6 +240,38 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await other.close();
   }, 180_000);
 
+  it("still goes on with the one press where one relay of three takes the question and never answers, within five seconds", async () => {
+    relays[2]!.stalled = true;
+    try {
+      const page = await open(SITE);
+      const win = await press(page);
+      // From "Checking" to the answer, as the person sees it.
+      const words = (part: string) => win.waitForFunction((p) => document.getElementById("status")?.textContent?.includes(p), part, { timeout: 60_000, polling: 50 });
+      await words("Checking that it still stands");
+      const began = Date.now();
+      await words("You're signed in as");
+      const took = Date.now() - began;
+      console.log(`one silent relay: checked in ${took} ms`);
+      expect(took).toBeLessThan(5000);
+      await signedIn(page);
+      if (!win.isClosed()) await win.waitForEvent("close", { timeout: 15_000 });
+      await lose(page);
+    } finally {
+      relays[2]!.stalled = false;
+    }
+  }, 180_000);
+
+  it("puts the whole question where all relays but one say nothing", async () => {
+    relays[1]!.stalled = relays[2]!.stalled = true;
+    try {
+      const page = await open(SITE);
+      await inFull(page);
+      await page.close();
+    } finally {
+      relays[1]!.stalled = relays[2]!.stalled = false;
+    }
+  }, 180_000);
+
   it("puts the whole question where relays can't say that it still stands", async () => {
     // Every relay takes the question and never answers it.
     for (const relay of relays) relay.eoseDelayMs = 600_000;

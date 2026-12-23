@@ -1360,6 +1360,34 @@ async function takeBackRound(me: string, relayUrls: string[], fresh: boolean): P
   return made;
 }
 
+/** How long one relay may take in a round somebody is waiting on, its connection included. */
+const QUICK_ROUND_MS = 2500;
+/**
+ * A round of its own for BitLogin's window, where the person waits (docs/sign-in-window.md §SW18): each relay by itself,
+ * so one that says nothing costs its own time and no more, and the round goes on with those that answered. What counts as
+ * learned is the caller's to judge, by the same rule as any round (`checkLearned`). Never written down for the frames that
+ * share theirs: it may have heard fewer relays than they would wait for.
+ */
+async function quickTakeBackRound(me: string, relayUrls: string[]): Promise<{ asked: number; answered: number; records: NostrEvent[] }> {
+  const answers = await Promise.all(
+    relayUrls.map(async (url) => {
+      const pool = readPool([url]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const asked = pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, QUICK_ROUND_MS);
+        return await Promise.race([asked, new Promise<null>((done) => (timer = setTimeout(() => done(null), QUICK_ROUND_MS)))]);
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+        pool.closeAll();
+      }
+    })
+  );
+  const heard = answers.filter((answer) => answer !== null && answer.respondedCount > 0);
+  return { asked: relayUrls.length, answered: heard.length, records: heard.flatMap((answer) => answer!.outcomes.flatMap((o) => o.events)).slice(0, 24) };
+}
+
 /**
  * What this browser has seen taken back for the account, joined with a record just read, and kept (docs/take-back.md
  * TB11.3). The rule is applied to the join, so a newer record with an entry left out can't undo one seen here.
@@ -1588,7 +1616,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (session.signerOnly || lockKey || !(typeof p.at === "number" && p.at > 0)) return { stands: false };
       const me = signer.getPublicKey();
       const now = Date.now() / 1000;
-      const round = await takeBackRound(me, [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12), true).catch(() => null);
+      const round = await quickTakeBackRound(me, [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12)).catch(() => null);
       if (!round || session.signer !== signer) return { stands: false };
       const before = readSeenTakenBack(await store.get(takeBackSeenKey(me)).catch(() => undefined));
       const newest = newestTakeBackEvent(round.records, me, now);
