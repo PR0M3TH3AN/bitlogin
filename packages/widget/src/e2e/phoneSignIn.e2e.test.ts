@@ -482,7 +482,12 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (o.closeBeforeYes) await hs!.close();
       await pair.waitForTimeout(1000);
       if (o.inside) {
+        // Neither is chosen beforehand; until one is, nobody can sign in, and the page says why beside the buttons.
+        for (const id of ["#vr-inside", "#vr-out"]) expect(await pair.locator(id).getAttribute("aria-pressed")).toBe("false");
+        for (const id of ["#ask-family", "#ask-site-only"]) expect(await pair.locator(id).isDisabled()).toBe(true);
+        expect(await pair.locator("#ask-first").innerText()).toBe("To sign in, first choose how to use BitLogin in VR, above.");
         await pair.locator("#vr-inside").click();
+        expect(await pair.locator("#ask-family").isDisabled()).toBe(false);
         // Said before the press: which part is which, and one address can't keep both, so the site alone isn't offered.
         expect(await pair.locator("#ask-app-title").textContent()).toMatch(/^What .+ can do without asking again$/u);
         expect(await pair.locator("#vr-where").textContent()).toBe("For every bitblocks.network world, on this device.");

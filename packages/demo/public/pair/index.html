@@ -144,11 +144,12 @@
           <p id="vr-apps" class="connect-warning" aria-live="polite" hidden></p>
         </div>
         <p id="ask-only" class="connect-small">Only sign in a device you are holding.</p>
+        <p id="ask-first" class="connect-small" hidden></p>
       </div>
       <div class="cta-row approval-actions">
         <button id="ask-no" class="btn secondary" type="button">Not this one</button>
-        <button id="ask-site-only" class="btn primary" type="button"></button>
-        <button id="ask-family" class="btn primary" type="button" hidden></button>
+        <button id="ask-site-only" class="btn primary" type="button" aria-describedby="ask-first"></button>
+        <button id="ask-family" class="btn primary" type="button" aria-describedby="ask-first" hidden></button>
       </div>
     </div>
 

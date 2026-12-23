@@ -4,7 +4,7 @@
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
-import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_SHOWS_BOUGHT_ELSEWHERE, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_LIMIT_LINE, VR_SHOWS_BOUGHT_ELSEWHERE, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -381,6 +381,9 @@ const ask = () => {
   $("vr-apps").hidden = true;
   $("vr-adds").hidden = $("vr-limits").hidden = true;
   $("ask-family").disabled = $("ask-site-only").disabled = offerVr;
+  // Why they can't be pressed yet, beside them.
+  $("ask-first").hidden = !offerVr;
+  $("ask-first").textContent = "To sign in, first choose how to use BitLogin in VR, above.";
   show("step-ask");
 };
 
@@ -480,7 +483,7 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     $("vr-line").textContent = choice === "inside" ? "Inside VR is convenient. A world you're in could show you anything, and:" : `Stepping out is ${VR_CHOICES.out.line.charAt(0).toLowerCase()}${VR_CHOICES.out.line.slice(1)}`;
     $("vr-adds").hidden = $("vr-limits").hidden = choice !== "inside";
     $("vr-adds").replaceChildren(...VR_ADDS.map((what) => Object.assign(document.createElement("li"), { textContent: what })));
-    $("vr-limits").textContent = `All within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}`;
+    $("vr-limits").textContent = `${VR_LIMIT_LINE}${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}`;
     // An application in these worlds that has, or is later given, its own permissions has both: named, before the press.
     const apps = choice === "inside" ? knownAppsIn(family && knownFamily(family) ? family : undefined) : [];
     // Where this very press gives the application here its own list too, that is said of it, and the others beside it.
@@ -491,7 +494,10 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     $("ask-family").disabled = false;
     // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
     // application's set: one address keeps one grant.
-    $("ask-site-only").disabled = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
+    const familyOnly = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
+    $("ask-site-only").disabled = familyOnly;
+    $("ask-first").hidden = !familyOnly || $("ask-family").hidden;
+    $("ask-first").textContent = familyOnly && family ? `Inside VR goes with every ${familyDomain(family)} site, not with one alone.` : "";
   });
 }
 

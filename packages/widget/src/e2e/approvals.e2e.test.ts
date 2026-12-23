@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
 import { describePermissions, readPermissions } from "../embedded/permissions.js";
-import { VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_WITH_SET } from "../embedded/vrWay.js";
+import { VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_LIMIT_LINE, VR_WITH_SET } from "../embedded/vrWay.js";
 
 const root = join(import.meta.dirname, "../../../demo/public");
 const site = "https://portal.bitblocks.network";
@@ -147,8 +147,10 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
         el("vr-apps").textContent = both;
         el("ask-family").textContent = "Stay signed in at every bitblocks.network site";
         el("ask-site-only").textContent = "Just this site";
+        el("ask-first").hidden = false;
+        el("ask-first").textContent = "Inside VR goes with every bitblocks.network site, not with one alone.";
         scrollTo(0, 0);
-      }, { words, inside: VR_CHOICES.inside.label, out: VR_CHOICES.out.label, adds: [...VR_ADDS], limits: `All within your limits. ${VR_ELSEWHERE_LINE}`, both: VR_WITH_SET.phone("BitPortal", ["Tessera"]) });
+      }, { words, inside: VR_CHOICES.inside.label, out: VR_CHOICES.out.label, adds: [...VR_ADDS], limits: `${VR_LIMIT_LINE} ${VR_ELSEWHERE_LINE}`, both: VR_WITH_SET.phone("BitPortal", ["Tessera"]) });
     await page.setViewportSize({ width: 375, height: 650 });
     await draw(said());
     for (const colorScheme of ["light", "dark"] as const) {
