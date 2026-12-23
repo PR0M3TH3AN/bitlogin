@@ -84,7 +84,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     const came = (wallet?.arrived?.() ?? 0) - told.came;
     const went = (wallet?.settled?.() ?? 0) - told.went;
     if ((!came && !went) || finished || !active()) return;
-    arrivedLine = `${came ? `${sats(came)} arrived. ` : ""}${went ? `An earlier payment went through: ${sats(went)}. ` : ""}`;
+    arrivedLine = [came ? `${sats(came)} arrived.` : "", went ? `An earlier payment went through: ${sats(went)}.` : ""].filter(Boolean).join(" ");
     if (current === "home") home();
   };
   let asksAgain = false;
@@ -171,7 +171,10 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-waiting").hidden = waits === 0;
     $("ecash-waiting").textContent = waits === 0 ? "" : `${sats(waits)} of these ${waits === 1 ? "waits" : "wait"} on an earlier payment. ${waits === 1 ? "It comes free, or counts" : "They come free, or count"} as spent, once the mint knows how it ended.`;
     holdWhileChecking();
-    $("ecash-note").textContent = arrivedLine + (trouble
+    // A line of its own: beside the next one it read as if the payment were what is kept.
+    $("ecash-arrived").hidden = !arrivedLine;
+    $("ecash-arrived").textContent = arrivedLine;
+    $("ecash-note").textContent = trouble
       ? troubleNote()
       : checking
       ? "Checking with your relays. This is what this browser held last time."
@@ -179,7 +182,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
         ? `${sats(onlyHere())} ${onlyHere() === 1 ? "is" : "are"} kept only in this browser so far. No relay has confirmed ${onlyHere() === 1 ? "it" : "them"} yet. ${onlyHere() === 1 ? "It is" : "They are"} sent again each time the wallet opens. Until then, don't clear this site's data in this browser.${state.offline ? " No relay answered just now; this is the copy kept here, still yours to spend." : ""}`
         : state.offline
           ? "No relay answered, so this is the copy kept in this browser. It is still yours to spend."
-          : "Kept with your account, sealed so only you can read it.");
+          : "Kept with your account, sealed so only you can read it.";
     $("ecash-mints").replaceChildren(
       ...wallet.balances().map(({ mint, sats: held }) => {
         const row = document.createElement("li");

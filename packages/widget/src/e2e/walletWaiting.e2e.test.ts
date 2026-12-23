@@ -259,8 +259,11 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await frame().locator("body").evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
         await expect.poll(async () => (await total())?.trim(), { timeout: 60_000 }).toBe("8");
         await expect.poll(() => waiting.isVisible(), { timeout: 10_000 }).toBe(false);
-        const note = frame().locator("#ecash-note");
-        await expect.poll(() => note.textContent(), { timeout: 10_000 }).toContain("An earlier payment went through: 12 sats. ");
+        const settled = frame().locator("#ecash-arrived");
+        await expect.poll(() => settled.textContent(), { timeout: 10_000 }).toBe("An earlier payment went through: 12 sats.");
+        expect(await settled.isVisible()).toBe(true);
+        // What is kept is said on a line of its own.
+        expect(await frame().locator("#ecash-note").textContent()).toBe("Kept with your account, sealed so only you can read it.");
         await picture("settled");
         // Said until the person moves on, and once.
         await pressable();
@@ -269,12 +272,14 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await screen("home");
         await frame().locator("body").evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
         await sleep(1500);
-        expect(await note.textContent()).not.toContain("went through");
+        expect(await settled.isVisible()).toBe(false);
+        expect(await settled.textContent()).toBe("");
         await open("wallet");
         await screen("home");
         await sleep(3000);
         expect((await total())?.trim()).toBe("8");
-        expect(await note.textContent()).not.toContain("went through");
+        expect(await settled.isVisible()).toBe(false);
+        expect(await settled.textContent()).toBe("");
         expect(errors).toEqual([]);
       } catch (err) {
         // What the panel showed when it went wrong, beside the reason.
