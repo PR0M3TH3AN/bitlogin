@@ -506,7 +506,11 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-unit").textContent = owed === 1 ? " sat" : " sats";
     $("shop-paid").hidden = owed === 0 || owed === plan.totalSats;
     $("shop-paid").textContent = `of ${plan.totalSats.toLocaleString()}, ${(plan.totalSats - owed).toLocaleString()} paid already`;
+    // First of the list too: in a frame of its full height the foot, which has the sum beside Pay, lies far below.
+    const pays = line("You pay", sats(owed));
+    pays.id = "shop-you-pay";
     $("shop-lines").replaceChildren(
+      ...(owed === 0 ? [] : [pays]),
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
       ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Routing fees, at most", sats(fees)), line("From", host(mint)), line("You hold", sats(have))] : [])
     );
