@@ -136,6 +136,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * back. A no is for that one ask only.
    */
   let visitor = false;
+  /** For a visitor, whether this page loaded again knows them: false where their lock is on, as it may be shut by then. */
+  let stays: boolean | null = null;
   let noAsk = false;
   /** What an application was approved for (§SW9), as BitLogin's worker read it out of the sealed hand-off or the
    *  grant kept from one. Null for a site that declared nothing: a note and a reaction, as §SW5 has it. */
@@ -410,6 +412,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     const kept = await (await load()).restoreSignerGrant(site, familyOf(site) || undefined, makeGuest, declares, SIGNED_IN_MEANS_SIGNED_IN, declares && wanted ? wanted : undefined);
     if (!kept) return;
     visitor = kept.visitor === true;
+    stays = visitor ? !kept.lockOn : null;
     noAsk = visitor && kept.noAsk === true;
     guest = kept.guest === true;
     deviceGrant = kept.deviceGrant ?? null;
@@ -540,6 +543,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       unlocked: !!pubkey,
       ...(pubkey && app && !guest && backlogSite(site) && importOrigin(me) ? { supportsBacklogImport: true as const } : {}),
       ...(pubkey ? { pubkey, until, remembered } : {}),
+      ...(pubkey && stays !== null ? { stays } : {}),
       ...(pubkey && guest ? { guest: true as const } : {}),
       // The name in their own signed profile, where they have one; else the name the sign-in address knew them by.
       ...(pubkey && (profile?.name || name) ? { name: profile?.name || name! } : {}),
@@ -1146,6 +1150,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     forgetHeld();
     until = kept ? end : Math.min(end, visitEnd);
     remembered = kept;
+    stays = null;
     keptForVisit = got.remember === true && !kept;
     // Another signer frame at this address takes up what is kept now (a sign-in for the family reaches both).
     tellBeside();

@@ -561,10 +561,10 @@ const lasting = (what, row, box, label, line, after) => {
       $("app-visit").textContent = (lockOn ? "Your lock is on. " : "") + "Access ends when the app page is closed or reloaded.";
     }
     $(line).textContent = lockOn
-      ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site.`
+      ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site. A new tab asks again too.`
       : $(box).checked
         ? `It lasts on this device until you sign out of that ${what}, or take it back on Sites you allowed.`
-        : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again.`;
+        : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again. A new tab asks again too.`;
   };
   $(row).hidden = lockOn;
   $(label).textContent = "Remember on this device";

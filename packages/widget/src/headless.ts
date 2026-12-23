@@ -372,7 +372,7 @@ export interface HeadlessSigner {
     visitor?: boolean,
     /** With `asApplication`: the set the page declared, held with no Allow by BitBlocks' own apps only (NA9). */
     permissions?: AppPermissions
-  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
+  ): Promise<{ pubkey: string; /** The account signed in to BitLogin itself (docs/no-allow.md). */ visitor?: true; /** With it: their lock is on. */ lockOn?: true; /** "Don't ask again in this world" was said, as this account. */ noAsk?: true; until: number; name?: string; profile?: Profile; check?: "fresh" | "due" | "overdue"; family?: string; memberOf?: string; more?: WorldMore[]; permissions?: AppPermissions; guest?: boolean; /** Way 2: kept with the headset's own key. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, kept with the grant. */ vr?: true } | null>;
   /** Count one signature for a site before it is made, where loading its page again can't lose it (keptCounts.ts). */
   countSigned(site: string, what: SignedWhat): Promise<"ok" | "slow" | "unsaved">;
   /** Forget a site. */
@@ -873,6 +873,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         ...(res.permissions ? { permissions: res.permissions } : {}),
         ...(res.guest ? { guest: true } : {}),
         ...(res.visitor ? { visitor: true as const } : {}),
+        ...(res.lockOn ? { lockOn: true as const } : {}),
         ...(res.noAsk ? { noAsk: true as const } : {})
       };
     },

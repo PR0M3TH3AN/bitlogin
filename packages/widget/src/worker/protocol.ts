@@ -448,6 +448,8 @@ export interface SignerRestoreResult {
   guest?: boolean;
   /** The account signed in to BitLogin itself, with nothing kept for this site (docs/no-allow.md). */
   visitor?: true;
+  /** With `visitor`: their lock is on, so whether the next page finds it open isn't known. */
+  lockOn?: true;
   /** The person said "Don't ask again in this world", as this account (docs/no-allow.md NA2). */
   noAsk?: true;
 }

@@ -730,6 +730,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await popup.locator("#lasts").textContent()).toContain("take it back on Sites you allowed");
         await popup.locator("#remember").uncheck();
         expect(await popup.locator("#lasts").textContent()).toContain("for this visit");
+        expect(await popup.locator("#lasts").textContent()).toContain("A new tab asks again too.");
         await popup.waitForTimeout(800);
         await popup.locator("#allow").click();
         await page.waitForFunction(() => (window as any).heard.some((m: any) => m.data?.t === "state" && m.data.unlocked), null, { timeout: 30_000 });
@@ -2506,6 +2507,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const app = await context.newPage();
         await app.goto("https://gapp1.bitblocks.network/");
         expect(await app.evaluate(() => (window as any).isReady)).toMatchObject({ guest: true, pubkey: guest, familyTaken: true });
+        // Not signed in, and allowed nothing: never "you allowed this before, for less".
+        expect(await app.evaluate(() => (window as any).isReady)).not.toHaveProperty("needsMore");
         const appPass = (await app.evaluate((s) => (window as any).bl.roomPass(s), getPublicKeyHex(generatePrivateKey()))) as NostrEvent;
         expect(appPass).toMatchObject({ kind: 27300, pubkey: guest });
         expect(appPass.tags).toContainEqual(["nswp:origin", "https://gapp1.bitblocks.network"]);

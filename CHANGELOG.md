@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A site is told how long a sign-in lasts
+
+- The client's `remembered` is true for someone signed in with no Allow, as a page loaded again knows them; it is absent
+  where that isn't known. `needsMore` is no longer said of a guest.
+- BitLogin's question says that a new tab asks again too, where a sign-in is for one visit.
+
 ## Unreleased · A purchase in the panel tells its page why too
 
 - `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.

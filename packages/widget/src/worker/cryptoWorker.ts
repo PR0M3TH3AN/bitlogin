@@ -886,6 +886,7 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
     ...(listed?.picture ? { profile: { picture: listed.picture } } : {}),
     ...(app ? { permissions: app } : { more: [...WORLD_MORE] }),
     visitor: true,
+    ...(lockKey ? { lockOn: true as const } : {}),
     ...(noAsk && !app ? { noAsk: true } : {})
   };
 }
