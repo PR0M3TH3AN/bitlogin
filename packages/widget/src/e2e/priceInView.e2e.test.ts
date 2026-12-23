@@ -10,6 +10,7 @@
  * - in BitLogin's own window too, light and dark.
  * Three states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest,
  * "Open my wallet" in Pay's place, and an account with no name at all. newAccountBuys.e2e has the fee line as it really comes.
+ * Every measure is soft: one run shows them all, and any of them still fails its case.
  * Stand-in relays, BitUnlock's API stood in with pretend sats, throwaway accounts. Pictures with BITLOGIN_SHOTS.
  */
 import { createServer, type Server } from "node:http";
@@ -193,9 +194,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       };
     });
   const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string) => {
-    expect(state.buttons.count, where).toBe(2);
-    expect(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
-    expect(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
+    expect.soft(state.buttons.count, where).toBe(2);
+    expect.soft(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
+    expect.soft(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
   };
   const ALL = { "shop-total": true, "shop-payee": true, "shop-payer": true, "shop-no": true, "shop-yes": true };
   const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: join(SHOTS, `pay-in-view-${name}.png`) })));
@@ -241,17 +242,17 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         await fit(page, window_, box);
         await frame.evaluate(() => scrollTo(0, 0));
         const top = await seen(frame);
-        expect(top.whole, `${name}: ${JSON.stringify(top)}`).toEqual(ALL);
-        pressable(top, name);
-        expect(top.says, `${name} says that more is behind`).toBe(top.behind);
-        expect(top.sideways, name).toBe(false);
-        heights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
         await shot(page, `${name}-no-name`);
+        expect.soft(top.whole, `${name}: ${JSON.stringify(top)}`).toEqual(ALL);
+        pressable(top, name);
+        expect.soft(top.says, `${name} says that more is behind`).toBe(top.behind);
+        expect.soft(top.sideways, name).toBe(false);
+        heights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
         // Read to its end: still there, and nothing is behind it any more.
         await frame.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
         const end = await seen(frame);
-        expect(end.whole, `${name}, at the end`).toEqual(ALL);
-        expect([end.behind, end.says], `${name}, at the end`).toEqual([false, false]);
+        expect.soft(end.whole, `${name}, at the end`).toEqual(ALL);
+        expect.soft([end.behind, end.says], `${name}, at the end`).toEqual([false, false]);
       }
       console.log(`heights, plain: ${JSON.stringify(heights)}`);
 
@@ -292,13 +293,13 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         await fit(page, window_, box);
         await frame.evaluate(() => scrollTo(0, 0));
         const top = await seen(frame);
-        expect(top.whole, `long, ${name}: ${JSON.stringify(top)}`).toEqual(ALL);
+        await shot(page, `${name}-long`);
+        expect.soft(top.whole, `long, ${name}: ${JSON.stringify(top)}`).toEqual(ALL);
         pressable(top, `long, ${name}`);
-        expect([top.says, top.sideways], `long, ${name}`).toEqual([top.behind, false]);
+        expect.soft([top.says, top.sideways], `long, ${name}`).toEqual([top.behind, false]);
         // The key stays whole beside a name cut short.
         expect(await frame.locator("#shop-me-key").evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
         longHeights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
-        await shot(page, `${name}-long`);
       }
       console.log(`heights, long: ${JSON.stringify(longHeights)}`);
       // A headset's panel, wide and touched from afar.
@@ -306,9 +307,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       await fit(page, [1280, 800], [1000, 480]);
       await frame.evaluate(() => scrollTo(0, 0));
       const headset = await seen(frame);
-      expect(headset.whole, `headset: ${JSON.stringify(headset)}`).toEqual(ALL);
-      expect(headset.says).toBe(headset.behind);
       await shot(page, "headset");
+      expect.soft(headset.whole, `headset: ${JSON.stringify(headset)}`).toEqual(ALL);
+      expect.soft(headset.says).toBe(headset.behind);
       await frame.locator("#shop-no").click();
       await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
       expect(await page.evaluate(() => (window as any).why)).toBe("declined");
@@ -344,10 +345,10 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       const full = await seen(frame);
       await shot(page, "375x650-everything");
       console.log(`heights, everything: ${JSON.stringify(full)}`);
-      expect(full.whole, JSON.stringify(full)).toEqual(ALL);
-      expect(full.foot, "at most half the window").toBeLessThanOrEqual(325);
-      expect(full.above, "something to read above it").toBeGreaterThanOrEqual(96);
-      expect([full.says, full.sideways]).toEqual([full.behind, false]);
+      expect.soft(full.whole, JSON.stringify(full)).toEqual(ALL);
+      expect.soft(full.foot, "at most half the window").toBeLessThanOrEqual(325);
+      expect.soft(full.above, "something to read above it").toBeGreaterThanOrEqual(96);
+      expect.soft([full.says, full.sideways]).toEqual([full.behind, false]);
       pressable(full, "everything");
       // With too little in the wallet: the way to it, where Pay stood.
       await frame.evaluate(() => {
@@ -357,7 +358,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       });
       const wallet = await seen(frame);
       await shot(page, "375x650-open-my-wallet");
-      expect({ ...wallet.whole, "shop-yes": true }, JSON.stringify(wallet)).toEqual(ALL);
+      expect.soft({ ...wallet.whole, "shop-yes": true }, JSON.stringify(wallet)).toEqual(ALL);
       pressable(wallet, "open my wallet");
       await frame.locator("#shop-no").click();
       await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
@@ -372,9 +373,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
           await win.emulateMedia({ colorScheme });
           await win.evaluate(() => scrollTo(0, 0));
           const state = await seen(win.mainFrame());
-          expect(state.whole, `window, ${name}: ${JSON.stringify(state)}`).toEqual(ALL);
-          pressable(state, `window, ${name}`);
           await shot(win, `window-${name}-${colorScheme}`);
+          expect.soft(state.whole, `window, ${name}: ${JSON.stringify(state)}`).toEqual(ALL);
+          pressable(state, `window, ${name}`);
         }
       await win.locator("#shop-no").click();
       await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
@@ -412,9 +413,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         expect(await frame.locator("#shop-paid").isVisible()).toBe(beside !== "");
         expect(await frame.locator("#shop-yes").innerText()).toBe(yes);
         const state = await seen(frame);
-        expect(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
-        pressable(state, name);
         await shot(page, `375x650-${name}`);
+        expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
+        pressable(state, name);
       }
       await frame.locator("#shop-no").click();
       await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
@@ -444,11 +445,11 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         await fit(page, window_, box);
         await frame.evaluate(() => scrollTo(0, 0));
         const top = await seen(frame);
-        expect(top.whole, `large text, ${name}: ${JSON.stringify(top)}`).toEqual(ALL);
-        pressable(top, `large text, ${name}`);
-        expect([top.says, top.sideways], `large text, ${name}`).toEqual([top.behind, false]);
-        heights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
         await shot(page, `${name}-text-${text}`);
+        expect.soft(top.whole, `large text, ${name}: ${JSON.stringify(top)}`).toEqual(ALL);
+        pressable(top, `large text, ${name}`);
+        expect.soft([top.says, top.sideways], `large text, ${name}`).toEqual([top.behind, false]);
+        heights[name] = { frame: top.frame, foot: top.foot, asked: await page.evaluate(() => (window as any).said) };
       }
       console.log(`heights, text ${text}: ${JSON.stringify(heights)}`);
     } finally {
