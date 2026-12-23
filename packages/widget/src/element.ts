@@ -3797,7 +3797,7 @@ export class BitLoginAuthElement extends HTMLElement {
             <button class="primary" type="submit" ${this.busy ? "disabled" : ""}>
               ${this.busy ? '<span class="spinner"></span>Recovering…' : "Continue"}
             </button>
-            <label for="offlineExportFile" style="margin-top:14px">Recovery export file (optional)</label>
+            <label for="offlineExportFile" style="margin-top:14px">Recovery export file, only if your account isn't found</label>
             <input type="file" name="offlineExportFile" id="offlineExportFile" accept=".json,application/json" />
             <p class="small">Needed if relays are unreachable or have dropped your account; the phrase above is still required either way. The file alone can never recover an account by itself.</p>
             <p class="small">If no relay holds your account any more, the phrase can still rebuild an identity BitLogin created. An imported key can't be rebuilt this way: go back and choose "Import a Nostr key" with your saved private key instead.</p>
