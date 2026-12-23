@@ -250,15 +250,18 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
         .evaluateAll((all: Element[]) =>
           all.map((box) => {
             box.lastChild!.textContent = "midnight";
-            const text = document.createRange();
-            text.selectNodeContents(box);
-            const [own, number] = [box.getBoundingClientRect(), box.querySelector("span")!];
-            const lines = new Set([...text.getClientRects()].map((r) => Math.round(r.top)));
-            return { left: Math.round(own.left), lines: lines.size, over: text.getBoundingClientRect().right > own.right, number: number.getClientRects().length };
+            const own = box.getBoundingClientRect();
+            // The two texts alone, the number and the word: the box around the number is taller than its line.
+            const texts = [box.querySelector("span")!.firstChild!, box.lastChild!].flatMap((text) => {
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              return [...range.getClientRects()];
+            });
+            return { left: Math.round(own.left), texts: texts.length, lines: new Set(texts.map((r) => Math.round(r.top))).size, over: texts.some((r) => r.right > own.right) };
           })
         );
       expect(boxes).toHaveLength(12);
-      for (const box of boxes) expect(box).toMatchObject({ lines: 1, over: false, number: 1 });
+      for (const box of boxes) expect(box).toMatchObject({ texts: 2, lines: 1, over: false });
       columns.push(new Set(boxes.map((box) => box.left)).size);
     }
     expect(columns).toEqual([3, 2, 2, 1]);
