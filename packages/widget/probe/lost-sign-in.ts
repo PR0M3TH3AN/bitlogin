@@ -1,0 +1,231 @@
+/**
+ * A measurement, never merged and never a test: does a site that was allowed find its visitor signed in again, in a new
+ * tab, after its last tab closed, and after the browser was started again? A browser of the machine's own, a profile made
+ * for this run and thrown away, a throwaway account, stand-in relays, and no address outside this machine.
+ *   node lost-sign-in.mjs <browser's path> <name for the report> [cases, as 1,2,3]
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { extname, join, normalize, resolve } from "node:path";
+import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
+import { MockRelay } from "../../core/src/test-support/mockRelay.js";
+import { liveHeaders } from "../src/e2e/liveHeaders.js";
+
+const [browserPath, label = "browser", only = ""] = process.argv.slice(2);
+if (!browserPath || !existsSync(browserPath)) throw new Error("name the browser's path");
+const DIST = resolve(process.env.BITLOGIN_PANEL_DIST ?? "packages/demo/dist");
+const SITE = "https://portal.bitblocks.network";
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".wasm": "application/wasm" };
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+const relaySet = await Promise.all([MockRelay.start(), MockRelay.start(), MockRelay.start()]);
+const relays = relaySet.map((r) => r.url).join(",");
+const own = `<!doctype html><meta charset="utf-8"><title>BitLogin's own widget</title><bitlogin-auth vault-relays="${relays}" discovery-relays="${relays}"></bitlogin-auth><script type="module" src="/vendor/bitlogin/bitlogin.js"></script>`;
+const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const url = new URL(req.url ?? "/", "http://x");
+  if (url.pathname === "/connect/widget-test.html") return void res.writeHead(200, { "content-type": MIME[".html"]! }).end(own);
+  const relative = url.pathname.endsWith("/") ? `${url.pathname}index.html` : url.pathname;
+  const file = join(DIST, normalize(relative).replace(/^(\.\.[/\\])+/u, ""));
+  if (!existsSync(file)) return void res.writeHead(404).end();
+  let body: Buffer | string = readFileSync(file);
+  if (relative.endsWith("/index.html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${relays}" data-discovery-relays="${relays}">`);
+  res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
+});
+await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+const AT = `http://localhost:${(server.address() as { port: number }).port}`;
+
+/** BitPortal's own request (src/shared/session.ts, permissionsFor), with "messages" where the address says so. */
+const sitePage = `<!doctype html><meta charset="utf-8"><title>a site</title><button id="in">Sign in with BitLogin</button><script type="module">
+  import { createBitLoginClient } from "/vendor/bitlogin/bitlogin-client.js";
+  const more = location.search.includes("messages");
+  const began = performance.now();
+  window.said = [];
+  addEventListener("message", (e) => {
+    const d = e.data;
+    if (e.origin !== "${AT}" || !d || d.nswp !== "nswp-signer" || (d.t !== "state" && d.t !== "ready")) return;
+    window.said.push({ ms: Math.round(performance.now() - began), t: d.t, asked: !!d.id, unlocked: d.unlocked, guest: d.guest, remembered: d.remembered, set: d.permissions ? d.permissions.sign.length : 0, familyTaken: d.familyTaken, known: !!d.known });
+  });
+  const sign = [1, 27300, 27302, 27303, 30004, 30078, 37300, 37305, ...(more ? [13, 10050, 22242] : [])].sort((a, b) => a - b);
+  const c = window.c = createBitLoginClient({ at: "${AT}", permissions: { name: "BitPortal", sign, appData: ["bitportal/"], read: more ? [13, 1059, 30078] : [30078] }, family: "https://*.bitblocks.network", guest: true });
+  // BitPortal's note of who is signed in, kept as keepRecord does: every tab of the site shares it.
+  const keep = (s) => s.signedIn ? localStorage.setItem("note", s.pubkey) : localStorage.removeItem("note");
+  window.first = await c.ready();
+  keep(c.state());
+  c.onChange(keep);
+  document.getElementById("in").onclick = () => { window.pressed = c.signIn(); };
+  // A second client beside the page's own, asking for files (24242): with the page's own set, or for files alone.
+  window.addSecond = async (alone) => {
+    window.c2 = createBitLoginClient({ at: "${AT}", permissions: alone ? { name: "BitPortal", sign: [24242], appData: [], read: [] } : { name: "BitPortal", sign: [...sign, 24242].sort((a, b) => a - b), appData: ["bitportal/"], read: more ? [13, 1059, 30078] : [30078] }, family: "https://*.bitblocks.network", guest: true });
+    const first = await window.c2.ready();
+    document.getElementById("in").onclick = () => { window.pressed = window.c2.signIn(); };
+    return first;
+  };
+  window.up = true;
+</script>`;
+
+const brief = (s: any) => ({ signedIn: s.signedIn, needsMore: !!s.needsMore, guest: !!s.guest, remembered: s.remembered, familyTaken: s.familyTaken, canAsk: s.canAsk });
+const look = async (page: Page) => {
+  const got = await page.evaluate(() => ({ first: (window as any).first, now: (window as any).c.state(), said: (window as any).said, note: !!localStorage.getItem("note") }));
+  return { answerToWant: brief(got.first), now: brief(got.now), noteKept: got.note, frameSaid: got.said };
+};
+const open = async (context: BrowserContext, messages = false, spoil = false) => {
+  const page = await context.newPage();
+  if (spoil)
+    // Keeping made to fail: the frame's request to keep the grant names another site, which its worker refuses.
+    await page.addInitScript(() => {
+      if (!location.pathname.startsWith("/signer/")) return;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (this: Worker, ...args: any[]) {
+        if (args[0]?.action === "signerKeep") args[0] = { ...args[0], payload: { ...args[0].payload, site: "https://elsewhere.example" } };
+        return (post as any).apply(this, args);
+      } as typeof post;
+    });
+  await page.goto(`${SITE}/agents/${messages ? "?messages" : ""}`);
+  await page.waitForFunction(() => (window as any).up === true, undefined, { timeout: 60_000 });
+  await sleep(3000);
+  return page;
+};
+const allow = async (context: BrowserContext, page: Page, remember: boolean) => {
+  const coming = context.waitForEvent("page", { timeout: 60_000 });
+  await page.bringToFront();
+  await page.locator("#in").click();
+  const win = await coming;
+  await win.locator("#allow-app").waitFor({ state: "visible", timeout: 120_000 });
+  const tick = win.locator("#remember-app");
+  const shown = await tick.isVisible();
+  if (shown) await tick.setChecked(remember);
+  const words = (await win.locator("#ask-app").innerText()).split("\n").filter((l) => /remember|visit|lock|until|keep/iu.test(l));
+  await sleep(1500);
+  await win.locator("#allow-app").click();
+  const yes = await page.evaluate(() => (window as any).pressed);
+  await sleep(2000);
+  return { yes, tickShown: shown, words };
+};
+const create = async (w: Locator) => {
+  await w.locator('[data-action="goto-create"]').first().click({ timeout: 60_000 });
+  await w.locator('form[data-form="create-name"] input[name="loginName"]').fill(`trial-${Date.now().toString(36)}`);
+  await w.locator('form[data-form="create-name"] button[type="submit"]').click();
+  for (let i = 0; i < 120 && !(await w.locator("#generatedPassword").inputValue().catch(() => "")); i++) await sleep(250);
+  await w.locator("#saved-check").check();
+  await w.locator('form[data-form="create-credential"] button[type="submit"]').click();
+  await w.locator(".phrase-word").first().waitFor({ timeout: 120_000 });
+  const words = (await w.locator(".phrase-word").allTextContents()).map((c) => c.replace(/^\s*\d+\.\s*/u, "").trim());
+  await w.locator('[data-action="goto-verify-phrase"]').click();
+  const inputs = w.locator('form[data-form="verify-phrase"] input');
+  await inputs.first().waitFor({ timeout: 30_000 });
+  for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(words[Number((await inputs.nth(i).getAttribute("name"))!.replace("confirm-", ""))]!);
+  await w.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
+  await w.locator(".pubkey").waitFor({ timeout: 120_000 });
+};
+const lockOn = async (w: Locator) => {
+  await w.locator('[data-action="goto-lock-settings"]').click();
+  await w.locator('form[data-form="lock-enable"] input[name="newLockPin"]').fill("246810");
+  await w.locator('form[data-form="lock-enable"] input[name="newLockPinAgain"]').fill("246810");
+  await w.locator('form[data-form="lock-enable"] button[type="submit"]').click();
+  await w.locator('[data-action="lock-off"]').waitFor({ timeout: 60_000 });
+};
+
+/** One profile, one account; the browser may be closed and started again on it. */
+const inProfile = async (lock: boolean, work: (context: BrowserContext, restart: () => Promise<BrowserContext>) => Promise<unknown>) => {
+  const dir = mkdtempSync(join(tmpdir(), "lost-sign-in-"));
+  let context: BrowserContext | null = null;
+  const start = async () => {
+    // A --disable-features of our own takes the place of Playwright's whole list, so a site's frames are kept apart as in
+    // people's browsers. Shields stay as they come.
+    context = await chromium.launchPersistentContext(dir, {
+      executablePath: browserPath,
+      headless: false,
+      args: ["--disable-features=LocalNetworkAccessChecks", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]
+    });
+    await context.route(`${SITE}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith("/vendor/bitlogin/")) return route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: readFileSync(join(DIST, path)) });
+      return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: sitePage });
+    });
+    return context;
+  };
+  try {
+    const first = await start();
+    const page = await first.newPage();
+    await page.goto(`${AT}/connect/widget-test.html`);
+    const w = page.locator("bitlogin-auth");
+    await create(w);
+    if (lock) await lockOn(w);
+    await page.close();
+    return await work(first, async () => {
+      await context!.close();
+      return start();
+    });
+  } finally {
+    await (context as BrowserContext | null)?.close().catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+const closeSite = async (context: BrowserContext) => {
+  await context.newPage();
+  for (const p of context.pages()) if (p.url().startsWith(SITE)) await p.close();
+};
+/** Signed in, then a second tab beside the first, and what the first says after it. */
+const beside = async (context: BrowserContext, remember: boolean, spoil = false) => {
+  const one = await open(context, false, spoil);
+  const allowed = await allow(context, one, remember);
+  const afterAllow = await look(one);
+  const two = await look(await open(context));
+  return { allowed, afterAllow, secondTab: two, firstTabAfterwards: await look(one) };
+};
+
+const cases: Record<string, () => Promise<unknown>> = {
+  "1 remember on: a second tab beside the first; 2 all closed, a minute; 3 the browser started again": () =>
+    inProfile(false, async (context, restart) => {
+      const first = await beside(context, true);
+      await closeSite(context);
+      await sleep(60_000);
+      const allClosed = await look(await open(context));
+      const again = await restart();
+      return { ...first, afterAllClosed: allClosed, afterRestart: await look(await open(again)) };
+    }),
+  "4 remember off": () => inProfile(false, (context) => beside(context, false)),
+  "5 remember on, BitLogin's lock on": () => inProfile(true, (context) => beside(context, true)),
+  "6 remember on, keeping made to fail": () => inProfile(false, (context) => beside(context, true, true)),
+  "7 a smaller Allow from a tab loaded earlier, after a larger one": () =>
+    inProfile(false, async (context) => {
+      const older = await open(context);
+      const larger = await open(context, true);
+      const allowedLarger = await allow(context, larger, true);
+      const olderThen = await look(older);
+      const allowedSmaller = await allow(context, older, true).catch((e: Error) => ({ failed: e.message.split("\n")[0] }));
+      return { allowedLarger, olderThen, allowedSmaller, largerTabAfterwards: await look(larger), newTab: await look(await open(context, true)) };
+    })
+};
+
+/** Files asked for in a second frame of the page's, after the page's own Allow with "messages". */
+const second = (alone: boolean) =>
+  inProfile(false, async (context) => {
+    const page = await open(context, true);
+    await allow(context, page, true);
+    const pageBefore = await look(page);
+    const secondBefore = brief(await page.evaluate((a) => (window as any).addSecond(a), alone));
+    const pageBeside = await look(page);
+    const allowed = await allow(context, page, true);
+    const secondAfter = brief(await page.evaluate(() => (window as any).c2.state()));
+    return { pageBefore, secondBefore, pageBeside, allowed, secondAfter, pageAfterwards: await look(page), newTab: await look(await open(context, true)) };
+  });
+cases["8 a second frame asks for the page's set and files"] = () => second(false);
+cases["9 a second frame asks for files alone"] = () => second(true);
+
+const report: Record<string, unknown> = { browser: label };
+for (const [name, run] of Object.entries(cases)) {
+  if (only && !only.split(",").includes(name[0]!)) continue;
+  const began = Date.now();
+  try {
+    report[name] = await run();
+  } catch (error) {
+    report[name] = { failed: error instanceof Error ? error.message.slice(0, 600) : String(error) };
+  }
+  console.log(`${name}: ${(report[name] as { failed?: string }).failed ? "FAILED" : "measured"}, ${Math.round((Date.now() - began) / 1000)} s`);
+  writeFileSync(`lost-sign-in-${label}.json`, JSON.stringify(report, null, 1));
+}
+server.close();
+await Promise.all(relaySet.map((r) => r.close()));
+process.exit(0);
