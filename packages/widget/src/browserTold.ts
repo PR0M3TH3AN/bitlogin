@@ -50,3 +50,29 @@ export function tellBrowser(publicKey: string | null, profile: { name?: string; 
     /* a browser that throws is told nothing */
   }
 }
+
+/**
+ * The page's title while a code or number for the person's phone is on screen, agreed word for word with BitBrowser
+ * (2026-12-23). It opens its window to the room, through which a phone can be seen, by this title alone: it used to open
+ * on every /connect/ page, the wallet's too. Nothing secret is in it, and another browser only shows it on the tab.
+ */
+export const CODE_TITLE = "Code for your phone \u00b7 BitLogin";
+let titleBefore: string | null = null;
+
+/** A code for the phone is on screen, or gone. Only a top-level page at BitLogin's own addresses: never a site's title. */
+export function codeOnScreen(shown: boolean): void {
+  try {
+    if (window.top !== window || !isSignInAddress(location.origin)) return;
+    if (shown) {
+      if (document.title === CODE_TITLE) return;
+      titleBefore = document.title;
+      document.title = CODE_TITLE;
+    } else if (titleBefore !== null) {
+      // A title the page gave itself meanwhile stays.
+      if (document.title === CODE_TITLE) document.title = titleBefore;
+      titleBefore = null;
+    }
+  } catch {
+    /* no page here */
+  }
+}

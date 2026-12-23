@@ -10,6 +10,8 @@ would plausibly want. Newest first.
 
 - `/connect/#files`, `#wallet` and `#purchases` say it too, as the account page does, so BitBrowser closes its window to
   the room there. Hosted pages only: nothing to re-vendor.
+- While a code or number for your phone is on screen, the page's title is `Code for your phone · BitLogin`, so BitBrowser
+  can open that window only then. On BitLogin's own pages only; a site's title is never touched.
 
 ## Unreleased · A button shows when a press on it counts
 

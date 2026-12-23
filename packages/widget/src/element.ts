@@ -7,7 +7,7 @@ import {
   type RecoveryExportFile
 } from "@bitlogin/core/account/light";
 import { encodeNpub } from "@bitlogin/core/nostr";
-import { tellBrowser } from "./browserTold.js";
+import { codeOnScreen, tellBrowser } from "./browserTold.js";
 import { randomUniformInt } from "@bitlogin/core/crypto/random";
 import { WorkerClient } from "./worker/workerClient.js";
 import { afterPayments, paymentGoing } from "./paymentGate.js";
@@ -487,6 +487,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.presses?.stop();
     this.presses = null;
     this.stopPhone();
+    this.sayCode(false);
     if (this.lockWatch !== null) clearInterval(this.lockWatch);
     this.lockWatch = null;
     this.stopTakeBackChecks();
@@ -3201,6 +3202,16 @@ export class BitLoginAuthElement extends HTMLElement {
       img.addEventListener("error", () => img.replaceWith(document.createTextNode(img.dataset.avatar ?? "?")), { once: true });
     }
     this.exposeParts();
+    const offer = this.screen === "phone" ? this.phoneOffer : null;
+    this.sayCode(!!offer && (!offer.scanned || offer.number !== undefined));
+  }
+
+  private codeSaid = false;
+  /** Said only where it changes, and taken back only by the element that said it (browserTold.ts). */
+  private sayCode(shown: boolean): void {
+    if (shown === this.codeSaid) return;
+    this.codeSaid = shown;
+    codeOnScreen(shown);
   }
 
   /**
