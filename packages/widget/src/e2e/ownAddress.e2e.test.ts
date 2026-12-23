@@ -211,6 +211,20 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await editor.getByLabel("Display name").waitFor({timeout:15000});
         expect(await editor.getByLabel("Display name").inputValue()).toBe("Sample Visitor");
         expect(await editor.getByLabel("About you").inputValue()).toBe("Building a little world.");
+        // A door opened by its address says who is signed in too, though the account page is never drawn (2026-12-23):
+        // BitBrowser holds its window to the room open until somebody is.
+        for (const door of ["files", "wallet"]) {
+          const direct = await context.newPage();
+          await direct.addInitScript(() => {
+            (window as any).told = [];
+            (window as any).nswp = { signedIn: async (info: unknown) => void (window as any).told.push(info) };
+          });
+          await direct.goto(`${site.origin}/connect/#${door}`, { waitUntil: "domcontentloaded" });
+          await direct.waitForFunction(() => (window as any).told.length > 0, null, { timeout: 30_000 });
+          expect(((await direct.evaluate(() => (window as any).told)) as { npub: string }[]).map((one) => one?.npub), door).toEqual([npub]);
+          expect(await direct.locator("#account").isVisible(), door).toBe(false);
+          await direct.close();
+        }
         // Another tab switches the public session after the page's own check but before signing.
         const other = await context.newPage();
         await other.goto(site.origin + "/assets/profile-editor.js");

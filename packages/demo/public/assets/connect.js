@@ -2199,6 +2199,16 @@ const OWN_PAGES = {
  * the lock holds it, opened with the PIN first (2026-11-24). The account widget below has a worker of its own, and a
  * PIN typed there opens that one alone: this one used to stay locked, and the wallet said "Sign in first".
  */
+/**
+ * BitBrowser is told who is signed in here (browserTold.ts), where a door is opened by its address: the account page,
+ * whose widget says it otherwise, is never drawn then, and the browser went on as if nobody were (2026-12-23). With the
+ * name and picture kept here, so what it shows already isn't lost.
+ */
+const tellAtDoor = async (session, account) => {
+  if (!atOwnAddress) return;
+  const kept = (await session.accounts().catch(() => [])).find((one) => one.pubkey === account.pubkey);
+  if (who === account) tellBrowser(account.pubkey, { name: kept?.name, picture: kept?.picture });
+};
 /** Where a new worker didn't help. */
 const AGAIN_ADVICE = "If it stays like this, close your browser completely and open it again.";
 const openOwnPage = async (mode, again = false) => {
@@ -2267,6 +2277,7 @@ const openOwnPage = async (mode, again = false) => {
   if (restored && who) {
     clearTimeout(slow);
     restoredFor = who.pubkey;
+    void tellAtDoor(worker, who);
     openingSince = began;
     void page.open();
     openingSince = 0;
