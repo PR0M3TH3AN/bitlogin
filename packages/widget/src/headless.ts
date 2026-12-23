@@ -131,8 +131,15 @@ export interface HeadlessSigner {
     /** The user allowed every site of this family, `https://*.domain` (docs/site-family.md). Only with `remember`. */
     family?: string,
     /** What the user let this world do beyond a note and a reaction, by name ("follows"). Never with `app` or `family`. */
-    more?: readonly string[]
+    more?: readonly string[],
+    /** Handing over again what was allowed earlier: when that was, in seconds. The date is kept, never a later one. */
+    at?: number
   ): Promise<{ senderPublicKey: string; payload: string }>;
+  /**
+   * Whether what was allowed at `at` for this site (and its family, where that is handed over too) is known to stand:
+   * relays are asked now for a take-back. False where that couldn't be learned, and with the lock on.
+   */
+  allowedStands(what: { site: string; family?: string; at: number }): Promise<boolean>;
   /** The optional lock (docs/sign-in-window.md §SW12): whether it is on, and whether it is locked now. */
   lockStatus(): Promise<LockStatusResult>;
   /**
@@ -378,7 +385,9 @@ export interface HeadlessSigner {
   /** Count one signature for a site before it is made, where loading its page again can't lose it (keptCounts.ts). */
   countSigned(site: string, what: SignedWhat): Promise<"ok" | "slow" | "unsaved">;
   /** Forget a site. */
-  forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string): Promise<void>;
+  forgetSignerGrant(site: string, /** Its family: the family's grant of the same account goes too. */ family?: string, /** Signed out by the person's own press: remembered here (`signedOutOf`). */ byPress?: boolean): Promise<void>;
+  /** Whether the person signed out of this site or its family here, with no sign-in kept here since. */
+  signedOutOf(site: string, family?: string): Promise<boolean>;
   /** Whether a guest account is kept here for a family: its public key, or null (docs/guest-accounts.md). */
   guestStatus(family: string): Promise<string | null>;
   /** Who is signed in to BitLogin (public key and name only), where this frame runs on BitLogin's own storage. */
@@ -560,9 +569,13 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async beginHandoff() {
       return (await client.handoffBegin()).recipientPublicKey;
     },
-    async exportHandoff(recipientPublicKey, app, site, remember, family, more) {
+    async exportHandoff(recipientPublicKey, app, site, remember, family, more, at) {
       await requirePubkey();
-      return client.handoffExport({ recipientPublicKey, ...(app ? { app } : {}), ...(site ? { site } : {}), ...(remember ? { remember: true } : {}), ...(family ? { family } : {}), ...(more?.length ? { more: [...more] } : {}) });
+      return client.handoffExport({ recipientPublicKey, ...(app ? { app } : {}), ...(site ? { site } : {}), ...(remember ? { remember: true } : {}), ...(family ? { family } : {}), ...(more?.length ? { more: [...more] } : {}), ...(at ? { at } : {}) });
+    },
+    async allowedStands(what) {
+      await requirePubkey();
+      return (await client.allowedStands(what)).stands;
     },
     async lockStatus() {
       return client.lockStatus();
@@ -888,8 +901,11 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async heldReceipts(site) {
       return (await client.signerHeld(site)).receipts;
     },
-    async forgetSignerGrant(site, family) {
-      await client.signerForget({ site, ...(family ? { family } : {}) });
+    async forgetSignerGrant(site, family, byPress) {
+      await client.signerForget({ site, ...(family ? { family } : {}), ...(byPress ? { byPress: true } : {}) });
+    },
+    async signedOutOf(site, family) {
+      return (await client.signedOutOf({ site, ...(family ? { family } : {}) })).out;
     },
     onOwnStorage() {
       return client.onOwnStorage;

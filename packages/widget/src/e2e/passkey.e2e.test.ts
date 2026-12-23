@@ -866,7 +866,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await listing.locator("#me-key").textContent()).toBe(encodeNpub(me));
         expect(await row.getAttribute("data-site")).toBe(site);
         expect(await row.locator(".connect-site").textContent()).toBe(site);
-        expect(await row.textContent()).toContain("Remembered on this device until you take it back here");
+        expect(await row.textContent()).toContain("Allowed on this device until you take it back here, or sign out there.");
         // No end of its own, so no date it ends by (2026-12-04).
         expect(await row.textContent()).not.toContain("Ends ");
         // Its link to the site gives the site no way back to this page.

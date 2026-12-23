@@ -172,7 +172,10 @@ describe("the embedded signer and the window, as written", () => {
     // the two places that look at the clock.
     expect(signer.split("lock(false)").length - 1).toBe(2);
     expect(signer.split("if (pubkey && Date.now() / 1000 >= until) void lock(false);").length - 1).toBe(2);
-    expect(signer.slice(signer.indexOf("const lock = (forget = true)"), signer.indexOf("let remembering"))).toContain("forgetSignerGrant(forSite, forFamily)");
+    expect(signer.slice(signer.indexOf("const lock = (forget = true"), signer.indexOf("let remembering"))).toContain("forgetSignerGrant(forSite, forFamily, byPress)");
+    // Said to be the person's own press at "Sign out" alone (2026-12-23): BitLogin's window then puts its whole question.
+    expect(signer.split("lock(true, ").length - 1).toBe(1);
+    expect(signer).toContain("await lock(true, person);");
     // Other signer frames at this address are told that what is kept changed, and nothing else: a site's address.
     expect(signer.split("beside?.postMessage(").length - 1).toBe(1);
     expect(signer).toContain("beside?.postMessage({ site });");
