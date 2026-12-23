@@ -50,6 +50,10 @@ const sitePage = `<!doctype html><meta charset="utf-8"><title>a site</title><but
   const c = window.c = createBitLoginClient({ at: "${AT}", permissions: { name: "BitPortal", sign, appData: ["bitportal/"], read: more ? [13, 1059, 30078] : [30078] }, family: "https://*.bitblocks.network", guest: true });
   // BitPortal's note of who is signed in, kept as keepRecord does: every tab of the site shares it.
   const keep = (s) => s.signedIn ? localStorage.setItem("note", s.pubkey) : localStorage.removeItem("note");
+  // Which came first in this tab, by the clock: its own frame's word, or another tab changing the shared note.
+  window.order = [];
+  addEventListener("storage", (e) => { if (e.key === "note" || e.key === null) window.order.push({ at: Date.now(), what: e.newValue ? "another tab wrote the note" : "another tab removed the note" }); });
+  c.onChange((s) => window.order.push({ at: Date.now(), what: s.signedIn ? "own frame: signed in" : s.guest ? "own frame: guest" : "own frame: nobody" }));
   window.first = await c.ready();
   keep(c.state());
   c.onChange(keep);
@@ -77,8 +81,8 @@ const worldPage = `<!doctype html><meta charset="utf-8"><title>a world</title><s
 
 const brief = (s: any) => ({ signedIn: s.signedIn, needsMore: !!s.needsMore, guest: !!s.guest, remembered: s.remembered, familyTaken: s.familyTaken, canAsk: s.canAsk });
 const look = async (page: Page) => {
-  const got = await page.evaluate(() => ({ first: (window as any).first, now: (window as any).c.state(), said: (window as any).said, note: !!localStorage.getItem("note") }));
-  return { answerToWant: brief(got.first), now: brief(got.now), noteKept: got.note, frameSaid: got.said };
+  const got = await page.evaluate(() => ({ first: (window as any).first, now: (window as any).c.state(), said: (window as any).said, order: (window as any).order, note: !!localStorage.getItem("note") }));
+  return { answerToWant: brief(got.first), now: brief(got.now), noteKept: got.note, order: got.order, frameSaid: got.said };
 };
 /** The names of what is kept, never what is in it: in each signer frame's own store on a page, and in BitLogin's own. */
 const keptNames = () =>
