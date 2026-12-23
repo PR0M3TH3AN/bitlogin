@@ -84,8 +84,9 @@ a:hover { text-decoration: underline; }
   width: auto;
   display: block;
 }
+.nav .brand { flex: none; }
 .nav .links { display: flex; gap: 26px; font-size: 14px; }
-.nav .links a { color: var(--muted); }
+.nav .links a { color: var(--muted); white-space: nowrap; }
 .nav .links a.active, .nav .links a:hover { color: var(--fg); text-decoration: none; }
 .nav .links a.active { position: relative; }
 .nav .links a.active::after {
@@ -95,6 +96,15 @@ a:hover { text-decoration: underline; }
   height: 2px;
   background: var(--brass);
   border-radius: 2px;
+}
+
+/* A phone: the name and the three links don't fit on one line there, so the links take a line of their own, each with
+   room for a finger. Larger text folds them, never a word. */
+@media (max-width: 480px) {
+  body:not(.panel) .nav { flex-wrap: wrap; justify-content: center; gap: 4px 20px; padding: 16px 16px 12px; }
+  body:not(.panel) .nav .links { flex: 1 0 100%; flex-wrap: wrap; justify-content: center; gap: 0 26px; }
+  body:not(.panel) .nav .links a { padding: 11px 0; }
+  body:not(.panel) .nav .links a.active::after { bottom: 4px; }
 }
 
 .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
