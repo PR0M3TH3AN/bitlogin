@@ -1609,16 +1609,17 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!session.signerOnly) throw new Error("Only a signer-only session can be remembered for a site.");
       const p = payload as SignerKeepPayload;
       const now = Date.now() / 1000;
+      // Both before the `try`: a hand-off made for somewhere else is refused whole, and nothing it holds is let go for it.
+      // An application's grant is for the site its hand-off was sealed for, and no other.
+      if ((session.app && session.app.site !== p.site) || (session.site && session.site !== p.site)) throw new Error("This hand-off was for another site.");
+      const family = session.family ?? session.memberOf;
+      if (family && !inFamily(p.site, family)) throw new Error("This hand-off was for another site.");
       try {
         // Allowed for this visit only: nothing is kept, whatever the page asks.
         if (!session.remember) return { kept: false };
-        // An application's grant is for the site its hand-off was sealed for, and no other.
-        if ((session.app && session.app.site !== p.site) || (session.site && session.site !== p.site)) throw new Error("This hand-off was for another site.");
         // Allowed for every site of a family: kept once, under the family. A world's own grant (an older choice) is
         // forgotten, so what the user chose last is what applies. An application allowed with its family keeps two
         // (docs/site-family.md SF5a): its own set at its own address, and the family's, which holds no set.
-        const family = session.family ?? session.memberOf;
-        if (family && !inFamily(p.site, family)) throw new Error("This hand-off was for another site.");
         // Never an application's own set, which is another frame's at this address (the rule per frame): a family site's
         // sign-in leaves it be.
         if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
