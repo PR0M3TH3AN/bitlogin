@@ -44,8 +44,9 @@ import {
   keepersOf,
   readOwnerList,
   scopeOf,
-  knownAppName,
+  nameOfAddress,
   loadAllowed,
+  standingFor,
   recordAllowed,
   SIGN_LIMITS,
   LOOK_WORDS,
@@ -549,6 +550,10 @@ const leave = (allowed = false) => {
   status("You can close this window.");
 };
 
+/** Some browsers let go of what a site's frames keep once its last tab is closed, and no page can tell beforehand. */
+const NOT_KEPT = "If your browser doesn't keep it, the site asks you again.";
+/** The same at the family question, wherever that is put. */
+const FAMILY_LASTS = `It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed. ${NOT_KEPT}`;
 /**
  * How long it lasts (§SW11). Remembered unless they untick it: until they take it back or sign out there, with no
  * end of its own (2026-12-04, the owner). Unticked, it is for this visit. With the lock on, every site is for one
@@ -561,10 +566,10 @@ const lasting = (what, row, box, label, line, after) => {
       $("app-visit").textContent = (lockOn ? "Your lock is on. " : "") + "Access ends when the app page is closed or reloaded.";
     }
     $(line).textContent = lockOn
-      ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site.`
+      ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site. A new tab asks again too.`
       : $(box).checked
-        ? `It lasts on this device until you sign out of that ${what}, or take it back on Sites you allowed.`
-        : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again.`;
+        ? `It lasts on this device until you sign out of that ${what}, or take it back on Sites you allowed. ${NOT_KEPT}`
+        : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again. A new tab asks again too.`;
   };
   $(row).hidden = lockOn;
   $(label).textContent = "Remember on this device";
@@ -619,7 +624,7 @@ const showFamily = () => {
     $("family-when").textContent = `on ${new Date(offer.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`;
   }
   $("family-domain").textContent = domain;
-  $("family-lasts").textContent = "It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed.";
+  $("family-lasts").textContent = FAMILY_LASTS;
   $("allow-family").textContent = familyAsked ? `Stay signed in at every ${domain} site` : `Allow every ${domain} site`;
 };
 
@@ -640,7 +645,7 @@ const askApp = () => {
   const words = describePermissions(found.wants, found.site);
   $("app-site").textContent = found.site;
   // What BitLogin knows comes from the address, never from what the application says of itself.
-  const known = knownAppName(found.site);
+  const known = nameOfAddress(found.site);
   const title = known || "this application";
   $("app-title-name").textContent = title;
   $("app-access").textContent = `What ${title} can do without asking again`;
@@ -668,7 +673,7 @@ const askApp = () => {
   if (familyAsked) {
     const domain = familyDomain(found.family);
     $("app-family-domain").textContent = domain;
-    $("app-family-lasts").textContent = "It lasts on this device until you sign out of any one of them, which signs you out of them all, or take it back on Sites you allowed.";
+    $("app-family-lasts").textContent = FAMILY_LASTS;
     $("allow-app-family").textContent = `Stay signed in at every ${domain} site`;
   }
   showPermissions($("ask-app"), words);
@@ -1431,6 +1436,72 @@ const handOverReceipts = () => {
     .catch(() => {});
 };
 
+/**
+ * What they bought (docs/paying.md) is looked up while the key is handed over, so the site's signer can say "they have
+ * this" with no question. Only if they let it. `always`: looked up though nothing here says yet that they hold any.
+ */
+const boughtHere = (session, always = false) =>
+  codeOf(CODE.shop)
+    .then(({ receiptsFor }) => receiptsFor(session, who.pubkey, found.site, { always }))
+    .catch(() => []);
+/** Waited for a moment and no longer: signing in is not held up by a slow relay. */
+const handOverBought = async (bought) => {
+  const held = await Promise.race([bought, new Promise((done) => setTimeout(() => done([]), 2500))]);
+  if (held.length) found.hold(held);
+};
+
+/**
+ * What was allowed before still stands on this browser's own list, and the site's frame no longer has it: a browser may
+ * let go of what a site's frames keep once the site's last tab is closed. The same is handed over again, with the date it
+ * was allowed on, and nothing more; the press at the site is the one press. Asked in full wherever that isn't certain:
+ * another account, more wanted than was allowed, a sign-out there, the lock, or relays that can't say whether it was
+ * taken back, all within five seconds. True where this window has done its work.
+ */
+const ALLOWED_CHECK_MS = 5000;
+/** Of it, what the profile and their own relay list may take. The round after it has two and a half seconds of its own. */
+const ALLOWED_PROFILE_MS = 1500;
+const allowedAlready = async (knownAs = "") => {
+  if (!who || lockOn || inPanel || found.full || found.ask || found.turnedDown || found.more.length || found.has.length) return false;
+  const stands = standingFor(loadAllowed(), { site: found.site, pubkey: who.pubkey, wants: found.wants, family: found.family, familyAsked: found.familyAsked });
+  if (!stands) return false;
+  const day = new Date(stands.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const said = `You allowed this site on ${day}, but this browser didn't keep it.`;
+  // Who it is for is said both times: by the name this browser keeps for the account, then as the profile knows them once
+  // it is read. Nothing here asks them to choose.
+  const forWhom = () => profile?.name || who.name || knownAs || `${who.npub.slice(0, 12)}…${who.npub.slice(-6)}`;
+  status(`${said} Checking that it still stands for ${forWhom()}.`);
+  const late = new Promise((done) => setTimeout(() => done(false), ALLOWED_CHECK_MS));
+  let session = null;
+  let over = false;
+  try {
+    // Their own relays, read with the profile, are asked too.
+    const stillStands = (async () => {
+      session = await prepare();
+      await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, ALLOWED_PROFILE_MS))]);
+      return session.allowedStands({ site: found.site, ...(stands.family ? { family: found.family } : {}), at: stands.at });
+    })();
+    stillStands.catch(() => {});
+    // The question that is put instead goes on with the same worker.
+    if (!(await Promise.race([stillStands, late]))) return false;
+    over = true;
+    // What the site's frame held of theirs went with its sign-in, a first purchase there too.
+    const bought = boughtHere(session, true);
+    const ok = await found.grant(session, who.name, true, stands.family, false, stands.at);
+    status(ok ? `${said} You're signed in as ${forWhom()} at ${found.site} again.` : `That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
+    // The site is signed in already. Long enough to read, while what they bought is handed over.
+    if (ok) {
+      await Promise.all([handOverBought(bought), new Promise((done) => setTimeout(done, 2500))]);
+      leave(true);
+    }
+    return true;
+  } catch {
+    over = true;
+    return false;
+  } finally {
+    if (over) endWorker(session);
+  }
+};
+
 /** The buttons a yes turns off, so it is given once: on again for each question, in a panel kept between them. */
 const YES_BUTTONS = ["allow", "allow-family", "allow-more", "allow-app", "allow-app-family", "confirm-yes", "look-yes"];
 
@@ -2055,22 +2126,20 @@ const allow = async (button, forFamily = false, withMore = false) => {
     session = await prepare();
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
     // Choosing the family is itself the remembering: a family is never for one visit.
-    const remember = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
-    // What they bought from this site (docs/paying.md) is looked up while the key is handed over, so the site's
-    // signer can say "they have this" with no question. Only this site's own listings, and only if they let it.
-    const receipts = codeOf(CODE.shop)
-      .then(({ receiptsFor }) => receiptsFor(session, who.pubkey, found.site))
-      .catch(() => []);
-    const ok = await found.grant(session, who.name, remember, asFamily, withMore);
+    const asked = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
+    const bought = boughtHere(session);
+    const ok = await found.grant(session, who.name, asked, asFamily, withMore);
     $("ask").hidden = true;
     $("ask-app").hidden = true;
     if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
-    // Waited for a moment and no longer: signing in is not held up by a slow relay.
-    const held = await Promise.race([receipts, new Promise((done) => setTimeout(() => done([]), 2500))]);
-    if (held.length) found.hold(held);
+    await handOverBought(bought);
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
-    if (asFamily) {
+    // The site's own frame has said whether it could keep it: where this browser gave it nothing to keep it in, it is
+    // for this visit, whatever was ticked, and is said and written down as that.
+    const visitOnly = asked && found.forVisit === true;
+    const remember = asked && !visitOnly;
+    if (asFamily && !visitOnly) {
       recordAllowed({ site: found.family, members: [found.site, ...(offer ? [offer.site] : [])], pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true });
       // An application allowed with its family keeps its own grant too, with its set: listed as its own.
       if (found.wants) recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true, wants: found.wants });
@@ -2081,9 +2150,10 @@ const allow = async (button, forFamily = false, withMore = false) => {
     // A site let read private messages is kept seven days at most, as the signer keeps it.
     const messages = [...found.has, ...(withMore ? found.more : [])].includes("messages");
     recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: remember ? (messages ? at + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil) : at + SIGN_LIMITS.visitSec, remembered: remember, ...(found.wants ? { wants: found.wants } : {}) });
-    const how = remember ? "until you sign out of it" : "for this visit";
+    const how = remember ? "until you sign out of it" : visitOnly ? "for this visit. This browser won't keep it: you'll be asked again next time" : "for this visit";
     status(found.wants ? `Done. That application can act as you, as you allowed, ${how}.` : withMore ? `Done. That site can sign notes as you, and do what you just allowed, ${how}.` : `Done. That site can sign notes as you ${how}.`);
-    setTimeout(() => leave(true), 700);
+    // Long enough to read where there is something new to read. The site is signed in already.
+    setTimeout(() => leave(true), visitOnly ? 4000 : 700);
   } catch {
     $("ask").hidden = true;
     $("ask-app").hidden = true;
@@ -2251,7 +2321,7 @@ const begin = async (wantsSwitch) => {
   if (lock?.locked) unlock(lock, wantsChooser ? choose : undefined);
   else if (wantsChooser && kept.length > 0) choose();
   else if (!who) signIn();
-  else ask();
+  else if (wantsSwitch || !(await allowedAlready(kept.find((account) => account.pubkey === who.pubkey)?.name))) ask();
 };
 
 /**

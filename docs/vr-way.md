@@ -147,14 +147,16 @@ application's page may hold two of BitLogin's signers, and so both.
 - **A family site's signer beside it** (the kit's `createWorldSigner`, or any frame whose page declares no set) passes
   the application's grant over and takes up the family's: exactly a site of the family, with VR way where the person
   chose it, and never the set (`ownGrantFor`, worker/signerGrant.ts).
+  A hand-off that carries the set may come to this frame: the set is then kept for the application's client, and this
+  frame goes on as a site of the family (`asWorld`, on `signerKeep`).
 - So a page at a known application's address that declares no set, kit or not, gets what a family site gets and
   nothing of the application's. A frame is the application only from the moment its page declares a set that
   address may hold; until then it too is a site of the family.
 - **Both from one press on the phone (2026-12-22).** Where the offer carries the application's set and the person
   chooses BitLogin inside VR, the phone's one Allow gives both, as it shows them. The hand-off is the family's, with VR
   way and no set; the set is sealed in it apart (`beside`). The headset's worker keeps two grants: the family's with VR
-  way, and the application's own at its address, as `vrAllowApp` writes it. No session holds both. The phone says the
-  Allow screen's words for it before the press. One address keeps one grant, so with a set "inside VR" goes with the
+  way, and the application's own at its address, as `vrAllowApp` writes it. No session holds both. The phone shows
+  two parts before the press: what the application can do, then what BitLogin inside VR adds and for which worlds (2026-12-23). One address keeps one grant, so with a set "inside VR" goes with the
   family only: "Just this site" can't be pressed, and where no family can be kept (the lock is on) the choice isn't
   offered.
 - Each keeps the other's grant whole: a family sign-in never deletes the application's set, and an application

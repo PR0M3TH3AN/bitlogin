@@ -72,8 +72,10 @@ ephemeral note, as real ones), and in Chromium, `e2e/passkey.e2e.test.ts` ("a he
   "Sign in this headset?" screen before the press. That press is the Allow: the hand-off carries the set, exactly as
   Allow in the window does, and the world ends signed in, with nothing left to allow in the headset. Until then a
   pairing gave the site only, and the person allowed the set a second time inside the headset. An offer with no
-  world's signer (`to`) carries no set. With BitLogin inside VR chosen, the set goes beside the family's sign-in, as a
-  grant of its own (docs/vr-way.md, 2026-12-22). Way 2 gives none: an application asks for its set in its own Allow later.
+  world's signer (`to`) carries no set. **With BitLogin inside VR chosen, the set goes beside the family's sign-in, as a
+  grant of its own:** no session holds both (docs/vr-way.md). It goes with the family only: "Just this site" can't be
+  pressed then, and where no family can be kept (the lock is on) "inside VR" isn't offered beside a set. Way 2 gives
+  none: an application asks for its set in its own Allow later.
 - **Creating an account carries the set too (the orchestrator, for the owner, 2026-12-11: "one sign-in that works,
   with no extra prompts in a headset").** Until then an offer creating an account (`create`) carried no set. The owner
   made an account from the phone in BitBrowser at Cyberspace, and the world was left signed in as a site with

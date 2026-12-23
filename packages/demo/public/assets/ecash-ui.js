@@ -74,22 +74,49 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
   );
   /** Why the last opening failed, while the browser's copy is on screen: nothing that spends is offered meanwhile. */
   let trouble = "";
-  /** Sats that arrived for an invoice left open here, said on the wallet's first screen until the person moves on. */
+  /**
+   * What ended behind the screen, said on the wallet's first screen until the person moves on: sats that arrived for an
+   * invoice left open here, and an earlier payment that went through after all. Each is said once.
+   */
   let arrivedLine = "";
+  let told = { came: 0, went: 0 };
   const sayArrived = () => {
-    const came = wallet?.arrived?.() ?? 0;
-    if (!came || finished || !active()) return;
-    arrivedLine = `${sats(came)} arrived. `;
+    const came = (wallet?.arrived?.() ?? 0) - told.came;
+    const went = (wallet?.settled?.() ?? 0) - told.went;
+    if ((!came && !went) || finished || !active()) return;
+    arrivedLine = [came ? `${sats(came)} arrived.` : "", went ? `An earlier payment went through: ${sats(went)}.` : ""].filter(Boolean).join(" ");
     if (current === "home") home();
+  };
+  let asksAgain = false;
+  /** Sats still wait on an earlier payment: their mint is asked how it ended. Once for each look, and never on a timer. */
+  const askWaiting = async () => {
+    if (asksAgain || request || checking || trouble || current !== "home" || !wallet.waiting()) return;
+    asksAgain = true;
+    try {
+      await wallet.check();
+      if (current === "home" && active() && !finished) home();
+      sayArrived();
+    } catch {
+      /* it is asked at the next look, and at every opening */
+    } finally {
+      asksAgain = false;
+    }
   };
   /** Back on this page, from another app say: what was paid meanwhile is taken at once. */
   const cameBack = () => {
     if (document.visibilityState !== "visible" || finished || !active() || !wallet?.collect) return;
     void wallet.collect().then(sayArrived).catch(() => {});
+    void askWaiting();
   };
   document.addEventListener("visibilitychange", cameBack);
   const show = (name) => {
-    if (current === "home" && name !== "home") arrivedLine = "";
+    if (current === "home" && name !== "home") {
+      if (arrivedLine) told = { came: wallet?.arrived?.() ?? 0, went: wallet?.settled?.() ?? 0 };
+      arrivedLine = "";
+    }
+    // On the screen that asks, a warning stands between the amount and the buttons, where nobody misses it.
+    if (name === "confirm") $("ecash-short").after($("ecash-error"));
+    else $("ecash-nav").before($("ecash-error"));
     current = name;
     for (const view of views) view.hidden = view.dataset.ecash !== name;
     error("");
@@ -144,7 +171,10 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-waiting").hidden = waits === 0;
     $("ecash-waiting").textContent = waits === 0 ? "" : `${sats(waits)} of these ${waits === 1 ? "waits" : "wait"} on an earlier payment. ${waits === 1 ? "It comes free, or counts" : "They come free, or count"} as spent, once the mint knows how it ended.`;
     holdWhileChecking();
-    $("ecash-note").textContent = arrivedLine + (trouble
+    // A line of its own: beside the next one it read as if the payment were what is kept.
+    $("ecash-arrived").hidden = !arrivedLine;
+    $("ecash-arrived").textContent = arrivedLine;
+    $("ecash-note").textContent = trouble
       ? troubleNote()
       : checking
       ? "Checking with your relays. This is what this browser held last time."
@@ -152,7 +182,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
         ? `${sats(onlyHere())} ${onlyHere() === 1 ? "is" : "are"} kept only in this browser so far. No relay has confirmed ${onlyHere() === 1 ? "it" : "them"} yet. ${onlyHere() === 1 ? "It is" : "They are"} sent again each time the wallet opens. Until then, don't clear this site's data in this browser.${state.offline ? " No relay answered just now; this is the copy kept here, still yours to spend." : ""}`
         : state.offline
           ? "No relay answered, so this is the copy kept in this browser. It is still yours to spend."
-          : "Kept with your account, sealed so only you can read it.");
+          : "Kept with your account, sealed so only you can read it.";
     $("ecash-mints").replaceChildren(
       ...wallet.balances().map(({ mint, sats: held }) => {
         const row = document.createElement("li");
@@ -378,6 +408,11 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
   let askedAt = 0;
   /** What "Don't pay" does once the payment has ended without the person hearing it was paid: it is "Close" then. */
   let closing = null;
+  /** What is held at that mint, and how much of it waits on an earlier payment. */
+  const sayHeld = (mint) => {
+    const waits = wallet.waiting(mint);
+    $("ecash-pay-have").textContent = `${sats(wallet.balance(mint))}${waits ? `, ${waits.toLocaleString()} waiting` : ""}`;
+  };
   const review = async (invoice) => {
     try {
       quoted = await wallet.quote(invoice);
@@ -412,7 +447,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-pay-amount").textContent = quoted.amount.toLocaleString();
     $("ecash-pay-fee").textContent = sats(quoted.feeReserve);
     $("ecash-pay-mint").textContent = host(quoted.mint);
-    $("ecash-pay-have").textContent = sats(have);
+    sayHeld(quoted.mint);
     const waits = wallet.waiting(quoted.mint);
     const short = have - waits < need;
     $("ecash-short").hidden = !short;
@@ -468,6 +503,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     /** Over, with nothing left to press but Close. */
     const ended = (title, words, close) => {
       $("ecash-confirm-title").textContent = title;
+      sayHeld(mine.mint);
       $("ecash-pay-yes").hidden = true;
       $("ecash-pay-no").textContent = "Close";
       $("ecash-pay-no").disabled = false;
@@ -512,6 +548,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
         $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(mine.amount)}`;
         $("ecash-pay-yes").disabled = false;
         $("ecash-note-name").disabled = false;
+        sayHeld(mine.mint);
         return fail(err);
       }
       // Not known. Nothing here is refused or tried again now: sent again, a tip has a new invoice, and both could be paid.
@@ -830,6 +867,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       void wallet
         .check()
         .then(() => current === "home" && home())
+        .then(sayArrived)
         .catch(() => {})
         .then(learnSeeded)
         .catch(() => {});

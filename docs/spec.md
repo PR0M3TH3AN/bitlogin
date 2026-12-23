@@ -183,7 +183,12 @@ your password or lose all of your devices.
 We cannot recover these words for you.
 ```
 
-The user confirms selected words before registration completes.
+The user keeps the words in one of two ways before registration completes (the owner, 2026-12-23):
+
+* **As a text file.** `bitlogin-recovery-phrase.txt` is made in the page and sent nowhere. The client then asks the user to open it and check that the 12 words can be read, and goes on only at their press: a page cannot know whether a file was saved. No words are asked for.
+* **Written down.** The user confirms selected words.
+
+In a headset, writing down is offered first, since the file would stay in the headset.
 
 The client then offers (and strongly encourages) download of an encrypted recovery export file (§19.5).
 
@@ -1069,7 +1074,7 @@ After success, the recovery signing key and phrase-derived material are erased f
 
 What the recovery phrase can restore depends on where the everyday key came from.
 
-**Generated identity.** The phrase derives the everyday key (§11.6), so the phrase alone restores the identity even if every relay has dropped both capsules (§17.6). The phrase ceremony is the only blocking backup step. The client still offers the encrypted recovery export (§19.5), which additionally preserves the Connection Vault roots.
+**Generated identity.** The phrase derives the everyday key (§11.6), so the phrase alone restores the identity even if every relay has dropped both capsules (§17.6). The phrase ceremony (§3.1: a file the user says they can read, or selected words confirmed) is the only blocking backup step. The client still offers the encrypted recovery export (§19.5), which additionally preserves the Connection Vault roots.
 
 **Imported identity.** The phrase does not contain the key. It derives the recovery identity, which locates and decrypts the recovery capsule on a relay (§17). If every relay has dropped that capsule and the user holds no recovery export, the phrase recovers nothing (§19.4). Before granting the first session for an imported identity, the client therefore shall:
 

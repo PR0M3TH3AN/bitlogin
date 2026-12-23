@@ -10,7 +10,70 @@ would plausibly want. Newest first.
 
 - Signing in a headset from a phone: an application's permissions and "Use BitLogin inside VR" are given together, each
   as a grant of its own. Nothing is left to allow in the headset.
+- The phone's screen shows them as two parts: what the application can do, then what BitLogin inside VR adds, one thing to
+  a line, and for which worlds.
 - A phone that can't finish says why, and the headset stops waiting.
+
+## Unreleased · More of our own sites are called by their names
+
+- BitLogin's questions and its list of allowed sites now name BitPulse, BitRelay, Forge, COMBATRIG and ten worlds of
+  bitblocks.network. It goes by the exact address, and a name is all they get: what a site may do stays as it was.
+
+## Unreleased · A first purchase is known at the next site
+
+- A purchase notes in this browser that the account holds a receipt, so the next site the person allows is handed it with
+  the sign-in. Before, that waited until their purchases had been read once. No site needs to change anything.
+
+## Unreleased · The page head on a phone
+
+- On BitLogin's own pages the links take a line of their own on a phone, so none breaks in two or touches the name.
+
+## Unreleased · The recovery phrase can be saved as a text file
+
+- At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read
+  the words in the file, and no words are asked. The file is made in the page and sent nowhere.
+- In a headset, writing down comes first. An imported key is still shown and confirmed after either way.
+- Recovery takes the words as they are typed or pasted, the file's numbered lines too.
+- Files saved from the account pages wait up to a minute for the browser to take them.
+- The 12 words stand whole, two in a row where three have no room. Links are lighter in dark: `--bl-link` sets their colour.
+
+## Unreleased · The wallet says what became of an earlier payment
+
+- A payment found paid later is said on the wallet's first screen and in its history. An open wallet asks the mint once
+  each time it is looked at again.
+- The screen that asks says how many sats wait, and shows a warning between the amount and the buttons.
+
+## Unreleased · A site is told how long a sign-in lasts
+
+- The client's `remembered` is true for someone signed in with no Allow, as a page loaded again knows them; it is absent
+  where that isn't known. `needsMore` is no longer said of a guest.
+- BitLogin's question says that a new tab asks again too, where a sign-in is for one visit.
+
+## Unreleased · After a sign-out, the guest a page asked for
+
+- A page that asked for its family's guest is answered with the guest at a sign-out, not only once it is loaded again.
+- BitLogin's window says so where this browser won't keep a sign-in for the site.
+
+## Unreleased · One press where the browser didn't keep a sign-in
+
+- Where a site was allowed and remembered, and its browser let go of it since, BitLogin's window signs it in again at the
+  site's own press, with nothing new to allow. It asks in full where the site wants more, was signed out of or taken back.
+- No new client copy is needed for it.
+
+## Unreleased · An account made from a headset's guest is said to be made
+
+- Where the headset then isn't signed in, its page and the phone both say the account is made and how to sign in with it,
+  and the headset's page offers no code for another.
+
+## Unreleased · A purchase in the panel tells its page why too
+
+- `buy` with `panel` calls `options.why` before the answer `null`, as it does with the window.
+- Docs: `null` means not confirmed; `llms.txt` begins with BitLogin's own window.
+
+## Unreleased · The phone says what a sign-in gives
+
+- With "Use BitLogin inside VR", an application's own permissions are asked for on the device, and the phone says so.
+- A phone that can't finish says so, and the headset stops waiting.
 
 ## Unreleased · The wallet leaves out sats that wait on an earlier payment
 

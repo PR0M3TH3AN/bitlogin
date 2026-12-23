@@ -128,6 +128,17 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
             await page.locator("#panel").screenshot({ path: join(SHOTS, `wallet-${name}-${size}.png`) });
           }
         };
+        /** The warning stands between the amount and this button, in the same column, at both widths. */
+        const warnedAbove = async (button: string) => {
+          for (const width of [375, 780]) {
+            await page.locator("#panel").evaluate((e, w) => ((e as HTMLElement).style.width = `${w}px`), width);
+            await sleep(300);
+            const [amount, warning, press] = await Promise.all(["#ecash-pay-amount", "#ecash-error", button].map(async (id) => (await frame().locator(id).boundingBox())!));
+            expect(warning!.y, `${width}: under the amount`).toBeGreaterThan(amount!.y + amount!.height);
+            expect(warning!.y + warning!.height, `${width}: above the button`).toBeLessThanOrEqual(press!.y);
+            expect(Math.abs(warning!.x - amount!.x), `${width}: in its column`).toBeLessThan(30);
+          }
+        };
         /** The screen that asks, for a new invoice of this many sats. */
         const ask = async (sats: number) => {
           const invoice = mint.invoice(sats);
@@ -190,6 +201,8 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await expect.poll(() => frame().locator("#ecash-confirm-title").textContent(), { timeout: 60_000 }).toBe("This may have been paid");
         expect(await frame().locator("#ecash-error").textContent()).toBe("Your mint didn't say whether it was paid. Check your wallet in a few minutes before you pay again.");
         expect(await frame().locator("#ecash-pay-yes").isVisible()).toBe(false);
+        expect(await frame().locator("#ecash-pay-have").textContent()).toBe("20 sats, 12 waiting");
+        await warnedAbove("#ecash-pay-no");
         await picture("unclear");
         // Close goes back to the wallet, which says so under the balance. Nothing was paid a second time.
         expect(await frame().locator("#ecash-pay-no").textContent()).toBe("Close");
@@ -224,18 +237,49 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await frame().locator("#ecash-pay-yes").click();
         const said = frame().locator("#ecash-error");
         await said.waitFor({ state: "visible", timeout: 30_000 });
-        expect(await said.textContent()).toBe("The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again.");
+        expect(await said.textContent()).toBe("The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again in a few minutes.");
+        await warnedAbove("#ecash-pay-yes");
         expect(await frame().locator("#ecash-pay-yes").isEnabled()).toBe(true);
         expect(mint.paid).not.toContain(refused);
         await picture("waiting-refused");
         await context.unroute(states);
 
-        // ---- The mint knows: the line is gone, and what was paid has left.
-        mint.settlePending();
+        // ---- Left open while the mint comes to know: looked at again, it asks once, and says what became of it.
         await open("wallet");
         await screen("home");
+        await waiting.waitFor({ state: "visible", timeout: 60_000 });
+        // Its own checks behind the opening are over before the mint is counted.
+        await sleep(3000);
+        mint.settlePending();
+        const asks = () => mint.requests.filter((r) => r === "POST /v1/checkstate").length;
+        const before = asks();
+        await sleep(3000);
+        expect(asks(), "nothing is asked on a timer").toBe(before);
+        expect((await total())?.trim()).toBe("20");
+        await frame().locator("body").evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
         await expect.poll(async () => (await total())?.trim(), { timeout: 60_000 }).toBe("8");
         await expect.poll(() => waiting.isVisible(), { timeout: 10_000 }).toBe(false);
+        const settled = frame().locator("#ecash-arrived");
+        await expect.poll(() => settled.textContent(), { timeout: 10_000 }).toBe("An earlier payment went through: 12 sats.");
+        expect(await settled.isVisible()).toBe(true);
+        // What is kept is said on a line of its own.
+        expect(await frame().locator("#ecash-note").textContent()).toBe("Kept with your account, sealed so only you can read it.");
+        await picture("settled");
+        // Said until the person moves on, and once.
+        await pressable();
+        await frame().locator("#ecash-go-pay").click();
+        await frame().locator("#ecash-back").click();
+        await screen("home");
+        await frame().locator("body").evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+        await sleep(1500);
+        expect(await settled.isVisible()).toBe(false);
+        expect(await settled.textContent()).toBe("");
+        await open("wallet");
+        await screen("home");
+        await sleep(3000);
+        expect((await total())?.trim()).toBe("8");
+        expect(await settled.isVisible()).toBe(false);
+        expect(await settled.textContent()).toBe("");
         expect(errors).toEqual([]);
       } catch (err) {
         // What the panel showed when it went wrong, beside the reason.

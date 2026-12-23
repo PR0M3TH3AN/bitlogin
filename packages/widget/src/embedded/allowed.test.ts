@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
-import { addAllowed, ALLOWED_KEY, ALLOWED_LIMITS, describeAllowed, loadAllowed, readAllowed, recordAllowed, removeAllowed, type AllowedSite } from "./allowed.js";
+import { addAllowed, ALLOWED_KEY, ALLOWED_LIMITS, describeAllowed, loadAllowed, readAllowed, recordAllowed, removeAllowed, standingFor, type AllowedSite } from "./allowed.js";
 import { SIGN_LIMITS } from "./policy.js";
 import { openAppHandoff, sealHandoff } from "../worker/handoff.js";
 
@@ -65,6 +65,7 @@ describe("the sign-in address's record of sites allowed (§SW18)", () => {
 
   it("says what an entry is", () => {
     expect(describeAllowed(entry("https://bitvid.network", 100, { remembered: true }), 200)).toMatchObject({ known: "Bitvid", ended: false });
+    expect(describeAllowed(entry("https://pulse.bitblocks.network", 100, { remembered: true }), 200).known).toBe("BitPulse");
     expect(describeAllowed(entry("https://a.example", 100), 200).lasts).toContain("one visit");
     expect(describeAllowed(entry("https://a.example", 100), 9999)).toMatchObject({ known: null, ended: true, lasts: "Ended." });
   });
@@ -118,5 +119,65 @@ describe("remembering a site (§SW11): decided in the worker that seals the hand
   it("holds a world to three notes a minute and twenty an hour, ten passes and 120, and a visit to twelve hours", () => {
     const { burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec } = SIGN_LIMITS;
     expect({ burst, hourly, passBurst, passHourly, visitSec, openUntil, messagesSec, grantSec, unknownGrantSec }).toEqual({ burst: 3, hourly: 20, passBurst: 10, passHourly: 120, visitSec: 12 * 3600, openUntil: 253402300799, messagesSec: 7 * 24 * 3600, grantSec: 30 * 24 * 3600, unknownGrantSec: 7 * 24 * 3600 });
+  });
+});
+
+describe("what a site is handed again with one press, where its browser didn't keep it (2026-12-23)", () => {
+  const SITE = "https://portal.bitblocks.network";
+  const FAMILY = "https://*.bitblocks.network";
+  const set = { name: "Portal", sign: [1, 7, 30078], read: [30078], appData: ["portal:notes:"], proofs: [], peers: [] };
+  const kept = (site: string, at: number, more: Partial<AllowedSite> = {}): AllowedSite => ({ site, pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true, ...more });
+  const ask = (more: object = {}) => ({ site: SITE, pubkey, wants: set, family: FAMILY, familyAsked: true, ...more }) as Parameters<typeof standingFor>[1];
+
+  it("is what was allowed: the application's own set, and its family where that was allowed and is asked for", () => {
+    expect(standingFor([kept(SITE, 500, { wants: set })], ask())).toEqual({ at: 500, family: false });
+    // The earliest of the two dates, so that a take-back since then ends it.
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept(FAMILY, 300)], ask())).toEqual({ at: 300, family: true });
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept(FAMILY, 300)], ask({ familyAsked: false }))).toEqual({ at: 500, family: false });
+    expect(standingFor([kept(FAMILY, 300)], ask({ wants: null }))).toEqual({ at: 300, family: true });
+    expect(standingFor([kept(SITE, 500)], ask({ wants: null }))).toEqual({ at: 500, family: false });
+    // Less than was allowed is within it.
+    expect(standingFor([kept(SITE, 500, { wants: set })], ask({ wants: { ...set, sign: [1] } }))).toEqual({ at: 500, family: false });
+  });
+
+  it("is nothing where the person would be given away for more, elsewhere, or as somebody else", () => {
+    const list = [kept(SITE, 500, { wants: set }), kept(FAMILY, 300)];
+    for (const more of [{ sign: [1, 7, 30078, 3] }, { read: [30078, 4] }, { appData: ["portal:notes:", "portal:other:"] }, { proofs: ["https://a.example"] }, { peers: ["b".repeat(64)] }])
+      expect(standingFor(list, ask({ wants: { ...set, ...more } })), JSON.stringify(more)).toBeNull();
+    expect(standingFor(list, ask({ pubkey: "b".repeat(64) }))).toBeNull();
+    // Another address of the family has what the family has, and never this one's set.
+    expect(standingFor(list, ask({ site: "https://pulse.bitblocks.network" }))).toBeNull();
+    expect(standingFor([kept(FAMILY, 300)], ask())).toBeNull();
+    // An application's entry is not a yes to being signed in as a plain site.
+    expect(standingFor([kept(SITE, 500, { wants: set })], ask({ wants: null }))).toBeNull();
+  });
+
+  it("is nothing for an address that only looks alike", () => {
+    const list = [kept(SITE, 500, { wants: set }), kept(FAMILY, 300)];
+    for (const site of ["http://portal.bitblocks.network", "https://portal.bitblocks.network:8443", "https://portal.bitblocks.network.example", "https://portal-bitblocks.network", "https://porta1.bitblocks.network", "https://www.portal.bitblocks.network"]) {
+      expect(standingFor(list, ask({ site })), site).toBeNull();
+      // As a plain site, only a real address of the family has the family's.
+      if (!site.endsWith(".bitblocks.network") || !site.startsWith("https:")) expect(standingFor(list, ask({ site, wants: null })), site).toBeNull();
+    }
+  });
+
+  it("is nothing where two accounts were allowed there: the person says which", () => {
+    const other = "b".repeat(64);
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept(SITE, 600, { wants: set, pubkey: other })], ask())).toBeNull();
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept(FAMILY, 600, { pubkey: other })], ask())).toBeNull();
+    // Another account elsewhere, or for a visit long over, is no question here.
+    expect(standingFor([kept(SITE, 500, { wants: set }), kept("https://other.example", 600, { pubkey: other }), kept(SITE, 100, { pubkey: other, remembered: false, until: 200 })], ask())).toEqual({ at: 500, family: false });
+  });
+
+  it("is nothing for a visit, an entry with an end, one BitLogin ended, or a paired headset's", () => {
+    for (const more of [{ remembered: false }, { until: 10_000 }, { refused: true as const }, { device: "c".repeat(32) }])
+      expect(standingFor([kept(SITE, 500, { wants: set, ...more })], ask()), JSON.stringify(more)).toBeNull();
+    expect(standingFor([], ask())).toBeNull();
+  });
+
+  it("hands it over with the date it was allowed on", () => {
+    const [key, frame, once] = [generatePrivateKey(), generatePrivateKey(), generatePrivateKey()];
+    const sealed = sealHandoff(key, getPublicKeyHex(frame), once, { site: SITE, permissions: set }, { site: SITE, remember: true, at: 500 });
+    expect(openAppHandoff(sealed, frame).at).toBe(500);
   });
 });

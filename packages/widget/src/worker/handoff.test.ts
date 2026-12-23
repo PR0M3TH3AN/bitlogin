@@ -88,6 +88,12 @@ describe("a session that arrived by a hand-off", () => {
       const body = handle.slice(handle.indexOf(`case "${action}"`), handle.indexOf('case "', handle.indexOf(`case "${action}"`) + 10));
       expect(body, action).toContain("if (!session.signerOnly) throw");
     }
+    // A hand-off made for another site or family is refused before anything else: the part that lets an application's set
+    // go afterwards (`finally`) never runs for one (the orchestrator, 2026-12-23).
+    const keep = handle.slice(handle.indexOf('case "signerKeep"'), handle.indexOf('case "guestStatus"'));
+    expect(keep.split('throw new Error("This hand-off was for another site.")').length - 1).toBe(2);
+    expect(keep.lastIndexOf('throw new Error("This hand-off was for another site.")')).toBeLessThan(keep.indexOf("try {"));
+    expect(keep).toContain("} finally {");
     // And taking a grant up makes a signer-only session, never a full one, and writes nothing to the session cache.
     const restore = handle.slice(handle.indexOf('case "signerRestore"'), handle.indexOf('case "signerCount"'));
     expect(restore).toContain("session.signerOnly = true");
@@ -157,9 +163,11 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signedOutOf", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
+    // "signedOutOf" (2026-12-23): yes or no, whether the person signed out of this site here by their own press, so that
+    // BitLogin's window puts its whole question then. It says nothing else, and the page around the frame can't ask it.
     // "signerCheck" likewise (docs/take-back.md): it asks the user's relays whether the site was taken back.
     // "carryReady", "carrySeal" and "carryOpen" (2026-12-07, BitPortal's move to bitportal.network): BitLogin's frames
     // carry a guest between BitPortal's old address and its new one, at those exact addresses only (embedded/carry.ts).

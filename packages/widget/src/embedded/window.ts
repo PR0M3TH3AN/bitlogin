@@ -14,15 +14,15 @@ import { BEGIN_WAIT_MS } from "./openAsk.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { handoffMessage, readHandoffMessage, type Asked, type HowItStands } from "./policy.js";
-import { describePermissions, heldAsLocal, knownAppName, mayHold, RESERVED_KINDS, type AppPermissions, type PermissionWords } from "./permissions.js";
+import { describePermissions, heldAsLocal, knownAppName, mayHold, nameOfAddress, RESERVED_KINDS, type AppPermissions, type PermissionWords } from "./permissions.js";
 import { familyDomain, inFamily, knownFamily } from "./family.js";
 import { familyOf } from "./publicSuffix.js";
 import type { WorldMore } from "./follows.js";
 import { framesOfClient } from "./panel.js";
 import { worldSetNow, type FrameSaid } from "./worldSet.js";
 
-export { describePermissions, knownAppName, type AppPermissions, type PermissionWords };
-export { declineFamily, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
+export { describePermissions, knownAppName, nameOfAddress, type AppPermissions, type PermissionWords };
+export { declineFamily, standingFor, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
 export { leavingWaits, paymentBegins } from "../paymentGate.js";
@@ -34,7 +34,7 @@ export { renderQrSvg } from "../qr.js";
 export { tellBrowser } from "../browserTold.js";
 export { MAKE_CODE_MS, qrNumberChoices, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./pairQr.js";
 export { isSignInAddress } from "./permissions.js";
-export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
+export { knownAppsIn, VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_SHOWS_BOUGHT_ELSEWHERE, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, describeFollow, type AskedWords } from "./careful.js";
 export { encodeNpub } from "@bitlogin/core/nostr";
 export { forgetRefusals, loadRefusals, type Refusal, type RefusalFix } from "./refusals.js";
@@ -71,7 +71,12 @@ export interface FoundSigner {
    * is whether they left it ticked. Resolves
    * true once the signer says it is unlocked.
    */
-  grant(session: Pick<HeadlessSigner, "exportHandoff">, name?: string, remember?: boolean, forFamily?: boolean, withMore?: boolean): Promise<boolean>;
+  grant(session: Pick<HeadlessSigner, "exportHandoff">, name?: string, remember?: boolean, forFamily?: boolean, withMore?: boolean, /** Allowed earlier, and handed over again: when that was (allowed.ts, `standingFor`). */ at?: number): Promise<boolean>;
+  /**
+   * The signer holds a sign-in now, or the person signed out there: what was allowed earlier is not handed over again,
+   * and the whole question is put (allowed.ts, `standingFor`).
+   */
+  readonly full: boolean;
   /**
    * What a world asked to be let do beyond a note and a reaction, by name
    * ("follows", "messages", "items": follows.ts).
@@ -389,6 +394,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         get vr() {
           return chosen.vr === true;
         },
+        full: msg.full === true,
         sealGuest(to) {
           const answered = new Promise<{ senderPublicKey: string; payload: string } | null>((done) => {
             onSealed = done;
@@ -510,13 +516,16 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           // To the signer and to nothing else: addressed to this origin.
           frame!.postMessage(handoffMessage({ t: "held", nonce, world, receipts }), me);
         },
-        async grant(session, name, remember, forFamily, withMore) {
+        async grant(session, name, remember, forFamily, withMore, at) {
           // What is sealed is exactly what this page was given to show: the set, for the site the browser named,
           // and its family only where the user chose that, with "remember" left on.
           const asFamily = forFamily === true && remember === true && !!family;
-          const sealed = await session.exportHandoff(recipient, wants ? { site: world, permissions: wants } : undefined, world, remember === true, asFamily ? family : undefined, asFamily ? undefined : withMore === true && more.length ? [...has, ...more] : has.length ? has : undefined);
+          const sealed = await session.exportHandoff(recipient, wants ? { site: world, permissions: wants } : undefined, world, remember === true, asFamily ? family : undefined, asFamily ? undefined : withMore === true && more.length ? [...has, ...more] : has.length ? has : undefined, at);
           const answered = new Promise<boolean>((done) => {
-            onDone = done;
+            onDone = (ok, visit) => {
+              if (ok) forVisit = visit;
+              done(ok);
+            };
             setTimeout(() => done(false), 8000);
           });
           // To the signer and to nothing else: addressed to this origin.

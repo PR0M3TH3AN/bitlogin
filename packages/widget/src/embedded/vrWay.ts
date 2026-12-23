@@ -46,6 +46,9 @@ export const VR_SHOWS_BOUGHT_ELSEWHERE = true;
 /** The line the pairing's words gain where that is on. */
 export const VR_ELSEWHERE_LINE = "It can also find out what you bought elsewhere.";
 
+/** What "Use BitLogin inside VR" adds, one thing to a line, for the phone's screen. Each stands in the choice's own line too. */
+export const VR_ADDS = ["act on your wallet", "read your files and save to them", "change your profile and relay list", "delete what you've published"] as const;
+
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {
   inside: { label: "Use BitLogin inside VR", line: `Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published, within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}` },
@@ -62,6 +65,9 @@ export const VR_WITH_SET = {
   /** On the Allow screen for an application's set, where its family already has BitLogin inside VR in this browser. */
   allow: (app: string): string =>
     `You chose BitLogin inside VR for these worlds. If you allow this, ${app} has both at once: everything listed here, done without asking you, and your wallet, your files and the rest of BitLogin inside VR, at its own press.`,
+  /** On the phone, where the one press gives both: the two parts stand above, each by itself (2026-12-23). */
+  phone: (app: string, others: readonly string[]): string =>
+    `With one press, ${app} has both at once: its own list, done without asking you, and BitLogin inside VR, at its own press.${others.length ? ` So has ${others.join(" and ")}, where you allow ${others.length === 1 ? "it its" : "one its"} own list on this device.` : ""}`,
   /** On the phone, choosing BitLogin inside VR for a family that has applications BitLogin knows. */
   pairing: (apps: readonly string[]): string =>
     `${apps.join(" and ")} ${apps.length === 1 ? "is an application" : "are applications"} in these worlds. Where you have allowed ${apps.length === 1 ? "it its" : "one its"} own permissions on this device, or allow them later, ${apps.length === 1 ? "it has" : "it then has"} both at once: those, done without asking you, and BitLogin inside VR, at its own press.`

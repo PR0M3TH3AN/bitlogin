@@ -245,6 +245,8 @@ describe("which grant a signer frame takes up at an application's address (the r
     // phone never seals both into one session.
     const besideKept = keep.slice(keep.indexOf("const beside = session.beside;"));
     expect(besideKept).toContain("permissions: beside,");
+    // And it is reached: nothing answers "kept" before it (2026-12-23).
+    expect(keep.slice(0, keep.indexOf("const beside = session.beside;"))).not.toContain("return { kept };");
     expect(besideKept).toContain("memberOf: session.family,");
     expect(besideKept).not.toContain("vr: true");
     expect(worker).toContain("const app = offer.wants && offer.to && !own && !vr ? {");

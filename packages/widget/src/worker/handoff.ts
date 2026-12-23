@@ -156,6 +156,8 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "vrAllowApp",
   "signerCount",
   "signerForget",
+  // A yes or no about its own site, for BitLogin's window: signed out here by the person's own press, or not.
+  "signedOutOf",
   // "Don't ask again in this world" (docs/no-allow.md NA2), for the world's own site and account only.
   "noAskSet"
 ]);

@@ -16,7 +16,7 @@
  * back to this page, so it is not listed: the list cannot see it.
  */
 import { familyDomain, inFamily, knownFamily, readFamily } from "./family.js";
-import { knownAppName, mayHold, readPermissions, type AppPermissions } from "./permissions.js";
+import { mayHold, nameOfAddress, readPermissions, type AppPermissions } from "./permissions.js";
 import { cleanName, cleanOrigin, SIGN_LIMITS } from "./policy.js";
 
 export const ALLOWED_KEY = "bitlogin:allowed-sites:v1";
@@ -135,6 +135,37 @@ export function familyOffer(list: readonly AllowedSite[], site: string, family: 
   return list.find((entry) => entry.pubkey === pubkey && entry.remembered && !entry.device && entry.site !== site && inFamily(entry.site, family)) ?? null;
 }
 
+/** Whether `wanted` is all within what was allowed: the rule the site's own client goes by (client.ts, `covers`). */
+const within = (granted: AppPermissions, wanted: AppPermissions): boolean =>
+  wanted.sign.every((k) => granted.sign.includes(k)) &&
+  wanted.read.every((k) => granted.read.includes(k)) &&
+  wanted.appData.every((p) => granted.appData.includes(p) || granted.appData.includes("*")) &&
+  wanted.proofs.every((o) => granted.proofs.includes(o)) &&
+  wanted.peers.every((k) => granted.peers.includes(k));
+
+/**
+ * What this browser still has as allowed for the site that opened the window, where its own frame lost it (a browser may
+ * let go of what a site's frames keep once the site's last tab is closed: measured in Brave, 2026-12-23). Only for the
+ * account signed in here and this address or its family; only what was remembered, has no end of its own and hasn't
+ * ended; and for an application only where it wants no more than it was allowed. Anything else is asked in full: null.
+ * `at` is when it was allowed, the earliest where two entries stand, so that a take-back since then still ends it.
+ */
+export function standingFor(list: readonly AllowedSite[], ask: { site: string; pubkey: string; wants: AppPermissions | null; family: string; familyAsked: boolean }): { at: number; family: boolean } | null {
+  const lasts = (entry: AllowedSite) => entry.remembered && !entry.refused && !entry.device && entry.until >= SIGN_LIMITS.openUntil;
+  // Allowed as another account too, here or for the family: which one they want this time is theirs to say.
+  if (list.some((entry) => lasts(entry) && entry.pubkey !== ask.pubkey && (entry.site === ask.site || (!!ask.family && entry.site === ask.family)))) return null;
+  const stands = (entry: AllowedSite) => entry.pubkey === ask.pubkey && lasts(entry);
+  const family = ask.family && knownFamily(ask.family) && inFamily(ask.site, ask.family) ? list.find((entry) => stands(entry) && entry.site === ask.family) : undefined;
+  const own = list.find((entry) => stands(entry) && entry.site === ask.site);
+  if (ask.wants) {
+    if (!own?.wants || !within(own.wants, ask.wants)) return null;
+    // Its family beside it, only where the application asks for it now and it was allowed: never more than was said yes to.
+    return family && ask.familyAsked ? { at: Math.min(own.at, family.at), family: true } : { at: own.at, family: false };
+  }
+  if (family) return { at: family.at, family: true };
+  return own && !own.wants ? { at: own.at, family: false } : null;
+}
+
 export function removeAllowed(list: readonly AllowedSite[], site: string, pubkey: string, device?: string): AllowedSite[] {
   return list.filter((entry) => !(entry.site === site && entry.pubkey === pubkey && (entry.device ?? "") === (device ?? "")));
 }
@@ -145,7 +176,7 @@ export function describeAllowed(entry: AllowedSite, nowSeconds: number): { known
   const family = familyDomain(entry.site) || null;
   const open = entry.remembered && entry.until >= SIGN_LIMITS.openUntil;
   return {
-    known: family ? (knownFamily(entry.site) ? `every site at ${family}` : null) : knownAppName(entry.site),
+    known: family ? (knownFamily(entry.site) ? `every site at ${family}` : null) : nameOfAddress(entry.site),
     family,
     ended,
     ends: ended || open ? null : entry.until,
@@ -154,7 +185,7 @@ export function describeAllowed(entry: AllowedSite, nowSeconds: number): { known
       : ended
         ? "Ended."
         : open
-          ? "Remembered on this device until you take it back here, or sign out there."
+          ? "Allowed on this device until you take it back here, or sign out there. If your browser didn't keep it, the site asks you again."
           : entry.remembered ? "Remembered on this device until then, unless you sign out there sooner." : "For one visit: it ended when that site's page was closed or loaded again, and by then at the latest."
   };
 }

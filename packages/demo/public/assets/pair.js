@@ -4,7 +4,7 @@
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
-import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_ADDS, VR_CHOICES, VR_ELSEWHERE_LINE, VR_SHOWS_BOUGHT_ELSEWHERE, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -346,7 +346,7 @@ const ask = () => {
     : `BitLogin on this device (${new URL(offer.page ?? location.origin).host}) is signed in to your whole account too: your wallet, files, and signing in to sites.`;
   $("ask-only").textContent = "Only sign in a device you are holding.";
   $("ask-code").textContent = shownCode ? `Code ${shownCode}` : "";
-  const known = knownAppName(offer.site);
+  const known = nameOfAddress(offer.site);
   $("ask-lasts").textContent = [known ? `BitLogin knows this address: it is ${known}.` : "", lockOn ? "Your lock is on, so it stays signed in for this visit only." : ""].filter(Boolean).join(" ");
   // What the world's application asks for, where the offer carried it (2026-12-07): every item in words, before the one
   // Allow. Signing the headset in allows all of it, and nothing is left to allow in the headset.
@@ -355,6 +355,7 @@ const ask = () => {
   if (app) {
     const words = describePermissions(app, offer.site);
     showPermissions($("ask-app"), words);
+    $("ask-app-title").textContent = `What ${known || new URL(offer.site).host} can do without asking again`;
     // Its own name only where BitLogin has none for it, and said as its own word.
     $("ask-app-name").textContent = app.name && !known ? `It calls itself ${app.name}. Anyone can call themselves anything: go by the address.` : "";
     $("ask-app-name").hidden = !app.name || !!known;
@@ -369,12 +370,14 @@ const ask = () => {
   vrChoice = offerVr ? null : "out";
   $("ask-vr").hidden = !offerVr;
   if (offerVr) {
+    $("vr-where").textContent = offerFamily ? `For every ${familyDomain(family)} world, on this device.` : `For ${known || new URL(offer.site).host}, on this device.`;
     $("vr-inside").textContent = VR_CHOICES.inside.label;
     $("vr-out").textContent = VR_CHOICES.out.label;
     $("vr-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line} ${VR_CHOICES.out.label}: ${VR_CHOICES.out.line}`;
     for (const id of ["vr-inside", "vr-out"]) $(id).setAttribute("aria-pressed", "false");
   }
   $("vr-apps").hidden = true;
+  $("vr-adds").hidden = $("vr-limits").hidden = true;
   $("ask-family").disabled = $("ask-site-only").disabled = offerVr;
   show("step-ask");
 };
@@ -388,6 +391,11 @@ const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
   show(null);
   say("Signing the device in.");
+  // Made on this phone a moment ago: whatever becomes of the device's sign-in, the account is there, and is said to be.
+  // The way on is then to sign in with it, never to make another.
+  const made = offer.create === true;
+  const MADE = "Your account is made, and you can use it: sign in with what you just saved. ";
+  const MADE_NEXT = "To sign the device in, press Sign In using Phone in the world there, and use this phone.";
   try {
     const inVr = vrChoice === "inside";
     let sent;
@@ -399,7 +407,9 @@ const answer = async (asFamily) => {
       return end(
         err?.message === NEEDS_PASSWORD
           ? `${NEEDS_PASSWORD} Nothing was signed in.`
-          : `This phone couldn't make the sign-in, so nothing was sent and nothing was signed in. Start again on the other device.${inVr ? ` If this comes back, choose "${VR_CHOICES.out.label}".` : ""}`
+          : made
+            ? `${MADE}This phone couldn't sign the device in with it. ${MADE_NEXT}${inVr ? ` If that fails too, choose "${VR_CHOICES.out.label}".` : ""}`
+            : `This phone couldn't make the sign-in, so nothing was sent and nothing was signed in. Start again on the other device.${inVr ? ` If this comes back, choose "${VR_CHOICES.out.label}".` : ""}`
       );
     }
     const { device, deviceKey, account } = sent;
@@ -437,12 +447,14 @@ const answer = async (asFamily) => {
       signedIn === true
         ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
         : signedIn === false
-          ? `The device got it, but the world there didn't take it. Press Show a new code on the device, and scan the new one.`
-          : `Sent, but the device hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
+          ? made
+            ? `${MADE}The world on the device didn't take the sign-in. ${MADE_NEXT}`
+            : `The device got it, but the world there didn't take it. Press Show a new code on the device, and scan the new one.`
+          : `${made ? MADE : ""}Sent, but the device hasn't said it's signed in. If the world there isn't signed in, press Sign In using Phone in it again.`
     );
   } catch {
     // Past this the sign-in has gone out: never said as if it hadn't.
-    end("The sign-in was sent, but this phone couldn't follow how it ended. Look at the other device: it says whether it is signed in.");
+    end(`${made ? MADE : ""}The sign-in was sent, but this phone couldn't follow how it ended. Look at the other device: it says whether it is signed in.`);
   }
 };
 $("ask-family").addEventListener("click", () => void answer(true));
@@ -450,8 +462,9 @@ $("ask-site-only").addEventListener("click", () => void answer(false));
 $("ask-no").addEventListener("click", async () => {
   if (!shownLongEnough()) return;
   show(null);
-  await worker.pairEnd(offer.id).catch(() => {});
-  end("Nothing was signed in, and the device was told.");
+  // With an account just made here, the device is told that, not that its guest is as it was.
+  await worker.pairEnd(offer.id, offer.create === true).catch(() => {});
+  end(offer.create ? "Your account is made, and you can use it: sign in with what you just saved. The device wasn't signed in, and was told." : "Nothing was signed in, and the device was told.");
 });
 
 // VR way's two presses: either is a choice, and either can be pressed again before signing in.
@@ -461,15 +474,18 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     vrChoice = choice;
     $("vr-inside").setAttribute("aria-pressed", String(choice === "inside"));
     $("vr-out").setAttribute("aria-pressed", String(choice === "out"));
-    $("vr-line").textContent = choice === "inside" ? VR_CHOICES.inside.line : VR_CHOICES.out.line;
+    // One thing to a line, so that it is read: what it adds, then what holds it.
+    $("vr-line").textContent = choice === "inside" ? "Convenient. A world you're in could show you anything, and:" : VR_CHOICES.out.line;
+    $("vr-adds").hidden = $("vr-limits").hidden = choice !== "inside";
+    $("vr-adds").replaceChildren(...VR_ADDS.map((what) => Object.assign(document.createElement("li"), { textContent: what })));
+    $("vr-limits").textContent = `All within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}`;
     // An application in these worlds that has, or is later given, its own permissions has both: named, before the press.
     const apps = choice === "inside" ? knownAppsIn(family && knownFamily(family) ? family : undefined) : [];
-    // Where this very press allows the application here its set, that is said first, in the window's own words.
-    const here = choice === "inside" && offer.wants ? knownAppName(offer.site) ?? offer.site : "";
+    // Where this very press gives the application here its own list too, that is said of it, and the others beside it.
+    const here = choice === "inside" && offer.wants ? nameOfAddress(offer.site) || new URL(offer.site).host : "";
     const others = apps.filter((name) => name !== here);
-    const words = [here ? VR_WITH_SET.allow(here) : "", others.length ? VR_WITH_SET.pairing(others) : ""].filter(Boolean).join(" ");
-    $("vr-apps").hidden = !words;
-    $("vr-apps").textContent = words;
+    $("vr-apps").textContent = here ? VR_WITH_SET.phone(here, others) : others.length ? VR_WITH_SET.pairing(others) : "";
+    $("vr-apps").hidden = !$("vr-apps").textContent;
     $("ask-family").disabled = false;
     // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
     // application's set: one address keeps one grant.

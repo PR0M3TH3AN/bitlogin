@@ -9,6 +9,7 @@ import { ecashFunding } from "../worker/ecashFunding.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { createEcashWallet, EcashError, type EcashStore } from "./wallet.js";
 import { startMockMint, type MockMint } from "./mockMint.js";
+import { readHistory } from "./nip60.js";
 
 /** The worker's store, over relays that hold what they are sent. */
 function storeFor(signer: NostrSigner, kv = new InMemoryKeyValueStore()) {
@@ -125,6 +126,174 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       expect(first.paid).toContain(quoted.invoice);
     });
 
+    it("refused, and the mint won't say for which sats: the next press could be refused too, so it says to wait", async () => {
+      const { store } = await cut(20);
+      const wallet = await unasked(store);
+      const quoted = await wallet.quote(first.invoice(10));
+      const reached = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (new URL(String(input instanceof Request ? input.url : input)).pathname === "/v1/checkstate") throw new TypeError("no answer");
+        return reached(input, init);
+      }) as typeof fetch;
+      try {
+        await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again in a few minutes." });
+      } finally {
+        globalThis.fetch = reached;
+      }
+    });
+
+    it("found paid later: said once in the history, with what it took and no more, and never where it wasn't paid", async () => {
+      for (const how of ["paid", "unpaid", "its answer lost"] as const) {
+        const { store, events, signer } = await funded(20, first);
+        const spent = () =>
+          [...events.values()]
+            .filter((e) => e.kind === 7376)
+            .map((e) => readHistory(signer.nip44Decrypt(signer.getPublicKey(), e.content)))
+            .filter((line) => line?.direction === "out")
+            .map((line) => line!.amount);
+        // An hour later at each look: without the browser's locks, a request this young could still be going elsewhere.
+        let later = 0;
+        const now = () => Date.now() / 1000 + later;
+        const wallet = createEcashWallet(store, { now });
+        await wallet.open();
+        const quoted = await wallet.quote(first.invoice(10));
+        const reached = globalThis.fetch;
+        if (how !== "its answer lost") first.nextMelt = "cut";
+        // Paid, its change signed, and the answer never here: the change is fetched later, and isn't counted as spent.
+        else
+          globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const said = await reached(input, init);
+            if (new URL(String(input instanceof Request ? input.url : input)).pathname === "/v1/melt/bolt11") throw new TypeError("cut");
+            return said;
+          }) as typeof fetch;
+        await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "mint" }).finally(() => (globalThis.fetch = reached));
+        expect([wallet.settled(), spent()]).toEqual([0, []]);
+        if (how === "paid") first.settlePending();
+        else if (how === "unpaid") first.failPending();
+        later = 3600;
+        await wallet.check();
+        const took = how === "unpaid" ? 0 : 20 - wallet.balance();
+        expect(took).toBe(how === "unpaid" ? 0 : how === "paid" ? 12 : 11);
+        for (let i = 0; i < 2; i++) {
+          expect([wallet.settled(), spent()], how).toEqual([took, took ? [took] : []]);
+          await wallet.check();
+        }
+        const again = createEcashWallet(store, { now });
+        await again.open();
+        await again.mended();
+        expect([again.balance(), again.settled(), spent()], how).toEqual([20 - took, 0, took ? [took] : []]);
+      }
+    });
+
+    it("a payment its own page finished, with only its note left behind, isn't said twice: change held, change spent, or none", async () => {
+      for (const how of ["held", "spent", "none"] as const) {
+        const { store, events, signer } = await funded(how === "none" ? 12 : 40, first);
+        const now = () => Date.now() / 1000 + 3600;
+        const lines = () => [...events.values()].filter((e) => e.kind === 7376).map((e) => readHistory(signer.nip44Decrypt(signer.getPublicKey(), e.content))!).filter((line) => line.direction === "out").length;
+        const page: EcashStore = { ...store, begun: (change) => (change.done?.length ? Promise.reject(new Error("closed")) : store.begun!(change)) };
+        const wallet = createEcashWallet(page);
+        await wallet.open();
+        const reached = globalThis.fetch;
+        // A mint that keeps the whole reserve has no change to give.
+        if (how === "none")
+          globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const said = await reached(input, init);
+            const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+            if (path === "/v1/melt/bolt11") return new Response(JSON.stringify({ ...((await said.json()) as object), change: [] }), { status: said.status, headers: { "content-type": "application/json" } });
+            if (path === "/v1/restore") return new Response(JSON.stringify({ outputs: [], signatures: [] }), { status: 200, headers: { "content-type": "application/json" } });
+            return said;
+          }) as typeof fetch;
+        try {
+          await wallet.pay(await wallet.quote(first.invoice(10)));
+          let paid = 1;
+          if (how === "spent") {
+            const rest = createEcashWallet({ ...store, begun: undefined });
+            await rest.open({ check: false });
+            while (rest.balance() > 4) {
+              await rest.pay(await rest.quote(first.invoice(rest.balance() >= 12 ? 10 : rest.balance() - 2)));
+              paid++;
+            }
+          }
+          expect(lines(), how).toBe(paid);
+          expect(await store.begun!({}), how).not.toHaveLength(0);
+          const again = createEcashWallet(store, { now });
+          await again.open();
+          await again.mended();
+          expect([again.settled(), lines(), (await store.begun!({})).filter((one) => one.quote)], how).toEqual([0, paid, []]);
+        } finally {
+          globalThis.fetch = reached;
+        }
+      }
+    });
+
+    it("a note's store that never answers doesn't hold up what a payment leaves: it is written, and the line follows later, once", async () => {
+      const { store } = await funded(40, first);
+      const lines: number[] = [];
+      const seen: EcashStore = { ...store, roll: (roll, sealed) => (roll.history && lines.push(roll.history.amount), store.roll(roll, sealed)) };
+      const stuck: EcashStore = { ...seen, begun: (change) => (change.told || change.done ? new Promise(() => {}) : store.begun!(change)) };
+      const wallet = createEcashWallet(stuck);
+      await wallet.open({ check: false });
+      expect(await wallet.pay(await wallet.quote(first.invoice(10)))).toMatchObject({ paid: 10, fee: 1 });
+      expect([wallet.balance(), lines]).toEqual([29, []]);
+      expect((await store.load()).tokens.flatMap((token) => token.proofs).reduce((sum, proof) => sum + proof.amount, 0)).toBe(29);
+      const again = createEcashWallet(seen, { now: () => Date.now() / 1000 + 3600 });
+      await again.open();
+      await again.mended();
+      await again.check();
+      expect([again.balance(), lines]).toEqual([29, [11]]);
+    }, 20_000);
+
+    it("an opening cut off after it wrote the line doesn't write it again at the next", async () => {
+      const { store } = await cut(20);
+      first.settlePending();
+      const now = () => Date.now() / 1000 + 3600;
+      const lines: number[] = [];
+      const seen: EcashStore = { ...store, roll: (roll, sealed) => (roll.history && lines.push(roll.history.amount), store.roll(roll, sealed)) };
+      const closed = createEcashWallet({ ...seen, begun: (change) => (change.done?.length ? Promise.reject(new Error("closed")) : store.begun!(change)) }, { now });
+      await closed.open();
+      await closed.mended();
+      expect(lines).toEqual([12]);
+      expect(await store.begun!({})).not.toHaveLength(0);
+      const again = createEcashWallet(seen, { now });
+      await again.open();
+      await again.mended();
+      expect([lines, again.settled(), again.balance(), await store.begun!({})]).toEqual([[12], 0, 8, []]);
+    });
+
+    it("what a mint says of records a payment has replaced meanwhile is not written over that payment", async () => {
+      const { store } = await cut(1000);
+      const wallet = createEcashWallet(store, { now: () => Date.now() / 1000 + 3600 });
+      await wallet.open();
+      first.settlePending();
+      let answer = () => {};
+      let asked = false;
+      const held = new Promise<void>((done) => (answer = done));
+      const reached = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const first_ = !asked && new URL(String(input instanceof Request ? input.url : input)).pathname === "/v1/checkstate";
+        if (first_) asked = true;
+        const said = await reached(input, init);
+        if (first_) await held;
+        return said;
+      }) as typeof fetch;
+      try {
+        const checking = wallet.check();
+        await vi.waitFor(() => expect(asked).toBe(true));
+        await wallet.pay(await wallet.quote(first.invoice(300)));
+        answer();
+        await checking;
+        // The 12 are still counted until the next look; the 301 just paid don't come back.
+        expect(wallet.balance()).toBe(1000 - 301);
+      } finally {
+        globalThis.fetch = reached;
+      }
+      await wallet.check();
+      expect([wallet.balance(), wallet.waiting()]).toEqual([1000 - 12 - 301, 0]);
+      const secrets = wallet.state().tokens.flatMap((token) => token.proofs.map((proof) => proof.secret));
+      expect(new Set(secrets).size).toBe(secrets.length);
+      expect(wallet.settled()).toBe(12);
+    });
+
     it("the same payment sent again, or its invoice in another, isn't said to be unpaid", async () => {
       const one = await cut(20);
       await expect((await unasked(one.store)).pay(one.quoted)).rejects.toMatchObject({ code: "mint" });
@@ -185,7 +354,7 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       for (const event of events.values()) second.events.set(event.id, event);
       const other = await unasked(second.store);
       const quoted = await other.quote(first.invoice(10));
-      await expect(other.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again." });
+      await expect(other.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again: the wallet leaves those out now." });
       expect([other.balance(), other.waiting()]).toEqual([20, 12]);
       first.settlePending();
       await other.check();
