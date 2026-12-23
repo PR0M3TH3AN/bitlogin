@@ -302,7 +302,21 @@ export function createVrHandler(deps: {
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
     // Unread, nothing is sold: what was begun, or paid of it, could be paid for twice.
-    const settings = await h.pay.settings();
+    const settings = await h.pay.settings().catch((err: unknown) => ({ limitSats: PAY_LIMIT.default, orders: null, err }));
+    limit = { sats: settings.limitSats, at: Date.now() };
+    /**
+     * In VR a purchase is held to the limit a payment has, by its whole price: what was paid of it already doesn't
+     * bring it under. Read anew for each, so that a limit just raised counts at once; unread, the default holds.
+     */
+    const tooDear = (price: number, begun: boolean): boolean => {
+      if (!overPayLimit(price, settings.limitSats)) return false;
+      refuse(id, `This costs ${sats(price)}. In VR a purchase can be up to ${sats(settings.limitSats)}. ${begun ? "Anything you paid toward it stays counted: finish it under Purchases on BitLogin's own page" : "Buy it on BitLogin's own page"}, or raise your limit there.`);
+      return true;
+    };
+    // By the listing's price first, before the service is asked to make an order or to look at one.
+    const begunHere = settings.orders?.some((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? true;
+    if (tooDear(listing.priceSats, begunHere)) return;
+    if (!settings.orders) throw settings.err;
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
     let plan: Plan | null = null;
     let known: Awaited<ReturnType<typeof whatBecame>> = { paid: [], open: [] };
@@ -332,6 +346,8 @@ export function createVrHandler(deps: {
       if (heldElsewhere) return refuse(id, "This isn't for sale just now. Nothing was spent.");
       throw err;
     }
+    // And by the order's own: one begun when it cost more.
+    if (tooDear(plan.totalSats, !!open || plan.legs.some((leg) => leg.status === "settled"))) return;
     holdToListing(plan, listing, { client: "", ...(me ? { buyer: me } : {}), fee: policy.fee });
 
     // What each unpaid part costs to send, from the mint: before anything is spent, and before anything is shown.

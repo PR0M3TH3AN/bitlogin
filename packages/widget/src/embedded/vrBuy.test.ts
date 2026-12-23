@@ -62,7 +62,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
   });
 
   /** A person with sats, and a world's frame where they chose BitLogin inside VR. */
-  const frame = async (sats: number, o: { limitSats?: number; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean; payWaitMs?: number } = {}) => {
+  const frame = async (sats: number, o: { limitSats?: number; unread?: boolean; services?: UnlockService[]; site?: string; lists?: boolean; showsElsewhere?: boolean; holds?: boolean; payWaitMs?: number } = {}) => {
     const SITE = o.site ?? "https://w1.bitblocks.network";
     const signer = new NostrSigner(generatePrivateKey());
     const me = signer.getPublicKey();
@@ -114,7 +114,10 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         profile: async () => ({ name: "A seller", address: "", answered: true }),
         receipts: async () => ({ receipts: [...kept], offline: false, unsaved: false }),
         keep: async (more: typeof kept) => (kept.push(...more), { receipts: [...kept], offline: false, unsaved: false }),
-        settings: async () => ({ limitSats: o.limitSats ?? 1000, orders: [...orders] }),
+        settings: async () => {
+          if (o.unread) throw new Error("no answer");
+          return { limitSats: o.limitSats ?? 1000, orders: [...orders] };
+        },
         // As the account keeps them (paySettings.ts): a newer one for the same listing takes the older one's place.
         keepOrder: async (order: (typeof orders)[number]) => void orders.splice(0, orders.length, ...orders.filter((kept) => !(kept.listing === order.listing && kept.service === order.service)), order),
         notePaid: async (order: string, part: PaidPart) => {
@@ -362,6 +365,82 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     // With no limit set, the larger one is put to the press.
     const free = await frame(3000, { limitSats: 0 });
     expect(await free.ask({ t: "pay", invoice: mint.invoice(1001) })).toMatchObject({ t: "confirm", what: "pay", sats: 1001 });
+  }, 60_000);
+
+  /** What a purchase over the limit is told in VR. */
+  const over = (price: string, limit = "1,000", begun = false) =>
+    `This costs ${price} sats. In VR a purchase can be up to ${limit} sats. ${begun ? "Anything you paid toward it stays counted: finish it under Purchases on BitLogin's own page" : "Buy it on BitLogin's own page"}, or raise your limit there.`;
+
+  it("holds a purchase to the person's limit too: at it, one over, raised, and with none", async () => {
+    const o = { limitSats: 1000 };
+    const f = await frame(6000, o);
+    const before = mint.paid.length;
+    expect(await f.ask({ t: "buy", listing: f.sell(`at-${Date.now()}`, 1000) })).toMatchObject({ t: "confirm", what: "buy", total: 1000 });
+    const listing = f.sell(`over-${Date.now()}`, 1001);
+    const orders = unlock.orders.size;
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: over("1,001") });
+    // Said before the service was asked to make an order of it.
+    expect(unlock.orders.size).toBe(orders);
+    expect(f.orders).toEqual([]);
+    // A limit raised on BitLogin's own page counts at the next ask, not a minute later.
+    o.limitSats = 10_000;
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "confirm", what: "buy", total: 1001 });
+    // And one lowered again.
+    o.limitSats = 1000;
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: over("1,001") });
+    o.limitSats = 0;
+    expect(await f.ask({ t: "buy", listing: f.sell(`free-${Date.now()}`, 2500) })).toMatchObject({ t: "confirm", what: "buy", total: 2500 });
+    expect(mint.paid.length).toBe(before);
+  }, 60_000);
+
+  it("holds a purchase begun before to the limit by its whole price, and says that what was paid stays counted", async () => {
+    const o = { limitSats: 0 };
+    const f = await frame(6000, o);
+    const d = `begun-${Date.now()}`;
+    const listing = f.sell(d, 1010);
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    // The service's part of 10 is on its way, and lands: what is left is at the limit, the whole price over it.
+    mint.nextMelt = "cut";
+    expect((await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).t).toBe("refused");
+    mint.settlePending();
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "confirm", total: 1010, sats: 1000 });
+    o.limitSats = 1000;
+    const [kept, asked, paid] = [structuredClone(f.orders), unlock.requests.length, mint.paid.length];
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: over("1,010", "1,000", true) });
+    // Its order is still there to be finished, and nobody was asked to look at it.
+    expect(f.orders).toEqual(kept);
+    expect(unlock.requests.slice(asked).some((r) => /refresh|quote/u.test(r))).toBe(false);
+    // Listed for less since: the order is still held by what it cost when it was begun.
+    f.sell(d, 600);
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: over("1,010", "1,000", true) });
+    expect(f.orders).toEqual(kept);
+    expect(mint.paid.length).toBe(paid);
+  }, 60_000);
+
+  it("hands over what is held at any price, and with the switch off answers for it as for something not held", async () => {
+    const o = { limitSats: 0, showsElsewhere: false };
+    const f = await frame(6000, o);
+    const listing = f.sell(`held-${Date.now()}`, 1500);
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    expect((await f.ask({ t: "confirmed", confirm: put.confirm, yes: true })).t).toBe("bought");
+    o.limitSats = 1000;
+    expect((await f.ask({ t: "buy", listing })).t).toBe("bought");
+    // Bought elsewhere, and not shown: word for word what is said of one nobody holds.
+    f.kept[0]!.via = "https://elsewhere.example";
+    const { id: _held, ...held } = await f.ask({ t: "buy", listing });
+    const { id: _other, ...other } = await f.ask({ t: "buy", listing: f.sell(`not-held-${Date.now()}`, 1500) });
+    expect(held).toEqual({ t: "refused", words: over("1,500") });
+    expect(other).toEqual(held);
+  }, 60_000);
+
+  it("holds to 1,000 sats where the limit can't be read, and sells nothing then", async () => {
+    const f = await frame(3000, { limitSats: 0, unread: true });
+    expect(await f.ask({ t: "buy", listing: f.sell(`unread-over-${Date.now()}`, 1001) })).toMatchObject({ t: "refused", words: over("1,001", "1,000", true) });
+    const orders = unlock.orders.size;
+    expect((await f.ask({ t: "buy", listing: f.sell(`unread-under-${Date.now()}`, 600) })).t).toBe("refused");
+    expect(unlock.orders.size).toBe(orders);
   }, 60_000);
 
   it("says a payment nobody knows the end of isn't known, stops waiting in time, and tells the phone if it was paid after all", async () => {

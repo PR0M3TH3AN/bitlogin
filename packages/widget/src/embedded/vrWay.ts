@@ -49,12 +49,12 @@ export const VR_ELSEWHERE_LINE = "It can also find out what you bought elsewhere
 /** What "Use BitLogin inside VR" adds, one thing to a line, for the phone's screen. Each stands in the choice's own line too. */
 export const VR_ADDS = ["act on your wallet", "read your files and save to them", "change your profile and relay list", "delete what you've published"] as const;
 
-/** What holds it, as it is (docs/paying.md PY5; vrSigner.ts `payLimit`): a payment has the person's limit. */
-export const VR_LIMIT_LINE = "A payment stays within your limit.";
+/** What holds a world in VR, as it is: each ask by itself (docs/vr-way.md; vrSigner.ts `askPay`, `askBuy`). */
+export const VR_LIMIT_LINE = "No single payment or purchase can be over your limit.";
 
 /** The two presses at the pairing, of equal weight and with no default, as the owner chose them. */
 export const VR_CHOICES = {
-  inside: { label: "Use BitLogin inside VR", line: `Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published, within your limits.${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}` },
+  inside: { label: "Use BitLogin inside VR", line: `Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published. ${VR_LIMIT_LINE}${VR_SHOWS_BOUGHT_ELSEWHERE ? ` ${VR_ELSEWHERE_LINE}` : ""}` },
   out: { label: "Step out to BitLogin each time", line: "Safer. Your wallet and files open on BitLogin's own page." }
 } as const;
 

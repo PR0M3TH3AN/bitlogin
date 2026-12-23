@@ -11,7 +11,8 @@ At the pairing, which is the one moment they are out of VR anyway, the phone ask
 presses of equal weight and no default:
 
 - **Use BitLogin inside VR.** Convenient. A world you're in could show you anything, and act on your wallet, read your
-  files and save to them, change your profile and relay list, and delete what you've published, within your limits.
+  files and save to them, change your profile and relay list, and delete what you've published. No single
+  payment or purchase can be over your limit.
   (The files are said outright: `filesList` and `fileOpen` answer with no confirm, private files included.)
 - **Step out to BitLogin each time.** Safer. Your wallet and files open on BitLogin's own page.
 
@@ -67,7 +68,7 @@ proposed note is the owner's "Allow them in VR" (2026-11-30), and the pairing's 
 the signer with this site's mark. `title`, `warning` and `words` are BitLogin's own (`describeAsked`). `NEVER_KINDS`
 and `SIGN_LIMITS` hold as on the page.
 
-In VR the world draws the question and presses the answer itself. So "within your limits" is kept by floors a world
+In VR the world draws the question and presses the answer itself. So what it may do is held by floors a world
 can't talk past (`embedded/vrPost.ts`), held by the worker before a word is shown and again where it signs:
 
 - **A profile** keeps `lud16`, `lud06` and `nip05` exactly as they are now: where money is sent, and the verified
@@ -101,6 +102,9 @@ the new list is built and signed by BitLogin. `starting` says no list was found 
 
 **A purchase** is run by the frame as BitLogin's page runs it (docs/paying.md), with the same checks:
 
+- its whole price is held to the person's limit, as a `pay` is (docs/paying.md PY5), whatever was paid of it already:
+  over it, the words name the price, the limit, and BitLogin's own page as the way out. What is held already opens at
+  any price;
 - the listing is fetched and read by BitLogin, and must be signed by its seller and name a service BitLogin knows;
 - something held already is never charged for again;
 - the plan is held to what the seller wrote, and each part is quoted by the mint before a word is shown;
@@ -177,8 +181,8 @@ application's page may hold two of BitLogin's signers, and so both.
   knows: "{apps} is an application in these worlds. Where you have allowed it its own permissions on this headset, or
   allow them later, it has both at once: those, done without asking you, and BitLogin inside VR, at its own press."
   Where the phone's one press gives both (2026-12-23), under the two parts: "With one press
-  {app} gets both lists above, and can do everything on them without asking you." What holds it is said as it is: "A
-  payment stays within your limit."
+  {app} gets both lists above, and can do everything on them without asking you." What holds it is said as it is: "No
+  single payment or purchase can be over your limit."
 - **What it lets a page at a known application's address do that it couldn't:** hold both at once, where before it
   had one or the other. Nothing beyond that union. It applies to every known application in a known family, since
   the rule is by what a page declares, not by name.
@@ -188,7 +192,7 @@ application's page may hold two of BitLogin's signers, and so both.
 
 **A `pay`, and the kit's own `walletSend`,** are held to the person's limit for a payment with no receipt (1,000 sats
 unless they changed it): over it, "That is over the 1,000 sats a site may ask for at once. Do this on BitLogin's own
-page." A purchase gives a receipt, and is not held to it, as on the page.
+page." A purchase is held to the same one, above.
 
 **Still put on BitLogin's own page, VR way or not:** a tip (`tip`: its invoice comes from a stranger's lightning
 host), and a wallet connection (`wallet`).

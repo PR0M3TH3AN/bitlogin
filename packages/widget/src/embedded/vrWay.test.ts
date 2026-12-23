@@ -4,16 +4,16 @@
  * failing before it was built.
  */
 import { describe, expect, it } from "vitest";
-import { CONFIRM_LIMITS, createConfirmGate, createVrFetchGuard, VR_ADDS, VR_CHOICES, VR_PARTS, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
+import { CONFIRM_LIMITS, createConfirmGate, createVrFetchGuard, VR_ADDS, VR_CHOICES, VR_LIMIT_LINE, VR_PARTS, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 
 describe("VR way", () => {
   it("is on (2026-11-30), with the words given for the choice", () => {
     expect(VR_WAY).toBe(true);
     expect(VR_PARTS).toEqual(["wallet", "files", "buy", "post", "lists"]);
     expect(VR_CHOICES.inside.label).toBe("Use BitLogin inside VR");
-    expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published, within your limits. It can also find out what you bought elsewhere.");
+    expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published. No single payment or purchase can be over your limit. It can also find out what you bought elsewhere.");
     // The phone's screen says it one thing to a line: the same things, in the same words, and none left out.
-    expect(VR_CHOICES.inside.line).toContain(`and ${VR_ADDS.slice(0, -1).join(", ")}, and ${VR_ADDS.at(-1)}, within your limits.`);
+    expect(VR_CHOICES.inside.line).toContain(`and ${VR_ADDS.slice(0, -1).join(", ")}, and ${VR_ADDS.at(-1)}. ${VR_LIMIT_LINE}`);
     expect(VR_WITH_SET.phone("BitPortal", ["Tessera"])).toBe("With one press BitPortal gets both lists above, and can do everything on them without asking you. The same goes for Tessera, once you allow its own list on this device.");
     expect(VR_WITH_SET.phone("BitPortal", ["Tessera", "Forge"])).toContain("The same goes for Tessera and Forge, once you allow their own lists on this device.");
     expect(VR_CHOICES.out.label).toBe("Step out to BitLogin each time");
