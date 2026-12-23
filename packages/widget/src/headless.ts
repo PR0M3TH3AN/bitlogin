@@ -335,7 +335,7 @@ export interface HeadlessSigner {
    */
   acceptHandoff(
     sealed: { senderPublicKey: string; payload: string }
-  ): Promise<{ pubkey: string; app?: { site: string; permissions: AppPermissions }; site?: string; profile?: Profile; remember?: boolean; family?: string; more?: WorldMore[]; /** Way 2: the headset's own key; `pubkey` is then the account's, and this the grant. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, chosen at the pairing. */ vr?: true }>;
+  ): Promise<{ pubkey: string; app?: { site: string; permissions: AppPermissions }; site?: string; profile?: Profile; remember?: boolean; family?: string; more?: WorldMore[]; /** Way 2: the headset's own key; `pubkey` is then the account's, and this the grant. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, chosen at the pairing. */ vr?: true; }>;
   /**
    * For a session an application was approved for (docs/sign-in-window.md
    * §SW9.5). Each rejects unless the session carries a permission set that
@@ -417,7 +417,7 @@ export interface HeadlessSigner {
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
   headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string, /** The phone's QR, as the browser's scan read it: answered instead of a code offered (Q2, Q3). */ scanned?: string): Promise<{ code: string; expires: number }>;
-  headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }>;
+  headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; /** Ended by a phone that couldn't finish. */ failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }>;
   /** The whole account from a phone, opened by this page's own worker and kept as a password sign-in is (W5). */
   acceptAccount(sealed: { senderPublicKey: string; payload: string }): Promise<{ session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string }>;
   /** Way 1, once paired: tell the phone whether the world took it, once. */
@@ -435,7 +435,8 @@ export interface HeadlessSigner {
   /** What answered it: one device (its offer), two or more (all refused), or nothing yet, or in time. */
   pairQrPoll(): Promise<{ status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] }>;
   pairFound(offer: string): Promise<number>;
-  pairEnd(offer: string): Promise<void>;
+  /** `failed`: the person said yes, and this phone couldn't do it, so the headset can say so. */
+  pairEnd(offer: string, failed?: boolean): Promise<void>;
   pairAnswer(offer: string, number: number, family?: string, /** VR way, chosen on the phone. */ vr?: boolean): Promise<{ device: string; /** Way 2: the headset's own key, public half. */ deviceKey?: string; /** The whole account, where the offer asked for it: whether it was sent. */ account?: boolean }>;
   /** Way 1, on the phone after the answer: what the headset said. true: signed in there; false: the world didn't take it; null: no word. */
   pairOutcome(): Promise<boolean | null>;
@@ -987,8 +988,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairFound(offer) {
       return (await client.pairFound(offer)).number;
     },
-    async pairEnd(offer) {
-      await client.pairEnd(offer);
+    async pairEnd(offer, failed) {
+      await client.pairEnd(offer, failed);
     },
     async vrNotice(paid) {
       return client.vrNotice(paid);

@@ -720,7 +720,7 @@ export type WorkerActionMap = {
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
   headsetBegin: [{ site: string; device: string; to?: string; create?: boolean; wants?: unknown; /** The whole account: this page's own key, from handoffBegin (docs/phone-shows-the-code.md W2). */ account?: string; /** The text of the phone's QR, as the browser's scan gave it (Q2). */ scanned?: string }, { code: string; expires: number }];
-  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }];
+  headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }];
   /** The whole account from a phone, opened by this page's own worker (W5). */
   accountAccept: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string; accountId?: string; everydayKeyDerived?: boolean }];
   headsetTell: [{ signedIn: boolean }, Record<string, never>];
@@ -750,7 +750,7 @@ export type WorkerActionMap = {
   pairQrShow: [Record<string, never>, { text: string; expires: number } | { unreachable: true }];
   pairQrPoll: [Record<string, never>, { status: "waiting" | "found" | "two" | "expired"; offers?: PairOffer[] }];
   pairFound: [{ offer: string }, { number: number }];
-  pairEnd: [{ offer: string }, Record<string, never>];
+  pairEnd: [{ offer: string; failed?: boolean }, Record<string, never>];
   pairAnswer: [{ offer: string; number: number; family?: string; vr?: boolean }, { device: string; deviceKey?: string; account?: boolean }];
   pairOutcome: [Record<string, never>, { signedIn: boolean | null }];
   /** Whether a guest account is kept here for a family, by its public key alone (docs/guest-accounts.md G3). */

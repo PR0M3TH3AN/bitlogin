@@ -761,8 +761,8 @@ export class WorkerClient {
   pairFound(offer: string) {
     return this.call("pairFound", { offer });
   }
-  pairEnd(offer: string) {
-    return this.call("pairEnd", { offer });
+  pairEnd(offer: string, failed = false) {
+    return this.call("pairEnd", { offer, ...(failed ? { failed: true } : {}) });
   }
   pairAnswer(offer: string, number: number, family?: string, vr?: boolean) {
     return this.call("pairAnswer", { offer, number, ...(family ? { family } : {}), ...(vr ? { vr: true } : {}) });
