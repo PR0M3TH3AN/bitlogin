@@ -292,6 +292,23 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       expect(await frame.locator("#shop-to").innerText()).toBe("Ada's lamps");
       expect(await frame.locator("#shop-item").innerText()).toBe("A lamp");
       expect(await frame.locator("#shop-me").innerText()).toMatch(/^foot-/u);
+      // A page that gives the frame all the height it asks for: the foot lies far below, and the sum is seen above it.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => {
+        const slot = document.getElementById("slot")!;
+        slot.style.width = "372px";
+        slot.style.setProperty("--most", "9999px");
+      });
+      await expect.poll(async () => (await seen(frame)).behind, { timeout: 10_000, message: "the frame has its full height" }).toBe(false);
+      expect((await frame.locator("#shop-lines > div").first().innerText()).replace(/\s+/gu, " ")).toBe("You pay 500 sats");
+      const figure = await frame.locator("#shop-you-pay").evaluate((e) => e.getBoundingClientRect().bottom);
+      console.log(`at its full height the sum ends at ${Math.round(figure)}, the foot begins at ${await frame.locator("#shop-foot").evaluate((e) => Math.round(e.getBoundingClientRect().top))}`);
+      // Where BitUnlock's checkout begins the frame at 223, that is in view in a window 768 px tall.
+      expect(figure).toBeLessThanOrEqual(520);
+      for (const [width, height] of [[1366, 768], [1440, 900]] as const) {
+        await page.setViewportSize({ width, height });
+        await shot(page, `full-height-${width}x${height}`);
+      }
       expect(await frame.locator("#shop-me-key").innerText()).toMatch(/^npub1[a-z0-9]{6}…[a-z0-9]{6}$/u);
       // With no name at all, its key stands alone: drawn by the test.
       await frame.evaluate(() => void (document.getElementById("shop-me")!.hidden = true));
@@ -490,6 +507,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         await fit(page, [375, 650], [295, 440]);
         expect(await frame.locator("#shop-total strong").innerText()).toBe(sum);
         if (beside) expect(await frame.locator("#shop-paid").innerText()).toBe(beside);
+        // First in the list the same sum, and none once every part is paid.
+        expect(await frame.locator("#shop-you-pay").isVisible()).toBe(beside !== "");
+        if (beside) expect((await frame.locator("#shop-you-pay").innerText()).replace(/\s+/gu, " ")).toBe(`You pay ${sum}`);
         expect(await frame.locator("#shop-paid").isVisible()).toBe(beside !== "");
         expect(await frame.locator("#shop-yes").innerText()).toBe(yes);
         expect(await frame.locator("#shop-item").innerText()).toBe("A lamp stand");

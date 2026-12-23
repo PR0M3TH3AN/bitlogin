@@ -45,6 +45,8 @@
 .ecash-lines { margin: 1rem 0; }
 .ecash-lines > div { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line); }
 .ecash-lines dt { color: var(--muted); }
+#shop-you-pay { font-weight: 650; }
+#shop-you-pay dt { color: inherit; }
 .ecash-lines dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
 .ecash-done { font-family: var(--font-display); font-size: 1.5rem; line-height: 1.25; margin: .6rem 0; }

@@ -1567,7 +1567,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             // Every share is shown before anything is paid: the seller's word for it, who it is for, and how much.
             const lines = (await panel.locator("#shop-lines div").allTextContents()).map((line) => line.replace(/\s+/gu, " ").trim());
             const short = (key: string) => `${key.slice(0, 8)}…${key.slice(-4)}`;
-            expect(lines.slice(0, 4)).toEqual([
+            // First what leaves the wallet in all (PY17).
+            expect(lines.slice(0, 5)).toEqual([
+              "You pay2,100 sats",
               "To the seller, for the world1,764 sats",
               `To ${new URL(unlock.url).host}, its fee21 sats`,
               `To an account with no name (${short(clientKey)}), for the client105 sats`,
