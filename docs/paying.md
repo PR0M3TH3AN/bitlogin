@@ -119,8 +119,9 @@ All of it runs on BitLogin's page, as the buyer:
 9. **The receipt** is checked (PY6), kept with the account, and handed to
    the site.
 
-A purchase has no limit of its own. The price is shown before the press,
-and it leaves a receipt.
+On BitLogin's own page a purchase has no limit of its own. The price is
+shown before the press, and it leaves a receipt. In VR it is held to the
+limit below (docs/vr-way.md).
 
 Not shown before paying: how long it lasts, unless the listing says so in
 a `nswp:term` tag (seconds). BitUnlock's listings don't carry the term
@@ -129,7 +130,7 @@ publicly yet. The receipt says, and the page reads it out afterwards.
 ## PY5. The limit on a payment with no receipt
 
 - One limit for `pay` and `tip` together: **1,000 sats** in one payment,
-  unless the person changes it.
+  unless the person changes it. In VR a purchase is held to it as well.
 - Changed in the wallet, under "Payments that leave no receipt", in steps
   and not to any number: 1,000, 10,000, 100,000, or no limit. Not on the
   screen where a site is asking: a site can't walk someone through raising
