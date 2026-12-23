@@ -59,12 +59,15 @@ const barBottom = () => (document.body.classList.contains("panel") ? (document.q
 /**
  * The foot of the question (docs/paying.md PY17) stays at the bottom of the frame while what is above it scrolls. Here:
  * - it says so while something is still under it (`more`);
+ * - where little is left above it, the arrow that says so stands in the foot itself (`tight`);
  * - where the frame is too short for the whole of it, it doesn't stay, so that nothing of it is out of reach (`loose`).
  */
 const fitFoot = () => {
   const foot = $("shop-foot");
   if (!foot || foot.offsetHeight === 0) return;
   foot.classList.toggle("loose", foot.offsetHeight > window.innerHeight - barBottom());
+  // The fade above the foot is 2.6rem tall: under the bar, neither it nor its arrow could be seen.
+  foot.classList.toggle("tight", foot.getBoundingClientRect().top - barBottom() < 2.6 * parseFloat(getComputedStyle(document.documentElement).fontSize));
   foot.classList.toggle("more", !foot.classList.contains("loose") && document.querySelector("main").getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4);
 };
 window.addEventListener("scroll", fitFoot, { passive: true });
@@ -533,7 +536,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
       // Nobody pays without how much, to whom and from whom in sight at that moment (PY17).
-      if (!sumInSight()) return say("Nothing was paid just now. Make this window larger, so that the price, the seller and your account are all in sight, then press again.");
+      if (!sumInSight()) return say("Nothing was paid just now. Make this window larger, then press again.");
       $("shop-yes").disabled = true;
       // The page that asked still waits for it, and puts nothing else in its place from here on. A page that answers does
       // so at once: only where it is slow is anything said meanwhile.

@@ -191,10 +191,26 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
           const [a, b] = boxes as [DOMRect, DOMRect];
           return { count: boxes.length, least: Math.min(...boxes.map((x) => x.height)), apart: Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom) };
         })(),
+        // The payer's name is there to be read, not a letter's edge beside the key.
+        named: ((name) => name.hidden || name.clientWidth + 1 >= Math.min(name.scrollWidth, 48))(document.getElementById("shop-me")!),
         sideways: document.documentElement.scrollWidth > innerWidth
       };
     });
+  /** Don't buy, as a person presses it, and the page hears no. Where it doesn't, what came of the press is told. */
+  const refuse = async (page: Page, frame: Frame, where: string) => {
+    await frame.evaluate(() => {
+      const heard: string[] = ((window as any).heardPresses = []);
+      for (const kind of ["pointerdown", "pointerup", "click"]) document.addEventListener(kind, (e) => void heard.push(`${kind} ${(e.target as HTMLElement).id || (e.target as HTMLElement).tagName}`), true);
+    });
+    await frame.locator("#shop-no").click();
+    await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 }).catch(async () => {
+      const there = await page.evaluate(() => ({ result: (window as any).result ?? String((window as any).result), why: (window as any).why, frame: !!document.querySelector("#slot iframe") }));
+      const inside = frame.isDetached() ? "gone" : await frame.evaluate(() => ({ heard: (window as any).heardPresses, shop: !document.getElementById("shop")!.hidden, status: document.getElementById("status")!.textContent }));
+      throw new Error(`${where}: Don't buy was pressed and the page heard no no: ${JSON.stringify({ there, inside })}`);
+    });
+  };
   const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string) => {
+    expect.soft(state.named, `${where}: the payer's name can be read`).toBe(true);
     expect.soft(state.buttons.count, where).toBe(2);
     expect.soft(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
     expect.soft(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
@@ -333,8 +349,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       await shot(page, "headset");
       expect.soft(headset.whole, `headset: ${JSON.stringify(headset)}`).toEqual(ALL);
       expect.soft(headset.says).toBe(headset.behind);
-      await frame.locator("#shop-no").click();
-      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
+      await refuse(page, frame, "after the headset");
       expect(await page.evaluate(() => (window as any).why)).toBe("declined");
     } finally {
       await browser.close();
@@ -383,8 +398,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       await shot(page, "375x650-open-my-wallet");
       expect.soft({ ...wallet.whole, "shop-yes": true }, JSON.stringify(wallet)).toEqual(ALL);
       pressable(wallet, "open my wallet");
-      await frame.locator("#shop-no").click();
-      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
+      await refuse(page, frame, "after \"open my wallet\"");
 
       // BitLogin's own window, light and dark. The panel in a page is always dark.
       await turn(page);
@@ -425,8 +439,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         ["part-paid", `${left} ${left === 1 ? "sat" : "sats"}`, `of 500, ${toSeller.amountSats} paid already`, `Pay the ${left} ${left === 1 ? "sat" : "sats"} that is left`],
         ["all-paid", "Paid already", "", "Finish, nothing more to pay"]
       ] as const) {
-        await frame.locator("#shop-no").click({ delay: 1000 });
-        await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
+        await refuse(page, frame, `before ${name}`);
         for (const leg of name === "part-paid" ? [toSeller] : order.legs) leg.status = "settled";
         order.state = name === "part-paid" ? "partially_paid" : "paid";
         frame = await ask(page, half.coordinate);
@@ -440,8 +453,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
         pressable(state, name);
       }
-      await frame.locator("#shop-no").click();
-      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
+      await refuse(page, frame, "all-paid");
     } finally {
       await browser.close();
     }

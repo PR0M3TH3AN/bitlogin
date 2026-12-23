@@ -247,6 +247,9 @@ body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-fo
   content: ""; position: absolute; left: 50%; bottom: calc(100% + .5rem); width: .6rem; height: .6rem; pointer-events: none;
   border: solid var(--fg); border-width: 0 2px 2px 0; transform: translateX(-50%) rotate(45deg);
 }
+/* No room above it for the arrow: it stands in the foot's own corner. */
+.shop-foot.tight::before { content: none; }
+.shop-foot.tight::after { left: auto; right: 1.2rem; bottom: auto; top: .4rem; transform: rotate(45deg); }
 .shop-sum { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .15rem 1.4rem; }
 .connect .shop-total { margin: 0; line-height: 1.2; }
 .shop-total strong { font-size: 1.4rem; font-weight: 680; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -265,10 +268,11 @@ body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-fo
   .shop-sum { grid-template-columns: minmax(0, 1fr); }
   .shop-fees { display: inline; }
 }
-/* Narrower than a phone: the account's key takes the line under its name. */
-@media (max-width: 23em) and (min-height: 26.01em) {
+/* Narrower than a phone, or larger text: the account's key takes the line under its name, and breaks rather than run out. */
+@media (max-width: 23em) and (min-height: 16em) {
   #shop-payer dd { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .4rem; row-gap: 0; }
   #shop-me-pic { grid-row: span 2; }
+  #shop-me-key { min-width: 0; }
   #shop-me[hidden] + #shop-me-key { grid-row: span 2; align-self: center; }
 }
 /* A short frame: the same, closer together. */
