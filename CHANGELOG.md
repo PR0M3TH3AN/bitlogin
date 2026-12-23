@@ -10,6 +10,8 @@ would plausibly want. Newest first.
 
 - "Restore from an export file" takes the recovery phrase's text file too: its 12 words are put in the field, and
   Continue is the person's own press. The file is read on the device and kept nowhere.
+- The page that asks for the 12 words offers it too: "Read them from my saved file", under the field. Another kind of
+  file is told where it goes. Continue now stands above the optional export file.
 - Choosing an export file beside a typed recovery phrase no longer empties the field.
 
 ## Unreleased · The page head on a phone

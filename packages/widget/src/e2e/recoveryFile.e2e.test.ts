@@ -21,6 +21,7 @@ import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { generatePrivateKey, getPublicKeyHex } from "../../../core/src/crypto/secp256k1.js";
 import { encodeNpub, encodeNsec } from "../../../core/src/nostr/nip19.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { buildRecoveryPhraseText } from "../recoveryFile.js";
 
 const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -252,6 +253,70 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     await w(later).locator('form[data-form="recover-new-credentials"] button[type="submit"]:enabled').click({ timeout: 60_000 });
     expect(await signedIn(later)).toBe(npub);
   }, 300_000);
+
+  it("under \"Forgot password?\", the saved file is read into the field by its own button, and another file says where it goes", async () => {
+    const page = await open();
+    await act(page, "goto-create").click();
+    await nameAndPassword(page, "file-forgot");
+    await wordsShown(page);
+    const text = await save(page);
+    const phrase = wordsIn(text).join(" ");
+    await readIt(page);
+    const npub = await signedIn(page);
+
+    const later = await open();
+    await w(later).locator("button", { hasText: /^\s*Sign in\s*$/u }).click();
+    await w(later).locator("button", { hasText: "Forgot password?" }).click();
+    const field = w(later).locator('form[data-form="recover-phrase"] input[name="phrase"]');
+    const line = w(later).locator("[data-phrase-read]");
+    const choose = async (name: string, content: string) => {
+      const [picker] = await Promise.all([later.waitForEvent("filechooser", { timeout: 30_000 }), act(later, "words-file").click()]);
+      await picker.setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(content) });
+    };
+    // Field, its button, Continue, and the optional export file last.
+    const tops: number[] = [];
+    for (const what of ['input[name="phrase"]', '[data-action="words-file"]', 'button[type="submit"]', "#offlineExportFile"]) tops.push((await w(later).locator(`form[data-form="recover-phrase"] ${what}`).boundingBox())!.y);
+    expect(tops).toEqual([...tops].sort((a, b) => a - b));
+
+    // Another file changes nothing of what is typed.
+    await field.fill("typed by hand");
+    await choose("notes.txt", "just some notes");
+    await expect.poll(() => line.textContent()).toContain("bitlogin-recovery-phrase.txt");
+    expect(await field.inputValue()).toBe("typed by hand");
+    await choose("bitlogin-recovery-phrase.txt", text);
+    await expect.poll(() => field.inputValue()).toBe(phrase);
+    expect(await line.textContent()).toBe("Your 12 words were read from the file. Press Continue.");
+    // Nothing is sent on before the person's own press.
+    expect(await w(later).locator("#newLoginName").count()).toBe(0);
+    await field.press("Enter");
+    await w(later).locator("#newLoginName").fill("file-forgot-again", { timeout: 120_000 });
+    await w(later).locator('form[data-form="recover-new-credentials"] button[type="submit"]:enabled').click({ timeout: 60_000 });
+    expect(await signedIn(later)).toBe(npub);
+  }, 300_000);
+
+  it.skipIf(!SHOTS)("pictures of the page for the words, with words made up for them", async () => {
+    // The list's own words, in an order nobody was given: no account has them.
+    const phrase = "abandon ability able about above absent absorb abstract absurd abuse access accident";
+    const text = buildRecoveryPhraseText({ phrase, npub: "npub1example", loginName: "ada", imported: false, savedOn: new Date(2026, 11, 23) });
+    for (const [size, viewport] of [["phone", { width: 375, height: 650 }], ["computer", { width: 1280, height: 800 }]] as const) {
+      const page = await open("chromium", { viewport });
+      await w(page).locator("button", { hasText: /^\s*Sign in\s*$/u }).click();
+      await w(page).locator("button", { hasText: "Forgot password?" }).click();
+      const line = w(page).locator("[data-phrase-read]");
+      for (const [step, content, says] of [["empty", "", ""], ["other", "just some notes", "bitlogin-recovery-phrase.txt"], ["read", text, "Press Continue"]] as const) {
+        if (content) {
+          await w(page).locator('input[name="wordsFile"]').setInputFiles({ name: "file.txt", mimeType: "text/plain", buffer: Buffer.from(content) });
+          await expect.poll(() => line.textContent()).toContain(says);
+        }
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme });
+          await shoot(page, `recover-${step}-${size}-${colorScheme}`);
+        }
+      }
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(wide, `${size}: nothing past the edge`).toBeLessThanOrEqual(0);
+    }
+  }, 240_000);
 
   it("in a headset's browser, writing down comes first, and it says where a file would stay", async () => {
     const page = await open("chromium", { userAgent: "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0 Chrome/140.0.0.0 VR Safari/537.36" });

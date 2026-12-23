@@ -31,6 +31,17 @@ export type RestoreFile =
   | { kind: "phrase"; phrase: string }
   | { kind: "unknown"; why: string };
 
+/** The same file chosen where the 12 words are typed: its words, or one line on where another kind of file goes. */
+export function readWordsFile(text: unknown): { phrase: string } | { why: string } {
+  const read = readRestoreFile(text);
+  if (read.kind === "phrase") return { phrase: read.phrase };
+  if (read.kind === "recovery-export") return { why: "That is your recovery export file. Choose it further down this page, and type your 12 words here." };
+  if (read.kind === "key") return { why: "That is your private key's file. Go back, open \"More sign-in options\", and choose it under \"Restore from an export file\"." };
+  return typeof text === "string" && text.trimStart().startsWith(RECOVERY_FILE_TITLE)
+    ? { why: "The 12 words in that file can't be read as they were written. Open it, and type them here." }
+    : { why: "That isn't your recovery phrase's file. BitLogin saves it as bitlogin-recovery-phrase.txt." };
+}
+
 /** bech32's own alphabet, after "nsec1": so a key is never cut short or run on into the text beside it. */
 const NSEC = /nsec1[023456789acdefghjklmnpqrstuvwxyz]{58}(?![023456789acdefghjklmnpqrstuvwxyz])/gu;
 

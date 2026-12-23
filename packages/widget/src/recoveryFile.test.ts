@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildRecoveryPhraseText, phraseInFile, phraseTyped } from "./recoveryFile.js";
-import { readRestoreFile } from "./restoreFile.js";
+import { readRestoreFile, readWordsFile } from "./restoreFile.js";
 
 const words = ["abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd", "abuse", "access", "accident"];
 const npub = `npub1${"q".repeat(58)}`;
@@ -62,6 +62,9 @@ describe("the recovery phrase's file", () => {
       expect(phraseInFile(broken.join("\r\n"))).toBeNull();
       expect(readRestoreFile(broken.join("\r\n"))).toMatchObject({ kind: "unknown", why: expect.stringContaining("Forgot password?") });
     }
+    // Chosen where the words are typed, the same.
+    expect(readWordsFile(text())).toEqual({ phrase });
+    expect(readWordsFile(gone.join("\r\n"))).toEqual({ why: expect.stringContaining("type them here") });
     // Another file that only quotes the title is not one.
     expect(phraseInFile(`Notes\n${text()}`)).toBeNull();
   });
