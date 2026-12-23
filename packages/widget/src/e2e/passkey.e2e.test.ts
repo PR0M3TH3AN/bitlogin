@@ -6816,6 +6816,18 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             }, o);
           }) as typeof window.addEventListener;
         }, first === "client" ? "signer" : "client");
+        // The world signer hears no news that somebody signed in to BitLogin itself, as where a browser keeps a site's
+        // frames apart from BitLogin's own pages: what it holds is then only what the hand-off left it (2026-12-22).
+        await headset.addInitScript(() => {
+          if (window.name !== "signer" || !location.pathname.startsWith("/signer/")) return;
+          const set = Object.getOwnPropertyDescriptor(BroadcastChannel.prototype, "onmessage")!;
+          Object.defineProperty(BroadcastChannel.prototype, "onmessage", {
+            ...set,
+            set(this: BroadcastChannel, fn: ((e: MessageEvent) => void) | null) {
+              set.set!.call(this, fn && ((e: MessageEvent) => (e.data?.account === true ? undefined : fn.call(this, e))));
+            }
+          });
+        });
         await headset.route(/^https:\/\/[a-z0-9]+\.bitblocks\.network\//u, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "cache-control": "no-store" }, body: worldPage }));
         const world = await headset.newPage();
         await world.goto("https://w6.bitblocks.network/");
@@ -6875,10 +6887,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(now).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(now.guest).toBeUndefined();
         expect(!!now.vr).toBe(inside);
+        // The set is the application's, never the world signer's: not in any answer it gave, whichever took the hand-off.
+        expect(await world.evaluate(() => (window as any).heard.filter((m: any) => m.permissions))).toEqual([]);
+        expect(now.permissions).toBeUndefined();
         if (inside) {
-          // Never VR way and a set in one session. (Stepping out, the world signer that took the hand-off may still say
-          // the set it carried, until it takes up again what is kept: as before 2026-12-22, and without VR way.)
-          expect(now.permissions).toBeUndefined();
           // The application's client: the same account, with no set and VR way's Allow offered. That Allow gives the set.
           await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && !m.guest && m.allowInVr), null, { timeout: 30_000 });
           const before = await world.evaluate(() => (window as any).askClient({ t: "state" }));

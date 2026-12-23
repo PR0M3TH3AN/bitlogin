@@ -355,7 +355,7 @@ export interface HeadlessSigner {
    * that site's next page load. Only a signer-only session can be kept.
    * Resolves false where it could not be kept.
    */
-  keepSignerGrant(grant: { site: string; until: number; name?: string }): Promise<boolean>;
+  keepSignerGrant(grant: { site: string; until: number; name?: string; /** A world's signer: a set the hand-off carries is let go of here. */ asWorld?: boolean }): Promise<boolean>;
   /**
    * Take up what was kept for a site, if it is still in date: this signer
    * then holds a signer-only session. Null when nothing is kept for it.

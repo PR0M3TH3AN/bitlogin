@@ -1121,7 +1121,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (got.deviceGrant) end = Math.min(end, Number(got.deviceGrant.tags.find((t) => t[0] === "expiration")?.[1]) || 0);
     // Kept first, and only then taken up here, all at once: a world that asks in between is not told of an Allow whose
     // "remembered" and end are still to change (2026-12-22).
-    const kept = got.remember === true && (await signer.keepSignerGrant({ site, until: end, ...(fromName ? { name: fromName } : {}) }).catch(() => false));
+    // A frame whose page declared no set is a site's signer, and never holds an application's (the rule per frame): the
+    // set is kept for the application's client beside it, and this one goes on as a site. Asked where nothing is to be
+    // kept too, as the worker is what lets the set go.
+    const asWorld = !!got.app && !declares;
+    const saved = got.remember === true || asWorld ? await signer.keepSignerGrant({ site, until: end, ...(fromName ? { name: fromName } : {}), ...(asWorld ? { asWorld: true } : {}) }).catch(() => false) : false;
+    const kept = got.remember === true && saved;
     // Signed out, or taken up afresh, while it was being kept: what that came to stands.
     if (headless !== signer) return void (await remember());
     profile = got.profile ?? null;
@@ -1131,7 +1136,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     vr = got.vr === true;
     grantFamily = got.family ?? null;
     devicePub = got.devicePubkey ?? null;
-    app = got.app?.permissions ?? null;
+    app = asWorld ? null : (got.app?.permissions ?? null);
     more = letDo;
     gates = appGates();
     pubkey = got.pubkey;

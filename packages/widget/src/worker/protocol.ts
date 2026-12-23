@@ -384,6 +384,8 @@ export interface SignerKeepPayload {
   /** When it stops, in seconds. Never kept past the limit, whatever this says. */
   until: number;
   name?: string;
+  /** The frame's page declared no set: a set the hand-off carries is kept for the application, and let go of here. */
+  asWorld?: boolean;
 }
 
 export interface SignerSitePayload {
