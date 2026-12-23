@@ -11,6 +11,10 @@ would plausibly want. Newest first.
 - A purchase notes in this browser that the account holds a receipt, so the next site the person allows is handed it with
   the sign-in. Before, that waited until their purchases had been read once. No site needs to change anything.
 
+## Unreleased · The page head on a phone
+
+- On BitLogin's own pages the links take a line of their own on a phone, so none breaks in two or touches the name.
+
 ## Unreleased · The recovery phrase can be saved as a text file
 
 - At sign-up, "Download as a text file" stands beside "I'll write them down". After it the person says that they can read
