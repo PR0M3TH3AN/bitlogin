@@ -1,14 +1,23 @@
 /** The recovery phrase as a text file, offered at sign-up beside writing it down (the owner, 2026-12-23). */
 
 export const RECOVERY_FILE = "bitlogin-recovery-phrase.txt";
-/** Its first line, by which "Restore from an export file" knows it and says where the words go. */
+/** Its first line, by which "Restore from an export file" knows it. */
 export const RECOVERY_FILE_TITLE = "BITLOGIN RECOVERY PHRASE";
+const WORDS_TITLE = "YOUR 12 WORDS, IN THIS ORDER";
 
 /**
  * The phrase as somebody typed it, or pasted the file's numbered lines into a one-line field, which drops the line ends
  * ("9. absurd10. abuse"): words only. They are plain a to z, so everything else stands between two of them.
  */
 export const phraseTyped = (text: string): string => text.normalize("NFKD").replace(/[^a-z]+/giu, " ").trim();
+
+/** The file's own 12 words, its lines numbered 1 to 12 in order; null where they aren't all there as they were written. */
+export function phraseInFile(text: string): string | null {
+  const from = text.indexOf(WORDS_TITLE);
+  if (!text.trimStart().startsWith(RECOVERY_FILE_TITLE) || from < 0) return null;
+  const lines = [...text.slice(from).matchAll(/^[ \t]*(\d{1,2})\.[ \t]+([a-z]+)[ \t]*\r?$/gimu)].slice(0, 12);
+  return lines.length === 12 && lines.every((line, i) => Number(line[1]) === i + 1) ? lines.map((line) => line[2]!.toLowerCase()).join(" ") : null;
+}
 
 export interface RecoveryFileParams {
   phrase: string;
@@ -54,7 +63,7 @@ export function buildRecoveryPhraseText({ phrase, npub, loginName, imported, sav
     npub,
     "",
     "",
-    "YOUR 12 WORDS, IN THIS ORDER",
+    WORDS_TITLE,
     "",
     ...phrase.split(" ").map((word, i) => `${String(i + 1).padStart(2)}. ${word}`),
     "",

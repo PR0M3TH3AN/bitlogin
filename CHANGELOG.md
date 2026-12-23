@@ -6,6 +6,14 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The recovery phrase's file fills in its words
+
+- "Restore from an export file" takes the recovery phrase's text file too: its 12 words are put in the field, and
+  Continue is the person's own press. The file is read on the device and kept nowhere.
+- The page that asks for the 12 words offers it too: "Read them from my saved file", under the field. Another kind of
+  file is told where it goes. Continue now stands above the optional export file.
+- Choosing an export file beside a typed recovery phrase no longer empties the field.
+
 ## Unreleased · More of our own sites are called by their names
 
 - BitLogin's questions and its list of allowed sites now name BitPulse, BitRelay, Forge, COMBATRIG and ten worlds of

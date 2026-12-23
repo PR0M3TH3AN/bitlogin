@@ -33,7 +33,7 @@ import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
 import type { Profile } from "./embedded/profile.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
-import { readRestoreFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
+import { readRestoreFile, readWordsFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
 import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
 import { isSignInAddress, SIGN_IN_ADDRESSES } from "./embedded/permissions.js";
@@ -1402,6 +1402,9 @@ export class BitLoginAuthElement extends HTMLElement {
       case "goto-login":
         this.goto("login");
         return;
+      case "words-file":
+        this.root.querySelector<HTMLInputElement>('[name="wordsFile"]')?.click();
+        return;
       case "goto-recover":
         this.offlineExportFile = null;
         this.offlineExportFileNotice = undefined;
@@ -1703,12 +1706,20 @@ export class BitLoginAuthElement extends HTMLElement {
   private async onFileChange(e: Event): Promise<void> {
     const target = e.target as HTMLElement;
     if (target instanceof HTMLInputElement && target.name === "restoreFile" && target.type === "file") return this.onRestoreFile(target);
+    if (target instanceof HTMLInputElement && target.name === "wordsFile" && target.type === "file") return this.onWordsFile(target);
     if (!(target instanceof HTMLInputElement) || target.name !== "offlineExportFile" || target.type !== "file") return;
     const file = target.files?.[0];
+    // The words already in the field stay there: the page is drawn anew below.
+    const drawAgain = (): void => {
+      const phrase = this.field("phrase");
+      this.render();
+      const field = this.root.querySelector<HTMLInputElement>('[name="phrase"]');
+      if (field) field.value = phrase;
+    };
     if (!file) {
       this.offlineExportFile = null;
       this.offlineExportFileNotice = undefined;
-      this.render();
+      drawAgain();
       return;
     }
     try {
@@ -1722,7 +1733,31 @@ export class BitLoginAuthElement extends HTMLElement {
           ? `Couldn't read that file: ${err.message}`
           : `Couldn't read that file: ${String(err)}`;
     }
-    this.render();
+    drawAgain();
+  }
+
+  /** The saved file, chosen where its words are typed. Any other file leaves what the field holds. */
+  private async onWordsFile(input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    if (!file) return;
+    let read: ReturnType<typeof readWordsFile>;
+    try {
+      read = readWordsFile(file.size > RESTORE_FILE_LIMITS.bytes ? "" : await file.text());
+    } catch {
+      read = { why: "That file could not be read." };
+    }
+    // Chosen again, the same file is read again.
+    input.value = "";
+    if (input.isConnected) this.sayWordsRead(read);
+  }
+
+  /** Put in the field as if typed, and nowhere else: to be looked at, and sent on by the person's own press. */
+  private sayWordsRead(read: { phrase: string } | { why: string }): void {
+    const field = this.root.querySelector<HTMLInputElement>('[name="phrase"]');
+    const line = this.root.querySelector<HTMLElement>("[data-phrase-read]");
+    if (!field || !line) return;
+    if ("phrase" in read) field.value = read.phrase;
+    line.textContent = "phrase" in read ? "Your 12 words were read from the file. Press Continue." : read.why;
   }
 
   /**
@@ -1751,6 +1786,14 @@ export class BitLoginAuthElement extends HTMLElement {
       this.rebuildPreview = null;
       this.recoverPhraseInput = "";
       return this.goto("recover-phrase");
+    }
+    if (read.kind === "phrase") {
+      this.offlineExportFile = null;
+      this.offlineExportFileNotice = undefined;
+      this.rebuildPreview = null;
+      this.recoverPhraseInput = "";
+      this.goto("recover-phrase");
+      return this.sayWordsRead(read);
     }
     if (read.kind === "key") {
       this.setBusy(true);
@@ -3394,7 +3437,7 @@ export class BitLoginAuthElement extends HTMLElement {
               ${optionRow("goto-bunker", OPTION_ICONS.remote, "Remote signer", "Scan a code with Amber or another signer app")}
               ${optionRow("goto-import", OPTION_ICONS.importKey, "Import a Nostr key", "Stores an encrypted copy of your key on public relays")}
               ${optionRow("goto-recover", OPTION_ICONS.recover, "Recover account", "Sign back in with your 12-word recovery phrase")}
-              ${optionRow("goto-restore-file", OPTION_ICONS.recover, "Restore from an export file", "Use a file saved from Export identity")}
+              ${optionRow("goto-restore-file", OPTION_ICONS.recover, "Restore from an export file", "Use a file you saved from BitLogin")}
             </div>`
           : "";
         return `
@@ -3550,11 +3593,12 @@ export class BitLoginAuthElement extends HTMLElement {
       case "restore-file":
         return `
           ${this.renderScreenHead("Restore from an export file")}
-          <p class="sub">Choose a file you saved from "Export identity". BitLogin reads it on this device and takes you to the next step.</p>
+          <p class="sub">Choose a file you saved from BitLogin. It is read on this device, and you are taken to the next step.</p>
           ${this.renderError()}
           <label for="restoreFile">Export file</label>
           <input type="file" name="restoreFile" id="restoreFile" accept=".json,.txt,application/json,text/plain" ${this.busy ? "disabled" : ""} />
           <p class="small"><strong>Recovery export</strong> (bitlogin-recovery-export.json): restores the whole account, saved wallet connections included, even if no relay holds it any more. You will be asked for that account's 12-word recovery phrase: the file is sealed, and can't be opened without it.</p>
+          <p class="small"><strong>Recovery phrase file</strong> (bitlogin-recovery-phrase.txt): its 12 words are filled in for you.</p>
           <p class="small"><strong>Key file</strong> (bitlogin-private-key.txt): holds your private key. BitLogin shows you the identity it belongs to, and you choose a new login name and password for it. It brings back the identity, not the old account's login name or saved wallet connections.</p>
         `;
 
@@ -3747,7 +3791,13 @@ export class BitLoginAuthElement extends HTMLElement {
           <form data-form="recover-phrase">
             <label for="phrase">Recovery phrase</label>
             <input type="text" name="phrase" id="phrase" autocomplete="off" required placeholder="12 words separated by spaces" />
-            <label for="offlineExportFile" style="margin-top:14px">Recovery export file (optional)</label>
+            <button class="secondary" type="button" data-action="words-file" ${this.busy ? "disabled" : ""}>Read them from my saved file</button>
+            <input type="file" name="wordsFile" accept=".txt,.json,text/plain,application/json" hidden />
+            <p class="small" data-phrase-read role="status"></p>
+            <button class="primary" type="submit" ${this.busy ? "disabled" : ""}>
+              ${this.busy ? '<span class="spinner"></span>Recovering…' : "Continue"}
+            </button>
+            <label for="offlineExportFile" style="margin-top:14px">Recovery export file, only if your account isn't found</label>
             <input type="file" name="offlineExportFile" id="offlineExportFile" accept=".json,application/json" />
             <p class="small">Needed if relays are unreachable or have dropped your account; the phrase above is still required either way. The file alone can never recover an account by itself.</p>
             <p class="small">If no relay holds your account any more, the phrase can still rebuild an identity BitLogin created. An imported key can't be rebuilt this way: go back and choose "Import a Nostr key" with your saved private key instead.</p>
@@ -3756,9 +3806,6 @@ export class BitLoginAuthElement extends HTMLElement {
                 ? `<div class="notice ${this.offlineExportFile ? "info" : "warn"}">${escapeHtml(this.offlineExportFileNotice)}</div>`
                 : ""
             }
-            <button class="primary" type="submit" ${this.busy ? "disabled" : ""}>
-              ${this.busy ? '<span class="spinner"></span>Recovering…' : "Continue"}
-            </button>
           </form>
         `;
 
