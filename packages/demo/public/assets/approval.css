@@ -227,7 +227,7 @@
 
 /* How a purchase ended is set as the rest of the panel is, not in the site's display serif. */
 .shop .ecash-done { font: 600 1.2em/1.35 var(--font-body); }
-/* The foot of a purchase (docs/paying.md PY17): how much, to whom, from whom, and the two answers, at the bottom of the
+/* The foot of a purchase (docs/paying.md PY17): how much, what for, to whom, from whom, and the two answers, at the bottom of the
    frame while the rest scrolls behind it. Lengths are in em and rem, so that it fits larger text too. */
 body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-foot { display: none; }
 .shop-foot {
@@ -254,7 +254,7 @@ body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-fo
 .connect .shop-total { margin: 0; line-height: 1.2; }
 .shop-total strong { font-size: 1.4rem; font-weight: 680; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .shop-fees { display: block; color: var(--muted); font-size: .85rem; }
-.shop-parties { margin: 0; display: grid; gap: .1rem; font-size: .95rem; line-height: 1.25; }
+.shop-parties { margin: 0; display: grid; gap: .1rem; font-size: .95rem; line-height: 1.2; }
 .shop-parties > div { display: grid; grid-template-columns: 2.9em minmax(0, 1fr); align-items: center; }
 .shop-parties dt { color: var(--muted); }
 .shop-parties dd { margin: 0; min-width: 0; display: flex; align-items: center; gap: .4rem; }
@@ -262,8 +262,9 @@ body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-fo
 .shop-parties dd > span { flex: none; }
 .shop-foot .connect-avatar { width: 1.4rem; height: 1.4rem; font-size: .75rem; }
 .shop-foot .connect-key { font-size: .78rem; line-height: 1.25; }
-.shop-foot #shop-short { margin: .5rem 0 0; padding: .45em .7em; max-height: 6.4em; overflow-y: auto; font-size: .9rem; line-height: 1.32; }
+.shop-foot #shop-short { margin: .5rem 0 0; padding: .45em .7em; max-height: 6.4em; overflow-y: auto; font-size: .9rem; line-height: 1.25; }
 .connect .shop-foot .cta-row { margin-top: .5rem; }
+.connect #shop-foot .btn { padding-block: .45em; line-height: 1.15; }
 @media (max-width: 30em) {
   .shop-sum { grid-template-columns: minmax(0, 1fr); }
   .shop-fees { display: inline; }
@@ -279,11 +280,11 @@ body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-fo
 @media (max-height: 26em) {
   .shop-foot { padding-block: .3rem .4rem; }
   .shop-total strong { font-size: 1.1rem; }
-  .shop-parties { font-size: .85rem; gap: 0; }
+  .shop-parties { font-size: .85rem; line-height: 1.18; gap: 0; }
   .shop-foot .connect-avatar { width: 1.1rem; height: 1.1rem; font-size: .6rem; }
   .shop-foot #shop-short { max-height: 3.6em; margin-top: .25rem; }
   .connect .shop-foot .cta-row { margin-top: .3rem; }
-  .connect .shop-foot .btn { min-height: 44px; padding-block: .3em; }
+  .connect #shop-foot .btn { min-height: 44px; padding-block: .15em; font-size: .95rem; line-height: 1.1; }
 }
 /* Keep the full payment split together, opposite the item and seller. */
 .approval-transaction .shop-title { margin-block: .55em; font: 600 1.2em/1.3 "Ubuntu Sans", var(--font-body); }

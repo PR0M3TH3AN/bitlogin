@@ -8,10 +8,13 @@ would plausibly want. Newest first.
 
 ## Unreleased · The price, the seller, the payer and Pay stay in sight
 
-- While a purchase is read, a foot at the bottom keeps the whole price, who gets it, who pays, "Don't buy" and "Pay" in
-  sight, and shows when more is behind it. Who pays is new there: the account as BitLogin knows it (docs/paying.md PY17).
+- While a purchase is read, a foot at the bottom keeps the whole price, the item, who gets it, who pays, "Don't buy" and
+  "Pay" in sight, and shows when more is behind it. Who pays is new there: the account as BitLogin knows it (docs/paying.md PY17).
 - A purchase begun before shows what is left to pay as the sum, and beside it what was paid already.
-- Pay does nothing unless price, seller and payer are in the frame at that press.
+- Pay does nothing unless price, item, seller and payer are in the frame at that press.
+- With every part paid already, the other button says "Not now". Where some of a purchase was paid, a site that asked is
+  no longer told "declined".
+- An item's title over 80 characters ends in dots where it is cut.
 - A page showing the panel for a purchase may give its frame a `max-height`, of 200 px or more.
 
 ## Unreleased · The recovery phrase can be saved as a text file

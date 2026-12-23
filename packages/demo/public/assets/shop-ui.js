@@ -73,9 +73,9 @@ const fitFoot = () => {
 window.addEventListener("scroll", fitFoot, { passive: true });
 window.addEventListener("resize", fitFoot);
 if (typeof ResizeObserver === "function") for (const part of [$("shop-foot"), document.querySelector("main")]) if (part) new ResizeObserver(fitFoot).observe(part);
-/** How much, with the most the fees can add, to whom and from whom, all in the frame as it is drawn now. */
+/** What for, how much, with the most the fees can add, to whom and from whom, all in the frame as it is drawn now. */
 const sumInSight = () =>
-  [$("shop-total"), $("shop-payee"), $("shop-payer")].every((part) => {
+  [$("shop-total"), $("shop-what"), $("shop-payee"), $("shop-payer")].every((part) => {
     const box = part.getBoundingClientRect();
     return box.height > 0 && box.top >= barBottom() - 1 && box.bottom <= window.innerHeight + 1 && box.left >= -1 && box.right <= window.innerWidth + 1;
   });
@@ -468,7 +468,9 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // Said once where they have no name: the name line is the key then.
     $("shop-seller-key").hidden = !seller.name;
     drawPicture($("shop-seller-pic"), seller);
-    // Below, always in sight: to whom, and from whom.
+    // Below, always in sight: what for, to whom, and from whom.
+    $("shop-item").textContent = listing.title || "An item with no name";
+    $("shop-item").title = listing.title;
     $("shop-to").textContent = seller.name || shortNpub;
     $("shop-to").title = npub;
     const others = plan.legs.filter((leg) => leg.role === "share").length;
@@ -510,12 +512,15 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-yes").hidden = short;
     $("shop-yes").disabled = false;
     $("shop-yes").textContent = owed === 0 ? "Finish, nothing more to pay" : owed < plan.totalSats ? `Pay the ${sats(owed)} that is left` : `Pay ${sats(owed)}`;
+    // Nothing can be un-bought once every part is paid.
+    $("shop-no").textContent = owed === 0 ? "Not now" : "Don't buy";
     $("shop-wallet").hidden = !short;
     show("confirm");
     resize("tall");
     fitFoot();
     const askedAt = performance.now();
-    $("shop-no").onclick = () => finish(begunBefore ? null : { declined: true });
+    // "Declined" says that nothing was paid: never where some of it was, here or in another browser.
+    $("shop-no").onclick = () => finish(begunBefore || owed < plan.totalSats ? null : { declined: true });
     $("shop-wallet").onclick = () => {
       if (!openWallet) return void finish(null);
       // This view ends here without an answer: the purchase goes on once they are back from the wallet, where the
@@ -535,7 +540,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     };
     $("shop-yes").onclick = async () => {
       if (performance.now() - askedAt < TOO_SOON_MS) return;
-      // Nobody pays without how much, to whom and from whom in sight at that moment (PY17).
+      // Nobody pays without what for, how much, to whom and from whom in sight at that moment (PY17).
       if (!sumInSight()) return say("Nothing was paid just now. Make this window larger, then press again.");
       $("shop-yes").disabled = true;
       // The page that asked still waits for it, and puts nothing else in its place from here on. A page that answers does

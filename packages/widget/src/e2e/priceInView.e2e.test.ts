@@ -1,5 +1,5 @@
 /**
- * How much, to whom, from whom, and the two answers stay in sight while a purchase is read (docs/paying.md PY17,
+ * What for, how much, to whom, from whom, and the two answers stay in sight while a purchase is read (docs/paying.md PY17,
  * 2026-12-23). A shop shows BitLogin's panel in a frame shorter than the question:
  * - at every size the foot is whole and in the frame, and what goes on behind it shows that it does;
  * - with the longest title and names, an account with no name, larger text set in the browser, and a headset's wide panel;
@@ -190,7 +190,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         return box.height > 0 && box.top >= bar - 1 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth && foot.contains(middle);
       };
       return {
-        whole: Object.fromEntries(["shop-total", "shop-payee", "shop-payer", "shop-no", "shop-yes"].map((id) => [id, whole(id)])),
+        whole: Object.fromEntries(["shop-total", "shop-what", "shop-payee", "shop-payer", "shop-no", "shop-yes"].map((id) => [id, whole(id)])),
         behind: document.querySelector("main")!.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 4,
         says: foot.classList.contains("more"),
         foot: Math.round(foot.getBoundingClientRect().height),
@@ -239,7 +239,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     expect.soft(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
     expect.soft(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
   };
-  const ALL = { "shop-total": true, "shop-payee": true, "shop-payer": true, "shop-no": true, "shop-yes": true };
+  const ALL = { "shop-total": true, "shop-what": true, "shop-payee": true, "shop-payer": true, "shop-no": true, "shop-yes": true };
   const shot = async (page: Page, name: string) => void (SHOTS && (await page.screenshot({ path: join(SHOTS, `pay-in-view-${name}.png`) })));
 
   it("keeps them in sight at every size, says that more is behind, and pays only then", async () => {
@@ -274,6 +274,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       let frame = await ask(page, plain.coordinate);
       expect(await frame.locator("#shop-price").innerText()).toBe("500");
       expect(await frame.locator("#shop-to").innerText()).toBe("Ada's lamps");
+      expect(await frame.locator("#shop-item").innerText()).toBe("A lamp");
       expect(await frame.locator("#shop-me").innerText()).toMatch(/^foot-/u);
       expect(await frame.locator("#shop-me-key").innerText()).toMatch(/^npub1[a-z0-9]{6}…[a-z0-9]{6}$/u);
       // With no name at all, its key stands alone: drawn by the test.
@@ -344,6 +345,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         expect.soft([state.behind, state.says], `${where}: more is behind, and it says so`).toEqual([true, true]);
         return lines.tall;
       };
+      // The item, in one line, cut with dots; the whole of what BitLogin keeps of its title is in the line's own `title`.
+      const kept = `${LONG_TITLE.slice(0, 79)}…`;
+      expect(await frame.locator("#shop-item").evaluate((e) => [e.textContent, (e as HTMLElement).title, e.scrollWidth > e.clientWidth, getComputedStyle(e).textOverflow])).toEqual([kept, kept, true, "ellipsis"]);
       const before = await unscrolled("before-scrolling");
       await frame.evaluate(() => {
         const list = document.getElementById("shop-lines")!;
@@ -472,12 +476,17 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         if (beside) expect(await frame.locator("#shop-paid").innerText()).toBe(beside);
         expect(await frame.locator("#shop-paid").isVisible()).toBe(beside !== "");
         expect(await frame.locator("#shop-yes").innerText()).toBe(yes);
+        expect(await frame.locator("#shop-item").innerText()).toBe("A lamp stand");
+        // Nothing can be un-bought once every part is paid.
+        expect(await frame.locator("#shop-no").innerText()).toBe(name === "all-paid" ? "Not now" : "Don't buy");
         const state = await seen(frame);
         await shot(page, `375x650-${name}`);
         expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
         pressable(state, name);
       }
       await refuse(page, frame, "all-paid");
+      // Some of it was paid: the site isn't told that the person turned it down.
+      expect(await page.evaluate(() => (window as any).why)).not.toBe("declined");
     } finally {
       await browser.close();
     }
