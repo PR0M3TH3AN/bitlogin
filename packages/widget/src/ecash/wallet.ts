@@ -108,9 +108,9 @@ const UNANSWERED_S = 30 * 86_400;
 const RUN_OUT_S = 86_400;
 /** How long one mint is given to answer for all its notes, and how much of that an opening wallet waits at most. */
 const MEND_WAIT_MS = 20_000;
+const OPEN_WAITS_MS = 1500;
 /** How long a payment waits for its note to be marked, and to be let go, once the mint has answered. */
 const NOTE_WAIT_MS = 1500;
-const OPEN_WAITS_MS = 1500;
 const QUOTES_AT_ONCE = 6;
 
 /** Why a payment can't be made, in words: where sats wait on an earlier payment, how many, and what becomes of them. */
