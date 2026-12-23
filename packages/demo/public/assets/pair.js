@@ -369,7 +369,9 @@ const ask = () => {
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
   // VR way: two presses of equal weight, no default. Sign-in waits until one is pressed.
-  const offerVr = vrOn && !!offer.to && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
+  // Beside an application that asks for its own set, only where a family can be chosen: one address keeps one grant, and
+  // the application's later Allow would take the place of a site's own.
+  const offerVr = vrOn && !!offer.to && (!app || offerFamily) && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
   vrChoice = offerVr ? null : "out";
   $("ask-vr").hidden = !offerVr;
   if (offerVr) {
@@ -476,10 +478,11 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     const later = choice === "inside" && !!offer.wants;
     $("ask-app-title").textContent = later ? APP_LATER : APP_NOW;
     $("vr-later").hidden = !later;
-    $("vr-later").textContent = later ? `${knownAppName(offer.site) ?? new URL(offer.site).host} asks for more once you're there.` : "";
+    $("vr-later").textContent = later ? `${knownAppName(offer.site) ?? new URL(offer.site).host} asks for its own permissions once you're there.` : "";
     $("ask-family").disabled = false;
-    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be.
-    $("ask-site-only").disabled = choice === "inside" && knownAppName(offer.site) === null;
+    // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
+    // application's set (above).
+    $("ask-site-only").disabled = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
   });
 }
 

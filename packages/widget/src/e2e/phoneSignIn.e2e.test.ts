@@ -475,7 +475,8 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (o.inside) {
         await pair.locator("#vr-inside").click();
         // Said before the press: the application's list isn't given by it.
-        expect(await pair.locator("#vr-later").textContent()).toContain("asks for more once you're there.");
+        expect(await pair.locator("#vr-later").textContent()).toContain("asks for its own permissions once you're there.");
+        expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
         expect(await pair.locator("#ask-app-title").textContent()).toBe("What the app will ask for on the device");
         await pair.locator("#ask-family").click();
       } else {
