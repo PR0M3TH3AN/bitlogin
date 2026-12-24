@@ -16,6 +16,8 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { computeEventId, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
+/** Where pictures go, if anywhere (BITLOGIN_SHOTS=<folder>). */
+const shots = process.env.BITLOGIN_SHOTS ?? "";
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
 
 let playwright: typeof import("playwright") | null = null;
@@ -115,11 +117,31 @@ describe.skipIf(!playwright)("your sessions relay (docs/sessions-relay.md)", () 
         await demo.locator('form[data-form="verify-phrase"] button[type="submit"]').click();
         await demo.locator(".pubkey").first().waitFor({ timeout: 120_000 });
 
-        // ---- The account page, at BitLogin's own address: the box, which refuses a relay off the person's network.
+        // ---- The account page, at BitLogin's own address: no box where no relay is set. Its line is written as the
+        // setting has been read, box or no box, so this waits for the answer and not for a time.
         await page.goto(`${site.origin}/connect/`, { waitUntil: "domcontentloaded" });
         await page.locator("#account-slot bitlogin-auth .pubkey").first().waitFor({ timeout: 60_000 });
+        await page.locator("#sessions-relay-now", { hasText: "Not set." }).waitFor({ state: "attached", timeout: 60_000 });
+        expect(await page.locator("#sessions-relay").isVisible()).toBe(false);
+        const picture = async (name: string) => {
+          if (!shots) return;
+          for (const colorScheme of ["light", "dark"] as const) {
+            await page.emulateMedia({ colorScheme });
+            await page.screenshot({ path: `${shots}/account-${name}-${colorScheme}.png`, fullPage: true });
+          }
+        };
+        await picture("no-relay");
+        // One typeface for the headings, whatever this computer has.
+        const faces = await page.evaluate(() => [...document.querySelectorAll("#account h1, #account .ecash-door-name, #ecash h1, #files h1, #library h1")].map((n) => getComputedStyle(n).fontFamily));
+        expect(faces.length).toBeGreaterThan(5);
+        expect(new Set(faces).size).toBe(1);
+        expect(faces[0]).toBe(await page.evaluate(() => getComputedStyle(document.body).fontFamily));
+
+        // ---- Its own address opens it, from this very page: and it refuses a relay off the person's network.
+        await page.evaluate(() => void (location.hash = "#sessions-relay"));
         await page.locator("#sessions-relay").waitFor({ state: "visible", timeout: 60_000 });
         expect(await page.locator("#sessions-relay-now").textContent()).toBe("Not set.");
+        await picture("relay-asked");
         await page.locator("#sessions-relay-url").fill("wss://relay.damus.io");
         await page.locator("#sessions-relay-set").click();
         await page.locator("#sessions-relay-said", { hasText: "own network" }).waitFor({ timeout: 30_000 });
@@ -127,6 +149,12 @@ describe.skipIf(!playwright)("your sessions relay (docs/sessions-relay.md)", () 
         await page.locator("#sessions-relay-set").click();
         await page.locator("#sessions-relay-said", { hasText: "Saved" }).waitFor({ timeout: 30_000 });
         expect(await page.locator("#sessions-relay-now").textContent()).toContain(`On, for ${RELAY}.`);
+        // Set: it stands on My account, without that address.
+        await page.goto("about:blank");
+        await page.goto(`${site.origin}/connect/`, { waitUntil: "domcontentloaded" });
+        await page.locator("#sessions-relay").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await page.locator("#sessions-relay-now").textContent()).toContain(`On, for ${RELAY}.`);
+        await picture("relay-set");
 
         // ---- Worlds, each signed in with the window's Allow.
         const visit = async (at: string) => {
@@ -178,6 +206,18 @@ describe.skipIf(!playwright)("your sessions relay (docs/sessions-relay.md)", () 
         await page.locator("#sessions-relay-off").click();
         await page.locator("#sessions-relay-now", { hasText: "Off." }).waitFor({ timeout: 30_000 });
         expect((await laptop.ask({ t: "sessionsAuth", relay: RELAY, challenge: "challenge-2" })).t).toBe("refused");
+        // Turned off, it still stands there, to be turned on again.
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.locator("#sessions-relay").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await page.locator("#sessions-relay-now").textContent()).toContain("Off.");
+        // The other places with headings of their own, for the pictures.
+        if (shots)
+          for (const [door, at] of [["files", "#files"], ["wallet", "#ecash"], ["purchases", "#library"]] as const) {
+            await page.goto("about:blank");
+            await page.goto(`${site.origin}/connect/#${door}`, { waitUntil: "domcontentloaded" });
+            await page.locator(at).waitFor({ state: "visible", timeout: 60_000 });
+            await picture(door);
+          }
 
         expect(errors).toEqual([]);
         await context.close();

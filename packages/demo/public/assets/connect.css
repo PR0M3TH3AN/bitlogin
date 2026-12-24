@@ -1,4 +1,7 @@
 /* The sign-in window (docs/sign-in-window.md): one question, and whose site is asking. */
+/* One typeface for every heading here. The front page's serif isn't on every computer, and what stood in for it was
+   another one, beside headings that were sans already. */
+body.connect { --font-display: var(--font-body); }
 .connect-main { max-width: 34rem; margin: 0 auto; padding: 1.2rem 1.1rem 3rem; }
 .connect-status { color: var(--muted); margin: 0 0 1rem; }
 .connect-card { background: var(--ink-soft); border: 1px solid var(--line-strong); border-radius: 14px; padding: 1.3rem 1.3rem 1.4rem; }

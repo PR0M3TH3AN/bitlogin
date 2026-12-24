@@ -13,8 +13,9 @@ set can't reach this either.
 
 ## R1. Where the address is set
 
-- **On BitLogin's own account page** (My account → Your sessions relay), on a press, signed in. Never in a world, and
-  never from a message.
+- **On BitLogin's own account page,** on a press, signed in. Never in a world, and never from a message.
+- **The first one** at `https://bitlogin.network/connect/#sessions-relay`. No page links there: few people have such a
+  relay. Once one is set, "Your sessions relay" stands on My account, also while it is turned off.
 - **What it takes:** `wss://` (a world's https page can't open `ws://`), to a host on the person's own network: `localhost`,
   `127.x`, `10.x`, `192.168.x`, `172.16–31.x`, or a name ending `.local`, `.lan` or `.home.arpa`. No user or password
   in the address, no query, no fragment. Anything else is refused, said plainly ("BitLogin keeps this to a relay on

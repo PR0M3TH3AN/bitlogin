@@ -1859,9 +1859,11 @@ const offerAcross = async () => {
   };
 };
 /**
- * Your sessions relay (docs/sessions-relay.md): shown at BitLogin's own address only, to someone signed in. Set or
- * turned off here, and nowhere else; the worker checks the address again, and keeps it with the account.
+ * Your sessions relay (docs/sessions-relay.md): shown at BitLogin's own address only, to someone signed in who has set
+ * one, on or off. A first one is set at `/connect/#sessions-relay`, which no page links to. Set or turned off here, and
+ * nowhere else; the worker checks the address again, and keeps it with the account.
  */
+const SESSIONS_RELAY_DOOR = "#sessions-relay";
 const drawSessionsRelay = async () => {
   const box = $("sessions-relay");
   box.hidden = true;
@@ -1878,7 +1880,10 @@ const drawSessionsRelay = async () => {
     $("sessions-relay-said").textContent = said;
   };
   show(setting);
-  box.hidden = false;
+  const asked = location.hash === SESSIONS_RELAY_DOOR;
+  box.hidden = !setting.relay && !asked;
+  // It wasn't there yet when the browser looked for the address's place on the page.
+  if (asked) box.scrollIntoView({ block: "center" });
   const save = async (change) => {
     $("sessions-relay-set").disabled = $("sessions-relay-off").disabled = true;
     try {
@@ -2680,7 +2685,7 @@ if (inPanel) {
   addEventListener("hashchange", () => {
     const door = doorAsked();
     if (door) void openFromButton(door);
-    else if (!location.hash) showAccount();
+    else if (!location.hash || location.hash === SESSIONS_RELAY_DOOR) showAccount();
   });
   const door = doorAsked();
   if (door) await openFromButton(door);

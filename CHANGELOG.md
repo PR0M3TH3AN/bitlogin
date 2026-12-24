@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · My account: one typeface, and the sessions relay only where one is set
+
+- Every heading on BitLogin's own pages, in the panel and in the sign-in window has the page's own sans. Some fell back
+  to a plain serif on a computer without the front page's.
+- "Your sessions relay" stands on My account only once a relay is set, also while it is turned off. A first one is set at
+  `/connect/#sessions-relay` (docs/sessions-relay.md, R1).
+
 ## Unreleased · The mark of a success is shorter
 
 - The ring and tick after a sign-in, a new account or a saved wallet covers the widget for half a second, not for 1.1.
