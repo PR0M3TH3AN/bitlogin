@@ -64,6 +64,10 @@ after the reading, with nothing said and nothing waiting on it: settings soon af
 when that folder is read. What the person has deleted since is looked up first, and the deletion is sent instead; where
 no other relay answers that, nothing is sent. It is done only for a claimed or paid room with at least 1 MB and 300
 records of the day to spare, for at most 200 records a session, and stops for ten minutes at BitRelay's first no.
+To know the room, the worker asks `GET /v1/me/usage` by itself, only when a record is missing there, and also in
+BitLogin's frame inside a world: BitRelay learns nothing from it that the sign-in doesn't tell it, and no page is told
+the answer. A spent record of the wallet's that reaches BitRelay this way is dropped on the mint's word, as one that
+any relay kept (ecash/wallet.test.ts).
 
 ## What this device keeps
 

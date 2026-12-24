@@ -504,6 +504,33 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
     void wallet;
   });
 
+  it("drops a spent record that is back at one relay while its deletion is at another that doesn't answer, for good", async () => {
+    const { wallet, events, signer } = await funded(64);
+    const old = [...events.values()].filter((e) => e.kind === 7375);
+    await wallet.pay(await wallet.quote(mint.invoice(20)));
+    const held = wallet.balance();
+    // The relay that doesn't answer holds the deletion, and what took the old record's place.
+    const away = [...events.values()].filter((e) => e.kind === 5 || e.kind === 7375 || e.kind === 7376);
+    expect(old.some((e) => events.has(e.id))).toBe(false);
+    // A device that never saw this wallet, and a relay that was brought the old record.
+    const { store, events: there } = storeFor(signer);
+    for (const e of [...[...events.values()].filter((e) => !away.includes(e)), ...old]) there.set(e.id, e);
+    const here = createEcashWallet(store);
+    await here.open({ check: false });
+    expect(here.balance(), "shown until the mint is asked").toBe(64);
+    await here.check();
+    expect(here.balance()).toBe(0);
+    expect(here.unconfirmed()).toEqual([]);
+    // Deleted again where it had come back, so nobody is shown it a second time, asked or not.
+    expect(old.some((e) => there.has(e.id))).toBe(false);
+    // The third relay answers again: the sats that are left are there, once.
+    for (const e of away) there.set(e.id, e);
+    const later = createEcashWallet(store);
+    await later.open();
+    expect(later.balance()).toBe(held);
+    expect(held).toBeGreaterThan(0);
+  });
+
   it("says a mint's balance is unconfirmed where the mint didn't answer, and only until it does", async () => {
     // A mint that drops the first question about its proofs' states.
     const quiet = await startMockMint({ dropsCheckstate: 1 });
