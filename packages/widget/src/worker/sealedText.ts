@@ -78,7 +78,8 @@ export function isOwnRecord(text: string): boolean {
     only("world", "slot", "data") ||
     ("all_before" in r && "sites" in r) ||
     (only("apps") && Array.isArray(r.apps) && r.apps.every((app) => "site" in inside(app) && "at" in inside(app))) ||
-    (only("agents") && Object.keys(inside(r.agents)).some((site) => site.startsWith("https://")))
+    // What was allowed by site (siteYes.ts), whatever a later BitLogin keeps beside it.
+    ["agents", "files"].some((part) => Object.entries(inside(r[part])).some(([site, said]) => /^https?:\/\//u.test(site) && "on" in inside(said) && "at" in inside(said)))
   );
 }
 

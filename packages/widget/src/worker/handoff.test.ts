@@ -163,8 +163,11 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sealedInside", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signedOutOf", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["agentsAllowed", "agentsComment", "agentsComments", "agentsSessions", "appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sealedInside", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signedOutOf", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
+    // The four "agents" ones (2026-12-24, the owner: "It should send a bitportal compatable over nostr directly."): a
+    // comment to the person's own agents, for one exact address at a yes kept with the account. This signer can read
+    // that yes and never give it (siteYesSet is refused here), and can seal nothing but a comment.
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
     // "sealedInside" (2026-12-24): yes or no, whether a note a site wants put to the person has a sealed text in it, so
     // that it is never put to them. It signs nothing, and the page around the frame can't ask it.

@@ -13,6 +13,28 @@ would plausibly want. Newest first.
 - "Your sessions relay" stands on My account only once a relay is set, also while it is turned off. A first one is set at
   `/connect/#sessions-relay` (docs/sessions-relay.md, R1).
 
+## Unreleased · A comment in a world can go straight to the person's agents
+
+- A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of
+  the person's own agent sessions, with no agents page open anywhere. BitLogin's worker seals it, sends it over its own
+  connection signed in as the person, and hears how it went. The world gets names, a handle for each session and the
+  comment's step: no key, envelope, relay or challenge.
+- Asked once, on BitLogin's own page, and kept sealed with the person's account, so a headset signed in earlier has it
+  too. A phone that signs a headset in to such a world shows the line beside the rest, before its one Allow. Given and
+  taken back on Sites you allowed.
+- `@bitlogin/core`: `RelayConnection` takes `askAgainSignedIn`, which asks its open questions again once a relay has
+  taken its sign-in. Off unless set.
+- The messages are in docs/agents-comment.md. A site not on the list has nothing to change.
+
+## Unreleased · BitLogin signs in to BitRelay for a claimed room
+
+- Where BitRelay answers a record of BitLogin's own with "auth-required", BitLogin signs in there as the person and
+  sends it again, so the room they claimed counts. BitRelay alone; never for a guest, nor where the person stopped
+  using it (docs/bitrelay-enroll.md, "Using it").
+- A record of BitLogin's own that BitRelay has no copy of is sent on to it when BitLogin next reads that record.
+- Core: `RelayConnection` takes `signInAs`, in place of `authPrivateKey`: asked for a key only once the relay has
+  refused a record for want of a sign-in.
+
 ## Unreleased · The mark of a success is shorter
 
 - The ring and tick after a sign-in, a new account or a saved wallet covers the widget for half a second, not for 1.1.
