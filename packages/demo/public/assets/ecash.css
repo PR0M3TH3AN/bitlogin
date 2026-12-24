@@ -1,5 +1,5 @@
-/* The ecash wallet (docs/ecash.md), on BitLogin's own sign-in page and panel. One thing is loud: the figure, set in
-   the display serif with lining, tabular numerals, the way a bank book sets a balance. Everything else is quiet. */
+/* The ecash wallet (docs/ecash.md), on BitLogin's own sign-in page and panel. One thing is loud: the figure, set
+   large with lining, tabular numerals, the way a bank book sets a balance. Everything else is quiet. */
 .ecash h1 { font-family: var(--font-display); font-weight: 600; letter-spacing: -.01em; }
 .ecash p { max-width: 62ch; }
 .ecash-quiet { color: var(--muted); font-size: .92rem; margin: .2rem 0 0; }

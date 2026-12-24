@@ -8,8 +8,8 @@ would plausibly want. Newest first.
 
 ## Unreleased · My account: one typeface, and the sessions relay only where one is set
 
-- Every heading on BitLogin's own pages, in the panel and in the sign-in window has the page's own sans. Some fell back
-  to a plain serif on a computer without the front page's.
+- The headings of My account, Files, Purchases and the wallet have the page's own sans, in the panel too. Some fell back
+  to a plain serif on a computer without the front page's. The windows that ask for a yes keep their own face.
 - "Your sessions relay" stands on My account only once a relay is set, also while it is turned off. A first one is set at
   `/connect/#sessions-relay` (docs/sessions-relay.md, R1).
 
