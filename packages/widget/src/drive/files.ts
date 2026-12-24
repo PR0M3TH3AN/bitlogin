@@ -310,6 +310,13 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       const blobs = await change(() => ("file" in target ? [drive.deleteFile(target.file)].filter((blob): blob is DriveFile => !!blob) : drive.deleteFolder(target.folder)));
       await forget(blobs);
     },
+    /** What a site took off its list of one of its worlds: back on it, or gone for good. */
+    async restoreWorld(world: { site: string; key: string }): Promise<void> {
+      await change(() => drive.restoreWorld(world.site, world.key));
+    },
+    async deleteRemovedWorld(world: { site: string; key: string }): Promise<void> {
+      await forget(await change(() => drive.deleteRemovedWorld(world.site, world.key)));
+    },
     usage: () => drive.usage(),
     ROOT
   };

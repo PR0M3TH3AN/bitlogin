@@ -223,7 +223,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         "div",
         { className: "files-row" },
         el("button", { type: "button", className: "files-open", onclick: () => go(folder.id) }, el("span", { className: "files-icon folder", ariaHidden: "true" }), el("span", { className: "files-name" }, folder.name)),
-        el("span", { className: "files-meta" }, count === 1 ? "1 thing" : `${count} things`)
+        el("span", { className: "files-meta" }, (count === 1 ? "1 thing" : `${count} things`) + (drive.ownSize(folder.id) === null ? "" : ` · ${sizeOf(drive.ownSize(folder.id))}`))
       );
       if (!request && !carrying && folder.id !== "root") {
         row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
@@ -302,6 +302,31 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     $("files-private").closest("label").hidden = !!request;
     $("files-save").hidden = !request?.save;
     $("files-pick").hidden = !request?.pick;
+
+    // What is kept and stands on no list: the rows and these together come to what the servers count.
+    const hidden = drive.hiddenSize(here.id);
+    $("files-hidden").hidden = !hidden || !!request;
+    $("files-hidden").textContent = `Parts of earlier saves, kept while newer ones need them: ${sizeOf(hidden)}.`;
+    const gone = request || carrying || at !== "root" ? [] : drive.removedWorlds();
+    $("files-removed").hidden = gone.length === 0;
+    $("files-removed-list").replaceChildren(...gone.map((world) => {
+      const by = lib.nameOfAddress(world.site) ?? host(world.site);
+      const versions = `${world.versions} ${world.versions === 1 ? "version" : "versions"}`;
+      return el(
+        "li",
+        {},
+        el("div", { className: "files-row" }, el("span", { className: "files-name" }, world.name), el("span", { className: "files-meta" }, `${versions} · ${sizeOf(world.bytes)}`)),
+        el("p", { className: "ecash-quiet" }, `Removed by ${by === "Forge" ? "the Forge" : by}`),
+        el(
+          "div",
+          { className: "files-acts" },
+          el("button", { type: "button", onclick: () => void doing("Bringing it back.", () => files.restoreWorld(world)) }, "Bring back"),
+          el("button", { type: "button", className: "danger", onclick: async () => {
+            if (await ask(`Delete "${world.name}" for good? ${versions}, ${sizeOf(world.bytes)}. This can't be undone.`, undefined, true)) await doing("Deleting.", () => files.deleteRemovedWorld(world));
+          } }, "Delete now")
+        )
+      );
+    }));
 
     const usage = files.usage();
     $("files-usage").textContent = usage.length ? `You keep ${usage.map((u) => `${sizeOf(u.bytes)} in ${u.files} ${u.files === 1 ? "file" : "files"} on ${host(u.server)}`).join(", and ")}.` : "You keep nothing on any server yet.";

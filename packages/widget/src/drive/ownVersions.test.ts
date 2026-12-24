@@ -199,3 +199,47 @@ describe("the marks in a folder's record", () => {
     expect(drive.find(id(1)).in.id).toBe(mine.id);
   });
 });
+
+describe("a world its site removed", () => {
+  const gone = { removed: 5 };
+  /** One world removed whole, whose third needs a part that made room; another one still listed; and a plain file. */
+  const drive = () => createDrive([
+    folder([version(1, { gone: 4 }), version(2, gone), version(3, { ...gone, uses: [id(1), id(2)] })], { name: "Castle", own: { site: SITE, key: WORLD, name: "Castle" } }),
+    folder([version(7, { key: OTHER, base: undefined }), { ...version(8), type: "image/png", own: undefined }], { id: id(0xe), name: "Garden", own: { site: SITE, key: OTHER, name: "Garden" } })
+  ], () => NOW);
+
+  it("is still found, with its size, and everything a server holds is in a size the person sees", () => {
+    const d = drive();
+    expect(d.shown(id(0xf))).toEqual([]);
+    expect(d.removedWorlds()).toEqual([{ site: SITE, key: WORLD, name: "Castle", versions: 2, bytes: 20 }]);
+    expect([d.ownSize(id(0xf)), d.hiddenSize(id(0xf)), d.ownSize(id(0xe)), d.hiddenSize(id(0xe))]).toEqual([10, 10, 20, 0]);
+    expect(d.ownSize(ROOT)! + d.removedWorlds()[0]!.bytes).toBe(d.usage()[0]!.bytes);
+    expect(createDrive([folder([{ ...version(8), type: "image/png", own: undefined }])]).ownSize(id(0xf))).toBeNull();
+  });
+  it("comes back whole, and nothing else changes", () => {
+    const d = drive();
+    d.restoreWorld(SITE, WORLD);
+    expect(d.removedWorlds()).toEqual([]);
+    expect(d.shown(id(0xf)).map((f) => f.id)).toEqual([id(2), id(3)]);
+    expect(newestOf(ownFiles(d.folders(), SITE), WORLD)?.id).toBe(id(3));
+    expect(d.find(id(1)).file.own!.gone).toBe(4);
+    expect(d.takeChanges().save.map((f) => f.id)).toEqual([id(0xf)]);
+  });
+  it("goes for good with the parts only it needed, and no other world's", () => {
+    const d = drive();
+    expect(d.deleteRemovedWorld(SITE, WORLD).map((f) => f.id).sort()).toEqual([id(1), id(2), id(3)]);
+    expect(ownFiles(d.folders(), SITE).map((f) => f.id)).toEqual([id(7)]);
+    expect(d.removedWorlds()).toEqual([]);
+  });
+  it("leaves what a listed version needs, counted where it lies, and parts a device may still be saving on", () => {
+    const d = createDrive([folder([version(1, { gone: 4 }), version(2, gone), version(3, gone), version(4, { uses: [id(2)] })])], () => NOW);
+    expect(d.deleteRemovedWorld(SITE, WORLD).map((f) => f.id)).toEqual([id(3)]);
+    expect(d.find(id(2)).file.own).toMatchObject({ gone: NOW });
+    expect([d.hiddenSize(id(0xf)), d.ownSize(id(0xf)), d.usage()[0]!.bytes]).toEqual([20, 30, 30]);
+  });
+  it("isn't deleted while any version's mark is lost: it may need them", () => {
+    const d = createDrive([folder([version(2, gone), { ...version(3), own: undefined }])], () => NOW);
+    expect(() => d.deleteRemovedWorld(SITE, WORLD)).toThrow("nothing was deleted");
+    expect(d.removedWorlds()).toHaveLength(1);
+  });
+});

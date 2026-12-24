@@ -9,7 +9,7 @@
  * what, and the key of every private file are kept here, in an index sealed
  * to the account. One record per folder.
  */
-import { cleanOwn, cleanOwnFolder, type OwnFolder, type OwnMark } from "./ownVersions.js";
+import { cleanOwn, cleanOwnFolder, OWN_TYPE, type OwnFolder, type OwnMark } from "./ownVersions.js";
 
 export const ROOT = "root";
 /** How many files one folder may hold, so that its record stays small enough for any relay to take. */
@@ -183,6 +183,10 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
   /** Whether any file anywhere still names this blob. */
   const stillNamed = (sha256: string): boolean => [...byId.values()].some((f) => f.files.some((file) => file.sha256 === sha256));
 
+  /** Every blob counted once, however many names it has. */
+  const bytesOf = (files: readonly DriveFile[]): number => [...new Map(files.map((file) => [file.sha256, file.size])).values()].reduce((a, b) => a + b, 0);
+  const worldOf = (file: { own?: { site: string; key: string } }): string => JSON.stringify([file.own!.site, file.own!.key]);
+
   return {
     folder,
     children,
@@ -196,6 +200,62 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
     find,
     /** The files of a folder a person sees: not the versions of a world that are off its list, and kept for others. */
     shown: (id: string): DriveFile[] => folder(id).files.filter((file) => !file.own?.gone && !file.own?.removed),
+    /**
+     * What a folder and all in it takes, where a site's versions are in it; null for any other folder. The versions
+     * kept off every list for others count here, where they lie. What was removed doesn't: it stands by itself, below.
+     */
+    ownSize(id: string): number | null {
+      const files = [...byId.values()].filter((f) => isInside(f.id, id)).flatMap((f) => f.files);
+      return files.some((file) => file.own) ? bytesOf(files.filter((file) => !file.own?.removed)) : null;
+    },
+    /** What the versions kept off every list in this one folder take: other versions need them, or did within the day. */
+    hiddenSize: (id: string): number => bytesOf(folder(id).files.filter((file) => file.own?.gone && !file.own.removed)),
+    /** What sites took off their own lists, by world: still kept, and the person's to bring back or delete. */
+    removedWorlds(): RemovedWorld[] {
+      const worlds = new Map<string, DriveFile[]>();
+      for (const f of byId.values()) for (const file of f.files) if (file.own?.removed) (worlds.get(worldOf(file)) ?? worlds.set(worldOf(file), []).get(worldOf(file))!).push(file);
+      return [...worlds.values()]
+        .map((files) => {
+          const { site, key } = files[0]!.own!;
+          const named = [...byId.values()].find((f) => f.own?.site === site && f.own.key === key && !f.own.part);
+          return { site, key, name: named?.name ?? files[0]!.name, versions: files.length, bytes: bytesOf(files) };
+        })
+        .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+    },
+    /** Back on the site's list, all of a world that it took off. */
+    restoreWorld(site: string, key: string): void {
+      for (const f of byId.values()) {
+        for (const file of f.files) {
+          if (!file.own?.removed || worldOf(file) !== worldOf({ own: { site, key } })) continue;
+          delete file.own.removed;
+          touch(f);
+        }
+      }
+    },
+    /**
+     * Delete what a site took off its list of one world, and the parts kept only for that. What a version still listed
+     * needs stays, off every list. Returns the blobs to delete from servers.
+     */
+    deleteRemovedWorld(site: string, key: string): DriveFile[] {
+      // A version whose mark was lost may need any of them.
+      if ([...byId.values()].some((f) => f.files.some((file) => file.type === OWN_TYPE && !file.own))) throw new DriveError("Some versions can't be read right now, so nothing was deleted.");
+      const mine = (which: (own: OwnMark) => boolean): DriveFile[] => [...byId.values()].flatMap((f) => f.files.filter((file) => file.own?.site === site && file.own.key === key && which(file.own)));
+      const blobs: DriveFile[] = [];
+      const take = (file: DriveFile): void => {
+        const blob = this.deleteFile(file.id);
+        if (blob) blobs.push(blob);
+      };
+      const drop = (which: (own: OwnMark) => boolean): void => {
+        // The ones nothing needs first, which frees the ones they needed.
+        for (let next; (next = mine(which).find((file) => !neededBy(file, byId.values()))); ) take(next);
+      };
+      drop((own) => !!own.removed);
+      // Still needed by a listed one: only off every list, as any other version it needs.
+      for (const file of mine((own) => !!own.removed)) take(file);
+      // With nothing of the world left on a list, no save is made on its parts any more.
+      if (mine((own) => !own.gone && !own.removed).length === 0) drop((own) => !!own.gone);
+      return blobs;
+    },
     createFolder(parent: string, name: string, world?: string): DriveFolder {
       const clean = cleanFileName(name);
       if (!clean) throw new DriveError("Give the folder a name.");
@@ -392,6 +452,15 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       return out;
     }
   };
+}
+
+/** What a site took off its list of one world. */
+export interface RemovedWorld {
+  site: string;
+  key: string;
+  name: string;
+  versions: number;
+  bytes: number;
 }
 
 export type Drive = ReturnType<typeof createDrive>;
