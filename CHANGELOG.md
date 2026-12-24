@@ -33,6 +33,11 @@ would plausibly want. Newest first.
 - While a code or number for your phone is on screen, the page's title is `Code for your phone · BitLogin`, so BitBrowser
   can open that window only then. On BitLogin's own pages only; a site's title is never touched.
 
+## Unreleased · Kinds kept to one application are kept to it in encrypted text too
+
+- As with the kinds only BitPortal's addresses may have signed, a note of a kind of its own is encrypted only for them.
+  Two local copies may still do it. Hosted pages only: nothing to re-vendor.
+
 ## Unreleased · A button shows when a press on it counts
 
 - BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand
