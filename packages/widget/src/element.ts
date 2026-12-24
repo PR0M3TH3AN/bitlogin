@@ -90,6 +90,9 @@ interface ConfirmSlot {
 
 /** A press on "I can read them" counts only this long after the file was saved. */
 const PHRASE_FILE_READ_MS = 1000;
+/** How long the mark of a success covers a screen: 0.3 s, and 0.2 s in which it fades (styles.ts). Not faded where less motion is asked for. */
+const SUCCESS_MS = 500;
+const SUCCESS_STILL_MS = 300;
 
 /** Line icons for the "More sign-in options" menu: stroke-based so they pick
  *  up the muted foreground in either theme, sized by .option-icon. */
@@ -492,6 +495,9 @@ export class BitLoginAuthElement extends HTMLElement {
     this.lockWatch = null;
     this.stopTakeBackChecks();
     if (this.successDismissTimer !== null) clearTimeout(this.successDismissTimer);
+    this.successDismissTimer = null;
+    // Put back on a page later, it isn't still covered, and takes presses.
+    this.pendingSuccessLabel = null;
     // Captured before clearActiveSession() below wipes the signal.
     const hadActiveSession = Boolean(this.session || this.altSigner);
     clearActiveSession(this);
@@ -1349,6 +1355,8 @@ export class BitLoginAuthElement extends HTMLElement {
     // the host can still style the real button under its own), but it closes
     // the zero-effort version where no human ever sees a screen.
     if (!e.isTrusted) return;
+    // The mark of a success covers the screen for half a second: nothing is pressed that can't be seen, by keys either.
+    if (this.pendingSuccessLabel !== null) return;
     const target = (e.target as HTMLElement).closest<HTMLElement>("[data-action]");
     if (!target) return;
     const action = target.dataset.action!;
@@ -1658,6 +1666,7 @@ export class BitLoginAuthElement extends HTMLElement {
   private async onSubmit(e: Event): Promise<void> {
     e.preventDefault();
     if (!e.isTrusted) return; // see onClick: synthetic submits are not consent
+    if (this.pendingSuccessLabel !== null) return;
 
     const form = e.target as HTMLFormElement;
     const formName = form.dataset.form;
@@ -3368,9 +3377,9 @@ export class BitLoginAuthElement extends HTMLElement {
    * Navigates to `screen` and briefly stamps it with the same brass-ring-and-checkmark mark
    * used in the logo, for the handful of moments that are a genuine security-relevant success
    * -- signing in, creating an account, recovering one, or rotating a password -- rather than
-   * every validation step or navigation. Purely decorative: `pointer-events: none` (see
-   * styles.ts) means it never blocks interacting with the screen underneath, and a JS timer
-   * (not just the CSS animation) guarantees it's removed even if the animation can't run.
+   * every validation step or navigation. It covers the screen for 0.3 s and fades in 0.2 s
+   * (styles.ts), and takes every press until it is gone: a button that can't be seen isn't
+   * pressed. A JS timer (not just the CSS animation) guarantees it's removed.
    */
   private flashSuccess(screen: Screen, label: string): void {
     this.goto(screen);
@@ -3381,7 +3390,7 @@ export class BitLoginAuthElement extends HTMLElement {
       this.pendingSuccessLabel = null;
       this.successDismissTimer = null;
       this.root.querySelector("[data-success-overlay]")?.remove();
-    }, 1100);
+    }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? SUCCESS_STILL_MS : SUCCESS_MS);
   }
 
   /** Screen header with an icon back button, replacing the dangling "Back"
