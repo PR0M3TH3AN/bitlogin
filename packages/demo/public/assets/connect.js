@@ -59,7 +59,8 @@ import {
   grantedStorageHandle,
   leavingWaits,
   paymentBegins,
-  storageAccessState
+  storageAccessState,
+  AGENTS_WORDS
 } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
@@ -970,6 +971,48 @@ const askPostOrFollow = () => {
   };
 };
 /**
+ * Whether one world may send the person's comments to their own agents (embedded/agents.ts). A standing yes, kept with
+ * the account by this page before it answers, so it counts in a headset that was signed in earlier too.
+ */
+const askAgents = () => {
+  if (!sameAccount()) return;
+  const question = found;
+  const answered = (result, done) => answerTo(question, result, done);
+  $("confirm-title").textContent = AGENTS_WORDS.line;
+  $("confirm-site").textContent = found.site;
+  $("confirm-each").textContent = "This site is asking. You are asked once, and it counts on all your devices.";
+  $("confirm-who").textContent = who.name || "An account with no name";
+  $("confirm-who-key").textContent = who.npub;
+  $("confirm-warning").textContent = AGENTS_WORDS.small;
+  fill("confirm-lines", []);
+  $("confirm-what").hidden = true;
+  $("confirm-who-label").textContent = "Your account";
+  $("confirm-standing").hidden = true;
+  $("confirm-yes").textContent = "Allow";
+  $("confirm-no").textContent = "Not now";
+  announce("A site asks to send your comments to your agents.");
+  toClient({ t: "size", size: "menu" });
+  $("confirm").hidden = false;
+  askedAt = performance.now();
+  showHeld(askedAt, $("confirm-yes"));
+  void prepare().catch(() => {});
+  $("confirm-no").onclick = () => void answered(DECLINED);
+  $("confirm-yes").onclick = async () => {
+    if (performance.now() - askedAt < TOO_SOON_MS) return;
+    $("confirm-yes").disabled = true;
+    status("Keeping this with your account.");
+    const session = await prepare().catch(() => null);
+    // Their relay list first, for a moment: the yes goes to their own relays too, where a headset reads.
+    await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
+    const kept = await session?.siteYesSet(question.site, true).catch(() => null);
+    endWorker(session);
+    if (kept?.ok) return void answered({ confirmed: true }, "Done. You can take it back in your sites list.");
+    // The question stays open: nothing was allowed, and another press tries again.
+    $("confirm-yes").disabled = false;
+    status(kept?.unsure ? "Your relays haven't confirmed it, so it may or may not count. Try again." : "Your relays didn't take it, so nothing was allowed. Try again.");
+  };
+};
+/**
  * A BitBlocks app opening one of the person's NIP-60 wallet records (docs/no-allow.md NA9): asked each time, with no
  * "Don't ask again", since what is inside is money. The record stays with the app's signer: this page says only which
  * kind it is and when it was made, and the signer opens it on the yes.
@@ -1524,7 +1567,8 @@ const ask = () => {
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask?.what === "backlog") return void askBacklog();
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "unseal" ? askUnseal() : void askSign();
+  if (found.ask) ($("confirm-what").hidden = false), ($("confirm-who-label").textContent = "Signing as");
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "agents" ? askAgents() : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();

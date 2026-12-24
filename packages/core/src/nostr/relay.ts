@@ -50,6 +50,11 @@ export interface RelayConnectionOptions {
   authPrivateKey?: Uint8Array;
   connectTimeoutMs?: number;
   /**
+   * Ask again, once the relay has taken this connection's sign-in, for everything still open: a relay that gives
+   * private messages only to their reader closes the first asking and says so (NIP-42).
+   */
+  askAgainSignedIn?: boolean;
+  /**
    * In place of `authPrivateKey`: no challenge is answered by itself. Asked only once this relay has refused a record
    * for want of a sign-in, with the key that signed it; answers that key, or null for "not signed in to".
    */
@@ -160,6 +165,7 @@ export class RelayConnection {
   private pendingPublishes = new Map<string, (result: PublishResult) => void>();
   private readonly authPrivateKey?: Uint8Array;
   private readonly connectTimeoutMs: number;
+  private readonly askAgainSignedIn: boolean;
   private readonly signInAs?: (pubkey: string) => Promise<Uint8Array | null>;
   /** The relay's last challenge on this socket, and whose sign-in `signIn` is: with `signInAs` alone. */
   private challenge: string | null = null;
@@ -177,6 +183,7 @@ export class RelayConnection {
     this.url = url;
     this.authPrivateKey = options.authPrivateKey;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 8000;
+    this.askAgainSignedIn = options.askAgainSignedIn === true;
     this.signInAs = options.signInAs;
   }
 
@@ -366,7 +373,11 @@ export class RelayConnection {
     this.authenticated = true;
     this.signIn = new Promise((resolve) => {
       const timer = setTimeout(() => (this.pendingPublishes.delete(event.id), resolve(false)), SIGN_IN_WAIT_MS);
-      this.pendingPublishes.set(event.id, ({ ok }) => (clearTimeout(timer), resolve(ok)));
+      this.pendingPublishes.set(event.id, ({ ok }) => {
+        clearTimeout(timer);
+        if (ok && this.askAgainSignedIn) for (const [subId, sub] of this.subs) this.send(["REQ", subId, sub.filter]);
+        resolve(ok);
+      });
     });
     this.send(["AUTH", event]);
   }

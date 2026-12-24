@@ -140,6 +140,12 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "sessionsAuth",
   "sessionsSeal",
   "sessionsOpen",
+  // A comment straight to the person's own agents (embedded/agents.ts): only at the yes kept with the account for this
+  // very address, which a signer reads and can never give. The worker seals and sends it; the verb is fixed there.
+  "agentsSessions",
+  "agentsComment",
+  "agentsComments",
+  "agentsAllowed",
   // Asking the user's relays whether this site was taken back (docs/take-back.md). It reads one record and the
   // user's relay list, and can only end the grant or leave it be.
   "signerCheck",

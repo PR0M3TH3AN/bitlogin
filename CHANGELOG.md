@@ -6,6 +6,19 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A comment in a world can go straight to the person's agents
+
+- A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of
+  the person's own agent sessions, with no agents page open anywhere. BitLogin's worker seals it, sends it over its own
+  connection signed in as the person, and hears how it went. The world gets names, a handle for each session and the
+  comment's step: no key, envelope, relay or challenge.
+- Asked once, on BitLogin's own page, and kept sealed with the person's account, so a headset signed in earlier has it
+  too. A phone that signs a headset in to such a world shows the line beside the rest, before its one Allow. Given and
+  taken back on Sites you allowed.
+- `@bitlogin/core`: `RelayConnection` takes `askAgainSignedIn`, which asks its open questions again once a relay has
+  taken its sign-in. Off unless set.
+- The messages are in docs/agents-comment.md. A site not on the list has nothing to change.
+
 ## Unreleased · BitLogin signs in to BitRelay for a claimed room
 
 - Where BitRelay answers a record of BitLogin's own with "auth-required", BitLogin signs in there as the person and
