@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { WebSocketServer, type WebSocket as Socket } from "ws";
-import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
+import { bytesToHex, generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
 import { computeEventId, matchesNostrFilter, verifyNostrEvent, type NostrEvent, type NostrFilter } from "@bitlogin/core/nostr";
 import { NostrSigner } from "@bitlogin/core/account";
 import { AGENTS_KIND, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
@@ -28,6 +28,8 @@ class Relay {
   readonly subs = new Map<Socket, Map<string, NostrFilter>>();
   readonly listeners: ((e: NostrEvent) => void)[] = [];
   refused = 0;
+  /** What it does with a yes for a site: takes it, turns it down, takes it without a word, or loses it without one. */
+  yeses: "takes" | "refuses" | "says nothing" | "loses" = "takes";
   constructor(private readonly server: WebSocketServer, private readonly asks: boolean) {
     server.on("connection", (socket) => {
       const challenge = `c-${Math.trunc(performance.now() * 1000)}`;
@@ -45,6 +47,10 @@ class Relay {
           return say("OK", e.id, good, good ? "" : "invalid: no");
         }
         if (type === "EVENT") {
+          if (tag(a as NostrEvent, "d") === SITE_YES_D && this.yeses !== "takes") {
+            if (this.yeses === "refuses") return say("OK", (a as NostrEvent).id, false, "blocked: not here");
+            return this.yeses === "loses" ? undefined : this.put(a as NostrEvent);
+          }
           this.put(a as NostrEvent);
           return say("OK", (a as NostrEvent).id, true, "");
         }
@@ -76,6 +82,7 @@ class Relay {
   }
   clear() {
     this.events.length = this.signedInAs.length = this.listeners.length = this.refused = 0;
+    this.yeses = "takes";
   }
   stop = () => new Promise((done) => (this.server.clients.forEach((c) => c.terminate()), this.server.close(done)));
 }
@@ -96,6 +103,7 @@ beforeEach(() => {
   outside.length = 0;
   bitrelay.clear();
   other.clear();
+  for (const r of more) r.clear();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -258,4 +266,59 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     expect(kept.length).toBe(2);
     for (const e of kept) expect(e.pubkey).toBe(me), expect(JSON.stringify(e)).not.toContain("forge");
   }, 60_000);
+
+  const signedUp = async () => {
+    const w = await worker([other, ...more]);
+    const made = await w.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7" });
+    expect(made.error ?? "").toBe("");
+    return w;
+  };
+  const yesAt = (r: Relay) => r.events.filter((e) => tag(e, "d") === SITE_YES_D).length;
+
+  it("counts, and is said to, where exactly one relay took it; and the others get that same word at the next look", async () => {
+    const w = await signedUp();
+    for (const r of more) r.yeses = "refuses";
+    for (const on of [true, false]) {
+      expect((await w.ask("siteYesSet", { site: FORGE, on })).result).toEqual({ ok: true, accepted: 1, of: 3 });
+      expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on }] });
+    }
+    expect(more.map(yesAt)).toEqual([0, 0]);
+    for (const r of more) r.yeses = "takes";
+    await w.ask("siteYesList");
+    // The very note one relay took: signed once, and no newer than it was.
+    const last = other.events.filter((e) => tag(e, "d") === SITE_YES_D).at(-1)!;
+    for (const r of more) expect(r.events.filter((e) => tag(e, "d") === SITE_YES_D).map((e) => e.id)).toEqual([last.id]);
+  }, 60_000);
+
+  it("isn't kept where every relay turned it down, and nothing says it was", async () => {
+    const w = await signedUp();
+    for (const r of [other, ...more]) r.yeses = "refuses";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: false, accepted: 0, of: 3 });
+    expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: false, at: 0 }] });
+  }, 60_000);
+
+  it("where a relay took it and never said so, it is found there, and said to stand", async () => {
+    const w = await signedUp();
+    for (const r of more) r.yeses = "refuses";
+    other.yeses = "says nothing";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: true, accepted: 0, of: 3 });
+    expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: true }] });
+  }, 60_000);
+
+  it("where nobody can say, it says so, and never that nothing was allowed", async () => {
+    const w = await signedUp();
+    for (const r of more) r.yeses = "refuses";
+    other.yeses = "loses";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: false, accepted: 0, of: 3, unsure: true });
+  }, 60_000);
+
+  it("says whether there is a computer to send to, and not that there is none where that couldn't be read", async () => {
+    const w = await signedUp();
+    expect((await w.ask("siteYesList")).result).toMatchObject({ computers: false });
+    const account = generatePrivateKey();
+    computerOf(account);
+    const theirs = await worker([other, ...more]);
+    expect((await theirs.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", importKey: bytesToHex(account) })).error ?? "").toBe("");
+    expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: true });
+  }, 90_000);
 });

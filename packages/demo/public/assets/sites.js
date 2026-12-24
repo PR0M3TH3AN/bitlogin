@@ -217,7 +217,8 @@ const withAccount = async (work) => {
 const drawAgents = async (known) => {
   if (!me) return;
   const list = known ?? (await withAccount((session) => session.siteYesList()));
-  if (!list?.sites.length) return;
+  // Only for someone with a computer for agents, or who said something on this before: to anyone else it means nothing.
+  if (!list?.sites.length || (!list.computers && !list.sites.some((s) => s.at > 0))) return;
   $("agents-title").textContent = AGENTS_WORDS.line;
   $("agents-small").textContent = AGENTS_WORDS.small;
   $("agents").hidden = false;
@@ -233,11 +234,26 @@ const drawAgents = async (known) => {
       press.addEventListener("click", async () => {
         press.disabled = true;
         sayAgents(on ? "Taking it back." : "Keeping this with your account.");
-        const next = await withAccount(async (session) => ((await session.siteYesSet(site, !on)).ok ? session.siteYesList() : null));
+        const next = await withAccount(async (session) => {
+          const kept = await session.siteYesSet(site, !on);
+          return { kept, list: kept.ok ? await session.siteYesList().catch(() => null) : null };
+        });
         press.disabled = false;
-        if (!next) return sayAgents("Your relays didn't take it, so nothing changed. Try again.");
-        sayAgents(on ? "Taken back. It stops on every device within five minutes." : "Allowed. A device that is already signed in there can use it in a few seconds.");
-        void drawAgents(next);
+        if (!next || next.kept.unsure) return sayAgents("Your relays haven't confirmed it, so it may or may not count. Try again.");
+        if (!next.kept.ok) return sayAgents("Your relays didn't take it, so nothing changed. Try again.");
+        // As it was said just now, where the list couldn't be read again.
+        const at = Math.floor(Date.now() / 1000);
+        await drawAgents(next.list?.read ? next.list : { read: true, computers: true, sites: list.sites.map((s) => (s.site === site ? { site, on: !on, at } : s)) });
+        const few = next.kept.accepted < 2 && next.kept.of > 1;
+        sayAgents(
+          few
+            ? on
+              ? "Taken back, but only one of your relays confirmed it. A device that can't reach that one may go on for now. Open this page again later, and BitLogin passes it on."
+              : "Allowed, but only one of your relays confirmed it. Another device may not see it yet. Open this page again later, and BitLogin passes it on."
+            : on
+              ? "Taken back. It stops on every device within five minutes."
+              : "Allowed. A device that is already signed in there can use it in a few seconds."
+        );
       });
       const row = el("div", "", "cta-row");
       row.append(press);

@@ -131,14 +131,14 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
   }
 
   /** A browser with the account signed in on BitLogin's own page. */
-  async function signedIn(options: Parameters<Browser["newContext"]>[0] = {}): Promise<BrowserContext> {
+  async function signedIn(options: Parameters<Browser["newContext"]>[0] = {}, who: { loginName: string; password: string } = account): Promise<BrowserContext> {
     const context = await browser.newContext({ serviceWorkers: "block", ...options });
     const page = await context.newPage();
     await page.goto(`${origin}/demo.html`, { waitUntil: "domcontentloaded" });
     const widget = page.locator("#bitlogin-widget");
     await widget.locator('[data-action="goto-login"]').first().click({ timeout: 60_000 });
-    await widget.locator('form[data-form="login"] input[name="loginName"]').fill(account.loginName);
-    await widget.locator('form[data-form="login"] input[name="password"]').fill(account.password);
+    await widget.locator('form[data-form="login"] input[name="loginName"]').fill(who.loginName);
+    await widget.locator('form[data-form="login"] input[name="password"]').fill(who.password);
     await widget.locator('form[data-form="login"] button[type="submit"]').click();
     await widget.locator(".pubkey").waitFor({ timeout: 120_000 });
     await page.close();
@@ -182,6 +182,25 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
     expect(came).toHaveLength(1);
     expect(came[0]!.tags).toEqual(expect.arrayContaining([["site", FORGE], ["by", "bitlogin"]]));
     expect((JSON.parse(came[0]!.content) as { session: string }).session).toBe(SESSION);
+  }
+
+  /** The phone's page, from the headset's press to its question before the one Allow. */
+  async function untilAsked(phone: BrowserContext, headset: BrowserContext, page: Page): Promise<Page> {
+    const [hs] = await Promise.all([headset.waitForEvent("page"), page.click("#phone")]);
+    const code = hs.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u });
+    await code.waitFor({ timeout: 60_000 });
+    const pair = await phone.newPage();
+    await pair.goto(`${origin}/pair/#${((await code.textContent()) ?? "").trim()}`);
+    await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 60_000 });
+    await pair.waitForTimeout(1000);
+    await pair.locator("#holding-yes").click();
+    await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
+    await hs.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
+    const number = ((await hs.locator("#number").textContent()) ?? "").trim();
+    await pair.waitForTimeout(1000);
+    await pair.locator("#numbers button", { hasText: number }).click();
+    await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 60_000 });
+    return pair;
   }
 
   beforeEach(async () => {
@@ -261,20 +280,7 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
     try {
       const page = await forge(headset);
       await ask(page, { t: "want", family: FAMILY });
-      const [hs] = await Promise.all([headset.waitForEvent("page"), page.click("#phone")]);
-      const code = hs.locator("#code").filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u });
-      await code.waitFor({ timeout: 60_000 });
-      const pair = await phone.newPage();
-      await pair.goto(`${origin}/pair/#${((await code.textContent()) ?? "").trim()}`);
-      await pair.locator("#step-holding").waitFor({ state: "visible", timeout: 60_000 });
-      await pair.waitForTimeout(1000);
-      await pair.locator("#holding-yes").click();
-      await pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
-      await hs.locator("#number-line").waitFor({ state: "visible", timeout: 30_000 });
-      const number = ((await hs.locator("#number").textContent()) ?? "").trim();
-      await pair.waitForTimeout(1000);
-      await pair.locator("#numbers button", { hasText: number }).click();
-      await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 60_000 });
+      const pair = await untilAsked(phone, headset, page);
       // Said before the press that gives it.
       expect(await pair.locator("#ask-agents-line").innerText()).toBe(AGENTS_WORDS.line);
       expect(await pair.locator("#ask-agents-small").innerText()).toBe(AGENTS_WORDS.small);
@@ -290,6 +296,34 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
       expect(await ask(page, { t: "agentsAllow" })).toMatchObject({ t: "agents-allowed" });
       expect(await page.evaluate(() => (window as any).windows)).toBe(windows);
       await send(page, "b2".repeat(12));
+    } finally {
+      await headset.close();
+      await phone.close();
+    }
+  }, 300_000);
+
+  it("someone with no computer for agents is asked nothing about them, on the phone or on Sites you allowed", async () => {
+    // Another person, with an account and nothing more.
+    const none = { loginName: `none-${crypto.randomUUID().slice(0, 8)}`, password: `throwaway ${crypto.randomUUID()}` };
+    await registerAccount({ ...none, vaultRelayUrls: relays.map((r) => r.url) });
+    const phone = await signedIn({}, none);
+    const headset = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      const page = await forge(headset);
+      await ask(page, { t: "want", family: FAMILY });
+      const pair = await untilAsked(phone, headset, page);
+      expect(await pair.locator("#ask-agents").isVisible()).toBe(false);
+      await pair.waitForTimeout(1000);
+      if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
+      await pair.locator("#ask-family").click();
+      await heard(page, (m) => m.t === "state" && m.unlocked);
+      // Nothing was allowed that wasn't shown. In a headset this answer is all a world needs: no window, no question.
+      expect(await ask(page, { t: "agents" })).toMatchObject({ t: "refused", why: "not-allowed" });
+      const sites = await phone.newPage();
+      await sites.goto(`${origin}/sites/`);
+      await sites.locator("#me-key").filter({ hasText: /^npub1/u }).waitFor({ timeout: 60_000 });
+      await sites.waitForTimeout(8000);
+      expect(await sites.locator("#agents").isVisible()).toBe(false);
     } finally {
       await headset.close();
       await phone.close();

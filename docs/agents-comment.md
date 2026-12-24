@@ -41,4 +41,14 @@ Allow for a headset, or Sites you allowed. Never on a card a world draws, and ne
 it. Taking the site back ends it too. A device reads it again after five minutes, and after five seconds while it isn't
 given. Where no relay answers, the last word read counts for a day.
 
+One relay is enough for it to count. Sites you allowed passes the newest word on to relays that missed it. Where no relay
+confirmed it and none turned it down for certain, the page says that it isn't known.
+
+The phone and Sites you allowed show it only to a person who has a computer for agents on their list, or who said
+something on it before. The phone waits a second at most to learn that, and then goes on without it.
+
+In a headset, where no window can open, a world doesn't send `agentsAllow`: `agents`, refused with `not-allowed`, is
+enough, and the world says "Allow this on your phone, under Sites you allowed." Asked again, `agents` finds the yes
+within seconds.
+
 It covers a comment and nothing else: the verb is fixed in the worker.

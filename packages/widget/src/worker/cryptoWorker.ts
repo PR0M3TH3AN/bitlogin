@@ -706,19 +706,23 @@ async function keepYeses(signer: NostrSigner, yeses: SiteYeses, readAt: number):
 }
 
 /** The yeses as the relays have them now, joined with what is held here. Null where none could be read. */
-async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: SiteYeses; at: number; rest: Record<string, unknown> } | null> {
+async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: SiteYeses; at: number; rest: Record<string, unknown>; newest: NostrEvent | null; without: string[] } | null> {
   const me = signer.getPublicKey();
   const pool = readPool(urls);
   try {
     const found = await pool.queryQuorum({ kinds: [SITE_YES_KIND], authors: [me], "#d": [SITE_YES_D], limit: 2 }, 4000);
     if (!found.respondedCount || session.signer !== signer) return null;
-    const read = openSiteYeses(signer, found.outcomes.flatMap((o) => o.events), Date.now() / 1000);
+    const events = found.outcomes.flatMap((o) => o.events);
+    const read = openSiteYeses(signer, events, Date.now() / 1000);
     if (read === "unread") return null;
+    const newest = read === "none" ? null : newestOwnRecord(events, me, SITE_YES_D, Date.now() / 1000);
+    // Relays that answered and have an older word, or none.
+    const without = newest ? found.outcomes.filter((o) => o.responded && !o.events.some((e) => e.id === newest.id)).map((o) => o.relayUrl) : [];
     const had = (await keptYeses(signer))?.yeses ?? {};
     const yeses = read === "none" ? had : mergeSiteYeses(had, read.yeses);
     if (session.signer !== signer) return null;
     await keepYeses(signer, yeses, Date.now() / 1000);
-    return { yeses, at: read === "none" ? 0 : read.at, rest: read === "none" ? {} : read.rest };
+    return { yeses, at: read === "none" ? 0 : read.at, rest: read === "none" ? {} : read.rest, newest, without };
   } catch {
     return null;
   } finally {
@@ -3789,9 +3793,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const read = await readYeses(signer);
+      const [read, computers] = await Promise.all([readYeses(signer), agentComputers(signer)]);
       const yeses = read?.yeses ?? (await keptYeses(signer))?.yeses ?? {};
-      return { read: read !== null, sites: AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 })) };
+      if (read?.newest && read.without.length) {
+        // The newest word, as it was signed, to those that missed it: a yes taken back at one relay ends at the others.
+        const pool = readPool(read.without);
+        await pool.publishAll(read.newest, 2500).catch(() => []).finally(() => pool.closeAll());
+      }
+      return { read: read !== null, computers: computers && computers.length > 0, sites: AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 })) };
     }
     case "siteYesSet": {
       const { signer } = requireUnlocked();
@@ -3809,10 +3818,21 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const next = { ...read.yeses, [p.site]: { on: p.on, at } };
       const pool = readPool(urls);
       try {
-        const accepted = countAcknowledgements(await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1), read.rest), 6000));
-        const ok = accepted >= Math.min(2, urls.length);
+        const outcomes = await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1), read.rest), 6000);
+        const accepted = countAcknowledgements(outcomes);
+        // One relay is enough for it to count: every device takes the newest word it finds (`readYeses`).
+        let ok = accepted > 0;
+        let unsure = false;
+        // One that gave no word may have it all the same: those alone are asked, as a pool with others passes them over.
+        const silent = outcomes.filter((o) => /^(?:timeout|Not waited for)/u.test(o.result.message)).map((o) => o.relayUrl);
+        if (!ok && silent.length) {
+          const again = await readYeses(signer, silent);
+          const found = again && Object.hasOwn(again.yeses, p.site) ? again.yeses[p.site]! : null;
+          ok = found?.at === at && found.on === p.on;
+          unsure = !ok;
+        }
         if (ok) await keepYeses(signer, next, Date.now() / 1000);
-        return { ok, accepted, of: urls.length };
+        return { ok, accepted, of: urls.length, ...(unsure ? { unsure: true as const } : {}) };
       } finally {
         pool.closeAll();
       }

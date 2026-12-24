@@ -254,6 +254,7 @@ const showQr = async () => {
 
 /** The headset is told a number, and the person is asked which number it shows. */
 const showNumbers = async () => {
+  void lookForAgents();
   number = await worker.pairFound(offer.id);
   say("");
   // From a QR, four digits (Q4), on the page that scanned it; from a typed code, two, beside the code.
@@ -332,7 +333,16 @@ $("create-yes").addEventListener("click", async () => {
 
 /** Whether a family's every site may be offered: the site's own, and one BitLogin knows, as the window offers it. */
 let family = "";
-const ask = () => {
+const ask = async () => {
+  agentsShown = false;
+  if (canOfferAgents()) {
+    const asked = offer;
+    show(null);
+    say("One moment.");
+    agentsShown = (await within(lookForAgents(), AGENTS_WAIT_MS).catch(() => false)) === true;
+    if (offer !== asked) return;
+    say("");
+  }
   family = familyOf(offer.site);
   // Not with the lock on: then it is for the headset's visit only, and a family is never kept for a visit.
   const offerFamily = !!family && knownFamily(family) && !lockOn && !(offer.account && !offer.to);
@@ -366,7 +376,7 @@ const ask = () => {
   }
   // Comments to their agents (embedded/agents.ts), for a world that can: in this one Allow, so nothing is left to ask
   // where no window can open.
-  $("ask-agents").hidden = !offersAgents();
+  $("ask-agents").hidden = !agentsShown;
   $("ask-agents-line").textContent = AGENTS_WORDS.line;
   $("ask-agents-small").textContent = AGENTS_WORDS.small;
   $("ask-family").hidden = !offerFamily;
@@ -400,8 +410,22 @@ const NEEDS_PASSWORD = "Sign in to BitLogin on this phone with your password fir
 /** How long the device is given to be told that this phone gave up, before this page says so. */
 const TELL_END_MS = 8_000;
 
-/** Shown, and so given with the sign-in. Not beside the whole account alone, which signs in no world. */
-const offersAgents = () => !!offer.to && !lockOn && mayCommentToAgents(offer.site);
+/** Not beside the whole account alone, which signs in no world. */
+const canOfferAgents = () => !!offer?.to && !lockOn && mayCommentToAgents(offer.site);
+/** Whether the line was shown before the press: only then is it given with it. */
+let agentsShown = false;
+/** The sign-in waits this long to learn whether the line means anything to them, then goes on without it. */
+const AGENTS_WAIT_MS = 1000;
+/** Whether they have a computer for agents, or said something on this before: to anyone else the line means nothing. */
+let agentsLook = null;
+const lookForAgents = () => {
+  if (!me || !canOfferAgents()) return Promise.resolve(false);
+  if (agentsLook?.id !== offer.id || agentsLook.of !== me.pubkey) {
+    const { id, site } = offer;
+    agentsLook = { id, of: me.pubkey, found: worker.siteYesList().then((list) => list.computers === true || list.sites.some((s) => s.site === site && s.at > 0), () => false) };
+  }
+  return agentsLook.found;
+};
 
 const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
@@ -430,8 +454,12 @@ const answer = async (asFamily) => {
     }
     const { device, deviceKey, account } = sent;
     // Kept with the account, beside the sign-in and never in its way: said at the end only where it didn't work.
-    const agents = offersAgents() ? worker.siteYesSet(offer.site, true).then((kept) => kept.ok, () => false) : Promise.resolve(true);
-    const agentsNote = async () => ((await within(agents, 12_000).catch(() => false)) ? "" : ` Sending comments to your agents wasn't kept: allow it under Sites you allowed.`);
+    const agents = agentsShown ? worker.siteYesSet(offer.site, true).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
+    const agentsNote = async () => {
+      const kept = await within(agents, 12_000).catch(() => ({ unsure: true }));
+      if (kept.ok) return "";
+      return kept.unsure ? " Whether sending comments to your agents was kept isn't sure: look under Sites you allowed." : " Sending comments to your agents wasn't kept: allow it under Sites you allowed.";
+    };
     // The whole account alone: nothing to record under Sites you allowed, which lists sites' grants. The device says
     // whether it took it.
     if (offer.account && !offer.to) {

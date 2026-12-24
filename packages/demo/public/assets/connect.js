@@ -1009,7 +1009,7 @@ const askAgents = () => {
     if (kept?.ok) return void answered({ confirmed: true }, "Done. You can take it back in your sites list.");
     // The question stays open: nothing was allowed, and another press tries again.
     $("confirm-yes").disabled = false;
-    status("Your relays didn't take it, so nothing was allowed. Try again.");
+    status(kept?.unsure ? "Your relays haven't confirmed it, so it may or may not count. Try again." : "Your relays didn't take it, so nothing was allowed. Try again.");
   };
 };
 /**
