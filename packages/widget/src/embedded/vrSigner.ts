@@ -246,6 +246,19 @@ export function createVrHandler(deps: {
     const policiesSoon = Promise.all(clients.map(({ client }) => client.policy().catch(() => null)));
     const now = () => Date.now() / 1000;
     /**
+     * What waits on no other answer is asked for at the same time, and still looked at in its old order below: a
+     * purchase in a headset is mostly waiting. Only reading: nothing here makes an order or names the thing asked for
+     * to a shop. One that fails says so where it is looked at, or nowhere if that is never reached.
+     */
+    const soon = <T>(work: Promise<T>): Promise<T> => (work.catch(() => undefined), work);
+    const receiptsSoon = soon(h.pay.receipts());
+    const theirsSoon = clients.map(({ client }, i) => soon(policiesSoon.then((read) => (read[i] && !read[i]!.sandbox ? client.receipts() : []))));
+    const testRelays = typeof document !== "undefined" && isLocalAddress(location.origin) ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : [];
+    const foundSoon = soon(policiesSoon.then((read) => h.pay.listing(coordinate, [...testRelays, ...read.flatMap((policy) => policy?.relays ?? [])])));
+    const walletSoon = soon(openWallet(h));
+    // Unread, nothing is sold: what was begun, or paid of it, could be paid for twice.
+    const settingsSoon = h.pay.settings().catch((err: unknown) => ({ limitSats: PAY_LIMIT.default, orders: null, err }));
+    /**
      * Held already. Bought through this world: handed over, as `have` would. Bought elsewhere: handed over the same
      * way, as on a screen, with no question, no notice and no count (2026-12-04, the owner: nothing a flat screen does
      * is capped in VR), where this frame already holds that receipt from BitLogin's page, which is how the person's
@@ -266,7 +279,7 @@ export function createVrHandler(deps: {
       heldElsewhere = true;
       return false;
     };
-    const mine = (await h.pay.receipts()).receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
+    const mine = (await receiptsSoon).receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
     const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
     if (held) {
       const item = mine.find((entry) => entry.receipt!.event.id === held.event.id);
@@ -274,8 +287,7 @@ export function createVrHandler(deps: {
     }
 
     const policies = await policiesSoon;
-    const testRelays = typeof document !== "undefined" && isLocalAddress(location.origin) ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : [];
-    const found = await h.pay.listing(coordinate, [...testRelays, ...policies.flatMap((policy) => policy?.relays ?? [])]);
+    const found = await foundSoon;
     const listing = readListing(found.event, coordinate, services);
     if (!listing) return refuse(id, found.event ? "This world asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This world asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so this couldn't be looked up. Nothing was spent.");
     // Its price is divided between several people, one of them the world: who that is, is read from the world's own
@@ -291,18 +303,17 @@ export function createVrHandler(deps: {
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
     // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
-    const theirs = await client.receipts();
+    const theirs = await theirsSoon[at]!;
     const already = theirs.find((row) => row.status === "active" && receiptGood(row.receipt, { buyer: me, listing: listing.coordinate, now: now() }));
     if (already) {
       await h.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
       if (have(already.receipt.event, "", listing.title)) return;
     }
 
-    const w = await openWallet(h);
+    const w = await walletSoon;
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
-    // Unread, nothing is sold: what was begun, or paid of it, could be paid for twice.
-    const settings = await h.pay.settings().catch((err: unknown) => ({ limitSats: PAY_LIMIT.default, orders: null, err }));
+    const settings = await settingsSoon;
     limit = { sats: settings.limitSats, at: Date.now() };
     /**
      * In VR a purchase is held to the limit a payment has, by its whole price: what was paid of it already doesn't
@@ -350,6 +361,7 @@ export function createVrHandler(deps: {
     if (tooDear(plan.totalSats, !!open || plan.legs.some((leg) => leg.status === "settled"))) return;
     holdToListing(plan, listing, { client: "", ...(me ? { buyer: me } : {}), fee: policy.fee });
 
+    const sellerSoon = h.pay.profile(listing.seller).catch(() => ({ name: "" }));
     // What each unpaid part costs to send, from the mint: before anything is spent, and before anything is shown.
     if (w.state().mints.length === 0) return refuse(id, "You have no ecash wallet yet. Add a mint on BitLogin's own page first.");
     const due = plan.legs.filter((leg) => leg.status !== "settled");
@@ -368,7 +380,7 @@ export function createVrHandler(deps: {
     if (mint) fees += await w.mintFees(mint, due.map((leg) => leg.sats));
     const free = mint ? w.free(mint) : 0;
     if (owed > 0 && free < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(free)}${w.balance() > free ? ` that ${host(mint!)} can use for it` : ""}. Add sats, then ask again.`);
-    const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
+    const seller = await sellerSoon;
     const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const, paid: known.paid } : {}) };
     return deps.say({
       t: "confirm",

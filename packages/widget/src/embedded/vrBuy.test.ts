@@ -21,6 +21,7 @@ import { CONFIRM_LIMITS, createVrFetchGuard } from "./vrWay.js";
 import { ownerListTemplate, readOwnerList } from "./guests.js";
 import { prepareAsked } from "./policy.js";
 import { createServer } from "node:http";
+import { appendFileSync } from "node:fs";
 
 const SITE = "https://w1.bitblocks.network";
 const pressGuard = () => new Promise((done) => setTimeout(done, CONFIRM_LIMITS.guardMs + 60));
@@ -160,8 +161,63 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       listed.set(made.coordinate, made.event);
       return made.coordinate;
     };
-    return { ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
+    return { h, ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
   };
+
+  /**
+   * How long a purchase takes in VR is how many answers are waited for one after another: every one is given the same
+   * delay here, and the longest row of them that don't overlap is counted. Never milliseconds, which a busy machine
+   * stretches. With BITLOGIN_VR_TIME=<file> the times are written there, at 0, 100 and 200 ms an answer.
+   */
+  it.each(process.env.BITLOGIN_VR_TIME ? [0, 100, 200] : [100])("waits for few answers one after another, at %i ms each", async (ms) => {
+    const f = await frame(3000);
+    const listing = f.sell(`waits-${ms}-${Date.now()}`, 600);
+    type Wait = { name: string; from: number; to: number };
+    let log: Wait[] = [];
+    let t0 = 0;
+    const slow = <A extends unknown[], R>(name: (...a: A) => string, fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+      const from = performance.now() - t0;
+      await new Promise((done) => setTimeout(done, ms));
+      try {
+        return await fn(...a);
+      } finally {
+        log.push({ name: name(...a), from, to: performance.now() - t0 });
+      }
+    };
+    const slowed = (what: string, of: Record<string, any>) => {
+      for (const key of Object.keys(of)) if (typeof of[key] === "function" && key !== "auth") of[key] = slow(() => `${what} ${key}`, of[key]);
+    };
+    slowed("account", (f.h as any).pay);
+    slowed("wallet record", (f.h as any).ecash);
+    const inner = globalThis.fetch;
+    globalThis.fetch = slow((u: any, o?: any) => `${String(u?.url ?? u).startsWith(mint.url) ? "mint" : "shop"} ${o?.method ?? "GET"} ${new URL(String(u?.url ?? u)).pathname}`, (u: any, o?: any) => inner(u, o)) as typeof fetch;
+    /** The longest row of waits that don't overlap: always the next to end of those that begin after the last. */
+    const row = (waits: Wait[]) => {
+      const names: string[] = [];
+      let end = -1;
+      for (const one of [...waits].sort((a, b) => a.to - b.to)) if (one.from >= end) names.push(one.name), (end = one.to);
+      return names;
+    };
+    try {
+      t0 = performance.now();
+      const put = await f.ask({ t: "buy", listing });
+      const asked = performance.now() - t0;
+      const before = row(log.splice(0));
+      expect(put.t).toBe("confirm");
+      await pressGuard();
+      log = [];
+      t0 = performance.now();
+      const got = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
+      const paid = performance.now() - t0;
+      const after = row(log);
+      expect(got.t).toBe("bought");
+      if (process.env.BITLOGIN_VR_TIME) appendFileSync(process.env.BITLOGIN_VR_TIME, `${ms} ms: Buy to question ${Math.round(asked)} (${before.length} in a row), press to receipt ${Math.round(paid)} (${after.length} in a row)\n${ms === 100 ? `${before.join("\n")}\n---- press\n${after.join("\n")}\n` : ""}`);
+      expect(before.length, before.join("\n")).toBeLessThanOrEqual(8);
+      expect(after.length, after.join("\n")).toBeLessThanOrEqual(20);
+    } finally {
+      globalThis.fetch = inner;
+    }
+  }, 60_000);
 
   it("buys only at the press on its own confirm: the price as BitLogin read it, the order written first, the receipt kept, the phone told", async () => {
     const f = await frame(3000);
