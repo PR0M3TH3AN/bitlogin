@@ -1349,7 +1349,14 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       expect(await w.locator("[data-bitrelay-row] + p").innerText()).toBe("Free: 25 MB for files, 10 MB for your posts and settings, and more uploads a day. BitLogin uses the 10 MB right away. Worlds can use it soon.");
       // For a look by eye, only where a folder is named for it.
       const shots = process.env.BITLOGIN_SHOTS;
-      if (shots) await page.screenshot({ path: `${shots}/more-storage-offer.png`, fullPage: true });
+      // The mark that says they're signed in lies over the page for a second: the picture is of what it leaves.
+      if (shots) {
+        await page.waitForFunction(() => {
+          const mark = document.querySelector("bitlogin-auth")?.shadowRoot?.querySelector(".success-overlay");
+          return !mark || getComputedStyle(mark).opacity === "0";
+        });
+        await page.screenshot({ path: `${shots}/more-storage-offer.png`, fullPage: true });
+      }
       await w.locator('[data-bitrelay-offer] [data-action="bitrelay-begin"]').click();
       await w.locator("[data-bitrelay-confirm]").waitFor({ timeout: 30_000 });
       expect(await w.locator("[data-bitrelay-disclosure]").innerText()).toBe("BitRelay keeps your public key, the time and how the key came.\nNothing else.");
