@@ -50,6 +50,9 @@ export interface BitrelayPlan {
 }
 /** What a claim gives, as the person reads it. The uploads a day aren't named by number: BitRelay changes it. */
 export const storageWords = (liveBytes = 10_000_000): string => `25 MB for files, ${Math.round(liveBytes / 1_000_000)} MB for your posts and settings, and more uploads a day`;
+/** In the row's place, where there is nothing to press: who has it, and where BitRelay said nothing. */
+export const STORAGE_HAS = "Your account has more storage on BitRelay.";
+export const STORAGE_NO_ANSWER = "BitRelay didn't answer, so BitLogin can't say whether your account has more storage there. It asks again when you come back to this page.";
 /** Who can use the 10 MB today: BitRelay counts them only on a connection signed in as the account, as BitLogin's own are. */
 export const STORAGE_WHO = "BitLogin uses the 10 MB right away. Worlds can use it soon.";
 
@@ -124,6 +127,10 @@ export const memoryKey = (pubkey: string): string => `bitrelay-enroll:${pubkey}`
 /** What the account page shows. */
 export type EnrollView =
   | { t: "hidden" }
+  /** Claimed already: one line in the row's place says so. */
+  | { t: "has" }
+  /** No answer on a visit: one line in the row's place, so that a missing button isn't a riddle. */
+  | { t: "no-answer" }
   | { t: "offer"; once: boolean }
   | { t: "working" }
   | { t: "confirm"; disclosure: string; plan: BitrelayPlan; keySaved: boolean }
@@ -187,14 +194,18 @@ export class BitrelayEnroll {
 
   /** The account page was shown: is there anything to offer? */
   async check(): Promise<void> {
-    if (this.busy || this.view.t !== "hidden") return;
+    if (this.busy || (this.view.t !== "hidden" && this.view.t !== "no-answer")) return;
     this.busy = true;
     try {
       const memory = await this.memory();
-      if (memory.enrolled) return;
+      if (memory.enrolled) return this.show({ t: "has" });
       const answer = await this.call(BITRELAY_PATHS.usage);
-      if (answer.t === "enrolled") return await this.remember({ enrolled: true });
-      if (answer.t !== "not-enrolled") return; // quietly: the account is unaffected, and asked again on a later visit
+      if (answer.t === "enrolled") {
+        await this.remember({ enrolled: true });
+        return this.show({ t: "has" });
+      }
+      // The account is unaffected, and it is asked again on a later visit.
+      if (answer.t !== "not-enrolled") return this.show({ t: "no-answer" });
       if (memory.pending && this.deps.now() >= memory.pending.after) return await this.resume(memory.pending.policyVersion);
       this.show({ t: "offer", once: !memory.offered });
     } finally {
@@ -287,6 +298,6 @@ export class BitrelayEnroll {
   /** Closed: the row, as before. */
   close(): void {
     this.challenge = null;
-    this.show(this.view.t === "done" ? { t: "hidden" } : { t: "offer", once: false });
+    this.show(this.view.t === "done" ? { t: "has" } : { t: "offer", once: false });
   }
 }

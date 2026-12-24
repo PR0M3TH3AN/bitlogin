@@ -1396,6 +1396,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await page.waitForTimeout(2000);
       expect(calls.length).toBe(asked);
       expect(await w.locator("[data-bitrelay-row]").count()).toBe(0);
+      expect(await w.locator("[data-bitrelay-has]").innerText()).toBe("Your account has more storage on BitRelay.");
       // Every call: from BitLogin's own page, with a proof signed by the account for exactly that call, each once.
       expect(calls.map((c) => c.path)).toEqual(["/v1/me/usage", "/v1/enrollment/challenge", "/v1/enrollment/claim", "/v1/me/usage", "/v1/enrollment/challenge", "/v1/enrollment/claim"]);
       for (const c of calls) {

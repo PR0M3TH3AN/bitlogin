@@ -19,10 +19,10 @@ already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.
 ## What happens
 
 1. **The account page is shown.** BitLogin asks `GET /v1/me/usage`, which creates nothing.
-   - **Enrolled:** nothing is shown, and this device asks nothing again for that account.
+   - **Enrolled:** one line says that the account has it, and this device asks nothing again for that account.
    - **Not enrolled:** a one-time notice offers it, with "Not now". A lasting "Get more storage on BitRelay" row stays
      among the account's actions until it is claimed.
-   - **BitRelay offline or refusing:** nothing is shown, and the account is unaffected.
+   - **BitRelay offline or refusing:** one line says that it didn't answer, and the account is unaffected.
 2. **"See what it means".** BitLogin asks `POST /v1/enrollment/challenge` and shows BitRelay's disclosure exactly as
    given, with the allowance in words. Closing it registers nothing.
 3. **"Get more storage".** BitLogin sends `POST /v1/enrollment/claim` with `{challenge, setup}`.
