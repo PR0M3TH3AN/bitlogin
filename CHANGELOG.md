@@ -9,15 +9,8 @@ would plausibly want. Newest first.
 ## Unreleased · "Get more storage on BitRelay" says what it gives
 
 - The account page's button for BitRelay's free allowance names what is in it: 25 MB for files, 10 MB for posts and
-  settings, and more uploads a day, and says who can use the 10 MB so far. Its old comparison with an account that hasn't claimed was out of date, and is gone.
-  BitLogin's own page only: nothing to re-vendor.
-
-## Unreleased · A door opened by its address tells BitBrowser who is signed in
-
-- `/connect/#files`, `#wallet` and `#purchases` say it too, as the account page does, so BitBrowser closes its window to
-  the room there. Hosted pages only: nothing to re-vendor.
-- While a code or number for your phone is on screen, the page's title is `Code for your phone · BitLogin`, so BitBrowser
-  can open that window only then. On BitLogin's own pages only; a site's title is never touched.
+  settings, and more uploads a day, and says who can use the 10 MB so far. Its old comparison with an account that
+  hasn't claimed was out of date, and is gone. BitLogin's own page only: nothing to re-vendor.
 
 ## Unreleased · One press on the phone covers BitLogin inside VR and an application's permissions
 
@@ -32,6 +25,13 @@ would plausibly want. Newest first.
 - A name over 48 characters, a person's or an application's, was cut without a sign. It now ends in "…", in BitLogin's
   own windows and in what a site is told (`state().profile.name`). It is for showing: read the kind 0 note itself before
   you write a profile back.
+
+## Unreleased · A door opened by its address tells BitBrowser who is signed in
+
+- `/connect/#files`, `#wallet` and `#purchases` say it too, as the account page does, so BitBrowser closes its window to
+  the room there. Hosted pages only: nothing to re-vendor.
+- While a code or number for your phone is on screen, the page's title is `Code for your phone · BitLogin`, so BitBrowser
+  can open that window only then. On BitLogin's own pages only; a site's title is never touched.
 
 ## Unreleased · A button shows when a press on it counts
 
