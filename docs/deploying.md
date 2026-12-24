@@ -46,5 +46,10 @@ Files named after their content (`bitlogin-shared-<hash>.js`) may be kept for go
 pattern: that would also reach "not found", and a browser would keep missing a file that a rollback brings back. Everything
 with a fixed name (pages, `build.json`, `sw.js`, the workers, `bitlogin.js`) is asked for again each time, as before.
 
+A browser that keeps a file also keeps the headers it came with, so changed headers for these files need changed names.
+That happens by itself: the headers `vercel.json` gives them are part of the hash in the name (`headersInNames` in
+`packages/widget/vite.config.ts`). None of these files is ever started as a worker, where a file's own policy counts:
+`cryptoWorker.js`, `bitlogin-lock-keeper.js` and `bitlogin-speed.js` have fixed names.
+
 A rollback needs nothing more: the older deployment has its own files and its own rules, and its pages, never kept, name
 its own files. The deploy checks one hashed file, the fixed names, and the answer for a file that isn't there.

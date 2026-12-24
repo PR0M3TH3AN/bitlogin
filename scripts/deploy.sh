@@ -94,7 +94,9 @@ case "$(cache_of "$hashed")" in *immutable*) ;; *) refuse "deployed, but a brows
 for path in / /connect/ /signer/ /build.json /sw.js /vendor/bitlogin/bitlogin.js /vendor/bitlogin/cryptoWorker.js; do
   case "$(cache_of "$path")" in *max-age=0*must-revalidate*) ;; *) refuse "deployed, but $url$path may be kept by a browser." ;; esac
 done
-missing="$(curl -sS -m 20 -I "$url/vendor/bitlogin/bitlogin-shared-00000000.js" | tr 'A-Z' 'a-z' || true)"
-case "$missing" in *immutable*) refuse "deployed, but a browser may keep \"not found\" for good." ;; esac
+# With the status, so that a look that failed isn't taken for a good answer.
+gone=/vendor/bitlogin/bitlogin-shared-00000000.js
+if [ "$target" = preview ]; then missing="$(vercel curl "$gone" --deployment "$url" -- -sS -I 2>/dev/null | tr 'A-Z' 'a-z' || true)"; else missing="$(curl -sS -m 20 -I "$url$gone" | tr 'A-Z' 'a-z' || true)"; fi
+case "$missing" in *immutable*) refuse "deployed, but a browser may keep \"not found\" for good." ;; http*" 404"*) ;; *) refuse "deployed, but the answer for a missing file could not be read." ;; esac
 
 echo "DEPLOYED: $url is running $commit, built here"
