@@ -71,6 +71,58 @@ describe("what a menu page says before it is closed", () => {
   });
 });
 
+describe("a new release, on a page of BitLogin's own", () => {
+  beforeEach(() => (vi.resetModules(), void vi.useFakeTimers()));
+  afterEach(() => (vi.useRealTimers(), vi.unstubAllGlobals()));
+  const make = async (hidden: boolean) => {
+    const heard: Record<string, () => void> = {};
+    const reload = vi.fn();
+    const page: Record<string, unknown> = {};
+    page.top = page;
+    const document = { hidden, addEventListener: (_t: string, on: () => void) => (heard.seen = on), removeEventListener: () => delete heard.seen };
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("document", document);
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("navigator", { serviceWorker: { controller: {}, addEventListener: (_t: string, on: () => void) => (heard.release = on) } });
+    const holds = await load("holds.js");
+    await load("release.js");
+    return { holds, reload, release: () => heard.release!(), look: (now: boolean) => ((document.hidden = now), heard.seen?.()) };
+  };
+
+  it("loads it anew once it is hidden and nothing would be lost, and once only", async () => {
+    const { holds, reload, release, look } = await make(false);
+    let typed = true;
+    holds.typedWhile(() => typed);
+    release();
+    expect(reload).not.toHaveBeenCalled();
+    look(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).not.toHaveBeenCalled();
+    typed = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits two hours out of sight at the most, counted anew where it was seen, and for a payment as long as that takes", async () => {
+    const { holds, reload, release, look } = await make(true);
+    let paying = false;
+    holds.typedWhile(() => true);
+    holds.paysWhile(() => paying);
+    release();
+    await vi.advanceTimersByTimeAsync(110 * 60_000);
+    look(false);
+    look(true);
+    await vi.advanceTimersByTimeAsync(110 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    paying = true;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    paying = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
 /** A browser's history of one page: entries, `popstate` a moment after a move, and none past either end. */
 const fakeHistory = () => {
   const entries: unknown[] = [null];

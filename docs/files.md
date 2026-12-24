@@ -247,4 +247,5 @@ BitBrowser hides the page when its menu closes, and asks it `agents-holds/1` bef
 | nothing | closing it loses nothing |
 
 Never an amount, a name or a file. A half-typed password or PIN is not told. A new release of BitLogin loads a hidden
-page anew only when the answer is nothing.
+page anew only when the answer is nothing, or after two hours out of sight. For `paying` it always waits: a payment is
+over five minutes after its press at the latest.

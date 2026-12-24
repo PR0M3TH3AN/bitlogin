@@ -147,10 +147,11 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       expect((await path(page)).at(-1)).toBe("Upstairs");
 
       // A file on its way is "sending". Back waits for it, and the folder on screen stays.
-      for (const relay of relays) relay.eoseDelayMs = 3000;
+      for (const relay of relays) relay.eoseDelayMs = 4000;
       await page.locator("#files-input").setInputFiles({ name: "Garden sketch.txt", mimeType: "text/plain", buffer: Buffer.from("a sketch") });
       await page.locator("#files-busy").waitFor({ state: "visible", timeout: 10_000 });
       expect(await holds(page)).toBe("sending");
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, "menu-files-sending-1104.png") });
       // Twice, with no press between: a browser skips the steps of a page that adds one to trap its visitor.
       for (let i = 0; i < 2; i++) expect(await back(page)).toBe(0);
       expect(await holds(page)).toBe("sending");
@@ -181,6 +182,11 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await expect.poll(async () => (await path(page)).length).toBe(1);
       await shots(page, "list");
       expect(page.url()).toBe(address);
+      // Long names, and more of them than fit.
+      await folder("Photographs from the long weekend at the lake house with everybody, sorted by day and by who took them");
+      await folder("Averyveryverylongnamewithoutasinglespaceinitthatcannotbebrokenanywhereatallexceptinthemiddle");
+      for (const called of ["Drawings", "Music", "Receipts"]) await folder(called);
+      await shots(page, "long-names");
       expect(wrong).toEqual([]);
 
       // The same page without the menu's address is as it was.
