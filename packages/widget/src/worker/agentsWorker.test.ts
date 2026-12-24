@@ -157,7 +157,7 @@ async function signerAt(site: string, account: Uint8Array) {
 }
 
 /** The person's own computer, reading what is for it, and answering as its helper does. */
-function computerOf(account: Uint8Array, ends = now() + 90 * 86400) {
+function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BITRELAY]) {
   const me = new NostrSigner(account);
   const key = new NostrSigner(generatePrivateKey());
   const got: { kind: number; tags: string[][]; content: string; id: string; pubkey: string }[] = [];
@@ -165,7 +165,7 @@ function computerOf(account: Uint8Array, ends = now() + 90 * 86400) {
     kind: COMPUTERS_KIND,
     created_at: now(),
     tags: [["d", COMPUTERS_D], ["expiration", String(ends)]],
-    content: me.nip44Encrypt(me.getPublicKey(), JSON.stringify({ v: 1, computers: [{ pubkey: key.getPublicKey(), name: "Laptop", relays: [BITRELAY], addedAt: now() }], forgotten: [] }))
+    content: me.nip44Encrypt(me.getPublicKey(), JSON.stringify({ v: 1, computers: [{ pubkey: key.getPublicKey(), name: "Laptop", relays, addedAt: now() }], forgotten: [] }))
   };
   bitrelay.put(me.signEvent(record));
   const say = (verb: string, content: unknown, answers: string) => {
@@ -287,7 +287,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     await w.ask("siteYesList");
     // The very note one relay took: signed once, and no newer than it was.
     const last = other.events.filter((e) => tag(e, "d") === SITE_YES_D).at(-1)!;
-    for (const r of more) expect(r.events.filter((e) => tag(e, "d") === SITE_YES_D).map((e) => e.id)).toEqual([last.id]);
+    for (const r of more) await vi.waitFor(() => expect(r.events.filter((e) => tag(e, "d") === SITE_YES_D).map((e) => e.id)).toEqual([last.id]), { timeout: 8000 });
   }, 60_000);
 
   it("isn't kept where every relay turned it down, and nothing says it was", async () => {
@@ -320,5 +320,11 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     const theirs = await worker([other, ...more]);
     expect((await theirs.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", importKey: bytesToHex(account) })).error ?? "").toBe("");
     expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: true });
+    // As the browser tests have it, where BitLogin itself is on this machine: a computer whose relays are on it too.
+    const near = generatePrivateKey();
+    computerOf(near, now() + 90 * 86400, [other.url]);
+    const nearby = await worker([other, ...more]);
+    expect((await nearby.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", importKey: bytesToHex(near) })).error ?? "").toBe("");
+    expect((await nearby.ask("siteYesList")).result).toMatchObject({ computers: true });
   }, 90_000);
 });

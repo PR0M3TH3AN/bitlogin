@@ -49,7 +49,8 @@ import {
   verifyNostrEvent,
   buildNostrconnectUri,
   listenForNostrconnect,
-  type NostrEvent
+  type NostrEvent,
+  isAllowedRelayUrl
 } from "@bitlogin/core/nostr";
 import { hmacSha256, getPublicKeyHex, base64urlToBytes, wipe, generatePrivateKey, randomBytes, bytesToHex, getConversationKey } from "@bitlogin/core/crypto";
 import {
@@ -763,7 +764,7 @@ async function agentComputers(signer: NostrSigner): Promise<Computer[] | null> {
     // "None" only at BitRelay's word, where BitPortal always writes it: another relay may simply not have it.
     if (!newest) return found.outcomes.some((o) => o.responded && o.relayUrl === BITRELAY_KEEPS) ? [] : null;
     // Relays on this machine only where BitLogin itself runs on it (its tests).
-    return readComputers(JSON.parse(signer.nip44Decrypt(me, newest.content)), isLocalAddress(selfOrigin()) ? (url) => cleanRelays([url])[0] ?? "" : undefined);
+    return readComputers(JSON.parse(signer.nip44Decrypt(me, newest.content)), isLocalAddress(selfOrigin()) ? (url) => (typeof url === "string" && isAllowedRelayUrl(url) ? url : "") : undefined);
   } catch {
     return null;
   } finally {
@@ -3797,8 +3798,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const yeses = read?.yeses ?? (await keptYeses(signer))?.yeses ?? {};
       if (read?.newest && read.without.length) {
         // The newest word, as it was signed, to those that missed it: a yes taken back at one relay ends at the others.
+        // The answer doesn't wait for it: a phone signing a device in is waiting for that.
         const pool = readPool(read.without);
-        await pool.publishAll(read.newest, 2500).catch(() => []).finally(() => pool.closeAll());
+        void pool.publishAll(read.newest, 6000).catch(() => []).finally(() => pool.closeAll());
       }
       return { read: read !== null, computers: computers && computers.length > 0, sites: AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 })) };
     }

@@ -222,13 +222,19 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
         await win.waitForTimeout(1200);
         await win.locator("#allow-family").click();
         await heard(page, (m) => m.t === "state" && m.unlocked);
+        // The next question opens a window of the same name: a press while this one is still closing would only reuse it.
+        await expect.poll(() => win.isClosed(), { timeout: 20_000 }).toBe(true);
       }
       expect(await ask(page, { t: "state" })).toMatchObject({ unlocked: true, agents: true, pubkey: account.me.getPublicKey() });
       // Before the yes nothing is told and nothing goes.
       expect(await ask(page, { t: "agents" })).toMatchObject({ t: "refused", why: "not-allowed" });
 
       const asked = async () => {
-        const [win] = await Promise.all([context.waitForEvent("page"), page.click("#allow")]);
+        const [win] = await Promise.all([context.waitForEvent("page"), page.click("#allow")]).catch(async (err) => {
+          // No window: what the world was told instead, by kind and reason alone.
+          const told = await page.evaluate(() => [(window as any).windows, ...(window as any).heard.map((m: any) => [m.t, m.id, m.why, m.words])]);
+          throw new Error(`No window opened. The world heard: ${JSON.stringify(told)}`, { cause: err });
+        });
         await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
         expect(await win.locator("#confirm-title").innerText()).toBe(AGENTS_WORDS.line);
         expect(await win.locator("#confirm-warning").innerText()).toBe(AGENTS_WORDS.small);
@@ -282,6 +288,7 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
       await ask(page, { t: "want", family: FAMILY });
       const pair = await untilAsked(phone, headset, page);
       // Said before the press that gives it.
+      expect(await pair.locator("#ask-agents").isVisible(), "the line is shown").toBe(true);
       expect(await pair.locator("#ask-agents-line").innerText()).toBe(AGENTS_WORDS.line);
       expect(await pair.locator("#ask-agents-small").innerText()).toBe(AGENTS_WORDS.small);
       await pair.waitForTimeout(1000);
