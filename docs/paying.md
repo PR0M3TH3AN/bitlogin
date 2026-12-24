@@ -233,8 +233,6 @@ it, which a `buy` or opening Purchases does.
   connection, a visitor's own issuers, refunds in the interface.
 - **The floor's screen** is not in a browser test: the rule is tested, the
   words that say it are not.
-- **Buying with no ecash wallet** stops with "Open my wallet". The
-  purchase is asked for again from the site afterwards.
 - **LUD-06's check of the invoice's description** against the address's
   metadata is not made. The amount is checked, which is what stops an
   overcharge. Left so on purpose (2026-12-09): the invoice comes from the same
@@ -544,3 +542,19 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
   for the foot, the foot doesn't stay, and Pay says to make the window larger.
 - **For a page that shows the panel (PY15):** a `max-height` on BitLogin's frame is enough. Give it at least 200 px. The
   panel goes on asking for the height of all its content.
+
+## PY18. Too few sats: "Add sats" knows what is missing (2026-12-24)
+
+- **Where the wallet holds too little, the question says how much is missing** and offers "Add sats" in place of Pay. The
+  site isn't answered meanwhile.
+- **The wallet opens on "Add sats" with that sum filled in:** the parts still to be paid, the most their routing can cost,
+  and what the mint takes for itself (NUT-02), less what that mint holds free. It is worked out there from the mint's own
+  answer, and again for another mint where one is chosen. The person may change it. What is left over stays theirs.
+- **With no wallet yet** a mint is chosen first. The question can only guess until then: it says "about", and guesses
+  rather too much. A mint that doesn't answer is guessed for in the same way.
+- **Once the sats have arrived, the purchase comes back by itself,** read afresh: the plan, the mint's quotes and what is
+  held. Nothing is paid without the press on Pay. The wallet's way back says "Back to what you're buying".
+- **Only the mint that pays is counted.** Every part is paid from one mint, so sats at another can't be used for it.
+- Something bought elsewhere is found through its service with no name. Purchases reads it from the seller's own signed
+  listing, withdrawn or not, and keeps it with the receipt.
+- The sum is `whatIsMissing` in `packages/widget/src/pay/missing.ts`.

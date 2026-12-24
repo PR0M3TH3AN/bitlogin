@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · "Add sats" knows what a purchase is missing
+
+- A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
+  what sending costs included, and leads back to the purchase once they have arrived. The site keeps waiting for its
+  answer. Nothing is paid without the person's press (docs/paying.md PY18).
+- What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.
+- Purchases names something that was bought elsewhere by its seller's own listing.
+- Nothing for a site to change.
+
 ## Unreleased · A comment in a world can go straight to the person's agents
 
 - A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of

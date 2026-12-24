@@ -132,6 +132,10 @@ function exactly(wallet: CashuWallet, need: number, have: EcashProof[]) {
   }
 }
 
+/** The most proofs one sum is added as, and the most a split leaves: one of each size, for as much as can be added at once. */
+const ADDED_PROOFS = 20;
+const KEPT_PROOFS = 32;
+
 /** How long a mint is waited for when it is asked how a payment ended. */
 const ENDED_WAIT_MS = 10_000;
 
@@ -674,6 +678,23 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     balance: (mint?: string): number => (mint ? balanceAt(mint) : sumProofs(state.tokens.flatMap((token) => token.proofs))),
     /** Of the balance, the sats a mint holds for a payment whose end isn't known: no other payment can use them. */
     waiting: (mint?: string): number => (mint ? [mint] : [...waiting.keys()]).reduce((sum, one) => sum + sumProofs(waitingAt(one)), 0),
+    /** What one mint holds that a payment can use now: its balance, without what waits on an earlier payment. */
+    free: (mint: string): number => sumProofs(freeAt(mint)),
+    /**
+     * The most a mint takes for itself when these sums are paid from it one after another: for the split before each,
+     * and for what each spends. 0 at a mint that charges nothing for that. `adding`: sats are to be added first, so
+     * there will be more proofs than now. Asks the mint for its keys at most, and spends nothing.
+     */
+    async mintFees(mint: string, sums: readonly number[], adding = false): Promise<number> {
+      const wallet = await at(mint).catch((err) => {
+        throw mintError(err);
+      });
+      const each = (proofs: number): number => Number(wallet.getFeesForKeyset(proofs, wallet.keysetId));
+      const held = freeAt(mint);
+      // The first split may take everything held, older keys included. What it leaves is at most one proof of each size.
+      const first = (held.length ? wallet.getFeesForProofs(held).toNumber() : 0) + (adding ? each(ADDED_PROOFS) : 0);
+      return sums.reduce((sum, sats, i) => sum + (i === 0 ? first : each(KEPT_PROOFS)) + each(Math.floor(Math.log2(Math.max(1, sats))) + 2), 0);
+    },
     /** Sats of payments nobody knew the end of, found paid since this wallet was made: they have left it. */
     settled: (): number => settledSats,
     balances: (): { mint: string; sats: number }[] => [...new Set([...state.mints, ...state.tokens.map((token) => token.mint)])].map((mint) => ({ mint, sats: balanceAt(mint) })),

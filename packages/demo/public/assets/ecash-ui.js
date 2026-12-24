@@ -34,10 +34,13 @@ let wallet = null;
  *   name     the name in their own profile, for the note that goes with a tip, where they have one
  *   request  where a site asked to be paid: { site, invoice }, or to send a tip: { site, tip: { to?, sats } }.
  *            Then `done` is called once, with the answer.
+ *   buying   { title, parts? }: something is being bought, and closing the wallet goes back to it. With `parts`, what is
+ *            still to be paid, the wallet opens on "Add sats" with what is missing filled in, and goes back by itself
+ *            once it has arrived
  *   closed   () => void: a request is put away with nothing said, since whether it was paid isn't known
  *   done     ({ invoice, preimage? } | null) for a request; () for the wallet opened on its own, when Back is pressed at home
  */
-export async function openEcash({ worker, name = "", resize, request, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work }) {
+export async function openEcash({ worker, name = "", resize, request, buying, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work }) {
   if (request) request = { ...request };
   /** A local copy of BitLogin may ask a lightning address on this machine. The real address never does. */
   const local = /^(?:localhost|127(?:\.[0-9]{1,3}){3}|10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})$/u.test(location.hostname);
@@ -63,6 +66,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     $("ecash-error").hidden = !text;
   };
   let current = "loading";
+  /** The screens that lead back to a purchase in one press. */
+  const LEAVES = buying?.parts ? ["home", "setup", "fund"] : ["home", "setup"];
   /** When the person last pressed to go to another screen of the wallet: an add finishing behind leaves them there. */
   let movedAt = 0;
   document.addEventListener(
@@ -122,7 +127,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     error("");
     if (name === "setup") void loadPicks();
     $("ecash-nav").hidden = name === "loading" || name === "confirm" || name === "done" || (name === "home" && !!request) || (name === "setup" && !!request);
-    $("ecash-back").textContent = name === "home" || name === "setup" ? "Back to your account" : "Back to the wallet";
+    $("ecash-back").textContent = buying && LEAVES.includes(name) ? "Back to what you're buying" : name === "home" || name === "setup" ? "Back to your account" : "Back to the wallet";
     if (name !== "fund") stopPolling();
     $("ecash-retry").hidden = !trouble;
     if (trouble) $("ecash-nav").hidden = false;
@@ -163,6 +168,19 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       .state()
       .tokens.filter((token) => token.event.startsWith("local:"))
       .reduce((sum, token) => sum + token.proofs.reduce((n, proof) => n + proof.amount, 0), 0);
+  const drawFundMints = () => {
+    const { mints } = wallet.state();
+    $("ecash-fund-mint").replaceChildren(
+      ...mints.map((mint) => {
+        const option = document.createElement("option");
+        option.value = mint;
+        option.textContent = host(mint);
+        return option;
+      })
+    );
+    $("ecash-fund-mint").hidden = mints.length < 2;
+    document.querySelector('label[for="ecash-fund-mint"]').hidden = mints.length < 2;
+  };
   const home = () => {
     const state = wallet.state();
     if (state.mints.length === 0 && !checking) return show("setup");
@@ -209,16 +227,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
         return row;
       })
     );
-    $("ecash-fund-mint").replaceChildren(
-      ...state.mints.map((mint) => {
-        const option = document.createElement("option");
-        option.value = mint;
-        option.textContent = host(mint);
-        return option;
-      })
-    );
-    $("ecash-fund-mint").hidden = state.mints.length < 2;
-    document.querySelector('label[for="ecash-fund-mint"]').hidden = state.mints.length < 2;
+    drawFundMints();
     $("ecash-limit").value = String(limit());
     // Whether the seed is used here at all (docs/ecash-seed-counter.md, rule 3a), and restore, at a press only.
     const here = wallet.seedHere();
@@ -571,7 +580,6 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     }
   };
   $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish({ declined: true }) : home());
-  $("ecash-pay-fund").onclick = () => show("fund");
 
   /** Add a mint, once it has answered as one, and go on to what the person came for. */
   const useMint = async (address, controls) => {
@@ -580,7 +588,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     try {
       await wallet.addMint(address);
       $("ecash-mint").value = "";
-      request ? await goOn() : home();
+      await carryOn();
       // What the new mint can be (seeded, relay-kept, or never restorable), learned behind the screen as at opening.
       if (!request) void learnSeeded().catch(() => {});
     } catch (err) {
@@ -663,6 +671,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
           const stillHere = () => movedAt < shownAt;
           const added = () => {
             if (request || funding !== mine || !stillHere()) return;
+            if (buying?.parts) return void ($("ecash-fund-status").textContent = `Added ${sats(mine.amount)}. Going back to what you're buying.`);
             home();
             $("ecash-note").textContent = `Added ${sats(mine.amount)}. Sending to your relays.`;
           };
@@ -689,6 +698,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
           stopPolling();
           if (request) return void goOn();
           if (!stillHere()) return;
+          // Back to the purchase, which reads what is held afresh. Nothing is paid there without a press.
+          if (buying?.parts) return finish();
           // Said below, as added: not a second time as arrived.
           wallet.arrived();
           arrivedLine = "";
@@ -758,15 +769,50 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     busy(e.target, false);
   };
 
-  const openFund = () => {
+  /** Which working out of the missing sum is the newest: an earlier one writes nothing. */
+  let summing = 0;
+  /**
+   * Fill in what is missing for `parts`, from the mint's own answer, and say how it comes to that. A number the person
+   * typed stays. Another mint chosen: worked out again for that one.
+   */
+  const fillMissing = async (parts, title, at) => {
+    const turn = ++summing;
+    const why = $("ecash-fund-why");
+    why.hidden = false;
+    why.textContent = "Working out how many sats are missing.";
+    const need = await lib.whatIsMissing(wallet, parts, at);
+    if (turn !== summing || current !== "fund" || funding) return;
+    if (need.mint) $("ecash-fund-mint").value = need.mint;
+    const what = title || "This payment";
+    const costs = `${need.price.toLocaleString()} and ${need.sure ? "up to" : "about"} ${need.costs.toLocaleString()} for sending`;
+    if (!typed) $("ecash-fund-amount").value = need.sats ? String(need.sats) : "";
+    why.textContent = !need.sats
+      ? `You hold enough for ${title || "this payment"} now.`
+      : `${what} needs ${costs}. ${need.free ? `You hold ${need.free.toLocaleString()} there, so ` : ""}${need.free ? "" : "So "}${need.sure ? "" : "about "}${sats(need.sats)} ${need.sats === 1 ? "is" : "are"} missing. You can change the sum. What is left over stays yours.`;
+  };
+  let typed = false;
+  const openFund = (parts, title) => {
+    summing++;
+    typed = false;
+    drawFundMints();
+    $("ecash-fund-why").hidden = true;
+    $("ecash-fund-amount").oninput = () => (typed = $("ecash-fund-amount").value !== "");
+    $("ecash-fund-mint").onchange = parts ? () => void fillMissing(parts, title, $("ecash-fund-mint").value) : null;
     $("ecash-fund-form").hidden = false;
     $("ecash-invoice").hidden = true;
     $("ecash-fund-amount").value = "";
     $("ecash-invoice-copy").textContent = "Copy invoice";
     show("fund");
+    if (parts) void fillMissing(parts, title);
   };
-  $("ecash-go-fund").onclick = openFund;
-  $("ecash-pay-fund").onclick = openFund;
+  $("ecash-go-fund").onclick = () => openFund(buying?.parts, buying?.title);
+  $("ecash-pay-fund").onclick = () => openFund(quoted ? [{ invoice: quoted.invoice, sats: quoted.amount }] : undefined);
+  /** What the wallet was opened for, once it is ready: a site's request, what is missing for a purchase, or itself. */
+  const carryOn = async () => {
+    if (request) return goOn();
+    if (buying?.parts && wallet.state().mints.length > 0) return openFund(buying.parts, buying.title);
+    home();
+  };
   $("ecash-go-receive").onclick = () => show("receive");
   $("ecash-go-pay").onclick = () => {
     $("ecash-pay-invoice").value = "";
@@ -778,6 +824,7 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
     // The wallet couldn't be opened: Close leaves it.
     if (current === "done" && trouble) return finish(undefined);
     if (current === "home" || (current === "setup" && wallet.state().mints.length === 0)) return finish(request ? null : undefined);
+    if (buying && LEAVES.includes(current)) return finish();
     if (request) return void goOn();
     home();
   };
@@ -845,7 +892,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       // The wallet opened by the person: what this browser held is on screen at once, marked as being checked.
       // A read on this device: not waited for past five seconds, so one that hangs doesn't hold up the wallet itself,
       // which has a minute of its own (2026-12-22: the two together were two minutes of "Opening your wallet.").
-      const peeked = await Promise.race([wallet.peek().catch(() => null), new Promise((done) => setTimeout(() => done(null), 5000))]);
+      // Not where it opens on what is missing for a purchase: that is worked out once the wallet is read.
+      const peeked = buying?.parts ? null : await Promise.race([wallet.peek().catch(() => null), new Promise((done) => setTimeout(() => done(null), 5000))]);
       if (peeked && peeked.mints.length > 0) {
         checking = true;
         home();
@@ -910,12 +958,8 @@ export async function openEcash({ worker, name = "", resize, request, done, clos
       checking = true;
       home();
     } else show("loading");
-    if (!(await opened())) return;
-    if (request) await goOn();
-    else home();
+    if (await opened()) await carryOn();
   };
 
-  if (!(await opened())) return;
-  if (request) await goOn();
-  else home();
+  if (await opened()) await carryOn();
 }

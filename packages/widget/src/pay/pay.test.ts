@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
-import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
+import { belongsTo, bestReceipt, cleanCoordinate, localService, nameOfListing, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { EcashError } from "../ecash/wallet.js";
 import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
@@ -148,6 +148,13 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     // A listing whose price is divided between several people says so, and is not sold while that isn't built.
     const split = service.listing({ d: "shared-thing", priceSats: 1000, tags: [["nswp:share", made.seller.getPublicKey(), "9000"], ["nswp:share", "client", "1000"]] });
     expect(readListing(split.event, split.coordinate, services)).toMatchObject({ shared: true, nswp: true });
+    // What it is called, for something bought already: whoever sells it, and of no note but that listing as signed.
+    expect(nameOfListing(made.event, made.coordinate)).toBe("Season pass");
+    const inWords = made.seller.signEvent({ kind: 30078, created_at: 1_800_000_000, tags: [["d", "a-poem"], ["status", "withdrawn"]], content: JSON.stringify({ title: "A poem" }) });
+    expect(nameOfListing(inWords, `30078:${made.seller.getPublicKey()}:a-poem`)).toBe("A poem");
+    expect(nameOfListing({ ...inWords, content: JSON.stringify({ title: "Another" }) }, `30078:${made.seller.getPublicKey()}:a-poem`)).toBe("");
+    expect(nameOfListing(made.event, `30078:${made.seller.getPublicKey()}:other`)).toBe("");
+    expect(nameOfListing(null, made.coordinate)).toBe("");
     // Not for the real service's list, not under another coordinate, and not once a word is changed.
     expect(readListing(made.event, made.coordinate)).toBeNull();
     expect(readListing(made.event, `30078:${"ef".repeat(32)}:season-pass`, services)).toBeNull();
