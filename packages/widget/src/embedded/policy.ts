@@ -23,6 +23,9 @@ import { isLookNote, type LookNote } from "./look.js";
 import { readCarried, type CarryRefusal } from "./carry.js";
 import { cleanFileName } from "../drive/tree.js";
 import { cleanMore, type WorldMore } from "./follows.js";
+import { AGENTS_LIMITS, COMMENT_ID, HANDLE as AGENT_HANDLE, mayCommentToAgents, type SessionsForWorld } from "./agents.js";
+import type { CommentState } from "../worker/agentsLine.js";
+import type { AgentsRefusal } from "../worker/protocol.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
 import { readFamily } from "./family.js";
 export { WORLD_MORE } from "./follows.js";
@@ -376,6 +379,14 @@ export type SignerRequest =
   | { t: "sessionsAuth"; id: string; relay: string; challenge: string }
   /** Messages signing in to a relay that asked (docs/message-relay-sign-in.md): the signer builds the 22242. */
   | { t: "messagesAuth"; id: string; relay: string; challenge: string }
+  /**
+   * A comment straight to the person's own agents (NSWP-19; embedded/agents.ts), for a world on BitLogin's list: the
+   * sessions there are; the yes asked for, on BitLogin's own page; one comment sent; and where comments stand.
+   */
+  | { t: "agents"; id: string }
+  | { t: "agentsAllow"; id: string }
+  | { t: "agentsSend"; id: string; to: string; comment: object; points?: number }
+  | { t: "agentsComments"; id: string; ids: string[] }
   | { t: "sessionsSeal"; id: string; to: string; text: string; replyTo?: string }
   | { t: "sessionsOpen"; id: string; event: unknown }
   /** Sign the list of where their messages reach them, naming these relays. */
@@ -406,6 +417,8 @@ export type SignerReply =
       more?: WorldMore[];
       /** What a world can ask this signer to be let do, by name, said locked or unlocked: so it asks for nothing there is no question for. */
       offers?: WorldMore[];
+      /** This world can send comments to the person's agents, once they said yes (embedded/agents.ts): `agents` is a request here. */
+      agents?: true;
       /** Way 2: this headset holds a key of its own; its passes come with the account's grant (`device` in `signed`). */
       device?: true;
       /** VR way, chosen at the pairing: what the world's kit may draw in VR from this frame's answers. */
@@ -477,13 +490,23 @@ export type SignerReply =
   | { t: "sessionsSealed"; id: string; message: SessionsMessage; seals: [NostrEvent, NostrEvent] }
   /** Answers `sessionsOpen`: a message of the threads. Anything else is refused, with `why: "not-sessions"` where it was a wrap but not theirs. */
   | { t: "sessionsMessage"; id: string; message: SessionsMessage }
+  /** Answers `agents`: the person's computers and the sessions on them that take a comment. */
+  | ({ t: "agents"; id: string } & SessionsForWorld)
+  /** Answers `agentsAllow`: this world may, by the person's own yes. */
+  | { t: "agents-allowed"; id: string }
+  /** Answers `agentsSend`: the comment's id, and where it stands. */
+  | { t: "agents-sent"; id: string; comment: CommentState }
+  /** Answers `agentsComments`: those this world sent from this browser, where each stands. */
+  | { t: "agents-comments"; id: string; comments: CommentState[] }
+  /** Said by itself: the list, or a comment's step, has changed. Says nothing else. */
+  | { t: "agents-changed" }
   /** Answers `unwrap`: the message that was inside. */
   | { t: "message"; id: string; message: ReadMessage }
   /** Answers `find`: the `d` of this world's save in that slot. */
   | { t: "found"; id: string; d: string }
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
   | { t: "standing"; id: string; open: boolean }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
@@ -611,6 +634,11 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "unwrap" && d.event && typeof d.event === "object") return { t: "unwrap", id: d.id, event: d.event };
   if (d.t === "messagesAuth" && typeof d.relay === "string" && d.relay.length <= 200 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
     return { t: "messagesAuth", id: d.id, relay: d.relay, challenge: d.challenge };
+  if (d.t === "agents" || d.t === "agentsAllow") return { t: d.t, id: d.id };
+  // Read whole by the worker, strictly: here only that there is one, and how many points it had.
+  if (d.t === "agentsSend" && typeof d.to === "string" && AGENT_HANDLE.test(d.to) && d.comment && typeof d.comment === "object" && (d.points === undefined || (typeof d.points === "number" && Number.isInteger(d.points) && d.points > 0)))
+    return { t: "agentsSend", id: d.id, to: d.to, comment: d.comment, ...(typeof d.points === "number" ? { points: d.points } : {}) };
+  if (d.t === "agentsComments" && Array.isArray(d.ids) && d.ids.length >= 1 && d.ids.length <= AGENTS_LIMITS.asked && d.ids.every((c) => typeof c === "string" && COMMENT_ID.test(c))) return { t: "agentsComments", id: d.id, ids: d.ids as string[] };
   if (d.t === "sessionsAuth" && typeof d.relay === "string" && d.relay.length <= 300 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
     return { t: "sessionsAuth", id: d.id, relay: d.relay, challenge: d.challenge };
   if (d.t === "sessionsSeal" && typeof d.to === "string" && HEX64.test(d.to) && typeof d.text === "string" && d.text.trim() !== "" && d.text.length <= 64_000 && (d.replyTo === undefined || (typeof d.replyTo === "string" && HEX64.test(d.replyTo))))
@@ -672,6 +700,8 @@ export type Asked =
   | { what: "post"; event: UnsignedForSite }
   /** Who the visitor follows, changed by one, as above. Done by the world's signer once the person said yes. */
   | { what: "follow"; add?: string; remove?: string }
+  /** Whether this one world may send comments to the person's agents: the yes is kept with the account, by BitLogin's page. */
+  | { what: "agents" }
   /**
    * A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. Where the world gave
    * the model's bytes, `files` are saved first, at the same press, and the note names where (itemAsk.ts).
@@ -805,6 +835,7 @@ function readAsked(input: unknown, world: string): Asked | null {
     const files = readFilesFor(event.tags, (a as { files?: unknown }).files);
     return files ? { what: "item", event, files } : null;
   }
+  if (a.what === "agents") return mayCommentToAgents(world) ? { what: "agents" } : null;
   if (a.what === "follow") {
     const f = a as { add?: unknown; remove?: unknown };
     const add = typeof f.add === "string" && HEX64.test(f.add) ? f.add : null;

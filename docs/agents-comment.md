@@ -1,0 +1,40 @@
+# A comment straight to the person's agents
+
+A spatial comment (NSWP-19) made in a world, sent to one of the person's own agent sessions by BitLogin itself. No agents
+page needs to be open in any browser. The person's computer can be off: the comment is delivered once, later, within seven
+days.
+
+Code: `embedded/agents.ts` (what is sealed and read), `worker/agentsLine.ts` (the connection), `worker/siteYes.ts` (the
+permission), `embedded/spatialComment.ts` (the comment, read strictly).
+
+## What a world on the list can ask
+
+The list is `AGENT_COMMENT_SITES`: exact addresses. `state` carries `agents: true` where these can be asked: a person is
+signed in, not a guest.
+
+| Ask | Answer |
+| --- | --- |
+| `{ t: "agents", id }` | `{ t: "agents", id, asOf, count, computers: [{ name, heard, sessions: [{ id, name, kind, state, lastUsed }] }] }` |
+| `{ t: "agentsAllow", id }` | `{ t: "agents-allowed", id }`, or `{ t: "asking", id }` first, then BitLogin's window |
+| `{ t: "agentsSend", id, to, comment, points? }` | `{ t: "agents-sent", id, comment: { id, step, again? } }` |
+| `{ t: "agentsComments", id, ids }` (at most 20) | `{ t: "agents-comments", id, comments: [{ id, step, again? }] }` |
+
+`{ t: "agents-changed" }` comes by itself when the list or a comment's step has changed. It says nothing else: ask again.
+
+- `id` of a session is a handle made for that site. It is the same each time there, and different at any other site.
+- `agents` answers at once with what is known, then `agents-changed` follows as computers answer.
+- `to` is a session's handle. `comment` is the whole NSWP-19 comment, whose `site` must be the world's own address.
+- A comment is never sent again by itself. A new press is a new comment with a new id.
+
+Refused with `why`: `not-allowed` (ask with `agentsAllow`, from a press), `unread` (relays couldn't be read now, never a
+no), `no-session`, `unreadable` (not a comment as NSWP-19 has it, or too large), `slow` (6 a minute, 60 an hour).
+
+## The permission
+
+"Send your comments to your agents": one yes for each exact address, kept sealed with the person's account (kind 30078,
+`d` `bitlogin-site-yes`), so it counts on every device. It is given only on BitLogin's own page: its window, the phone's
+Allow for a headset, or Sites you allowed. Never on a card a world draws, and never by a world's signer, which only reads
+it. Taking the site back ends it too. A device reads it again after five minutes, and after five seconds while it isn't
+given. Where no relay answers, the last word read counts for a day.
+
+It covers a comment and nothing else: the verb is fixed in the worker.

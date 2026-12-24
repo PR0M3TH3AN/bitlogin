@@ -4,6 +4,8 @@ import type { RebroadcastResult, RecoveryExportFile, ReplicaHealthResult } from 
 import type { AppPermissions } from "../embedded/permissions.js";
 import type { PairOffer } from "../embedded/pair.js";
 import type { Profile } from "../embedded/profile.js";
+import type { SessionsForWorld } from "../embedded/agents.js";
+import type { CommentState, SendRefusal } from "./agentsLine.js";
 import type { WorldMore } from "../embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "../embedded/messages.js";
 import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./sessionsRelay.js";
@@ -641,7 +643,12 @@ export interface Nip46NostrconnectAwaitResult {
  * carry the information -- the signer's interactive-approval URL arrives in
  * the middle of a still-pending connect call.
  */
+/** Why nothing was done for a world's comment. "unread": what it needs couldn't be read now, which is never a no. */
+export type AgentsRefusal = SendRefusal | "not-allowed" | "slow";
+
 export type WorkerNotification =
+  /** What a world was told of the person's agents, or of a comment it sent, has changed. Says nothing else. */
+  | { notify: "agents-changed" }
   | { notify: "nip46-auth-url"; url: string }
   /** Locked in another frame, through the lock-keeper (lockKeeper.ts): locked here too. */
   | { notify: "locked" }
@@ -871,6 +878,15 @@ export type WorkerActionMap = {
   sessionsSeal: [SessionsSealPayload, { message: SessionsMessage; seals: [NostrEvent, NostrEvent] }];
   sessionsOpen: [SessionsOpenPayload, { message: SessionsMessage } | { refused: OpenRefusal }];
   /** BitLogin's own account page only: the sessions relay set, or none. */
+  /** A comment straight to the person's agents (embedded/agents.ts): for the one site this signer serves, at the yes kept with the account. */
+  agentsSessions: [Record<string, never>, SessionsForWorld | { refused: AgentsRefusal }];
+  agentsComment: [{ to: string; comment: unknown; points?: number }, CommentState | { refused: AgentsRefusal }];
+  agentsComments: [{ ids: string[] }, { comments: CommentState[] } | { refused: AgentsRefusal }];
+  /** Whether that yes stands. `fresh`: relays are asked now. */
+  agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
+  siteYesList: [Record<string, never>, { read: boolean; sites: { site: string; on: boolean; at: number }[] }];
+  siteYesSet: [{ site: string; on: boolean }, { ok: boolean; accepted: number; of: number }];
   sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
   sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];
   driveLoad: [Record<string, never>, DriveState];

@@ -284,6 +284,7 @@ export class WorkerClient {
   onSignedOut: ((why: "storage-cleared") => void) | null = null;
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
+  onAgentsChanged: (() => void) | null = null;
   /** Locked in another frame, through the lock-keeper: locked here too. */
   onLocked: (() => void) | null = null;
 
@@ -352,6 +353,10 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "taken-back") {
         this.onTakenBack?.();
+        return;
+      }
+      if (maybeNotification.notify === "agents-changed") {
+        this.onAgentsChanged?.();
         return;
       }
       if (maybeNotification.notify === "ecash-sealed") {
@@ -622,6 +627,24 @@ export class WorkerClient {
   }
   sessionsOpen(payload: SessionsOpenPayload) {
     return this.call("sessionsOpen", payload);
+  }
+  agentsSessions() {
+    return this.call("agentsSessions", {});
+  }
+  agentsComment(payload: { to: string; comment: unknown; points?: number }) {
+    return this.call("agentsComment", payload);
+  }
+  agentsComments(ids: string[]) {
+    return this.call("agentsComments", { ids });
+  }
+  agentsAllowed(fresh?: boolean) {
+    return this.call("agentsAllowed", fresh ? { fresh } : {});
+  }
+  siteYesList() {
+    return this.call("siteYesList", {});
+  }
+  siteYesSet(site: string, on: boolean) {
+    return this.call("siteYesSet", { site, on });
   }
   sessionsRelayLoad() {
     return this.call("sessionsRelayLoad", {});

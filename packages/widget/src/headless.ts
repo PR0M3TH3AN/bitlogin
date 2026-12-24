@@ -34,6 +34,9 @@ import type { PaidPart, TriedPart } from "./pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
 import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignedWhat, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
+import type { SessionsForWorld } from "./embedded/agents.js";
+import type { CommentState } from "./worker/agentsLine.js";
+import type { AgentsRefusal } from "./worker/protocol.js";
 import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
 import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./worker/sessionsRelay.js";
@@ -82,6 +85,16 @@ export interface HeadlessSigner {
   onSignedOut(listener: (why: "storage-cleared") => void): void;
   /** The embedded signer: its grant was taken back elsewhere, heard while listening (`watchTakenBack`). */
   onTakenBack(listener: () => void): void;
+  /** What the world was told of the person's agents has changed (embedded/agents.ts). */
+  onAgentsChanged(listener: () => void): void;
+  agentsSessions(): Promise<SessionsForWorld | { refused: AgentsRefusal }>;
+  agentsComment(ask: { to: string; comment: unknown; points?: number }): Promise<CommentState | { refused: AgentsRefusal }>;
+  agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
+  /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
+  agentsAllowed(fresh?: boolean): Promise<boolean | null>;
+  /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
+  siteYesList(): Promise<{ read: boolean; sites: { site: string; on: boolean; at: number }[] }>;
+  siteYesSet(site: string, on: boolean): Promise<{ ok: boolean; accepted: number; of: number }>;
   /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
   watchTakenBack(on: boolean): Promise<void>;
   /**
@@ -512,6 +525,29 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         pubkey = null;
         listener(why);
       };
+    },
+    onAgentsChanged(listener) {
+      client.onAgentsChanged = listener;
+    },
+    async agentsSessions() {
+      return client.agentsSessions();
+    },
+    async agentsComment(ask) {
+      return client.agentsComment(ask);
+    },
+    async agentsComments(ids) {
+      return client.agentsComments(ids);
+    },
+    async agentsAllowed(fresh) {
+      return (await client.agentsAllowed(fresh)).allowed;
+    },
+    async siteYesList() {
+      await requirePubkey();
+      return client.siteYesList();
+    },
+    async siteYesSet(site, on) {
+      await requirePubkey();
+      return client.siteYesSet(site, on);
     },
     onTakenBack(listener) {
       client.onTakenBack = () => {

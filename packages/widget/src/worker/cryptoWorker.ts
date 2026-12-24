@@ -51,7 +51,7 @@ import {
   listenForNostrconnect,
   type NostrEvent
 } from "@bitlogin/core/nostr";
-import { getPublicKeyHex, base64urlToBytes, wipe, generatePrivateKey, randomBytes, bytesToHex, getConversationKey } from "@bitlogin/core/crypto";
+import { hmacSha256, getPublicKeyHex, base64urlToBytes, wipe, generatePrivateKey, randomBytes, bytesToHex, getConversationKey } from "@bitlogin/core/crypto";
 import {
   VaultSession,
   parseNwcUri,
@@ -89,6 +89,10 @@ import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievement
 import { buildRelayAuth, KnownSessions, loadSessionsRelay, openFromSession, saveSessionsRelay, sealToSession, SESSIONS_AUTH_LIMITS, SESSIONS_OPEN_LIMITS, SESSIONS_SEND_LIMITS, sessionsRelaySite, type SessionsRelaySetting } from "./sessionsRelay.js";
 import { buildMessageRelayAuth, buildMessageRelays, cleanMessageRelay, MESSAGE_AUTH_WORLD_LIMITS, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, WORLD_MORE, type WorldMore } from "../embedded/follows.js";
+import { AGENTS_LOOK_LIMITS, AGENTS_SEND_LIMITS, AGENT_COMMENT_SITES, COMMENT_ID, COMPUTERS_D, COMPUTERS_KIND, HANDLE, mayCommentToAgents, readComputers, type Computer } from "../embedded/agents.js";
+import { AgentsLine } from "./agentsLine.js";
+import { mergeSiteYeses, openSiteYeses, readSiteYeses, SITE_YES_D, SITE_YES_KIND, siteAllowed, siteYesRecord, YES_FRESH_SEC, YES_STANDS_SEC, type SiteYeses } from "./siteYes.js";
+import { familyOf } from "../embedded/publicSuffix.js";
 import { addNoAsk, loadNoAsk, noAskFor, removeNoAsk } from "./noAsk.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
 import { buildRoomPass, newestProfile, profileFromMetadata, type Profile } from "../embedded/profile.js";
@@ -672,6 +676,122 @@ async function sessionsSettingFor(signer: NostrSigner, fresh: boolean): Promise<
     pool.closeAll();
   }
 }
+// ---- A comment straight to the person's agents (embedded/agents.ts, agentsLine.ts, siteYes.ts)
+
+/** The yeses kept with the account, as last read, and when relays last said them. */
+let yesesHeld: { of: string; yeses: SiteYeses; readAt: number } | null = null;
+let agentsLine: { of: string; line: AgentsLine } | null = null;
+const YESES_KEPT = "bitlogin:site-yes:v1:";
+/** A site not allowed yet asks again this soon: the person may have just said yes on their phone. */
+const YES_AGAIN_SEC = 5;
+
+const yesRelays = (): string[] => [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12);
+
+async function keptYeses(signer: NostrSigner): Promise<{ yeses: SiteYeses; readAt: number } | null> {
+  const me = signer.getPublicKey();
+  if (yesesHeld?.of === me) return yesesHeld;
+  try {
+    const sealed = await store.get(YESES_KEPT + me);
+    const kept = sealed ? (JSON.parse(signer.nip44Decrypt(me, sealed)) as { readAt?: unknown }) : null;
+    const yeses = readSiteYeses(kept);
+    return yeses && typeof kept!.readAt === "number" ? { yeses, readAt: Math.min(kept!.readAt, Date.now() / 1000) } : null;
+  } catch {
+    return null;
+  }
+}
+async function keepYeses(signer: NostrSigner, yeses: SiteYeses, readAt: number): Promise<void> {
+  const me = signer.getPublicKey();
+  yesesHeld = { of: me, yeses, readAt };
+  await store.set(YESES_KEPT + me, signer.nip44Encrypt(me, JSON.stringify({ v: 1, agents: yeses, readAt }))).catch(() => {});
+}
+
+/** The yeses as the relays have them now, joined with what is held here. Null where none could be read. */
+async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: SiteYeses; at: number; answered: number } | null> {
+  const me = signer.getPublicKey();
+  const pool = readPool(urls);
+  try {
+    const found = await pool.queryQuorum({ kinds: [SITE_YES_KIND], authors: [me], "#d": [SITE_YES_D], limit: 2 }, 4000);
+    if (!found.respondedCount || session.signer !== signer) return null;
+    const read = openSiteYeses(signer, found.outcomes.flatMap((o) => o.events), Date.now() / 1000);
+    if (read === "unread") return null;
+    const had = (await keptYeses(signer))?.yeses ?? {};
+    const yeses = read === "none" ? had : mergeSiteYeses(had, read.yeses);
+    if (session.signer !== signer) return null;
+    await keepYeses(signer, yeses, Date.now() / 1000);
+    return { yeses, at: read === "none" ? 0 : read.at, answered: found.respondedCount };
+  } catch {
+    return null;
+  } finally {
+    pool.closeAll();
+  }
+}
+
+/** The site this signer serves, for a person: never a guest, nor a headset's own key, which isn't the person's. */
+function requireAgentsSite(): { signer: NostrSigner; site: string } {
+  const { signer } = requireUnlocked();
+  if (!session.signerOnly || !session.site || session.guest || session.deviceGrant || !mayCommentToAgents(session.site)) throw new Error("refused");
+  return { signer, site: session.site };
+}
+
+/** Whether that site may, by the account's own record. Null where it couldn't be read, and nothing read lately says so. */
+async function agentsAllowed(signer: NostrSigner, site: string, fresh = false): Promise<boolean | null> {
+  const now = Date.now() / 1000;
+  // A site, its family or everything taken back since ends the yes with it (docs/take-back.md).
+  const back = await seenTakenBack(signer.getPublicKey(), null, now);
+  const stands = (yeses: SiteYeses): boolean => siteAllowed(yeses, site) && !(back && (isTakenBack(back, site, yeses[site]!.at) || (!!familyOf(site) && isTakenBack(back, familyOf(site)!, yeses[site]!.at))));
+  const kept = await keptYeses(signer);
+  if (kept && !fresh && now - kept.readAt < (stands(kept.yeses) ? YES_FRESH_SEC : YES_AGAIN_SEC)) return stands(kept.yeses);
+  const read = await readYeses(signer);
+  if (read) return stands(read.yeses);
+  return kept && now - kept.readAt < YES_STANDS_SEC ? stands(kept.yeses) : null;
+}
+
+/** The person's computers, as BitPortal keeps them, from BitRelay and the person's own relays. */
+async function agentComputers(signer: NostrSigner): Promise<Computer[] | null> {
+  const me = signer.getPublicKey();
+  const pool = readPool([...new Set([BITRELAY_KEEPS, ...yesRelays()])]);
+  try {
+    const found = await pool.queryQuorum({ kinds: [COMPUTERS_KIND], authors: [me], "#d": [COMPUTERS_D], limit: 2 }, 4000);
+    const last = newestOwnRecord(found.outcomes.flatMap((o) => o.events), me, COMPUTERS_D, Date.now() / 1000);
+    // One nobody has renewed goes by its own date, also where a relay still has it: then no list was found.
+    const ends = Number(last?.tags.find((t) => t[0] === "expiration")?.[1] ?? Infinity);
+    const newest = last && ends > Date.now() / 1000 ? last : null;
+    // "None" only at BitRelay's word, where BitPortal always writes it: another relay may simply not have it.
+    if (!newest) return found.outcomes.some((o) => o.responded && o.relayUrl === BITRELAY_KEEPS) ? [] : null;
+    // Relays on this machine only where BitLogin itself runs on it (its tests).
+    return readComputers(JSON.parse(signer.nip44Decrypt(me, newest.content)), isLocalAddress(selfOrigin()) ? (url) => cleanRelays([url])[0] ?? "" : undefined);
+  } catch {
+    return null;
+  } finally {
+    pool.closeAll();
+  }
+}
+
+function lineToAgents(signer: NostrSigner): AgentsLine {
+  const me = signer.getPublicKey();
+  if (agentsLine?.of === me) return agentsLine.line;
+  const { everydayPrivateKey } = requireUnlocked();
+  const key = everydayPrivateKey.slice();
+  const names = hmacSha256(key, new TextEncoder().encode("bitlogin:agent-handles:v1"));
+  const line = new AgentsLine({
+    key: signer,
+    store,
+    computers: () => agentComputers(signer),
+    // Signed in as the person where a relay asks: BitRelay gives private messages to their reader alone.
+    open: (url) => new RelayConnection(url, { authPrivateKey: key, askAgainSignedIn: true, connectTimeoutMs: READ_CONNECT_MS }),
+    once: () => {
+      const once = new NostrSigner(generatePrivateKey());
+      return { key: once, done: () => once.destroy() };
+    },
+    random: randomBytes,
+    handle: (site, computer, id) => bytesToHex(hmacSha256(names, new TextEncoder().encode(`${site}|${computer}|${id}`))).slice(0, 32),
+    changed: () => toPage({ notify: "agents-changed" }),
+    ended: () => (wipe(key), wipe(names))
+  });
+  agentsLine = { of: me, line };
+  return line;
+}
+
 async function takeWorldCount(what: string, site: string, limits: CountLimits, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
   return (await countFor(`${what}:${site}`, limits, kept, kept && (await outlivesPage(site)))) === "ok";
 }
@@ -724,6 +844,9 @@ function clearSession(): void {
   sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
   relayKeeper.closeAll();
+  agentsLine?.line.close();
+  agentsLine = null;
+  yesesHeld = null;
   session.signer?.destroy();
   if (session.everydayPrivateKey) session.everydayPrivateKey.fill(0);
   session.signer = null;
@@ -3635,6 +3758,66 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!(await takeWorldCount("sessions-open", site, SESSIONS_OPEN_LIMITS, false))) throw new Error("refused");
       return openFromSession(signer, knownSessions, (payload as { event?: unknown }).event);
     }
+    // ---- A comment straight to the person's agents (embedded/agents.ts). For one exact address, at a yes kept with
+    // the account. A world names a session by BitLogin's handle and hands over a comment; it is given no envelope,
+    // key, relay or challenge, and there is no way to say anything but a comment.
+    case "agentsAllowed": {
+      const { signer, site } = requireAgentsSite();
+      return { allowed: await agentsAllowed(signer, site, (payload as { fresh?: unknown }).fresh === true) };
+    }
+    case "agentsSessions":
+    case "agentsComment":
+    case "agentsComments": {
+      const { signer, site } = requireAgentsSite();
+      const allowed = await agentsAllowed(signer, site);
+      if (session.signer !== signer) throw new Error("refused");
+      if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
+      const line = lineToAgents(signer);
+      if (action === "agentsComment") {
+        const p = payload as { to?: unknown; comment?: unknown; points?: unknown };
+        if (typeof p.to !== "string" || !HANDLE.test(p.to)) return { refused: "no-session" };
+        if (!(await takeWorldCount("agents-comment", site, AGENTS_SEND_LIMITS))) return { refused: "slow" };
+        return line.comment(site, { to: p.to, comment: p.comment, ...(p.points !== undefined ? { points: p.points } : {}) });
+      }
+      if (!(await takeWorldCount("agents-look", site, AGENTS_LOOK_LIMITS, false))) return { refused: "slow" };
+      if (action === "agentsSessions") return (await line.sessions(site)) ?? { refused: "unread" };
+      const ids = (payload as { ids?: unknown }).ids;
+      return { comments: await line.comments(site, Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && COMMENT_ID.test(id)) : []) };
+    }
+    // BitLogin's own page, with the whole session: what was said of each site that can hold that yes, and saying it.
+    case "siteYesList": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
+      requireSignInAddress();
+      const read = await readYeses(signer);
+      const yeses = read?.yeses ?? (await keptYeses(signer))?.yeses ?? {};
+      return { read: read !== null, sites: AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 })) };
+    }
+    case "siteYesSet": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
+      requireSignInAddress();
+      const p = payload as { site?: unknown; on?: unknown };
+      if (typeof p.site !== "string" || !mayCommentToAgents(p.site) || typeof p.on !== "boolean") throw new Error("refused");
+      // The person's own write relays too: a headset reads there, and at BitLogin's.
+      const urls = [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16);
+      const read = await readYeses(signer, urls);
+      // Unread, another site's word could be written over: nothing is changed.
+      if (!read) return { ok: false, accepted: 0, of: urls.length };
+      const now = Math.floor(Date.now() / 1000);
+      const at = Math.max(now, (Object.hasOwn(read.yeses, p.site) ? read.yeses[p.site]!.at : 0) + 1);
+      const next = { ...read.yeses, [p.site]: { on: p.on, at } };
+      const pool = readPool(urls);
+      try {
+        const accepted = countAcknowledgements(await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1)), 6000));
+        const ok = accepted >= Math.min(2, urls.length);
+        if (ok) await keepYeses(signer, next, Date.now() / 1000);
+        return { ok, accepted, of: urls.length };
+      } finally {
+        pool.closeAll();
+      }
+    }
+
     case "sessionsRelayLoad":
     case "sessionsRelaySave": {
       const { signer } = requireUnlocked();
@@ -5027,6 +5210,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "handoffBegin", "handoffExport", "allowedStands", "signedOutOf", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
   "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
+  "agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",

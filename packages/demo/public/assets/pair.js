@@ -5,7 +5,7 @@
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
 import { showHeld, TOO_SOON_MS } from "./press-guard.js";
-import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { AGENTS_WORDS, mayCommentToAgents, accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -364,6 +364,11 @@ const ask = () => {
     $("ask-app-name").hidden = !app.name || !!known;
     $("ask-app-local").hidden = !offer.local;
   }
+  // Comments to their agents (embedded/agents.ts), for a world that can: in this one Allow, so nothing is left to ask
+  // where no window can open.
+  $("ask-agents").hidden = !offersAgents();
+  $("ask-agents-line").textContent = AGENTS_WORDS.line;
+  $("ask-agents-small").textContent = AGENTS_WORDS.small;
   $("ask-family").hidden = !offerFamily;
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
@@ -395,6 +400,9 @@ const NEEDS_PASSWORD = "Sign in to BitLogin on this phone with your password fir
 /** How long the device is given to be told that this phone gave up, before this page says so. */
 const TELL_END_MS = 8_000;
 
+/** Shown, and so given with the sign-in. Not beside the whole account alone, which signs in no world. */
+const offersAgents = () => !!offer.to && !lockOn && mayCommentToAgents(offer.site);
+
 const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
   show(null);
@@ -421,6 +429,9 @@ const answer = async (asFamily) => {
       );
     }
     const { device, deviceKey, account } = sent;
+    // Kept with the account, beside the sign-in and never in its way: said at the end only where it didn't work.
+    const agents = offersAgents() ? worker.siteYesSet(offer.site, true).then((kept) => kept.ok, () => false) : Promise.resolve(true);
+    const agentsNote = async () => ((await within(agents, 12_000).catch(() => false)) ? "" : ` Sending comments to your agents wasn't kept: allow it under Sites you allowed.`);
     // The whole account alone: nothing to record under Sites you allowed, which lists sites' grants. The device says
     // whether it took it.
     if (offer.account && !offer.to) {
@@ -453,7 +464,7 @@ const answer = async (asFamily) => {
     const signedIn = await worker.pairOutcome().catch(() => null);
     end(
       signedIn === true
-        ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
+        ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}${await agentsNote()}`
         : signedIn === false
           ? made
             ? `${MADE}The world on the device didn't take the sign-in. ${MADE_NEXT}`

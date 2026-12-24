@@ -49,6 +49,11 @@ export interface RelayConnectionOptions {
   /** If provided, the connection answers NIP-42 AUTH challenges by signing with this identity. */
   authPrivateKey?: Uint8Array;
   connectTimeoutMs?: number;
+  /**
+   * Ask again, once the relay has taken this connection's sign-in, for everything still open: a relay that gives
+   * private messages only to their reader closes the first asking and says so (NIP-42).
+   */
+  askAgainSignedIn?: boolean;
 }
 
 /** Hard ceiling on events buffered per query, regardless of the requested
@@ -147,6 +152,7 @@ export class RelayConnection {
   private pendingPublishes = new Map<string, (result: PublishResult) => void>();
   private readonly authPrivateKey?: Uint8Array;
   private readonly connectTimeoutMs: number;
+  private readonly askAgainSignedIn: boolean;
   private authenticated = false;
   /** Settles when the relay has answered the last sign-in sent on this socket. */
   private signIn: Promise<boolean> | null = null;
@@ -160,6 +166,7 @@ export class RelayConnection {
     this.url = url;
     this.authPrivateKey = options.authPrivateKey;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 8000;
+    this.askAgainSignedIn = options.askAgainSignedIn === true;
   }
 
   async connect(): Promise<void> {
@@ -346,7 +353,11 @@ export class RelayConnection {
     this.authenticated = true;
     this.signIn = new Promise((resolve) => {
       const timer = setTimeout(() => (this.pendingPublishes.delete(event.id), resolve(false)), SIGN_IN_WAIT_MS);
-      this.pendingPublishes.set(event.id, ({ ok }) => (clearTimeout(timer), resolve(ok)));
+      this.pendingPublishes.set(event.id, ({ ok }) => {
+        clearTimeout(timer);
+        if (ok && this.askAgainSignedIn) for (const [subId, sub] of this.subs) this.send(["REQ", subId, sub.filter]);
+        resolve(ok);
+      });
     });
     this.send(["AUTH", event]);
   }
