@@ -25,7 +25,7 @@ vi.mock("../headless.js", () => ({
         if (name === "onAgentsChanged") return (on: () => void) => void (changed = on);
         if (name === "restoreSignerGrant") return async () => ({ pubkey: PERSON, until: Date.now() / 1000 + 86400, ...(guest ? { guest: true } : {}) });
         if (name === "beginHandoff") return async () => "d".repeat(64);
-        if (name === "agentsAllowed") return async () => allowed;
+        if (name === "agentsAllowed") return async () => (slowly ? slowly : allowed);
         if (name === "agentsSessions") return async () => (allowed ? { asOf: 1, count: 0, computers: [] } : { refused: allowed === null ? "unread" : "not-allowed" });
         if (name === "agentsComment") return async (a: unknown) => (allowed ? (sent.push(a), { id: COMMENT, step: "sent" }) : { refused: "not-allowed" });
         if (name === "agentsComments") return async () => ({ comments: [{ id: COMMENT, step: "given" }] });
@@ -34,6 +34,8 @@ vi.mock("../headless.js", () => ({
     })
 }));
 
+/** The account's record, where a relay is slow with it. */
+let slowly: Promise<boolean | null> | null = null;
 let heard: Record<string, unknown>[];
 let toWindow: Record<string, unknown>[];
 let listeners: ((e: unknown) => void)[];
@@ -112,6 +114,31 @@ describe("a world asking for the person's agents", () => {
     }
     // Allowed already: no window, no question.
     expect((await ask({ t: "agentsAllow" })).answer).toMatchObject({ t: "agents-allowed" });
+  });
+
+  it("puts the question within a second where a relay is slow, and a yes found late answers it, unless a window has it", async () => {
+    for (const taken of [false, true]) {
+      allowed = false;
+      await start();
+      let found!: (yes: boolean) => void;
+      slowly = new Promise((r) => (found = r));
+      vi.useFakeTimers();
+      try {
+        const { id, answer } = await ask({ t: "agentsAllow" });
+        expect(answer).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(900);
+        expect(last(id)).toMatchObject({ t: "asking" });
+        if (taken) await fromWindow({ t: "hello" });
+        found(true);
+        await flush();
+        expect(last(id)).toMatchObject({ t: taken ? "asking" : "agents-allowed" });
+      } finally {
+        vi.useRealTimers();
+        slowly = null;
+        stop();
+        listeners = [];
+      }
+    }
   });
 
   it("then sees the sessions, sends a comment, reads where it stands, and is told of a change", async () => {

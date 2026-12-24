@@ -83,6 +83,8 @@ import { SIGNER_CHANNEL } from "../publicSession.js";
 import { createHelloKeys } from "./helloKey.js";
 
 
+/** How long the account's own yes is waited for before the question is put (`agentsAllow`). */
+const YES_WAIT_MS = 800;
 /** Allow in VR's card (docs/vr-way.md): the window's own words for each part, in its groups. Never the world's. */
 const ALLOW_WORDS: Readonly<Record<WorldMore, string>> = { follows: "Change who you follow", messages: "Send and read your private messages", items: "Put things it offers in your bag" };
 const ALLOW_GROUPS: Readonly<Record<WorldMore, string>> = { follows: "People", messages: "Messages", items: "Your bag" };
@@ -1061,7 +1063,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const no = (why: AgentsRefusal) => say({ t: "refused", id, why });
       try {
         if (ask.t === "agentsAllow") {
-          const may = await headless.agentsAllowed(true);
+          // A browser lets one press open a window for only a few seconds, so a slow relay isn't waited for: the
+          // question stands meanwhile, and a yes found late answers it, where no window has taken it up yet.
+          const reading = headless.agentsAllowed(true).catch(() => null);
+          const may = await Promise.race([reading, new Promise<null>((soon) => setTimeout(() => soon(null), YES_WAIT_MS))]);
           if (may) return say({ t: "agents-allowed", id });
           // Asked on BitLogin's own page, never on a card the world draws.
           if (!askGates.agents.take(Date.now())) return no("slow");
@@ -1069,7 +1074,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           if (heldUp) return isOpen(id, heldUp);
           dropPending();
           pending = { id, ask: { what: "agents" }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
-          return say({ t: "asking", id });
+          say({ t: "asking", id });
+          const late = await reading;
+          if (!late || pending?.id !== id || pending.shownAs !== undefined) return;
+          clearTimeout(pending.timer);
+          pending = null;
+          return say({ t: "agents-allowed", id });
         }
         if (ask.t === "agentsSend") {
           const sent = await headless.agentsComment({ to: ask.to, comment: ask.comment, ...(ask.points ? { points: ask.points } : {}) });

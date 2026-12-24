@@ -15,7 +15,7 @@ signed in, not a guest.
 | Ask | Answer |
 | --- | --- |
 | `{ t: "agents", id }` | `{ t: "agents", id, asOf, count, computers: [{ name, heard, sessions: [{ id, name, kind, state, lastUsed }] }] }` |
-| `{ t: "agentsAllow", id }` | `{ t: "agents-allowed", id }`, or `{ t: "asking", id }` first, then BitLogin's window |
+| `{ t: "agentsAllow", id }` | `{ t: "agents-allowed", id }`, or `{ t: "asking", id }` first, within about a second, then BitLogin's window. `agents-allowed` can still follow `asking` where the account's yes was read late and no window was open yet |
 | `{ t: "agentsSend", id, to, comment, points? }` | `{ t: "agents-sent", id, comment: { id, step, again? } }` |
 | `{ t: "agentsComments", id, ids }` (at most 20) | `{ t: "agents-comments", id, comments: [{ id, step, again? }] }` |
 
