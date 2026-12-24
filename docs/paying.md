@@ -74,6 +74,11 @@ The application client has the same three: `client.tip({ to?, sats },
 5. On a press, the ecash wallet pays. The site hears `paid`, and nothing
    of where it went.
 
+**The person's own address** is changed on BitLogin's account page only, under
+"Public profile" (2026-12-24). It is asked whether it answers before the change
+can be published (`lightningAddressAnswers`), and the page says that anyone can
+read it and that tips go there. With none, nobody can tip them.
+
 **The person tipped is told, privately** (owner, 2026-11-21): a note goes
 with the payment where their lightning address says it takes one (LUD-12,
 `commentAllowed`), cut to the length it takes: "A tip from <name>, in

@@ -4947,7 +4947,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const active = parsePublicSession(await store.get(PUBLIC_SESSION_KEY));
         if (active?.pubkey !== me || requireUnlocked().signer !== signer) throw Error("Account changed.");
         if (action === "publicProfileRead") return publicFields(me,current);
-        const event = signer.signEvent(editedProfile(me,current,payload as ProfileDraft,Math.floor(Date.now()/1000)));
+        const event = signer.signEvent(editedProfile(me,current,payload as ProfileDraft,Math.floor(Date.now()/1000),isLocalAddress(selfOrigin())));
         const accepted = countAcknowledgements(await pool.publishAll(event,6000));
         const profile = accepted ? profileFromMetadata(event, me) : null;
         if (profile && session.signer === signer) {

@@ -144,6 +144,25 @@ export async function readWorld(origin: string, options: { fetch?: Fetch; local?
   return { tip: cleanLightningAddress(found?.tip, options), publishers: named.filter((key) => /^[0-9a-f]{64}$/u.test(key)).slice(0, 16), share: typeof found?.share === "string" && /^[0-9a-f]{64}$/u.test(found.share) ? found.share : "" };
 }
 
+/** What a lightning address says of itself (LUD-16), and where it is asked for an invoice. Null where it doesn't answer as one. */
+async function askAddress(clean: string, fetcher: Fetch, local: boolean): Promise<{ offer: Record<string, unknown>; callback: URL } | null> {
+  const [name, host] = [clean.slice(0, clean.lastIndexOf("@")), clean.slice(clean.lastIndexOf("@") + 1)];
+  const scheme = local && LOCAL_HOST.test(host) ? "http" : "https";
+  const offer = await getJson(fetcher, `${scheme}://${host}/.well-known/lnurlp/${encodeURIComponent(name)}`);
+  const callback = offer?.tag === "payRequest" ? webAddress(offer.callback, local) : null;
+  return offer && callback ? { offer, callback } : null;
+}
+
+/**
+ * Whether a lightning address answers as one just now: asked before a person puts it in their public profile, where a
+ * slip in the spelling would send their tips to nobody, or to somebody else. No invoice is asked for.
+ */
+export async function lightningAddressAnswers(address: string, options: { fetch?: Fetch; local?: boolean } = {}): Promise<boolean> {
+  const local = options.local === true;
+  const clean = cleanLightningAddress(address, { local });
+  return !!clean && !!(await askAddress(clean, options.fetch ?? ((url, init) => fetch(url, init)), local));
+}
+
 /**
  * Ask a lightning address for an invoice of exactly this many sats (LUD-06,
  * LUD-16). What comes back is checked before it is shown to anyone: it must
@@ -155,12 +174,9 @@ export async function invoiceFromAddress(address: string, sats: number, options:
   const amount = cleanSats(sats);
   if (!clean || !amount) throw new TipError("no-address", "That is not a lightning address and an amount.");
   const fetcher = options.fetch ?? ((url, init) => fetch(url, init));
-  const [name, host] = [clean.slice(0, clean.lastIndexOf("@")), clean.slice(clean.lastIndexOf("@") + 1)];
-  const scheme = local && LOCAL_HOST.test(host) ? "http" : "https";
-  const offer = await getJson(fetcher, `${scheme}://${host}/.well-known/lnurlp/${encodeURIComponent(name)}`);
-  if (!offer) throw new TipError("unreachable", "That lightning address didn't answer. Nothing was spent.");
-  const callback = webAddress(offer.callback, local);
-  if (offer.tag !== "payRequest" || !callback) throw new TipError("unreachable", "That lightning address didn't answer as one. Nothing was spent.");
+  const asked = await askAddress(clean, fetcher, local);
+  if (!asked) throw new TipError("unreachable", "That lightning address didn't answer as one. Nothing was spent.");
+  const { offer, callback } = asked;
   const msat = amount * 1000;
   const [least, most] = [Number(offer.minSendable), Number(offer.maxSendable)];
   if (!(Number.isFinite(least) && Number.isFinite(most) && least <= msat && msat <= most)) {

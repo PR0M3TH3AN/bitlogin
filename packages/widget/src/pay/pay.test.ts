@@ -2,7 +2,7 @@ import { whatBecame, type PaidPart, type PaymentEnd, type TriedPart } from "./pa
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
-import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
+import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressAnswers, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
 import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { EcashError } from "../ecash/wallet.js";
 import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
@@ -78,6 +78,23 @@ describe("a tip, and the limit on a payment with no receipt (docs/paying.md)", (
     // The real address never asks a host on this machine.
     await expect(invoiceFromAddress(service.address("alice"), 21, { fetch: local.fetch })).rejects.toMatchObject({ code: "no-address" });
     await expect(invoiceFromAddress("alice@example.com", 0, local)).rejects.toMatchObject({ code: "no-address" });
+  });
+
+  it("says whether an address answers as one, asking for no invoice", async () => {
+    expect(await lightningAddressAnswers(service.address("alice"), local)).toBe(true);
+    const asked: string[] = [];
+    const answering = (body: unknown, status = 200) => async (url: string) => (asked.push(url), new Response(JSON.stringify(body), { status }));
+    const good = { tag: "payRequest", callback: "https://pay.example/cb", minSendable: 1000, maxSendable: 9000 };
+    expect(await lightningAddressAnswers("Bob@Pay.example", { fetch: answering(good) })).toBe(true);
+    expect(asked).toEqual(["https://pay.example/.well-known/lnurlp/bob"]);
+    // Something else at that address, an address that would be asked for its invoice in the clear, nobody there, and no address.
+    for (const bad of [{ ...good, tag: "withdrawRequest" }, { ...good, callback: "http://pay.example/cb" }, { status: "ERROR", reason: "no such user" }, []])
+      expect(await lightningAddressAnswers("bob@pay.example", { fetch: answering(bad) })).toBe(false);
+    expect(await lightningAddressAnswers("bob@pay.example", { fetch: answering(good, 404) })).toBe(false);
+    expect(await lightningAddressAnswers("bob@pay.example", { fetch: async () => { throw new TypeError("offline"); } })).toBe(false);
+    asked.length = 0;
+    for (const none of ["", "bob", "alice@127.0.0.1:1"]) expect(await lightningAddressAnswers(none, { fetch: answering(good) })).toBe(false);
+    expect(asked).toEqual([]);
   });
 
   it("reads a world's own word for its tip address and its publishers, from that world's address only", async () => {

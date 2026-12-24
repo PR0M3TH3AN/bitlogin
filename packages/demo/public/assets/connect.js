@@ -1976,6 +1976,12 @@ async function showProfile() {
   status("");
   closeEditor = editProfile({
     root: $("public-profile"), worker: signer, account, close: showAccount,
+    // Where tips will go is asked whether it answers, before it is shown for publishing.
+    answers: async (address) => {
+      const load = (again) => import(`../vendor/bitlogin/bitlogin-ecash.js${again}`);
+      const lib = await load("").catch(() => load("?again=1"));
+      return lib.lightningAddressAnswers(address, { local: location.protocol === "http:" });
+    },
     current: async () => who === account && (await readWho())?.pubkey === account.pubkey,
     published: (fields, profile) => tellBrowser(account.pubkey,profile ?? {name:fields.display_name || fields.name})
   });

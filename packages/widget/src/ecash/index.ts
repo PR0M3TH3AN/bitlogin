@@ -8,7 +8,7 @@ export { cleanInvoice, cleanMint } from "./nip60.js";
 export { NO_SEED_HERE, RESTORE_GAP } from "./seedLanes.js";
 export { renderQrSvg } from "../qr.js";
 // Paying and buying (docs/paying.md) ride with the wallet: they are loaded where it is, and nowhere else.
-export { cleanLightningAddress, cleanSats, invoiceFromAddress, invoiceSats, cleanPayLimit, overPayLimit, PAY_LIMIT, readWorld, TipError, tipNote, type WorldWord } from "../pay/lightning.js";
+export { cleanLightningAddress, cleanSats, invoiceFromAddress, invoiceSats, lightningAddressAnswers, cleanPayLimit, overPayLimit, PAY_LIMIT, readWorld, TipError, tipNote, type WorldWord } from "../pay/lightning.js";
 export { belongsTo, bestReceipt, cleanCoordinate, LEAST_PRICE_SATS, localService, readListing, readReceipt, receiptGood, sellerOf, underFloor, UNLOCK_SERVICES, type Listing, type Receipt, type UnlockService } from "../pay/listing.js";
 export { collectAlone, finishing, finishWords, seenSoon, paidOrder, type CollectClient, type Finishing, type KeptOrder } from "../pay/collect.js";
 export { deliveryModeOf } from "../pay/listing.js";

@@ -6,6 +6,14 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · An address for tips in the public profile
+
+- The public profile on BitLogin's account page has a field for a Lightning address (`lud16`), where tips to the person
+  go. It says that anyone can read it, is asked whether it answers before the change can be published, and can be emptied.
+  An older kind of payment address in the profile (`lud06`) goes when this one is changed, and the review says so.
+- It is changed there only: not from a world, an application, or the headset's profile draft.
+- Nothing for a site to change.
+
 ## Unreleased · A comment in a world can go straight to the person's agents
 
 - A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of

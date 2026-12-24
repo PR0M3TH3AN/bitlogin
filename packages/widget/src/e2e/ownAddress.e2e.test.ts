@@ -17,6 +17,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { startMockUnlock } from "../pay/mockUnlock.js";
 import { liveHeaders } from "./liveHeaders.js";
 import { ACCOUNT_NAME } from "../embedded/names.js";
 
@@ -129,6 +130,42 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
       await form.getByText("Done",{exact:true}).waitFor({timeout:3000});
       expect(await page.evaluate(()=>(window as any).savedDraft.fields))
         .toEqual({name:"Updated",display_name:"New display",about});
+
+      // Where tips go: asked whether it answers before anything is shown for publishing, and never part of the headset's draft.
+      await page.evaluate(async () => {
+        const root = document.body.appendChild(document.createElement("section"));
+        root.id = "address-test";
+        (window as any).asked = [];
+        (window as any).addressEditor = (window as any).testEditor({
+          root, account:{pubkey:"me",npub:"test"}, current:async()=>true, close:()=>{}, published:()=>{},
+          answers:async(address:string)=>{ (window as any).asked.push(address); if (address.startsWith("off@")) throw new TypeError("offline"); return address === "me@wallet.example"; },
+          worker:{
+            publicProfileRead:async()=>({pubkey:"me",revision:"1",older:true,fields:{name:"First",display_name:"",about:"",lud16:"old@wallet.example"}}),
+            publicProfileSave:async(draft:unknown)=>{ (window as any).savedAddress=draft; return {accepted:2}; }
+          }
+        });
+        await new Promise(done=>setTimeout(done,0));
+      });
+      const tips = page.locator("#address-test");
+      expect(await page.evaluate(()=>(window as any).addressEditor.draft().lines)).toEqual(["First","",""]);
+      const address = tips.getByLabel("Lightning address for tips");
+      for (const [typed, said] of [["nobody@wallet.example","didn't answer as a Lightning address"],["off@wallet.example","couldn't be checked just now"]] as const) {
+        await address.fill(typed);
+        await tips.getByText("Review changes").click();
+        await tips.locator('[role="alert"]', {hasText:said}).waitFor({timeout:3000});
+        expect(await tips.getByText("Publish public profile").count()).toBe(0);
+        expect(await address.inputValue()).toBe(typed);
+      }
+      await address.fill("Me@Wallet.example");
+      await tips.getByText("Review changes").click();
+      await tips.getByText("From now on, tips to you go to this address.").waitFor({timeout:3000});
+      expect(await tips.getByText("An older payment address in your profile is taken out too").count()).toBe(1);
+      expect(await tips.locator(".profile-after").allTextContents()).toEqual(["me@wallet.example"]);
+      await page.waitForTimeout(550);
+      await tips.getByText("Publish public profile").click();
+      await tips.getByText("Done",{exact:true}).waitFor({timeout:3000});
+      expect(await page.evaluate(()=>[(window as any).asked,(window as any).savedAddress.fields.lud16]))
+        .toEqual([["nobody@wallet.example","off@wallet.example","me@wallet.example"],"me@wallet.example"]);
     } finally { await browser.close(); }
   },30000);
 
@@ -211,6 +248,27 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         await editor.getByLabel("Display name").waitFor({timeout:15000});
         expect(await editor.getByLabel("Display name").inputValue()).toBe("Sample Visitor");
         expect(await editor.getByLabel("About you").inputValue()).toBe("Building a little world.");
+        // The address for tips, from the page's own check to the signed profile: one that answers, and one that doesn't.
+        const payee = await startMockUnlock({ invoice: () => "", paid: () => false });
+        try {
+          await editor.getByLabel("Lightning address for tips").fill("nobody@127.0.0.1:1");
+          await editor.getByText("Review changes").click();
+          await editor.locator('[role="alert"]', { hasText: "didn't answer as a Lightning address" }).waitFor({ timeout: 30_000 });
+          if (process.env.PROFILE_SHOTS) await editor.screenshot({ path: join(process.env.PROFILE_SHOTS, "tips-no-answer.png") });
+          await editor.getByLabel("Lightning address for tips").fill(payee.address("ada"));
+          await editor.getByText("Review changes").click();
+          await editor.getByText("From now on, tips to you go to this address.").waitFor({ timeout: 30_000 });
+          if (process.env.PROFILE_SHOTS) await editor.screenshot({ path: join(process.env.PROFILE_SHOTS, "tips-review.png") });
+          await page.waitForTimeout(1100);
+          await editor.getByText("Publish public profile").click();
+          await editor.getByText("Done", { exact: true }).waitFor({ timeout: 15_000 });
+          expect(relays.filter((r) => r.storedEvents().some((e) => e.kind === 0 && JSON.parse(e.content).lud16 === payee.address("ada"))).length).toBeGreaterThanOrEqual(2);
+          await page.reload();
+          await editor.getByLabel("Display name").waitFor({ timeout: 15_000 });
+          expect(await editor.getByLabel("Lightning address for tips").inputValue()).toBe(payee.address("ada"));
+        } finally {
+          await payee.close();
+        }
         // A door opened by its address says who is signed in too, though the account page is never drawn (2026-12-23):
         // BitBrowser holds its window to the room open until somebody is.
         for (const door of ["files", "wallet"]) {
