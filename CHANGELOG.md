@@ -19,6 +19,23 @@ would plausibly want. Newest first.
   taken its sign-in. Off unless set.
 - The messages are in docs/agents-comment.md. A site not on the list has nothing to change.
 
+## Unreleased · BitLogin signs in to BitRelay for a claimed room
+
+- Where BitRelay answers a record of BitLogin's own with "auth-required", BitLogin signs in there as the person and
+  sends it again, so the room they claimed counts. BitRelay alone; never for a guest, nor where the person stopped
+  using it (docs/bitrelay-enroll.md, "Using it").
+- A record of BitLogin's own that BitRelay has no copy of is sent on to it when BitLogin next reads that record.
+- Core: `RelayConnection` takes `signInAs`, in place of `authPrivateKey`: asked for a key only once the relay has
+  refused a record for want of a sign-in.
+
+## Unreleased · The mark of a success is shorter
+
+- The ring and tick after a sign-in, a new account or a saved wallet covers the widget for half a second, not for 1.1.
+  Nothing under it can be pressed until it is gone. Where less motion is asked for, it doesn't fade.
+- On the page that signs in a headset, a notice that is a list has its marks inside its frame.
+- The account page says when an account already has more storage on BitRelay, and when BitRelay didn't answer. Before,
+  the button was just missing.
+
 ## Unreleased · A sealed text is signed only for the site it was sealed for
 
 - `client.encrypt` marks what it seals with the site that asked, in a way only the account itself can read. Any other

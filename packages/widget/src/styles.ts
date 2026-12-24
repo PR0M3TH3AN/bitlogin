@@ -104,8 +104,8 @@ h2 {
 /* Brief confirmation stamp shown over the destination screen right after a real
    security-relevant success (see flashSuccess() in element.ts) -- the same brass ring
    and checkmark as the brand mark, so a successful sign-in/create/recover/rotate reads
-   as "sealed," not just a silent screen change. Never blocks interaction, and fades out
-   on its own; the JS timer that removes it entirely doesn't depend on the animation. */
+   as "sealed," not just a silent screen change. Covers the screen for 0.3 s and fades in 0.2 s,
+   and takes every press until it is gone, as what is under it can't be seen; the JS timer that removes it entirely doesn't depend on the animation. */
 .success-overlay {
   position: absolute;
   inset: 0;
@@ -116,13 +116,12 @@ h2 {
   gap: 12px;
   background: var(--bl-bg);
   border-radius: var(--bl-radius);
-  pointer-events: none;
-  animation: bl-overlay-fade-out 0.4s ease 0.7s both;
+  animation: bl-overlay-fade-out 0.2s ease 0.3s both;
 }
 .success-stamp svg {
   width: 56px;
   height: 56px;
-  animation: bl-stamp-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: bl-stamp-in 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 .success-label {
   margin: 0;
@@ -130,7 +129,7 @@ h2 {
   font-weight: 600;
   color: var(--bl-fg);
   opacity: 0;
-  animation: bl-label-in 0.3s ease 0.35s both;
+  animation: bl-label-in 0.15s ease both;
 }
 @keyframes bl-stamp-in {
   0% { transform: scale(0.5); opacity: 0; }

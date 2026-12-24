@@ -109,7 +109,7 @@
 .connect .approval .connect-warning p { margin: .35em 0 0; }
 .approval .connect-warning strong, .approval [data-permissions="sensitive"] { color: var(--review-warn); }
 .approval [data-sensitive] strong::before { content: "⚠︎"; margin-right: .5em; }
-.approval ul.connect-warning { padding-inline-start: 2em; }
+.connect .approval ul.connect-warning { padding-inline-start: 2em; }
 .approval details { margin-top: .44em; }
 .approval details[open] { padding-bottom: .65em; }
 .approval details p, .approval details li { font-size: .94em; }

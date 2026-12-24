@@ -19,10 +19,10 @@ already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.
 ## What happens
 
 1. **The account page is shown.** BitLogin asks `GET /v1/me/usage`, which creates nothing.
-   - **Enrolled:** nothing is shown, and this device asks nothing again for that account.
+   - **Enrolled:** one line says that the account has it, and this device asks nothing again for that account.
    - **Not enrolled:** a one-time notice offers it, with "Not now". A lasting "Get more storage on BitRelay" row stays
      among the account's actions until it is claimed.
-   - **BitRelay offline or refusing:** nothing is shown, and the account is unaffected.
+   - **BitRelay offline or refusing:** one line says that it didn't answer, and the account is unaffected.
 2. **"See what it means".** BitLogin asks `POST /v1/enrollment/challenge` and shows BitRelay's disclosure exactly as
    given, with the allowance in words. Closing it registers nothing.
 3. **"Get more storage".** BitLogin sends `POST /v1/enrollment/claim` with `{challenge, setup}`.
@@ -43,6 +43,31 @@ Every call is made by the worker, to BitRelay's pinned address only, never by th
 
 The worker signs a proof, and makes a call, for those three calls only, with only the bodies above. BitRelay's address is pinned, and
 its staging address is in no build.
+
+## Using it
+
+BitRelay counts the larger room only on a connection signed in as the person (NIP-42). So the worker's kept
+connection to BitRelay signs in, and sends the record again, once BitRelay has answered a record of theirs with
+"auth-required" (`worker/bitRelayRoom.ts`; `signInAs` in core's `relay.ts`).
+
+- **BitRelay alone,** by its exact address. No other relay's challenge is answered on these connections.
+- **Only for a record the person's own key signed,** and with that key as it is at that moment: after another account
+  has signed in, a save still under way for the one before is not signed in for.
+- **Never** for a guest, for a headset's own key, or where the person stopped using BitRelay. Where their choice of
+  relays can't be read, there is no sign-in either.
+- **What BitRelay learns by it:** that this connection is the person's own.
+- No page or world sees any of it.
+
+**Records BitRelay has no copy of.** Wherever BitLogin reads its own records, from BitRelay and other relays together,
+and BitRelay has none or an older one, the newest is sent on, unchanged, as it was signed. This happens a few seconds
+after the reading, with nothing said and nothing waiting on it: settings soon after BitLogin opens, a folder's record
+when that folder is read. What the person has deleted since is looked up first, and the deletion is sent instead; where
+no other relay answers that, nothing is sent. It is done only for a claimed or paid room with at least 1 MB and 300
+records of the day to spare, for at most 200 records a session, and stops for ten minutes at BitRelay's first no.
+To know the room, the worker asks `GET /v1/me/usage` by itself, only when a record is missing there, and also in
+BitLogin's frame inside a world: BitRelay learns nothing from it that the sign-in doesn't tell it, and no page is told
+the answer. A spent record of the wallet's that reaches BitRelay this way is dropped on the mint's word, as one that
+any relay kept (ecash/wallet.test.ts).
 
 ## What this device keeps
 
