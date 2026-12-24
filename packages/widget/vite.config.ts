@@ -1,7 +1,11 @@
 import { defineConfig } from "vite";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { headersInNames } from "../../scripts/keep-hashed.mjs";
 
 export default defineConfig({
+  // A browser keeps these files, and the headers they came with: changed headers in vercel.json make new names.
+  plugins: [headersInNames(JSON.parse(readFileSync(resolve(__dirname, "../../vercel.json"), "utf8")))],
   build: {
     outDir: "dist",
     emptyOutDir: true,
