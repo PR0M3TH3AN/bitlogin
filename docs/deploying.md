@@ -38,3 +38,13 @@ The same commit was deployed twice as a preview of the `bitlogin` project: once 
 - **Locally:** the `.vercel/output/config.json` that `vercel build` writes carries `vercel.json`'s six header rules
   exactly, keys and values in order, plus its redirect. `.vercel/output/static` is byte-for-byte
   `npm run build:demo`'s `packages/demo/dist`.
+
+## What a browser may keep
+
+Files named after their content (`bitlogin-shared-<hash>.js`) may be kept for good: another content has another name.
+`scripts/keep-hashed.mjs` names each such file of the build in `.vercel/output/config.json`, one rule for each. Never by a
+pattern: that would also reach "not found", and a browser would keep missing a file that a rollback brings back. Everything
+with a fixed name (pages, `build.json`, `sw.js`, the workers, `bitlogin.js`) is asked for again each time, as before.
+
+A rollback needs nothing more: the older deployment has its own files and its own rules, and its pages, never kept, name
+its own files. The deploy checks one hashed file, the fixed names, and the answer for a file that isn't there.
