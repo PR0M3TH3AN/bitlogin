@@ -71,13 +71,15 @@ const CLAIMED = [201, { pubkey: "me", alreadyEnrolled: false, account: { enrolle
 const NOT_ENROLLED = [200, { account: { enrolled: false } }] as [number, unknown];
 
 describe("the claim on the account page", () => {
-  it("asks only /v1/me/usage on a visit; an account already enrolled is shown nothing, and not asked again", async () => {
+  it("asks only /v1/me/usage on a visit; an account already enrolled is told so in a line, and BitRelay isn't asked again", async () => {
     const relay = standIn({ [BITRELAY_PATHS.usage]: [[200, { account: { enrolled: true } }]] });
     const enroll = new BitrelayEnroll("me", relay.deps);
     await enroll.check();
-    expect(enroll.view).toEqual({ t: "hidden" });
+    expect(enroll.view).toEqual({ t: "has" });
     expect(relay.kept()).toEqual({ enrolled: true });
-    await new BitrelayEnroll("me", relay.deps).check();
+    const next = new BitrelayEnroll("me", relay.deps);
+    await next.check();
+    expect(next.view).toEqual({ t: "has" });
     expect(relay.sent.map((s) => s.path)).toEqual([BITRELAY_PATHS.usage]);
   });
 
@@ -172,11 +174,11 @@ describe("the claim on the account page", () => {
     expect(relay.sent.filter((s) => s.path === BITRELAY_PATHS.claim)).toHaveLength(1);
   });
 
-  it("BitRelay offline or refusing: nothing shown on a visit, and a press says it didn't answer", async () => {
+  it("BitRelay offline or refusing: a line says so on a visit, with nothing to press, and a press says it didn't answer", async () => {
     const relay = standIn({ [BITRELAY_PATHS.usage]: [[403, { error: { code: "origin-not-allowed" } }], NOT_ENROLLED] });
     const enroll = new BitrelayEnroll("me", relay.deps);
     await enroll.check();
-    expect(enroll.view).toEqual({ t: "hidden" });
+    expect(enroll.view).toEqual({ t: "no-answer" });
     const next = new BitrelayEnroll("me", relay.deps);
     await next.check();
     await next.begin();
