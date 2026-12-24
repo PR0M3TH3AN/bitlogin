@@ -49,6 +49,11 @@ export interface RelayConnectionOptions {
   /** If provided, the connection answers NIP-42 AUTH challenges by signing with this identity. */
   authPrivateKey?: Uint8Array;
   connectTimeoutMs?: number;
+  /**
+   * In place of `authPrivateKey`: no challenge is answered by itself. Asked only once this relay has refused a record
+   * for want of a sign-in, with the key that signed it; answers that key, or null for "not signed in to".
+   */
+  signInAs?: (pubkey: string) => Promise<Uint8Array | null>;
 }
 
 /** Hard ceiling on events buffered per query, regardless of the requested
@@ -121,6 +126,14 @@ const roomSoon = (): Promise<void> =>
 /** The connection was refused before it opened: nothing was asked or sent on it, so it may be tried afresh. */
 export class RelayRefusedError extends Error {}
 
+const isKeyOf = (key: Uint8Array, pubkey: string): boolean => {
+  try {
+    return getPublicKeyHex(key) === pubkey;
+  } catch {
+    return false;
+  }
+};
+
 export class RelayConnection {
   readonly url: string;
   private ws: WebSocketLike | null = null;
@@ -147,6 +160,10 @@ export class RelayConnection {
   private pendingPublishes = new Map<string, (result: PublishResult) => void>();
   private readonly authPrivateKey?: Uint8Array;
   private readonly connectTimeoutMs: number;
+  private readonly signInAs?: (pubkey: string) => Promise<Uint8Array | null>;
+  /** The relay's last challenge on this socket, and whose sign-in `signIn` is: with `signInAs` alone. */
+  private challenge: string | null = null;
+  private asked: { pubkey: string; done: Promise<boolean> } | null = null;
   private authenticated = false;
   /** Settles when the relay has answered the last sign-in sent on this socket. */
   private signIn: Promise<boolean> | null = null;
@@ -160,6 +177,7 @@ export class RelayConnection {
     this.url = url;
     this.authPrivateKey = options.authPrivateKey;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 8000;
+    this.signInAs = options.signInAs;
   }
 
   async connect(): Promise<void> {
@@ -205,6 +223,8 @@ export class RelayConnection {
       socket.addEventListener("close", () => {
         letGo(socket);
         this.signIn = null;
+        this.challenge = null;
+        this.asked = null;
         this.connectPromise = null;
       });
       socket.addEventListener("message", (ev: MessageEvent) => {
@@ -322,14 +342,14 @@ export class RelayConnection {
     if (type === "AUTH") {
       const [challenge] = rest as [string];
       if (typeof challenge !== "string") return;
-      void this.respondToAuthChallenge(challenge);
+      this.challenge = challenge;
+      if (this.authPrivateKey) this.respondToAuthChallenge(challenge, this.authPrivateKey);
       return;
     }
   }
 
-  private async respondToAuthChallenge(challenge: string): Promise<void> {
-    if (!this.authPrivateKey) return;
-    const pubkey = getPublicKeyHex(this.authPrivateKey);
+  private respondToAuthChallenge(challenge: string, key: Uint8Array): void {
+    const pubkey = getPublicKeyHex(key);
     const event = signNostrEvent(
       {
         pubkey,
@@ -341,7 +361,7 @@ export class RelayConnection {
         ],
         content: "",
       },
-      this.authPrivateKey,
+      key,
     );
     this.authenticated = true;
     this.signIn = new Promise((resolve) => {
@@ -363,10 +383,33 @@ export class RelayConnection {
   async publish(event: NostrEvent, timeoutMs = 8000): Promise<PublishResult> {
     const said = await this.sendOnce(event, timeoutMs);
     if (said.ok || !said.message.startsWith("auth-required:")) return said;
+    if (this.signInAs) return (await this.signInFor(event.pubkey)) ? this.sendOnce(event, timeoutMs) : said;
     if (!this.authPrivateKey || getPublicKeyHex(this.authPrivateKey) !== event.pubkey) return said;
     // The challenge may come with the refusal, or just behind it.
     for (let waited = 0; !this.signIn && waited < SIGN_IN_WAIT_MS; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
     return (await this.signIn) ? this.sendOnce(event, timeoutMs) : said;
+  }
+
+  /** Signed in as `pubkey` on this socket, by `signInAs`: once for every record waiting on it, afresh after a failure. */
+  private signInFor(pubkey: string): Promise<boolean> {
+    if (this.asked?.pubkey === pubkey) return this.asked.done;
+    const socket = this.ws;
+    const mine = { pubkey, done: Promise.resolve(false) };
+    mine.done = (async () => {
+      const key = await this.signInAs!(pubkey);
+      for (let waited = 0; !this.challenge && waited < SIGN_IN_WAIT_MS; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+      // The session may have gone meanwhile, and its key been wiped with it: then it isn't that key any more.
+      if (!key || !this.challenge || this.ws !== socket || !isKeyOf(key, pubkey)) return false;
+      this.respondToAuthChallenge(this.challenge, key);
+      return (await this.signIn) === true;
+    })()
+      .catch(() => false)
+      .then((ok) => {
+        if (!ok && this.asked === mine) this.asked = null;
+        return ok;
+      });
+    this.asked = mine;
+    return mine.done;
   }
 
   private async sendOnce(event: NostrEvent, timeoutMs: number): Promise<PublishResult> {

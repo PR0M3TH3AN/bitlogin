@@ -159,6 +159,7 @@ import { savePublicSession, clearPublicSession, parsePublicSession, PUBLIC_SESSI
 import { LaneQueue } from "./serialQueue.js";
 import { publicFields, editedProfile, type ProfileDraft } from "./profileEdit.js";
 import { RelayKeeper } from "./relayKeeper.js";
+import { BitRelayRoom } from "./bitRelayRoom.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
@@ -724,6 +725,7 @@ function clearSession(): void {
   sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
   relayKeeper.closeAll();
+  bitRelayRoom.clear();
   session.signer?.destroy();
   if (session.everydayPrivateKey) session.everydayPrivateKey.fill(0);
   session.signer = null;
@@ -1049,7 +1051,47 @@ const READ_CONNECT_MS = 3000;
  */
 const READ_ANSWER_MS = 2500;
 /** The worker's relay connections, kept between actions, and the relays that failed a moment ago (relayKeeper.ts). */
-const relayKeeper = new RelayKeeper(READ_CONNECT_MS);
+const relayKeeper = new RelayKeeper(READ_CONNECT_MS, Date.now, (url, connectTimeoutMs) =>
+  new RelayConnection(url, { connectTimeoutMs, ...(url === BITRELAY_KEEPS ? { signInAs: (pubkey: string) => bitRelayRoom.signInAs(pubkey) } : {}) })
+);
+/** One call to BitRelay, with a proof signed for exactly that address, method and body, and for nothing else. */
+function callBitRelay(signer: NostrSigner, path: BitrelayPath, method: "GET" | "POST", bodyHash: string | null, body?: string): Promise<Response> {
+  const event = signer.signEvent(relayProofTemplate(path, method, bodyHash, bytesToHex(randomBytes(16)), Date.now() / 1000));
+  const json = new TextEncoder().encode(JSON.stringify(event));
+  let binary = "";
+  for (const byte of json) binary += String.fromCharCode(byte);
+  return fetch(`${BITRELAY}${path}`, {
+    method,
+    headers: { Authorization: `Nostr ${btoa(binary)}`, ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+    ...(method === "POST" ? { body } : {}),
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    // BitRelay's own answer only: a redirect anywhere is an error, never followed.
+    redirect: "error",
+    signal: AbortSignal.timeout(20_000)
+  });
+}
+/** The room BitRelay keeps for the person, for BitLogin's own records (bitRelayRoom.ts). */
+const bitRelayRoom = new BitRelayRoom({
+  url: BITRELAY_KEEPS,
+  // The person's own key alone: never a guest's, nor a headset's own.
+  person: () => (session.signer && !session.guest && !session.deviceGrant ? session.signer.getPublicKey() : null),
+  key: () => session.everydayPrivateKey,
+  // Where the choice can't be read, it isn't used.
+  used: async () => {
+    const { sure, stopped } = await relayChoices();
+    return sure && !stopped.includes(BITRELAY_KEEPS);
+  },
+  relays: () => readPool([...new Set([BITRELAY_KEEPS, ...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12)),
+  send: async (event) => (await readPool([BITRELAY_KEEPS]).publishAll(event, 6000))[0]!.result,
+  // Read by the worker for itself, and told to no page. It creates nothing there. A local copy never asks BitRelay.
+  usage: async () => {
+    if (!isSignInAddress(selfOrigin()) || isLocalAddress(selfOrigin()) || !session.signer) return null;
+    const response = await callBitRelay(session.signer, BITRELAY_PATHS.usage, "GET", null);
+    return response.ok ? response.json() : null;
+  }
+});
 const readPool = (urls: string[]): RelayPool => {
   const pool = new RelayPool(urls, {
     connectTimeoutMs: READ_CONNECT_MS,
@@ -1058,7 +1100,11 @@ const readPool = (urls: string[]): RelayPool => {
     heard: relayKeeper.heard
   });
   const ask = pool.queryQuorum.bind(pool);
-  pool.queryQuorum = (filter, timeoutMs = READ_ANSWER_MS) => ask(filter, Math.min(timeoutMs, READ_ANSWER_MS));
+  pool.queryQuorum = async (filter, timeoutMs = READ_ANSWER_MS) => {
+    const found = await ask(filter, Math.min(timeoutMs, READ_ANSWER_MS));
+    bitRelayRoom.heard(filter, found.outcomes);
+    return found;
+  };
   return pool;
 };
 /**
@@ -4193,6 +4239,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const pool = storePool([...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16));
       try {
         const { stopped, added } = await changeRelayChoices({ signer, store, relays: pool }, { stop, ...(Array.isArray(p.use) ? { use: p.use } : {}) });
+        bitRelayRoom.forgetChoice();
         return { stopped, added };
       } finally {
         pool.closeAll();
@@ -4359,21 +4406,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         if (path === BITRELAY_PATHS.claim && (JSON.parse(p.body) as { setup: string }).setup !== setup) throw new Error("Not how this account's key came.");
         bodyHash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(p.body))));
       } else if (p.body !== undefined) throw new Error("Not a BitRelay call BitLogin makes.");
-      const event = signer.signEvent(relayProofTemplate(path, method, bodyHash, bytesToHex(randomBytes(16)), Date.now() / 1000));
-      const json = new TextEncoder().encode(JSON.stringify(event));
-      let binary = "";
-      for (const byte of json) binary += String.fromCharCode(byte);
-      const response = await fetch(`${BITRELAY}${path}`, {
-        method,
-        headers: { Authorization: `Nostr ${btoa(binary)}`, ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
-        ...(method === "POST" ? { body: p.body as string } : {}),
-        credentials: "omit",
-        cache: "no-store",
-        referrerPolicy: "no-referrer",
-        // BitRelay's own answer only: a redirect anywhere is an error, never followed.
-        redirect: "error",
-        signal: AbortSignal.timeout(20_000)
-      });
+      const response = await callBitRelay(signer, path, method, bodyHash, p.body as string | undefined);
       const text = (await response.text().catch(() => "")).slice(0, 16_384);
       let body: unknown = null;
       try {
