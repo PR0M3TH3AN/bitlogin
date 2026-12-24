@@ -1,7 +1,7 @@
 # The BitLogin allowance on BitRelay
 
-BitRelay, BitBlocks' relay, gives a key enrolled through BitLogin 10 MB of saved records and 100 new records a day,
-instead of the Public 2 MB and 20. One claim per key, kept for good; claiming again from any device is answered as
+BitRelay, BitBlocks' relay, gives a key enrolled through BitLogin more free storage: 25 MB for files and
+10 MB for what the account signs itself (private messages are counted apart), and more uploads a day. One claim per key, kept for good; claiming again from any device is answered as
 already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.md`.
 
 ## Where it is offered
@@ -20,12 +20,12 @@ already done. BitRelay's side: its `docs/bitlogin-integration.md` and `docs/api.
 
 1. **The account page is shown.** BitLogin asks `GET /v1/me/usage`, which creates nothing.
    - **Enrolled:** nothing is shown, and this device asks nothing again for that account.
-   - **Not enrolled:** a one-time notice offers it, with "Not now". A lasting "Claim 10 MB on BitRelay" row stays
+   - **Not enrolled:** a one-time notice offers it, with "Not now". A lasting "Get more storage on BitRelay" row stays
      among the account's actions until it is claimed.
    - **BitRelay offline or refusing:** nothing is shown, and the account is unaffected.
 2. **"See what it means".** BitLogin asks `POST /v1/enrollment/challenge` and shows BitRelay's disclosure exactly as
    given, with the allowance in words. Closing it registers nothing.
-3. **"Claim it".** BitLogin sends `POST /v1/enrollment/claim` with `{challenge, setup}`.
+3. **"Get more storage".** BitLogin sends `POST /v1/enrollment/claim` with `{challenge, setup}`.
    - **Done, or already done:** it says so, and this device asks nothing again.
    - **"Try later" (429, its daily caps):** the yes is kept. On a visit after `Retry-After`, a new challenge is
      claimed under the same policy, with no second disclosure. If BitRelay's policy has changed, its disclosure is

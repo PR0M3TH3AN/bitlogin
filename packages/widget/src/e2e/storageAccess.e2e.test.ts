@@ -1345,10 +1345,15 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const me = await page.evaluate(() => (window as any).bitlogin.activeSession().publicKey as string);
       // Offered once, with the lasting row beside the account's other actions.
       await w.locator("[data-bitrelay-offer]").waitFor({ timeout: 30_000 });
-      expect(await w.locator("[data-bitrelay-row]").isVisible()).toBe(true);
+      expect(await w.locator("[data-bitrelay-row]").innerText()).toBe("Get more storage on BitRelay");
+      expect(await w.locator("[data-bitrelay-row] + p").innerText()).toBe("Free: 25 MB for files, 10 MB for your posts and settings, and more uploads a day. BitLogin uses the 10 MB right away. Worlds can use it soon.");
+      // For a look by eye, only where a folder is named for it.
+      const shots = process.env.BITLOGIN_SHOTS;
+      if (shots) await page.screenshot({ path: `${shots}/more-storage-offer.png`, fullPage: true });
       await w.locator('[data-bitrelay-offer] [data-action="bitrelay-begin"]').click();
       await w.locator("[data-bitrelay-confirm]").waitFor({ timeout: 30_000 });
       expect(await w.locator("[data-bitrelay-disclosure]").innerText()).toBe("BitRelay keeps your public key, the time and how the key came.\nNothing else.");
+      if (shots) await page.screenshot({ path: `${shots}/more-storage-confirm.png`, fullPage: true });
       // A new account's key is rebuilt from its phrase: no private-key question.
       expect(await w.locator("#bitrelay-key-saved").count()).toBe(0);
       await w.locator('[data-action="bitrelay-claim"]').click();
@@ -1357,7 +1362,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await page.waitForTimeout(1600);
       await page.reload();
       await w.locator("[data-bitrelay-done]").waitFor({ timeout: 60_000 });
-      expect(await w.locator("[data-bitrelay-done]").innerText()).toContain("10 MB of saved records and 100 new records a day on BitRelay");
+      expect(await w.locator("[data-bitrelay-done]").innerText()).toContain("Done: your account has more storage on BitRelay.");
       expect(enrolled).toBe(true);
       // Enrolled: another visit asks BitRelay nothing.
       const asked = calls.length;

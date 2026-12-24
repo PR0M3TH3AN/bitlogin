@@ -1,6 +1,6 @@
 /**
  * The BitLogin allowance on BitRelay (docs/bitrelay-enroll.md; BitRelay's docs/bitlogin-integration.md): one claim per
- * key, for 10 MB of saved records and 100 new records a day instead of the Public 2 MB and 20.
+ * key, for more free storage: files, and the records an account signs itself (private messages are counted apart there).
  *
  * Claimed only from BitLogin's own account page, top-level, by a BitLogin account: never from a world, a frame or a
  * signer-only session. Each call carries a NIP-98 proof (kind 27235) the worker signs with the everyday key for
@@ -48,7 +48,10 @@ export interface BitrelayPlan {
   liveBytes: number;
   dailyEvents: number;
 }
-export const planWords = (plan: BitrelayPlan): string => `${Math.round(plan.liveBytes / 1_000_000)} MB of saved records and ${plan.dailyEvents} new records a day on BitRelay`;
+/** What a claim gives, as the person reads it. The uploads a day aren't named by number: BitRelay changes it. */
+export const storageWords = (liveBytes = 10_000_000): string => `25 MB for files, ${Math.round(liveBytes / 1_000_000)} MB for your posts and settings, and more uploads a day`;
+/** Who can use the 10 MB today: BitRelay counts them only on a connection signed in as the account, as BitLogin's own are. */
+export const STORAGE_WHO = "BitLogin uses the 10 MB right away. Worlds can use it soon.";
 
 const readPlan = (p: unknown): BitrelayPlan | null => {
   const q = p as Partial<BitrelayPlan> | null;
@@ -124,7 +127,7 @@ export type EnrollView =
   | { t: "offer"; once: boolean }
   | { t: "working" }
   | { t: "confirm"; disclosure: string; plan: BitrelayPlan; keySaved: boolean }
-  | { t: "done"; words: string }
+  | { t: "done" }
   | { t: "later" }
   | { t: "clock" }
   | { t: "unavailable" };
@@ -220,7 +223,7 @@ export class BitrelayEnroll {
 
   private async ask(): Promise<void> {
     const answer = await this.call(BITRELAY_PATHS.challenge, "{}");
-    if (answer.t === "enrolled") return this.finish(null);
+    if (answer.t === "enrolled") return this.finish();
     if (answer.t === "challenge") {
       this.challenge = { challenge: answer.challenge, policyVersion: answer.policyVersion, plan: answer.plan };
       return this.show({ t: "confirm", disclosure: answer.disclosure, plan: answer.plan, keySaved: this.setup === "imported" });
@@ -245,7 +248,7 @@ export class BitrelayEnroll {
   private async send(policyVersion: string, retry: boolean): Promise<void> {
     const challenge = this.challenge!;
     const answer = await this.call(BITRELAY_PATHS.claim, JSON.stringify({ challenge: challenge.challenge, setup: this.setup ?? "new" }));
-    if (answer.t === "claimed") return this.finish(answer.plan ?? challenge.plan);
+    if (answer.t === "claimed") return this.finish();
     if (answer.t === "busy") {
       // Their yes is kept, and claimed on a visit after BitRelay's day turns. Nothing is lost.
       await this.remember({ ...(await this.memory()), offered: true, pending: { policyVersion, after: this.deps.now() + answer.retryAfter * 1000 } });
@@ -260,7 +263,7 @@ export class BitrelayEnroll {
   /** A yes already given, under this policy: a new challenge, and the claim, with the disclosure shown again only if it changed. */
   private async resume(policyVersion: string): Promise<void> {
     const answer = await this.call(BITRELAY_PATHS.challenge, "{}");
-    if (answer.t === "enrolled") return this.finish(null);
+    if (answer.t === "enrolled") return this.finish();
     if (answer.t === "challenge") {
       this.challenge = { challenge: answer.challenge, policyVersion: answer.policyVersion, plan: answer.plan };
       if (answer.policyVersion === policyVersion) return this.send(policyVersion, false);
@@ -269,10 +272,10 @@ export class BitrelayEnroll {
     this.fallBack(answer);
   }
 
-  private async finish(plan: BitrelayPlan | null): Promise<void> {
+  private async finish(): Promise<void> {
     await this.remember({ enrolled: true });
     this.challenge = null;
-    this.show({ t: "done", words: plan ? planWords(plan) : "the BitLogin allowance on BitRelay" });
+    this.show({ t: "done" });
   }
 
   private fallBack(answer: BitrelayAnswer): void {
