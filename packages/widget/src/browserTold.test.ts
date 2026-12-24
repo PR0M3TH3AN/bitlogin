@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeNpub } from "@bitlogin/core/nostr";
-import { tellBrowser } from "./browserTold.js";
+import { CODE_TITLE, codeOnScreen, tellBrowser } from "./browserTold.js";
 
 const KEY = "a".repeat(64);
 
@@ -71,5 +71,44 @@ describe("BitBrowser told who is signed in (nswp.signedIn, chromium 0034)", () =
     page("https://bitlogin.network", async () => Promise.reject(new Error("refused")));
     expect(() => tellBrowser(KEY)).not.toThrow();
     await new Promise((done) => setTimeout(done, 0));
+  });
+});
+
+describe("BitBrowser told that a code for the phone is on screen, by the title (2026-12-23)", () => {
+  const titled = (origin: string, title: string) => {
+    page(origin);
+    const doc = { title };
+    vi.stubGlobal("document", doc);
+    return doc;
+  };
+
+  it("is the agreed title while it shows, and the page's own again after", () => {
+    expect(CODE_TITLE).toBe("Code for your phone · BitLogin");
+    const doc = titled("https://login.bitportal.network", "BitLogin — My account");
+    codeOnScreen(false);
+    expect(doc.title).toBe("BitLogin — My account");
+    codeOnScreen(true);
+    codeOnScreen(true);
+    expect(doc.title).toBe(CODE_TITLE);
+    codeOnScreen(false);
+    expect(doc.title).toBe("BitLogin — My account");
+  });
+
+  it("leaves a title the page gave itself meanwhile", () => {
+    const doc = titled("https://bitlogin.network", "before");
+    codeOnScreen(true);
+    doc.title = "You're signed in";
+    codeOnScreen(false);
+    expect(doc.title).toBe("You're signed in");
+  });
+
+  it("never touches a site's title, nor a framed page's", () => {
+    const doc = titled("https://world.example", "A world");
+    codeOnScreen(true);
+    expect(doc.title).toBe("A world");
+    const framed = titled("https://bitlogin.network", "panel");
+    (globalThis.window as unknown as { top: unknown }).top = {};
+    codeOnScreen(true);
+    expect(framed.title).toBe("panel");
   });
 });

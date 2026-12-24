@@ -3,7 +3,7 @@
 // only, never in the world, which can't draw over this page's address bar. It finds the world's signer through its
 // opener, as the sign-in window does: the site is that signer's (the browser's word), and the phone seals the hand-off
 // to that signer's one-time key. This page passes it on, sealed: it never holds the key.
-import { deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, tellBrowser, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
+import { codeOnScreen, deviceLabel, findEmbeddedSigner, headsetPairUrl, isSignInAddress, MAKE_CODE_MS, phoneAddress, readQrText, renderQrSvg, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, tellBrowser, TookTooLong, VR_CHOICES, VR_WAY, within } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,10 @@ const say = (text) => {
   $("said").textContent = text;
   $("said").hidden = !text;
 };
+// BitBrowser is told by the title while a code to type or scan, or the number to tap, is on screen (browserTold.ts).
+// Heard from the two places themselves, so no way of leaving them can be missed.
+const codeShown = new MutationObserver(() => codeOnScreen(!$("step-code").hidden || !$("scan-number-line").hidden));
+for (const id of ["step-code", "scan-number-line"]) codeShown.observe($(id), { attributes: true, attributeFilter: ["hidden"] });
 /** Relays other than BitLogin's own list, where the page names them. The live page names none. */
 const relayList = (value) => (value || "").split(",").map((url) => url.trim()).filter(Boolean);
 const relays = {

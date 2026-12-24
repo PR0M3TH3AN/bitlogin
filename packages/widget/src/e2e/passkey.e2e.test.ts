@@ -5663,6 +5663,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await page.locator("#check").textContent()).toContain("Check that the address bar says bitlogin.network.");
         expect(await page.locator("#site").textContent()).toBe("https://w1.bitblocks.network");
         expect(await page.locator("#qr svg").count()).toBe(1);
+        // BitBrowser opens its window to the room by this title alone (2026-12-23).
+        await page.waitForFunction((title) => document.title === title, "Code for your phone · BitLogin", { timeout: 10_000 });
         const code = ((await page.locator("#code").textContent()) ?? "").trim();
         // The world itself was told nothing of it.
         expect(JSON.stringify(await world.evaluate(() => (window as any).heard))).not.toContain(code);
@@ -5778,6 +5780,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const codeAt = widget.locator("[data-phone-code]");
         await codeAt.filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
         let code = ((await codeAt.textContent()) ?? "").trim();
+        expect(await page.title()).toBe("Code for your phone · BitLogin");
         expect(await widget.locator(".qr-wrap svg").count()).toBe(1);
         expect(await widget.locator(".qr-wrap").getAttribute("data-phone-url")).toBe(`${origin}/pair/#${code}`);
 
@@ -5799,6 +5802,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await wrong.pair.locator("#numbers button").filter({ hasNotText: wrong.number }).first().click();
         await wrong.pair.locator("#said").filter({ hasText: "isn't the number" }).waitFor({ timeout: 30_000 });
         await widget.locator('p[role="status"]').filter({ hasText: "The phone said no, so nothing was signed in." }).waitFor({ timeout: 30_000 });
+        // The code is gone, and so is its title.
+        expect(await page.title()).not.toBe("Code for your phone · BitLogin");
         await widget.locator('[data-action="goto-phone"]', { hasText: "Show a new code" }).click();
         await codeAt.filter({ hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}$/u }).waitFor({ timeout: 60_000 });
         expect(((await codeAt.textContent()) ?? "").trim()).not.toBe(code);
@@ -6057,6 +6062,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await cold.locator("#scan-button").click();
         await cold.locator("#scan-number-line").waitFor({ state: "visible", timeout: 60_000 });
         const firstNumber = ((await cold.locator("#scan-number").textContent()) ?? "").trim();
+        await cold.waitForFunction((title) => document.title === title, "Code for your phone · BitLogin", { timeout: 10_000 });
         await third.pair.locator("#step-number").waitFor({ state: "visible", timeout: 60_000 });
         await third.pair.waitForTimeout(1000);
         await third.pair.locator("#numbers button", { hasText: firstNumber }).click();
@@ -6066,6 +6072,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await third.pair.locator("#ask-site-only").click();
         await cold.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 });
         expect(await cold.locator("#title").textContent()).toBe("You're signed in");
+        expect(await cold.title()).not.toBe("Code for your phone · BitLogin");
         expect(await cold.locator("#said").textContent()).toBe("Signed in. Worlds that use BitLogin know you now. Your browser may ask you once to let BitLogin keep you signed in across them.");
         expect(await cold.locator("#back-button").textContent()).toBe("Done");
         // Told before the page can close: the npub, and nothing else of the account. Then, once relays answer, its

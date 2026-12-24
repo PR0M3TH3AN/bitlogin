@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A door opened by its address tells BitBrowser who is signed in
+
+- `/connect/#files`, `#wallet` and `#purchases` say it too, as the account page does, so BitBrowser closes its window to
+  the room there. Hosted pages only: nothing to re-vendor.
+- While a code or number for your phone is on screen, the page's title is `Code for your phone · BitLogin`, so BitBrowser
+  can open that window only then. On BitLogin's own pages only; a site's title is never touched.
+
 ## Unreleased · A button shows when a press on it counts
 
 - BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand
