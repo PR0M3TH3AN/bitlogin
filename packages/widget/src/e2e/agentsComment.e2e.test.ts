@@ -269,6 +269,14 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
       await row.waitFor({ state: "visible", timeout: 60_000 });
       expect(await sites.locator("#agents-title").innerText()).toBe(AGENTS_WORDS.line);
       await shots(sites, "sites", { width: 390, height: 844 }, true);
+      // The whole address as it was written, with a place to break after each dot; and a logo that shows in the dark.
+      expect(await row.locator(".connect-site").textContent()).toBe(FORGE);
+      expect(await row.locator(".connect-site wbr").count()).toBe(FORGE.split(".").length - 1);
+      const logo = () => sites.locator(".nav .lockup").evaluate((img) => getComputedStyle(img).filter);
+      await sites.emulateMedia({ colorScheme: "light" });
+      expect(await logo()).toBe("none");
+      await sites.emulateMedia({ colorScheme: "dark" });
+      expect(await logo()).toBe("brightness(0) invert(1)");
       await row.getByRole("button", { name: "Take it back" }).click();
       await row.getByRole("button", { name: "Allow", exact: true }).waitFor({ timeout: 60_000 });
       // The world reads the account's record again when it asks to be allowed: never a yes now, but a question, or

@@ -7,7 +7,9 @@ import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
-  if (text) node.textContent = text;
+  // An address breaks after a dot where its line is too short: the same letters, with a place to break at each dot.
+  if (text && className === "connect-site") node.append(...text.split(/(?<=\.)/u).flatMap((part, i) => (i ? [document.createElement("wbr"), part] : [part])));
+  else if (text) node.textContent = text;
   if (className) node.className = className;
   return node;
 };

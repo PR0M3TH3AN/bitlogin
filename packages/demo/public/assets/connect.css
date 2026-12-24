@@ -89,6 +89,10 @@ body.panel .connect-card > p { margin: .3rem 0 .5rem; }
 body.panel #signin .cta-row { display: none; }
 body.panel .nav { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: nowrap; align-items: center; gap: .6rem; padding: .5rem .8rem; background: var(--ink); border-bottom: 1px solid var(--line-strong); }
 body.panel .nav .brand { display: flex; align-items: center; gap: .5rem; flex: none; }
+/* The logo is a picture here, so it can't take the page's own colour: drawn dark, and turned white in the dark. */
+@media (prefers-color-scheme: dark) {
+  .connect .nav .lockup { filter: brightness(0) invert(1); }
+}
 body.panel .nav .lockup { display: none; }
 body.panel .nav .panel-mark { display: block; height: 1.5rem; width: 1.5rem; }
 body.panel .nav .panel-name { display: block; color: var(--fg); font-size: 1rem; }

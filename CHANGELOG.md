@@ -12,6 +12,9 @@ would plausibly want. Newest first.
   to a plain serif on a computer without the front page's. The windows that ask for a yes keep their own face.
 - "Your sessions relay" stands on My account only once a relay is set, also while it is turned off. A first one is set at
   `/connect/#sessions-relay` (docs/sessions-relay.md, R1).
+- In the dark, the name BitLogin at the top of Sites you allowed and of the speed page was black on black. It is white, as
+  on My account.
+- On Sites you allowed, an address too long for its line breaks after a dot, not inside a word.
 
 ## Unreleased · A comment in a world can go straight to the person's agents
 
