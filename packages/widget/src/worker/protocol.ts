@@ -292,6 +292,8 @@ export interface HandoffAcceptResult {
   identity?: string;
   /** VR way, chosen at the pairing. */
   vr?: true;
+  /** It carried an application's set too, kept as a grant of its own by `signerKeep`. */
+  beside?: true;
 }
 
 /** A world's session public key. Everything else in a room pass is the worker's own (§SW16). */

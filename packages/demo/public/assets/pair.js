@@ -5,7 +5,7 @@
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
 import { showHeld, TOO_SOON_MS } from "./press-guard.js";
-import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -330,10 +330,6 @@ $("create-yes").addEventListener("click", async () => {
   widget.securePaired();
 });
 
-/** Over an application's list: allowed by this press; or, with BitLogin inside VR chosen, asked for on the device. */
-const APP_NOW = "What the app can do without asking again";
-const APP_LATER = "What the app will ask for on the device";
-
 /** Whether a family's every site may be offered: the site's own, and one BitLogin knows, as the window offers it. */
 let family = "";
 const ask = () => {
@@ -362,7 +358,7 @@ const ask = () => {
   if (app) {
     const words = describePermissions(app, offer.site);
     showPermissions($("ask-app"), words);
-    $("ask-app-title").textContent = APP_NOW;
+    $("ask-app-title").textContent = `What ${known || new URL(offer.site).host} can do without asking again`;
     // Its own name only where BitLogin has none for it, and said as its own word.
     $("ask-app-name").textContent = app.name && !known ? `It calls itself ${app.name}. Anyone can call themselves anything: go by the address.` : "";
     $("ask-app-name").hidden = !app.name || !!known;
@@ -372,20 +368,25 @@ const ask = () => {
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
   // VR way: two presses of equal weight, no default. Sign-in waits until one is pressed.
-  // Beside an application that asks for its own set, only where a family can be chosen: one address keeps one grant, and
-  // the application's later Allow would take the place of a site's own.
+  // Beside an application's set only where a family can be chosen: the set and VR way are two grants, at two names.
   const offerVr = vrOn && !!offer.to && (!app || offerFamily) && vrAllowedFor(offer.site, family && knownFamily(family) ? family : undefined);
   vrChoice = offerVr ? null : "out";
   $("ask-vr").hidden = !offerVr;
   if (offerVr) {
+    $("vr-where").textContent = offerFamily ? `For every ${familyDomain(family)} world, on this device.` : `For ${known || new URL(offer.site).host}, on this device.`;
     $("vr-inside").textContent = VR_CHOICES.inside.label;
     $("vr-out").textContent = VR_CHOICES.out.label;
-    $("vr-line").textContent = `${VR_CHOICES.inside.label}: ${VR_CHOICES.inside.line} ${VR_CHOICES.out.label}: ${VR_CHOICES.out.line}`;
+    // Short, so that the application's list and this are read: what a choice means is said once it is pressed, and nothing
+    // is given before the sign-in button below.
+    $("vr-line").textContent = "Press one to read what it means. You sign in with the button below.";
     for (const id of ["vr-inside", "vr-out"]) $(id).setAttribute("aria-pressed", "false");
   }
   $("vr-apps").hidden = true;
-  $("vr-later").hidden = true;
+  $("vr-adds").hidden = $("vr-limits").hidden = true;
   $("ask-family").disabled = $("ask-site-only").disabled = offerVr;
+  // Why they can't be pressed yet, beside them.
+  $("ask-first").hidden = !offerVr;
+  $("ask-first").textContent = "To sign in, first choose how to use BitLogin in VR, above.";
   show("step-ask");
 };
 
@@ -481,21 +482,25 @@ for (const [id, choice] of [["vr-inside", "inside"], ["vr-out", "out"]]) {
     vrChoice = choice;
     $("vr-inside").setAttribute("aria-pressed", String(choice === "inside"));
     $("vr-out").setAttribute("aria-pressed", String(choice === "out"));
-    $("vr-line").textContent = choice === "inside" ? VR_CHOICES.inside.line : VR_CHOICES.out.line;
+    // One thing to a line, so that it is read: what it adds, then what holds it.
+    $("vr-line").textContent = choice === "inside" ? "Inside VR is convenient, but a world you're in could show you anything. It could also:" : `Stepping out is ${VR_CHOICES.out.line.charAt(0).toLowerCase()}${VR_CHOICES.out.line.slice(1)}`;
+    $("vr-adds").hidden = $("vr-limits").hidden = choice !== "inside";
+    $("vr-adds").replaceChildren(...VR_LISTED.map((what) => Object.assign(document.createElement("li"), { textContent: what })));
+    $("vr-limits").textContent = VR_LIMIT_LINE;
     // An application in these worlds that has, or is later given, its own permissions has both: named, before the press.
     const apps = choice === "inside" ? knownAppsIn(family && knownFamily(family) ? family : undefined) : [];
-    $("vr-apps").hidden = apps.length === 0;
-    $("vr-apps").textContent = apps.length ? VR_WITH_SET.pairing(apps) : "";
-    // Inside VR, this press gives the application here none of its own permissions: it asks for them on the device. The
-    // list stays, so that nothing moves under a finger, and says what it is.
-    const later = choice === "inside" && !!offer.wants;
-    $("ask-app-title").textContent = later ? APP_LATER : APP_NOW;
-    $("vr-later").hidden = !later;
-    $("vr-later").textContent = later ? `${nameOfAddress(offer.site) ?? new URL(offer.site).host} asks for its own permissions once you're there.` : "";
+    // Where this very press gives the application here its own list too, that is said of it, and the others beside it.
+    const here = choice === "inside" && offer.wants ? nameOfAddress(offer.site) || new URL(offer.site).host : "";
+    const others = apps.filter((name) => name !== here);
+    $("vr-apps").textContent = here ? VR_WITH_SET.phone(here, others) : others.length ? VR_WITH_SET.pairing(others) : "";
+    $("vr-apps").hidden = !$("vr-apps").textContent;
     $("ask-family").disabled = false;
     // Inside VR is for a family, or a site BitLogin knows: for any other site alone it can't be. Nor beside an
-    // application's set (above).
-    $("ask-site-only").disabled = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
+    // application's set: one address keeps one grant.
+    const familyOnly = choice === "inside" && (knownAppName(offer.site) === null || !!offer.wants);
+    $("ask-site-only").disabled = familyOnly;
+    $("ask-first").hidden = !familyOnly || $("ask-family").hidden;
+    $("ask-first").textContent = familyOnly && family ? "“Just this site” isn't possible with BitLogin inside VR." : "";
   });
 }
 

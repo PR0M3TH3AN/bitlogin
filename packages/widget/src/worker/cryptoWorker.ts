@@ -282,6 +282,9 @@ interface SessionState {
   deviceGrant: NostrEvent | null;
   /** VR way, chosen at the pairing: the wallet's and the files' own actions are open to this signer frame too. */
   vr: boolean;
+  /** The set an application at this site was allowed in the same press as VR way: kept as its own grant, by `signerKeep`,
+   *  and used by nothing in this session. Null once kept, and in every other session. */
+  beside: AppPermissions | null;
   /** For a signer-only session serving a world: what the user let it do beyond a note and a reaction, by name. */
   more: readonly string[];
 }
@@ -315,6 +318,7 @@ const session: SessionState = {
   device: null,
   deviceGrant: null,
   vr: false,
+  beside: null,
   more: []
 };
 
@@ -731,6 +735,7 @@ function clearSession(): void {
   session.device = null;
   session.deviceGrant = null;
   session.vr = false;
+  session.beside = null;
   session.more = [];
   if (session.pendingRecovery) {
     session.pendingRecovery.recoveryPrivateKey.fill(0);
@@ -1642,6 +1647,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if ((session.app && session.app.site !== p.site) || (session.site && session.site !== p.site)) throw new Error("This hand-off was for another site.");
       const family = session.family ?? session.memberOf;
       if (family && !inFamily(p.site, family)) throw new Error("This hand-off was for another site.");
+      let kept = true;
       try {
         // Allowed for this visit only: nothing is kept, whatever the page asks.
         if (!session.remember) return { kept: false };
@@ -1652,7 +1658,6 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // sign-in leaves it be.
         if (session.family && !(await loadSignerGrant(store, p.site, now))?.permissions) await deleteSignerGrant(store, p.site);
         const grants = grantsToKeep({ site: p.site, app: session.app, family, more: cleanMore(session.more) });
-        let kept = true;
         for (const g of grants) {
           // An application allowed with its family, where the family is signed in already as this account (from a
           // phone, with its choice of the VR way and its device's name): the family's grant stays exactly as it is.
@@ -1686,7 +1691,6 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           // Signed in here again: an earlier sign-out here says nothing any more.
           await store.delete(SIGNED_OUT_PREFIX + g.site).catch(() => {});
         }
-        return { kept };
       } finally {
         // The set is the application's, never the world signer's beside it (docs/vr-way.md, the rule per frame): once it
         // is kept for the application's own client, this session goes on as a site of the family, or the site alone.
@@ -1696,6 +1700,31 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           session.memberOf = null;
         }
       }
+      // The application at this address, allowed on the phone in the same press as VR way (docs/vr-way.md): its own
+      // grant beside the family's, as `vrAllowApp` writes it after a press in VR. Never in this session.
+      const beside = session.beside;
+      session.beside = null;
+      if (kept && beside && session.vr && session.family && !session.deviceGrant && mayHold(p.site, beside)) {
+        await saveSignerGrant(
+          store,
+          {
+            site: p.site,
+            everydayPrivateKey,
+            until: p.until,
+            ...(p.name ? { name: p.name } : {}),
+            ...(session.profile ? { profile: session.profile } : {}),
+            at: session.grantAt ?? Math.floor(now),
+            ...(session.relays.length ? { relays: session.relays } : {}),
+            signed: [],
+            memberOf: session.family,
+            ...(session.device ? { device: session.device } : {}),
+            permissions: beside,
+            signedSensitive: []
+          },
+          now
+        );
+      }
+      return { kept };
     }
 
     // The site's page was loaded again: what was kept for that site, if it is still in date, becomes a
@@ -2591,8 +2620,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       try {
         // The application's set, where the offer carried one and the phone showed it before this Allow: the world is
         // then signed in for all it asked, with nothing more to allow in the headset. Never with a headset's own key.
-        // Nor with VR way, which no session holds together with a set (docs/vr-way.md): the world is signed in as a site
-        // of the family, and its application asks for its set there. The phone says so before the press.
+        // With VR way the set isn't this grant's: it goes beside it, and the headset keeps two (docs/vr-way.md).
         const app = offer.wants && offer.to && !own && !vr ? { site: offer.site, permissions: offer.wants } : undefined;
         // The whole account, beside the world's grant or alone, sealed to the page's own worker's key (W1).
         const accountSealed =
@@ -2627,7 +2655,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           relays: session.relays,
           device,
           ...(deviceGrant ? { deviceGrant } : {}),
-          ...(vr ? { vr: true } : {})
+          ...(vr ? { vr: true, ...(offer.wants ? { beside: offer.wants } : {}) } : {})
         });
         await phonePaired.phone.answer(offer, sealed, accountSealed);
         }
@@ -2942,11 +2970,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.device = opened.device ?? null;
       session.deviceGrant = opened.deviceGrant ?? null;
       session.vr = opened.vr === true;
+      session.beside = opened.beside ?? null;
       session.more = opened.deviceGrant ? [] : opened.more;
       return {
         everydayPublicKey: session.signer.getPublicKey(),
         ...(opened.deviceGrant ? { deviceGrant: opened.deviceGrant, identity: opened.deviceGrant.pubkey } : {}),
         ...(opened.vr ? { vr: true } : {}),
+        ...(opened.beside ? { beside: true } : {}),
         ...(opened.app ? { app: opened.app } : {}),
         ...(opened.site ? { site: opened.site } : {}),
         ...(opened.profile ? { profile: opened.profile } : {}),

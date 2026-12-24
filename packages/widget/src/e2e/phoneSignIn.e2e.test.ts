@@ -22,12 +22,14 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
+import { VR_LISTED } from "../embedded/vrWay.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
 const QUEST = "Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/35.1 Chrome/126.0 VR Safari/537.36";
 const LOG = process.env.PHONE_LOG ?? "";
+const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
 
 let playwright: typeof import("playwright") | null = null;
 try {
@@ -481,11 +483,27 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
       if (o.closeBeforeYes) await hs!.close();
       await pair.waitForTimeout(1000);
       if (o.inside) {
+        // Neither is chosen beforehand; until one is, nobody can sign in, and the page says why beside the buttons.
+        for (const id of ["#vr-inside", "#vr-out"]) expect(await pair.locator(id).getAttribute("aria-pressed")).toBe("false");
+        for (const id of ["#ask-family", "#ask-site-only"]) expect(await pair.locator(id).isDisabled()).toBe(true);
+        expect(await pair.locator("#ask-first").innerText()).toBe("To sign in, first choose how to use BitLogin in VR, above.");
         await pair.locator("#vr-inside").click();
-        // Said before the press: the application's list isn't given by it.
-        expect(await pair.locator("#vr-later").textContent()).toContain("asks for its own permissions once you're there.");
+        expect(await pair.locator("#ask-family").isDisabled()).toBe(false);
+        // Said before the press: which part is which, and one address can't keep both, so the site alone isn't offered.
+        expect(await pair.locator("#ask-app-title").textContent()).toMatch(/^What .+ can do without asking again$/u);
+        expect(await pair.locator("#vr-where").textContent()).toBe("For every bitblocks.network world, on this device.");
+        expect(await pair.locator("#vr-adds li").allInnerTexts()).toEqual([...VR_LISTED]);
         expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
-        expect(await pair.locator("#ask-app-title").textContent()).toBe("What the app will ask for on the device");
+        // For the owner's question (2026-12-23): the phone's screen as it stands before the one press.
+        if (SHOTS && o.twoFrames) {
+          const size = pair.viewportSize();
+          await pair.setViewportSize({ width: 375, height: 812 });
+          for (const colorScheme of ["light", "dark"] as const) {
+            await pair.emulateMedia({ colorScheme });
+            await pair.screenshot({ path: join(SHOTS, `phone-one-press-${colorScheme}.png`), fullPage: true, animations: "disabled" });
+          }
+          if (size) await pair.setViewportSize(size);
+        }
         await pair.locator("#ask-family").click();
       } else {
         if (await pair.locator("#vr-out").isVisible()) await pair.locator("#vr-out").click();
@@ -537,13 +555,6 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
           throw 0;
         }
         notes.push("the world signer (no set) is signed in");
-        if (o.inside) {
-          // Told by the headset that the world took it, and the application holds nothing of its set.
-          await step("phoneTold", pair.locator("#said").filter({ hasText: "Signed in on the device" }).waitFor({ timeout: 20_000 }));
-          const app = await page.evaluate(() => (window as any).client.state());
-          notes.push(app.signedIn ? `client state: ${JSON.stringify(app)}` : "the application was given no set");
-          throw DONE;
-        }
         // And the application's client beside it, with its set (2026-12-11): the offer carried the application's set,
         // said by its client, though the grant went to the world signer. Not left "needsMore", as BitPortal's room was.
         if (!(await step("appSignedIn", page.waitForFunction(() => (window as any).marks.how === "signedIn", null, { timeout: 20_000 })))) {
@@ -726,17 +737,15 @@ describe.skipIf(!playwright)("Way 1 as a person does it, with the live site's he
   );
 
   it.skipIf(named.length > 0)(
-    "signs a headset in with BitLogin inside VR where the world's application asks for its own permissions, and a phone that can't finish says so on both (2026-12-22)",
+    "one press on the phone gives BitLogin inside VR and the application's set together, and a phone that can't finish says so on both (2026-12-22)",
     async () => {
-      // Two signers, as BitPortal's room: the world signer signed in, and the application's client given nothing by it.
+      // Two signers, as BitPortal's room: the world signer signed in, and the application's client with its set.
       const two = await run("twoFramesInside");
       expect(two, JSON.stringify(two)).toMatchObject({ ok: true });
       expect(two.notes).toContain("the world signer (no set) is signed in");
-      expect(two.notes).toContain("the application was given no set");
-      // The application's client alone on its page: signed in as a site, and it asks for its set there.
+      // The application's client alone on its page: it takes up its own grant, with its set.
       const one = await run("baseInside");
-      expect(one, JSON.stringify(one)).toMatchObject({ ok: true });
-      expect(one.world).toContain("needsMore");
+      expect(one, JSON.stringify(one)).toMatchObject({ ok: true, world: "signedIn; done said true" });
       const gaveUp = await run("phoneFails");
       expect(gaveUp, JSON.stringify(gaveUp)).toMatchObject({ ok: true });
       expect(gaveUp.notes.join("\n")).toContain("headset said: Your phone couldn't finish it");

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
 import { describePermissions, readPermissions } from "../embedded/permissions.js";
+import { VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WITH_SET } from "../embedded/vrWay.js";
 
 const root = join(import.meta.dirname, "../../../demo/public");
 const site = "https://portal.bitblocks.network";
@@ -119,6 +120,58 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
     }, words);
     expect(await page.locator("#ask-app-sensitive-block").isVisible()).toBe(true);
     expect(await page.locator("#ask-app-sensitive li").allTextContents()).toEqual(words.sensitive);
+    // One press for both (docs/vr-way.md, 2026-12-23): BitPortal's usual list is read on a small phone without a scroll,
+    // and the part about VR in one view of its own. What can delete, or move money, is named and never folded away.
+    const usual = { sign: [1, 27300, 27302, 27303, 30004, 30078, 37300, 37305], read: [30078], appData: ["bitportal/"] };
+    const said = (more: number[] = []) => describePermissions(readPermissions({ ...usual, sign: [...usual.sign, ...more] })!, site);
+    const draw = (words: { ordinary: string[]; sensitive: string[] }) =>
+      page.evaluate(({ words, inside, out, adds, limits, both }) => {
+        const el = (id: string) => document.getElementById(id)!;
+        el("title").textContent = "";
+        el("ask-device").textContent = "A device (Quest)";
+        el("ask-site").textContent = "at https://portal.bitblocks.network";
+        el("ask-code").textContent = "Code ABCD-2345";
+        el("ask-lasts").textContent = "BitLogin knows this address: it is BitPortal.";
+        el("ask-app-title").textContent = "What BitPortal can do without asking again";
+        (window as any).showPermissions(el("ask-app"), words);
+        el("ask-vr").hidden = el("vr-adds").hidden = el("vr-limits").hidden = el("vr-apps").hidden = el("ask-family").hidden = false;
+        el("vr-where").textContent = "For every bitblocks.network world, on this device.";
+        el("vr-inside").textContent = inside;
+        el("vr-out").textContent = out;
+        el("vr-inside").setAttribute("aria-pressed", "true");
+        el("vr-out").setAttribute("aria-pressed", "false");
+        (el("ask-site-only") as HTMLButtonElement).disabled = true;
+        el("vr-line").textContent = "Inside VR is convenient, but a world you're in could show you anything. It could also:";
+        el("vr-adds").replaceChildren(...adds.map((textContent) => Object.assign(document.createElement("li"), { textContent })));
+        el("vr-limits").textContent = limits;
+        el("vr-apps").textContent = both;
+        el("ask-family").textContent = "Stay signed in at every bitblocks.network site";
+        el("ask-site-only").textContent = "Just this site";
+        el("ask-first").hidden = false;
+        el("ask-first").textContent = "“Just this site” isn't possible with BitLogin inside VR.";
+        scrollTo(0, 0);
+      }, { words, inside: VR_CHOICES.inside.label, out: VR_CHOICES.out.label, adds: [...VR_LISTED], limits: VR_LIMIT_LINE, both: VR_WITH_SET.phone("BitPortal", ["Tessera"]) });
+    await page.setViewportSize({ width: 375, height: 650 });
+    await draw(said());
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      if (process.env.BITLOGIN_SHOTS) await page.screenshot({ fullPage: true, animations: "disabled", path: join(process.env.BITLOGIN_SHOTS, `phone-both-375-${colorScheme}.png`) });
+    }
+    const list = (await page.locator("#ask-app-sensitive-block").boundingBox())!;
+    const vr = (await page.locator("#ask-vr").boundingBox())!;
+    console.log(`phone, 375x650: the list ends at ${list.y + list.height}, the part about VR is ${vr.height} tall`);
+    expect.soft(list.y + list.height, "the usual list, with no scroll").toBeLessThanOrEqual(650);
+    expect.soft(vr.height, "the part about VR, in one view").toBeLessThanOrEqual(650);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+    for (const text of ["act on your wallet", "delete what you've published"]) {
+      const line = page.locator("#vr-adds li", { hasText: text });
+      expect(await line.isVisible(), text).toBe(true);
+      expect(await line.evaluate((e) => !!e.closest("details")), text).toBe(false);
+    }
+    await draw(said([5, 24242]));
+    const named = await page.locator("#ask-app-sensitive-block").innerText();
+    expect(named).toMatch(/upload, list and delete your files/iu);
+    expect(named).toMatch(/delete what you have posted/iu);
   } finally {
     await browser.close();
   }

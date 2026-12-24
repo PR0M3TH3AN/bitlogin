@@ -13,6 +13,14 @@ would plausibly want. Newest first.
 - While a code or number for your phone is on screen, the page's title is `Code for your phone · BitLogin`, so BitBrowser
   can open that window only then. On BitLogin's own pages only; a site's title is never touched.
 
+## Unreleased · One press on the phone covers BitLogin inside VR and an application's permissions
+
+- Signing in a headset from a phone: an application's permissions and "Use BitLogin inside VR" are given together, each
+  as a grant of its own. Nothing is left to allow in the headset.
+- The phone's screen shows them as two parts: what the application can do, then what BitLogin inside VR adds, one thing to
+  a line, and for which worlds.
+- A phone that can't finish says why, and the headset stops waiting.
+
 ## Unreleased · A button shows when a press on it counts
 
 - BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand

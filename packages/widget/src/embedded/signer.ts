@@ -1181,6 +1181,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     tellBeside();
     // What an account before this one held here is written over: nothing of theirs is left for this one.
     keepHeld();
+    // This frame is the application's own client, on a page with no world signer beside it: the set was kept as the
+    // application's own grant, and that is the one it takes up (the rule per frame, docs/vr-way.md).
+    if (kept && got.beside && wanted) await again(true);
   };
 
   const fromWindow = async (e: MessageEvent) => {
