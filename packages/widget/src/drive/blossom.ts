@@ -14,12 +14,36 @@ export type BlossomVerb = "upload" | "delete" | "get";
 /** Asks the worker for a permission note: the `Authorization` header's token. */
 export type BlossomSigner = (verb: BlossomVerb, server: string, sha256: string) => Promise<string>;
 
+/** What a server says about an upload in headers a program can read (BitRelay's docs/blossom.md). Nothing where it doesn't. */
+export interface ServerSays {
+  /** Why not: "file-size", "room-full", "daily-key" and others. One not known here is a refusal like any other. */
+  code?: string;
+  room?: { used: number; of: number };
+  today?: { used: number; of: number };
+  /** The largest file it takes, in bytes. */
+  limit?: number;
+  /** Seconds to wait before asking again. */
+  after?: number;
+}
+const wholeNumber = (text: string | null): number | undefined => (text && /^\d{1,15}$/u.test(text) ? Number(text) : undefined);
+const usedOf = (text: string | null): { used: number; of: number } | undefined => {
+  const m = /^used=(\d{1,15});of=(\d{1,15})$/u.exec(text ?? "");
+  return m ? { used: Number(m[1]), of: Number(m[2]) } : undefined;
+};
+export function saysIn(headers: Headers): ServerSays {
+  const code = headers.get("X-Reason-Code");
+  const found: ServerSays = { room: usedOf(headers.get("X-Room")), today: usedOf(headers.get("X-Uploads-Today")), limit: wholeNumber(headers.get("X-File-Limit")), after: wholeNumber(headers.get("Retry-After")), ...(code && /^[a-z-]{1,40}$/u.test(code) ? { code } : {}) };
+  return Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined)) as ServerSays;
+}
+
 export class BlossomError extends Error {
   constructor(
     readonly code: "refused" | "too-large" | "payment" | "not-found" | "network" | "mismatch" | "quota" | "kind",
     message: string,
     /** What the server said, where it said anything. For a person to read: never acted on. */
-    readonly reason = ""
+    readonly reason = "",
+    /** What it said for a program to read, where it did. */
+    readonly says: ServerSays = {}
   ) {
     super(message);
     this.name = "BlossomError";
@@ -77,6 +101,7 @@ export interface UploadCheck {
   /** A Lightning invoice, where it asked for one and the browser could read it. */
   invoice?: string;
   reason: string;
+  says?: ServerSays;
 }
 
 async function request(url: string, init: RequestInit): Promise<Response> {
@@ -98,12 +123,13 @@ export async function checkUpload(server: string, blob: { sha256: string; size: 
     return { state: "unreachable", reason: "" };
   }
   const reason = reasonOf(response);
-  if (response.ok) return { state: "free", reason };
-  if (response.status === 402) return { state: "paid", reason, ...(invoiceIn(response) ? { invoice: invoiceIn(response) } : {}) };
-  if (response.status === 413) return { state: "too-large", reason };
-  if (response.status === 415) return { state: "media-only", reason };
-  if (response.status === 401 || response.status === 403) return { state: "closed", reason };
-  return { state: "unknown", reason };
+  const says = saysIn(response.headers);
+  if (response.ok) return { state: "free", reason, says };
+  if (response.status === 402) return { state: "paid", reason, says, ...(invoiceIn(response) ? { invoice: invoiceIn(response) } : {}) };
+  if (response.status === 413) return { state: "too-large", reason, says };
+  if (response.status === 415) return { state: "media-only", reason, says };
+  if (response.status === 401 || response.status === 403) return { state: "closed", reason, says };
+  return { state: "unknown", reason, says };
 }
 
 /** The Lightning invoice a "payment required" answer carries (BUD-07), where the browser lets this page read it. */
@@ -117,7 +143,7 @@ function invoiceIn(response: Response): string {
  * is asked with its Lightning invoice and answers with the proof of payment,
  * or null to stop: then nothing is uploaded.
  */
-export async function uploadBlob(server: string, bytes: Uint8Array, type: string, sha256: string, sign: BlossomSigner, pay?: (invoice: string) => Promise<string | null>): Promise<{ url: string }> {
+export async function uploadBlob(server: string, bytes: Uint8Array, type: string, sha256: string, sign: BlossomSigner, pay?: (invoice: string) => Promise<string | null>): Promise<{ url: string; says: ServerSays }> {
   const send = async (proof?: string): Promise<Response> =>
     request(`${server}/upload`, {
       method: "PUT",
@@ -132,11 +158,11 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
     if (!proof) throw new BlossomError("payment", "That server wants paying first, and it wasn't paid. Nothing was uploaded.", reasonOf(response));
     response = await send(proof);
   }
-  if (response.status === 413) throw new BlossomError("too-large", "That file is larger than the server takes.", reasonOf(response));
+  if (response.status === 413) throw new BlossomError("too-large", "That file is larger than the server takes.", reasonOf(response), saysIn(response.headers));
   if (response.status === 415) throw new BlossomError("kind", "That server takes only some kinds of file, often pictures and video. A private file is sealed, so a server can't see what kind it is: it needs a server that takes any file.", reasonOf(response));
-  if (response.status === 429) throw new BlossomError("quota", "That server won't take more from you just now: a limit was reached.", reasonOf(response));
+  if (response.status === 429) throw new BlossomError("quota", "That server won't take more from you just now: a limit was reached.", reasonOf(response), saysIn(response.headers));
   if (response.status === 402) throw new BlossomError("payment", "The server did not accept the payment.", reasonOf(response));
-  if (!response.ok) throw new BlossomError("refused", "The server would not take the file.", reasonOf(response));
+  if (!response.ok) throw new BlossomError("refused", "The server would not take the file.", reasonOf(response), saysIn(response.headers));
   let descriptor: { sha256?: unknown; url?: unknown };
   try {
     descriptor = (await response.json()) as typeof descriptor;
@@ -145,7 +171,7 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
   }
   // The server must store exactly the bytes it was sent (BUD-02). One that says otherwise is not trusted with them.
   if (descriptor.sha256 !== sha256) throw new BlossomError("mismatch", "The server stored something other than what was sent.");
-  return { url: typeof descriptor.url === "string" && descriptor.url.startsWith(`${server}/`) ? descriptor.url : `${server}/${sha256}` };
+  return { url: typeof descriptor.url === "string" && descriptor.url.startsWith(`${server}/`) ? descriptor.url : `${server}/${sha256}`, says: saysIn(response.headers) };
 }
 
 /** Fetch a blob by its hash (BUD-01), and check it is the blob: a server is believed only as far as the hash goes. */
@@ -164,6 +190,17 @@ export async function downloadBlob(server: string, sha256: string, sign?: Blosso
 export async function lacksBlob(server: string, sha256: string): Promise<boolean> {
   try {
     return (await request(`${server}/${sha256}`, { method: "HEAD" })).status === 404;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a server says for certain that it has these bytes. False too where it can't be asked. */
+export async function hasBlob(server: string, sha256: string, sign: BlossomSigner): Promise<boolean> {
+  try {
+    let response = await request(`${server}/${sha256}`, { method: "HEAD" });
+    if (response.status === 401 || response.status === 403) response = await request(`${server}/${sha256}`, { method: "HEAD", headers: authHeader(await sign("get", server, sha256)) });
+    return response.ok;
   } catch {
     return false;
   }

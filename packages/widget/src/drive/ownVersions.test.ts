@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanOwn, judge, makeRoom, mayDelete, newestOf, OWN_LIMITS, OWN_TYPE, ownFiles, versionsOf, type OwnFile, type OwnMark } from "./ownVersions.js";
+import { cleanOwn, deviceDay, judge, makeRoom, mayDelete, newestOf, nextToFree, OWN_LIMITS, OWN_TYPE, ownFiles, versionsOf, type OwnFile, type OwnMark } from "./ownVersions.js";
 import { cleanFolder, createDrive, ROOT, type DriveFile, type DriveFolder } from "./tree.js";
 
 const SITE = "https://forge.bitblocks.network";
@@ -65,12 +65,62 @@ describe("whether a save becomes a version", () => {
 });
 
 describe("making room", () => {
-  it("takes the oldest without a name, never the newest, an open one or a named one", () => {
-    const files = line(25).map((f, i) => (i === 0 ? version(1, { checkpoint: "First" }) : f));
-    expect(makeRoom(files, WORLD).sort()).toEqual([2, 3, 4, 5].map(id));
-    expect(makeRoom(files, WORLD, [id(3)]).sort()).toEqual([2, 4, 5].map(id));
-    expect(makeRoom(line(3), WORLD, [], 0)).not.toContain(id(3));
-    expect(makeRoom(line(OWN_LIMITS.unnamed), WORLD)).toEqual([]);
+  const day = (at: number) => String(Math.floor(at / DAY));
+  /** `perDay` versions on each of `days` days, version 1 the oldest. */
+  const over = (days: number, perDay: number) => Array.from({ length: days * perDay }, (_, i) => version(i + 1, {}, (100 + Math.floor(i / perDay)) * DAY + (i % perDay)));
+  const stay = (files: OwnFile[], open: number[] = []) => {
+    const out = makeRoom(files, WORLD, open.map(id), day);
+    return ids(files).filter((n) => !out.includes(id(n)));
+  };
+
+  it("keeps the newest ten, and the last of each of the ten latest days that have none among them", () => {
+    // 15 days of 4: the newest ten are days 15, 14 and half of 13. Then the last one of each of days 12 to 3.
+    expect(stay(over(15, 4))).toEqual([12, 16, 20, 24, 28, 32, 36, 40, 44, 48, ...Array.from({ length: 10 }, (_, i) => 51 + i)]);
+    expect(stay(over(1, 10))).toHaveLength(10);
+  });
+  it("after twenty saves in one evening the last of each earlier day is still there", () => {
+    const evening = Array.from({ length: 20 }, (_, i) => version(13 + i, {}, 200 * DAY + i));
+    expect(stay([...over(4, 3), ...evening])).toEqual([3, 6, 9, 12, ...Array.from({ length: 10 }, (_, i) => 23 + i)]);
+  });
+  it("goes by the person's own day, by this device", () => {
+    // Two versions an hour apart, over midnight in one place and not in the other.
+    const files = [version(1, {}, 10 * DAY - 1800), version(2, {}, 10 * DAY + 1800), ...Array.from({ length: 10 }, (_, i) => version(3 + i, {}, 50 * DAY + i))];
+    expect(makeRoom(files, WORLD, [], day)).toEqual([]);
+    expect(makeRoom(files, WORLD, [], (at) => day(at - 7200))).toEqual([id(1)]);
+    expect(deviceDay(1_700_000_000)).toMatch(/^\d{4}-\d+-\d+$/u);
+  });
+  it("never takes one that was named, renamed, moved or is open, and they take no place from the others", () => {
+    const files = over(1, 30).map((f, i) => (i === 0 ? { ...f, own: { ...f.own, checkpoint: "First" } } : i === 1 ? { ...f, own: { ...f.own, kept: true as const } } : f));
+    expect(stay(files, [3])).toEqual([1, 2, 3, ...Array.from({ length: 10 }, (_, i) => 21 + i)]);
+  });
+  it("leaves other worlds alone", () => {
+    expect(makeRoom([...over(1, 30), version(90, { key: OTHER, base: undefined }, 1)], WORLD, [], day)).not.toContain(id(90));
+  });
+});
+
+describe("making room where the server is full", () => {
+  const free = (files: OwnFile[], open: number[] = []) => {
+    const out: number[] = [];
+    let left = files;
+    for (let next = nextToFree([folder(left)], SITE, WORLD, open.map(id)); next; next = nextToFree([folder(left)], SITE, WORLD, open.map(id))) {
+      out.push(parseInt(next.id, 16));
+      left = left.filter((f) => f.id !== next!.id);
+    }
+    return out;
+  };
+  it("goes one at a time from the oldest nobody named, down to the newest five", () => {
+    expect(free(line(8))).toEqual([1, 2, 3]);
+    expect(free(line(5))).toEqual([]);
+    expect(free([version(1, { checkpoint: "A" }), version(2, { kept: true }), ...line(12).slice(2)], [3])).toEqual([4, 5, 6, 7]);
+  });
+  it("takes one that made room already first, and none whose bytes are still needed", () => {
+    expect(free([version(1), version(2, { gone: 5 }), ...line(8).slice(2)])).toEqual([2, 1, 3]);
+    expect(free([version(1), version(2, { gone: 5 }), ...line(7).slice(2), version(8, { uses: [id(1), id(2)] })])).toEqual([3]);
+  });
+  it("takes nothing of another world, nothing removed, and nothing at all where a mark is lost", () => {
+    expect(free([...line(5), version(60, { key: OTHER, base: undefined }, 1), version(61, { removed: 5 }, 1)])).toEqual([]);
+    const { own: _own, ...bare } = version(70);
+    expect(nextToFree([folder([...line(8), bare])], SITE, WORLD)).toBeNull();
   });
 });
 
@@ -88,6 +138,16 @@ describe("what may be deleted for good", () => {
     const at = (needed: number) => ids(mayDelete([folder([version(1, { gone }), version(2, { uses: [id(1)], gone: needed })])], SITE, NOW, true));
     expect(at(NOW - DAY + 5)).toEqual([]);
     expect(at(NOW - DAY - 5)).toEqual([1, 2]);
+  });
+  it("those that made room first go at once where a world has more files than its record can hold", () => {
+    const files = Array.from({ length: OWN_LIMITS.entries + 3 }, (_, i) => version(i + 1, i < 50 ? { gone: NOW - 100 + i } : {}));
+    expect(ids(mayDelete([folder(files)], SITE, NOW, true))).toEqual([1, 2, 3]);
+  });
+  it("a world's record stays small enough for a relay after a busy day", () => {
+    const uses = Array.from({ length: 12 }, (_, i) => id(i + 1));
+    const files = Array.from({ length: OWN_LIMITS.entries }, (_, i) => ({ ...version(i + 1, { uses, gone: NOW, type: "application/octet-stream" }), name: "The long name of a world (123)", at: NOW }));
+    // Sealed, it grows by an eighth at most and then by a third; 128 KB is what BitRelay takes.
+    expect((JSON.stringify({ v: 1, folder: folder(files) }).length * 9) / 8 / 3 * 4).toBeLessThan(128 * 1024 - 1000);
   });
   it("never what the person removed, and nothing at all where a mark is lost or the folders weren't read", () => {
     expect(mayDelete([folder([version(1, { removed: gone }), version(2, { removed: gone, gone })])], SITE, NOW, true)).toEqual([]);
@@ -119,5 +179,23 @@ describe("the marks in a folder's record", () => {
     drive.moveFile(id(1), mine.id);
     drive.renameFile(id(1), "My world");
     expect(ids(ownFiles(drive.folders(), SITE))).toEqual([1]);
+    expect(drive.find(id(1)).file.own?.kept).toBe(true);
+  });
+  it("a version deleted by the person leaves the bytes others need, off every list, and the order of the rest", () => {
+    const files = [version(1, {}, 9000), version(2), version(3, { uses: [id(1)] })];
+    const drive = createDrive([folder(files)], () => NOW);
+    expect(drive.deleteFile(id(1))).toBeNull();
+    expect(drive.shown(id(0xf)).map((f) => f.id)).toEqual([id(2), id(3)]);
+    expect(drive.deleteFile(id(2))?.id).toBe(id(2));
+    expect(newestOf(ownFiles(drive.folders(), SITE), WORLD)?.id).toBe(id(3));
+    expect(drive.find(id(3)).file.own).toMatchObject({ base: id(2), from: id(1) });
+  });
+  it("a folder deleted by the person leaves what a version they moved out of it needs", () => {
+    const drive = createDrive([folder([version(1), version(2), version(3, { uses: [id(1)] })])], () => NOW);
+    const mine = drive.createFolder(ROOT, "Mine");
+    drive.moveFile(id(3), mine.id);
+    expect(drive.deleteFolder(id(0xf)).map((f) => f.id)).toEqual([id(2)]);
+    expect(drive.shown(mine.id).map((f) => f.id)).toEqual([id(3)]);
+    expect(drive.find(id(1)).in.id).toBe(mine.id);
   });
 });

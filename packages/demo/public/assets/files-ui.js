@@ -218,7 +218,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     const entries = [];
     for (const folder of drive.children(at)) {
       const id = `d:${folder.id}`;
-      const count = folder.files.length + drive.children(folder.id).length;
+      const count = drive.shown(folder.id).length + drive.children(folder.id).length;
       const row = el(
         "div",
         { className: "files-row" },
@@ -232,7 +232,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       rows[rows.length - 1].dataset.folder = folder.name;
       if (menu) entries.push({ title: folder.name, detail: "Folder · " + (count === 1 ? "1 item" : count + " items"), open: () => goFromMenu(folder.id) });
     }
-    for (const file of [...here.files].sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const file of drive.shown(here.id).sort((a, b) => a.name.localeCompare(b.name))) {
       const id = `f:${file.id}`;
       const row = el(
         "div",

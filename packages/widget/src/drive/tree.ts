@@ -9,7 +9,7 @@
  * what, and the key of every private file are kept here, in an index sealed
  * to the account. One record per folder.
  */
-import { cleanOwn, type OwnMark } from "./ownVersions.js";
+import { cleanOwn, cleanOwnFolder, type OwnFolder, type OwnMark } from "./ownVersions.js";
 
 export const ROOT = "root";
 /** How many files one folder may hold, so that its record stays small enough for any relay to take. */
@@ -41,6 +41,8 @@ export interface DriveFolder {
   parent: string;
   /** The site whose folder this is, where BitLogin made it for one. */
   world?: string;
+  /** The folder of one world of a site's own (ownVersions.ts). */
+  own?: OwnFolder;
   files: DriveFile[];
   /** When it last changed, in seconds. */
   at: number;
@@ -118,7 +120,8 @@ export function cleanFolder(input: unknown): DriveFolder | null {
       world = "";
     }
   }
-  return { id: f.id, name, parent, ...(world ? { world } : {}), files, at: typeof f.at === "number" && Number.isFinite(f.at) ? Math.floor(f.at) : 0 };
+  const own = cleanOwnFolder(f.own);
+  return { id: f.id, name, parent, ...(world ? { world } : {}), ...(own ? { own } : {}), files, at: typeof f.at === "number" && Number.isFinite(f.at) ? Math.floor(f.at) : 0 };
 }
 
 export class DriveError extends Error {
@@ -174,6 +177,9 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
     for (let at = id, hops = 0; at && hops < 400; at = byId.get(at)?.parent ?? "", hops++) if (at === ancestor) return true;
     return false;
   };
+  /** The versions of a site's own worlds that need this one's bytes. One that made room needs nothing any more. */
+  const neededBy = (file: DriveFile, among: Iterable<DriveFolder>): DriveFolder | undefined =>
+    file.own && [...among].find((f) => f.files.some((g) => g !== file && g.own?.site === file.own!.site && !(g.own.gone && !g.own.removed) && g.own.uses.includes(file.id)));
   /** Whether any file anywhere still names this blob. */
   const stillNamed = (sha256: string): boolean => [...byId.values()].some((f) => f.files.some((file) => file.sha256 === sha256));
 
@@ -188,6 +194,8 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
     },
     folders: (): DriveFolder[] => [...byId.values()],
     find,
+    /** The files of a folder a person sees: not the versions of a world that are off its list, and kept for others. */
+    shown: (id: string): DriveFile[] => folder(id).files.filter((file) => !file.own?.gone && !file.own?.removed),
     createFolder(parent: string, name: string, world?: string): DriveFolder {
       const clean = cleanFileName(name);
       if (!clean) throw new DriveError("Give the folder a name.");
@@ -236,7 +244,19 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       if (id === ROOT) throw new DriveError("The top folder can't be removed.");
       folder(id);
       const going = [...byId.values()].filter((f) => isInside(f.id, id));
-      const files = going.flatMap((f) => f.files);
+      // A version somewhere else may need the bytes of one in here (a person moved it out to keep it): those stay, beside
+      // it and off every list, for as long as it does.
+      const staying = [...byId.values()].filter((f) => !going.includes(f));
+      const needed = going.flatMap((f) => f.files.flatMap((file) => ((to) => (to ? [{ file, to }] : []))(neededBy(file, staying))));
+      for (const to of new Set(needed.map((n) => n.to))) if (to.files.length + needed.filter((n) => n.to === to).length > DRIVE_LIMITS.filesPerFolder) throw new DriveError("Files elsewhere still need parts of this folder. Remove those first.");
+      for (const { file, to } of needed) {
+        file.own = { ...file.own!, gone: file.own!.gone ?? now() };
+        delete file.own.removed;
+        to.files.push(file);
+        touch(to);
+      }
+      const kept = new Set(needed.map((n) => n.file));
+      const files = going.flatMap((f) => f.files).filter((file) => !kept.has(file));
       for (const f of going) {
         byId.delete(f.id);
         dirty.delete(f.id);
@@ -244,6 +264,51 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       }
       const seen = new Set<string>();
       return files.filter((file) => !stillNamed(file.sha256) && !seen.has(file.sha256) && !!seen.add(file.sha256));
+    },
+    /** The folder of one world of a site's own, found by its key, never by its name. Made where there is none. */
+    ownFolder(site: string, key: string, name: string): DriveFolder {
+      const all = [...byId.values()];
+      let mine = all.find((f) => f.own?.site === site && f.own.key === key && !f.own.part);
+      // Its mark may have been dropped by an older BitLogin in another tab: then it is where the site's versions are.
+      mine ??= all.find((f) => !f.own && f.id !== ROOT && f.name !== "Checkpoints" && f.files.some((file) => file.own?.site === site && file.own.key === key && !file.own.kept));
+      const clean = cleanFileName(name) || "World";
+      if (!mine) {
+        const worlds = children(ROOT).find((f) => f.name === "Worlds" && !f.world) ?? this.createFolder(ROOT, "Worlds");
+        mine = this.createFolder(worlds.id, clean);
+      }
+      // A name the person gave the folder stays. One the site gave follows the site's.
+      if (mine.own && mine.own.name !== clean && (mine.name === mine.own.name || mine.name.startsWith(`${mine.own.name} (`))) mine.name = freeName(clean, namesIn(mine.parent).filter((taken) => taken !== mine!.name));
+      if (mine.own?.name !== clean) {
+        mine.own = { site, key, name: clean };
+        touch(mine);
+      }
+      return mine;
+    },
+    /** The folder in it for the versions that were given a name. */
+    checkpoints(world: DriveFolder): DriveFolder {
+      const found = children(world.id).find((f) => f.own?.part === "checkpoints") ?? children(world.id).find((f) => f.name === "Checkpoints");
+      if (found) return found;
+      const made = this.createFolder(world.id, "Checkpoints");
+      made.own = { ...world.own!, part: "checkpoints" };
+      return made;
+    },
+    /** Change a version's mark, and where BitLogin itself keeps it: unlike the person's own rename or move. */
+    markOwn(fileId: string, change: Partial<OwnMark>, to?: { folder: string; name: string }): void {
+      const { in: from, file } = find(fileId);
+      if (!file.own) throw new DriveError("That file is no version of a world.");
+      file.own = { ...file.own, ...change };
+      for (const part of Object.keys(change) as (keyof OwnMark)[]) if (change[part] === undefined) delete file.own[part];
+      if (to) {
+        const target = folder(to.folder);
+        if (target !== from) {
+          room(target);
+          from.files = from.files.filter((item) => item !== file);
+          target.files.push(file);
+          touch(target);
+        }
+        file.name = freeName(cleanFileName(to.name) || "file", namesIn(target.id).filter((taken) => taken !== file.name));
+      }
+      touch(from);
     },
     /** Whether any file here names these bytes. */
     names: (sha256: string): boolean => stillNamed(sha256),
@@ -261,6 +326,7 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       const clean = cleanFileName(name);
       if (!clean) throw new DriveError("Give the file a name.");
       file.name = freeName(clean, namesIn(f.id).filter((taken) => taken !== file.name));
+      if (file.own) file.own = { ...file.own, kept: true };
       touch(f);
     },
     moveFile(fileId: string, to: string): void {
@@ -269,6 +335,7 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       if (from.id === to) return;
       room(target);
       file.name = freeName(file.name, namesIn(to));
+      if (file.own) file.own = { ...file.own, kept: true };
       from.files = from.files.filter((item) => item.id !== fileId);
       target.files.push(file);
       touch(from);
@@ -289,6 +356,24 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
     /** Remove a file. Returns it if no other file names its bytes: then they can be deleted from its servers too. */
     deleteFile(fileId: string): DriveFile | null {
       const { in: f, file } = find(fileId);
+      if (neededBy(file, byId.values())) {
+        // Off every list now, and its bytes go once no version needs them.
+        file.own = { ...file.own!, gone: now() };
+        delete file.own.removed;
+        touch(f);
+        return null;
+      }
+      // The ones made from it keep their place after the ones before it.
+      if (file.own) {
+        const before = file.own.from ?? file.own.base;
+        for (const other of byId.values()) {
+          for (const g of other.files) {
+            if (!before || !g.own || g.own.site !== file.own.site || (g.own.from ?? g.own.base) !== fileId) continue;
+            g.own = { ...g.own, from: before };
+            touch(other);
+          }
+        }
+      }
       f.files = f.files.filter((item) => item.id !== fileId);
       touch(f);
       return stillNamed(file.sha256) ? null : file;
