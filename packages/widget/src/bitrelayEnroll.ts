@@ -50,6 +50,8 @@ export interface BitrelayPlan {
 }
 /** What a claim gives, as the person reads it. The uploads a day aren't named by number: BitRelay changes it. */
 export const storageWords = (liveBytes = 10_000_000): string => `25 MB for files, ${Math.round(liveBytes / 1_000_000)} MB for your posts and settings, and more uploads a day`;
+/** Who can use the 10 MB today: BitRelay counts them only on a connection signed in as the account, as BitLogin's own are. */
+export const STORAGE_WHO = "BitLogin uses the 10 MB right away. Worlds can use it soon.";
 
 const readPlan = (p: unknown): BitrelayPlan | null => {
   const q = p as Partial<BitrelayPlan> | null;

@@ -9,7 +9,7 @@ would plausibly want. Newest first.
 ## Unreleased · "Get more storage on BitRelay" says what it gives
 
 - The account page's button for BitRelay's free allowance names what is in it: 25 MB for files, 10 MB for posts and
-  settings, and more uploads a day. Its old comparison with an account that hasn't claimed was out of date, and is gone.
+  settings, and more uploads a day, and says who can use the 10 MB so far. Its old comparison with an account that hasn't claimed was out of date, and is gone.
   BitLogin's own page only: nothing to re-vendor.
 
 ## Unreleased · A door opened by its address tells BitBrowser who is signed in

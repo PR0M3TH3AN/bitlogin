@@ -37,7 +37,7 @@ import { readRestoreFile, readWordsFile, RESTORE_FILE_LIMITS } from "./restoreFi
 import { deviceLabel, headsetPairUrl, phoneAddress } from "./embedded/pair.js";
 import { inHeadsetBrowser } from "./embedded/headset.js";
 import { isSignInAddress, SIGN_IN_ADDRESSES } from "./embedded/permissions.js";
-import { BitrelayEnroll, storageWords, type EnrollView } from "./bitrelayEnroll.js";
+import { BitrelayEnroll, STORAGE_WHO, storageWords, type EnrollView } from "./bitrelayEnroll.js";
 import { type HeldPress, keepFocus, watchPresses } from "./heldPress.js";
 import { MAKE_CODE_MS, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./embedded/pairQr.js";
 
@@ -3232,7 +3232,7 @@ export class BitLoginAuthElement extends HTMLElement {
         return `<div class="notice info" data-bitrelay-working><span class="spinner"></span>Asking BitRelay…</div>`;
       case "confirm":
         return `<div class="notice info" data-bitrelay-confirm>
-            <p><strong>More storage on BitRelay, free:</strong> ${escapeHtml(storageWords(view.plan.liveBytes))}.</p>
+            <p><strong>More storage on BitRelay, free:</strong> ${escapeHtml(storageWords(view.plan.liveBytes))}. ${STORAGE_WHO}</p>
             <p class="small" style="white-space:pre-wrap" data-bitrelay-disclosure>${escapeHtml(view.disclosure)}</p>
             ${
               view.keySaved
@@ -3901,7 +3901,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <button class="secondary" type="button" data-action="goto-health">Your relays</button>
           <button class="secondary" type="button" data-action="goto-change-password">Rotate password</button>
           <button class="secondary" type="button" data-action="goto-export">Export identity</button>
-          ${this.bitrelay?.view.t === "offer" ? `<button class="secondary" type="button" data-action="bitrelay-begin" data-bitrelay-row>Get more storage on BitRelay</button><p class="small">Free: ${storageWords()}.</p>` : ""}`;
+          ${this.bitrelay?.view.t === "offer" ? `<button class="secondary" type="button" data-action="bitrelay-begin" data-bitrelay-row>Get more storage on BitRelay</button><p class="small">Free: ${storageWords()}. ${STORAGE_WHO}</p>` : ""}`;
         const passkeyStanding = this.passkeySession
           ? `<p class="small">Signed in with a passkey — it unlocks this account from your device's password manager; your identity lives on the open Nostr network. Your recovery phrase works even if the passkey is lost.</p>`
           : "";
