@@ -6,6 +6,14 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The mark of a success is shorter
+
+- The ring and tick after a sign-in, a new account or a saved wallet covers the widget for half a second, not for 1.1.
+  Nothing under it can be pressed until it is gone. Where less motion is asked for, it doesn't fade.
+- On the page that signs in a headset, a notice that is a list has its marks inside its frame.
+- The account page says when an account already has more storage on BitRelay, and when BitRelay didn't answer. Before,
+  the button was just missing.
+
 ## Unreleased · A sealed text is signed only for the site it was sealed for
 
 - `client.encrypt` marks what it seals with the site that asked, in a way only the account itself can read. Any other

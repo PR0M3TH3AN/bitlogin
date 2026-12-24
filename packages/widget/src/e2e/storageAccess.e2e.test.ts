@@ -1341,15 +1341,40 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       const page = await context.newPage();
       await page.goto(`${signIn}/connect/widget-test.html`);
       const w = page.locator("bitlogin-auth");
+      // The mark of a success, as a person meets it: it covers what is under it, takes the press, and is soon gone.
+      await page.evaluate(() => {
+        const root = document.querySelector("bitlogin-auth")!.shadowRoot!;
+        new MutationObserver(() => {
+          const mark = root.querySelector("[data-success-overlay]");
+          const seen = ((window as any).marks ??= []) as { from: number; to: number; covers: boolean }[];
+          const last = seen.at(-1);
+          if (mark && (!last || last.to)) {
+            const box = mark.getBoundingClientRect();
+            const at = root.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height, innerHeight) / 2);
+            seen.push({ from: performance.now(), to: 0, covers: !!at && mark.contains(at) });
+          } else if (!mark && last && !last.to) last.to = performance.now();
+        }).observe(root, { childList: true, subtree: true });
+      });
       await create(w);
       const me = await page.evaluate(() => (window as any).bitlogin.activeSession().publicKey as string);
+      await page.waitForFunction(() => (window as any).marks?.length > 0 && (window as any).marks.every((m: any) => m.to));
+      const marks = await page.evaluate(() => (window as any).marks as { from: number; to: number; covers: boolean }[]);
+      expect(marks.every((m) => m.covers), JSON.stringify(marks)).toBe(true);
+      expect(marks.every((m) => m.to - m.from >= 290), JSON.stringify(marks)).toBe(true);
       // Offered once, with the lasting row beside the account's other actions.
       await w.locator("[data-bitrelay-offer]").waitFor({ timeout: 30_000 });
       expect(await w.locator("[data-bitrelay-row]").innerText()).toBe("Get more storage on BitRelay");
       expect(await w.locator("[data-bitrelay-row] + p").innerText()).toBe("Free: 25 MB for files, 10 MB for your posts and settings, and more uploads a day. BitLogin uses the 10 MB right away. Worlds can use it soon.");
       // For a look by eye, only where a folder is named for it.
       const shots = process.env.BITLOGIN_SHOTS;
-      if (shots) await page.screenshot({ path: `${shots}/more-storage-offer.png`, fullPage: true });
+      // The mark that says they're signed in lies over the page for a second: the picture is of what it leaves.
+      if (shots) {
+        await page.waitForFunction(() => {
+          const mark = document.querySelector("bitlogin-auth")?.shadowRoot?.querySelector(".success-overlay");
+          return !mark || getComputedStyle(mark).opacity === "0";
+        });
+        await page.screenshot({ path: `${shots}/more-storage-offer.png`, fullPage: true });
+      }
       await w.locator('[data-bitrelay-offer] [data-action="bitrelay-begin"]').click();
       await w.locator("[data-bitrelay-confirm]").waitFor({ timeout: 30_000 });
       expect(await w.locator("[data-bitrelay-disclosure]").innerText()).toBe("BitRelay keeps your public key, the time and how the key came.\nNothing else.");
@@ -1371,6 +1396,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await page.waitForTimeout(2000);
       expect(calls.length).toBe(asked);
       expect(await w.locator("[data-bitrelay-row]").count()).toBe(0);
+      expect(await w.locator("[data-bitrelay-has]").innerText()).toBe("Your account has more storage on BitRelay.");
       // Every call: from BitLogin's own page, with a proof signed by the account for exactly that call, each once.
       expect(calls.map((c) => c.path)).toEqual(["/v1/me/usage", "/v1/enrollment/challenge", "/v1/enrollment/claim", "/v1/me/usage", "/v1/enrollment/challenge", "/v1/enrollment/claim"]);
       for (const c of calls) {
