@@ -410,9 +410,27 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
         await win.waitForTimeout(1300);
         const wake = await sleeper(page);
+        // What the window says from the press on, and when, by its own clock (probe).
+        await win.evaluate(() => {
+          const w = window as any;
+          const el = (id: string) => document.getElementById(id)!;
+          const look = () => {
+            const box = (id: string) => { const b = el(id).getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; };
+            const now = { short: el("shop-short").hidden ? "" : el("shop-short").textContent, yes: [el("shop-yes").hidden, (el("shop-yes") as HTMLButtonElement).disabled, el("shop-yes").dataset.held ?? null, el("shop-yes").textContent], working: el("shop-working").textContent, error: el("shop-error").hidden ? "" : el("shop-error").textContent, foot: el("shop-foot").className, size: [innerWidth, innerHeight], total: box("shop-total"), payer: box("shop-payer") };
+            const text = JSON.stringify(now);
+            if (text !== w.lastSaid) (w.said ??= []).push([Math.round(performance.now()), (w.lastSaid = text)]);
+          };
+          el("shop-yes").addEventListener("click", (e) => (w.said ??= []).push([Math.round(performance.now()), `press trusted ${e.isTrusted}`]), true);
+          look();
+          setInterval(look, 100);
+        });
         await win.locator("#shop-yes").click();
         // "Just now": of a purchase begun before, a part may be paid already (2026-12-23).
-        await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid just now." }).waitFor({ state: "visible", timeout: 30_000 });
+        await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid just now." }).waitFor({ state: "visible", timeout: 30_000 }).catch(async (err) => {
+          const said = await win.evaluate(() => [Math.round(performance.now()), ...(window as any).said]).catch((e) => [`window: ${e}`]);
+          const asleep = await Promise.all(page.frames().filter((f) => f.url().includes("/signer/")).map((f) => f.evaluate(() => [(window as any).asleep, (window as any).held.map((h: any) => h.data?.t)]).catch(String)));
+          throw new Error(`The window said: ${JSON.stringify(said, null, 1)}\nSigner frames, asleep and held: ${JSON.stringify(asleep)}\nPaid: ${mint.paid.length}`, { cause: err });
+        });
         expect(mint.paid).toEqual([]);
         await wake();
         await win.locator("#shop-yes").click();
