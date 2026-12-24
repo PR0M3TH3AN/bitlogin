@@ -558,3 +558,5 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
 - Something bought elsewhere is found through its service with no name. Purchases reads it from the seller's own signed
   listing, withdrawn or not, and keeps it with the receipt.
 - The sum is `whatIsMissing` in `packages/widget/src/pay/missing.ts`.
+- **On a phone, "Open a wallet app"** stands above "Copy invoice": an ordinary `lightning:` link, for a wallet on the same phone.
+  Not on a computer and not in a headset.

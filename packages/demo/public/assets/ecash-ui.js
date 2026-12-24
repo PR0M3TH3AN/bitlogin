@@ -649,6 +649,11 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
       const svg = new DOMParser().parseFromString(lib.renderQrSvg(`lightning:${funding.invoice}`, "The invoice, as a code to scan"), "image/svg+xml").documentElement;
       $("ecash-qr").replaceChildren(document.importNode(svg, true));
       $("ecash-invoice-text").textContent = funding.invoice;
+      // On a phone the wallet is mostly on the same phone, which can't scan its own screen. Not in a headset, which
+      // has no wallet to open.
+      const open = $("ecash-invoice-open");
+      open.href = `lightning:${funding.invoice}`;
+      open.hidden = document.documentElement.classList.contains("headset") || !matchMedia("(hover: none) and (pointer: coarse)").matches;
       $("ecash-fund-status").textContent = "Waiting for the payment.";
       e.target.hidden = true;
       $("ecash-invoice").hidden = false;
@@ -691,6 +696,7 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
             // Said only once the mint has: a page that slept past the end may have been paid meanwhile.
             if (mine.expiresAt && Date.now() / 1000 > mine.expiresAt) {
               stopPolling();
+              $("ecash-invoice-open").hidden = true;
               $("ecash-fund-status").textContent = "This invoice ran out without being paid. Nothing was added.";
             } else $("ecash-fund-status").textContent = "Waiting for the payment.";
             return;

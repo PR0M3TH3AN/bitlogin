@@ -477,6 +477,37 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 300_000);
 
+  it("\"Add sats\" on a phone: the invoice opens in a wallet app there; on a computer only the code and the copy are offered", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      for (const phone of [true, false]) {
+        const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        await made(context);
+        const own = await context.newPage();
+        await own.goto(`${signIn}/connect/#wallet`);
+        await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+        await own.locator("#ecash-mint").fill(mint.url);
+        await own.locator('#ecash-mint-form button[type="submit"]').click();
+        await own.locator("#ecash-go-fund").click();
+        await own.locator("#ecash-fund-amount").fill("510");
+        await own.locator('#ecash-fund-form button[type="submit"]').click();
+        await own.locator("#ecash-qr svg").waitFor();
+        const open = own.locator("#ecash-invoice-open");
+        expect(await open.isVisible(), phone ? "a phone" : "a computer").toBe(phone);
+        expect(await own.locator("#ecash-invoice-copy").isVisible()).toBe(true);
+        if (phone) {
+          expect(await open.getAttribute("href")).toBe(`lightning:${await own.locator("#ecash-invoice-text").textContent()}`);
+          if (SHOTS) await own.screenshot({ path: join(SHOTS, "add-sats-phone-390.png"), fullPage: true });
+        }
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   it("sats added by invoice arrive though the page was closed, or asleep, while it was paid", async () => {
     const mint = await startMockMint();
     const browser = await playwright!.chromium.launch({ channel: "chromium" });
