@@ -21,6 +21,12 @@ would plausibly want. Newest first.
   a line, and for which worlds.
 - A phone that can't finish says why, and the headset stops waiting.
 
+## Unreleased · A name that is cut ends in dots
+
+- A name over 48 characters, a person's or an application's, was cut without a sign. It now ends in "…", in BitLogin's
+  own windows and in what a site is told (`state().profile.name`). It is for showing: read the kind 0 note itself before
+  you write a profile back.
+
 ## Unreleased · A button shows when a press on it counts
 
 - BitLogin ignores a press in the first 0.9 seconds of a question, as one meant for the site. Its buttons now stand

@@ -362,6 +362,8 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       }, [LONG_NAME, relays.map((r) => r.url)] as const);
       await fit(page, [375, 650], [295, 440]);
       frame = await ask(page, long.coordinate);
+      // Longer than a name is shown: cut, it says so.
+      expect(await frame.locator("#shop-seller").innerText()).toBe("Bartholomew Featherstonehaugh of the Northern L…");
       await frame.locator("#shop-me", { hasText: "Bartholomew" }).waitFor({ state: "visible", timeout: 30_000 });
       // As a person meets it, before any scrolling: Pay's lower edge is inside the frame, and the frame inside the window.
       // Then the list grows while the page is open, and it still is.
