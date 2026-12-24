@@ -10,6 +10,7 @@ let kept: Record<string, unknown> = {};
 let sent: unknown[] = [];
 let answer: Promise<unknown> | object = { ok: true };
 let made = 0;
+let askedEarlier: boolean | undefined;
 vi.mock("../headless.js", () => ({
   createHeadlessSigner: async () =>
     new Proxy({} as Record<string, unknown>, {
@@ -19,7 +20,7 @@ vi.mock("../headless.js", () => ({
         if (name === "restoreSignerGrant") return async () => ({ pubkey: PERSON, until: Date.now() / 1000 + 86400, ...kept });
         if (name === "beginHandoff") return async () => "d".repeat(64);
         if (name === "worldSave") return async () => ({ id: String(++made).padStart(64, "0"), pubkey: PERSON, kind: 37304, tags: [], content: "", created_at: 1, sig: "" });
-        if (name === "relayPublish") return async (event: unknown) => (sent.push(event), answer);
+        if (name === "relayPublish") return async (event: unknown, earlier?: boolean) => (sent.push(event), (askedEarlier = earlier), answer);
         return async () => null;
       }
     })
@@ -77,13 +78,20 @@ describe("a world's records sent to BitRelay", () => {
     expect(sent).toEqual([event, event]);
   });
 
-  it("is only for a record signed for this page in the last ten minutes", async () => {
+  it("is only for a record signed for this page in the last ten minutes, or a save for the worker to look into", async () => {
     await start();
     const event = await saved();
-    expect(await ask({ t: "relayPublish", event: { ...event, id: "f".repeat(64) } })).toMatchObject({ ok: false, why: "not-ours" });
-    vi.setSystemTime(Date.now() + HANDED_MS + 1000);
-    expect(await ask({ t: "relayPublish", event })).toMatchObject({ ok: false, why: "not-ours" });
-    expect(sent).toEqual([]);
+    await ask({ t: "relayPublish", event });
+    expect(askedEarlier).toBe(false);
+    expect(await ask({ t: "relayPublish", event: { ...event, kind: 1, id: "f".repeat(64) } })).toMatchObject({ ok: false, why: "not-ours" });
+    expect(sent).toEqual([event]);
+    // A save it doesn't know, or no longer: the worker is told so, whatever the page says, and looks inside it.
+    for (const [then, id] of [[0, "f".repeat(64)], [HANDED_MS + 1000, (event as { id: string }).id]] as const) {
+      vi.setSystemTime(Date.now() + then);
+      askedEarlier = undefined;
+      await ask({ t: "relayPublish", event: { ...event, id }, earlier: false });
+      expect(askedEarlier).toBe(true);
+    }
   });
 
   it("isn't offered to a guest, a headset's own key, or by a local copy, and is refused there", async () => {

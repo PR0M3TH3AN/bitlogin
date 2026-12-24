@@ -34,6 +34,15 @@ const REMEMBERED = 500;
 export const neverSent = (kind: number): boolean => kind === 1059 || (kind >= 20_000 && kind < 30_000);
 
 const plain = (said: string): string => said.replace(/\p{C}+/gu, " ").trim().slice(0, SAID_MOST);
+/** Whether `event` is still the one at its address, by what relays hold there and the person's deletions. */
+export function stillStands(event: NostrEvent, there: readonly NostrEvent[], deletions: readonly NostrEvent[]): boolean {
+  const d = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+  const address = `${event.kind}:${event.pubkey}:${d}`;
+  const mine = (e: NostrEvent) => e.pubkey === event.pubkey;
+  const newer = there.some((e) => mine(e) && e.kind === event.kind && (e.tags.find((t) => t[0] === "d")?.[1] ?? "") === d && (e.created_at > event.created_at || (e.created_at === event.created_at && e.id < event.id)));
+  const deleted = deletions.some((e) => mine(e) && e.kind === KIND_DELETION_REQUEST && e.tags.some((t) => (t[0] === "e" && t[1] === event.id) || (t[0] === "a" && t[1] === address && e.created_at >= event.created_at)));
+  return !newer && !deleted;
+}
 export const bytesOf = (event: NostrEvent): number => new TextEncoder().encode(JSON.stringify(event)).length;
 
 interface Count {
@@ -58,6 +67,8 @@ export interface WorldSendsDeps {
   usage: () => Promise<unknown>;
   /** The size of what BitRelay holds at this record's address: 0 for nothing, null where it didn't say. */
   there: (event: NostrEvent) => Promise<number | null>;
+  /** Whether a save signed earlier is still the newest at its address, and not deleted, on the person's relays. Null: not known. */
+  stands: (event: NostrEvent) => Promise<boolean | null>;
 }
 
 export class WorldSends {
@@ -79,15 +90,15 @@ export class WorldSends {
     this.asked.clear();
   }
 
-  /** One after another, in the order asked. */
-  send(event: NostrEvent): Promise<RelaySent> {
+  /** One after another, in the order asked. `earlier`: a world's own save from before its page was loaded. */
+  send(event: NostrEvent, earlier = false): Promise<RelaySent> {
     const round = this.round;
-    const mine = this.line.then(() => this.turn(event, round)).catch((): RelaySent => ({ ok: false, why: "offline" }));
+    const mine = this.line.then(() => this.turn(event, round, earlier)).catch((): RelaySent => ({ ok: false, why: "offline" }));
     this.line = mine;
     return mine;
   }
 
-  private async turn(event: NostrEvent, round: number): Promise<RelaySent> {
+  private async turn(event: NostrEvent, round: number, earlier: boolean): Promise<RelaySent> {
     const gone = () => this.round !== round;
     const offline: RelaySent = { ok: false, why: "offline" };
     if (gone()) return offline;
@@ -97,6 +108,12 @@ export class WorldSends {
     this.asked.set(event.id, had);
     if (this.asked.size > REMEMBERED) this.asked.delete(this.asked.keys().next().value!);
     if (!(await this.deps.signInAs(event.pubkey)) || gone()) return offline;
+
+    if (earlier) {
+      const stands = await this.deps.stands(event).catch(() => null);
+      if (gone() || stands === null) return offline;
+      if (!stands) return { ok: false, why: "not-ours" };
+    }
 
     // A deletion takes no room, and has a count of its own there.
     const counts = event.kind !== KIND_DELETION_REQUEST;

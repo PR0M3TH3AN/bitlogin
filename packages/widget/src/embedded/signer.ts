@@ -28,6 +28,7 @@
  * Suffix List: never by the site, and never by the window.
  */
 import { HandedOver } from "./handedOver.js";
+import { SAVE_KIND } from "./saves.js";
 import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
@@ -1064,10 +1065,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
 
     if (ask.t === "relayPublish") {
       if (!sendsHere()) return refuse();
-      if (!handedOver.has(ask.event, Date.now())) return say({ t: "relayPublished", id: ask.id, ok: false, why: "not-ours" });
+      // A save from an earlier page of this world: the worker opens it to see that it is this world's own.
+      const earlier = !handedOver.has(ask.event, Date.now());
+      if (earlier && (ask.event as { kind?: unknown }).kind !== SAVE_KIND) return say({ t: "relayPublished", id: ask.id, ok: false, why: "not-ours" });
       const signer = headless;
       try {
-        const how = await signer.relayPublish(ask.event);
+        const how = await signer.relayPublish(ask.event, earlier);
         // Signed out, or in as someone else, meanwhile: the page hears nothing of how that one went.
         return headless === signer && pubkey ? say({ t: "relayPublished", id: ask.id, ...how }) : refuse();
       } catch {

@@ -12,6 +12,8 @@ would plausibly want. Newest first.
   as the person, so that it counts towards the room they claimed. The world never gets the sign-in. Offered as
   `supportsRelayPublish` in `state`; not to a guest or an application's set (docs/bitrelay-enroll.md, "A world's saves").
 - The last 1 MB there, and a fifth of the day's records, stay free for BitLogin's own.
+- A save left behind when the page closed can be handed over at the next visit: only a world's own, and never one that
+  was deleted, or that a relay of theirs has a newer one of.
 
 ## Unreleased · A comment in a world can go straight to the person's agents
 
