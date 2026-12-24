@@ -45,7 +45,8 @@ One relay is enough for it to count. Sites you allowed passes the newest word on
 confirmed it and none turned it down for certain, the page says that it isn't known.
 
 The phone and Sites you allowed show it only to a person who has a computer for agents on their list, or who said
-something on it before. The phone waits a second at most to learn that, and then goes on without it.
+something on it before. The phone waits a second at most to learn that, and then goes on without it; three seconds where
+it knows from before that it does.
 
 In a headset, where no window can open, a world doesn't send `agentsAllow`: `agents`, refused with `not-allowed`, is
 enough, and the world says "Allow this on your phone, under Sites you allowed." Asked again, `agents` finds the yes

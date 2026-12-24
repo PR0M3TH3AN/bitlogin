@@ -339,7 +339,8 @@ const ask = async () => {
     const asked = offer;
     show(null);
     say("One moment.");
-    agentsShown = (await within(lookForAgents(), AGENTS_WAIT_MS).catch(() => false)) === true;
+    const look = lookForAgents();
+    agentsShown = (await within(look, (await agentsLook?.known) ? AGENTS_KNOWN_WAIT_MS : AGENTS_WAIT_MS).catch(() => false)) === true;
     if (offer !== asked) return;
     say("");
   }
@@ -416,13 +417,16 @@ const canOfferAgents = () => !!offer?.to && !lockOn && mayCommentToAgents(offer.
 let agentsShown = false;
 /** The sign-in waits this long to learn whether the line means anything to them, then goes on without it. */
 const AGENTS_WAIT_MS = 1000;
+/** Longer where this phone knows from before that it does: on a slow connection the line would be missing without a word. */
+const AGENTS_KNOWN_WAIT_MS = 3000;
 /** Whether they have a computer for agents, or said something on this before: to anyone else the line means nothing. */
 let agentsLook = null;
 const lookForAgents = () => {
   if (!me || !canOfferAgents()) return Promise.resolve(false);
   if (agentsLook?.id !== offer.id || agentsLook.of !== me.pubkey) {
     const { id, site } = offer;
-    agentsLook = { id, of: me.pubkey, found: worker.siteYesList().then((list) => list.computers === true || list.sites.some((s) => s.site === site && s.at > 0), () => false) };
+    const means = (list) => list.computers === true || list.sites.some((s) => s.site === site && s.at > 0);
+    agentsLook = { id, of: me.pubkey, known: worker.siteYesList(true).then(means, () => false), found: worker.siteYesList().then(means, () => false) };
   }
   return agentsLook.found;
 };

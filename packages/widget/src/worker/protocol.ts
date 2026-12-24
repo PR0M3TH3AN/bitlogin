@@ -885,7 +885,7 @@ export type WorkerActionMap = {
   /** Whether that yes stands. `fresh`: relays are asked now. */
   agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
   /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
-  siteYesList: [Record<string, never>, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }];
+  siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }];
   siteYesSet: [{ site: string; on: boolean }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true }];
   sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
   sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];

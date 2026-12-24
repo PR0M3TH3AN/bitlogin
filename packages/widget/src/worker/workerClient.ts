@@ -640,8 +640,8 @@ export class WorkerClient {
   agentsAllowed(fresh?: boolean) {
     return this.call("agentsAllowed", fresh ? { fresh } : {});
   }
-  siteYesList() {
-    return this.call("siteYesList", {});
+  siteYesList(kept?: boolean) {
+    return this.call("siteYesList", kept ? { kept: true } : {});
   }
   siteYesSet(site: string, on: boolean) {
     return this.call("siteYesSet", { site, on });

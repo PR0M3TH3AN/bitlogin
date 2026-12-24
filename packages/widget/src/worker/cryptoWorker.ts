@@ -680,7 +680,7 @@ async function sessionsSettingFor(signer: NostrSigner, fresh: boolean): Promise<
 // ---- A comment straight to the person's agents (embedded/agents.ts, agentsLine.ts, siteYes.ts)
 
 /** The yeses kept with the account, as last read, and when relays last said them. */
-let yesesHeld: { of: string; yeses: SiteYeses; readAt: number } | null = null;
+let yesesHeld: { of: string; yeses: SiteYeses; readAt: number; computers: boolean } | null = null;
 let agentsLine: { of: string; line: AgentsLine } | null = null;
 const YESES_KEPT = "bitlogin:site-yes:v1:";
 /** A site not allowed yet asks again this soon: the person may have just said yes on their phone. */
@@ -688,22 +688,25 @@ const YES_AGAIN_SEC = 5;
 
 const yesRelays = (): string[] => [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12);
 
-async function keptYeses(signer: NostrSigner): Promise<{ yeses: SiteYeses; readAt: number } | null> {
+async function keptYeses(signer: NostrSigner): Promise<{ yeses: SiteYeses; readAt: number; /** Whether this browser last saw a computer for agents on their list. */ computers: boolean } | null> {
   const me = signer.getPublicKey();
   if (yesesHeld?.of === me) return yesesHeld;
   try {
     const sealed = await store.get(YESES_KEPT + me);
-    const kept = sealed ? (JSON.parse(signer.nip44Decrypt(me, sealed)) as { readAt?: unknown }) : null;
+    const kept = sealed ? (JSON.parse(signer.nip44Decrypt(me, sealed)) as { readAt?: unknown; computers?: unknown }) : null;
     const yeses = readSiteYeses(kept);
-    return yeses && typeof kept!.readAt === "number" ? { yeses, readAt: Math.min(kept!.readAt, Date.now() / 1000) } : null;
+    return yeses && typeof kept!.readAt === "number" ? { yeses, readAt: Math.min(kept!.readAt, Date.now() / 1000), computers: kept!.computers === true } : null;
   } catch {
     return null;
   }
 }
-async function keepYeses(signer: NostrSigner, yeses: SiteYeses, readAt: number): Promise<void> {
+async function keepYeses(signer: NostrSigner, yeses: SiteYeses, readAt: number, seen?: boolean): Promise<void> {
   const me = signer.getPublicKey();
-  yesesHeld = { of: me, yeses, readAt };
-  await store.set(YESES_KEPT + me, signer.nip44Encrypt(me, JSON.stringify({ v: 1, agents: yeses, readAt }))).catch(() => {});
+  const computers = seen ?? (await keptYeses(signer))?.computers ?? false;
+  // Signed out or changed over while the store answered: nothing of theirs is held again.
+  if (session.signer !== signer) return;
+  yesesHeld = { of: me, yeses, readAt, computers };
+  await store.set(YESES_KEPT + me, signer.nip44Encrypt(me, JSON.stringify({ v: 1, agents: yeses, readAt, computers }))).catch(() => {});
 }
 
 /** The yeses as the relays have them now, joined with what is held here. Null where none could be read. */
@@ -3794,15 +3797,25 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const [read, computers] = await Promise.all([readYeses(signer), agentComputers(signer)]);
-      const yeses = read?.yeses ?? (await keptYeses(signer))?.yeses ?? {};
+      const told = (yeses: SiteYeses) => AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 }));
+      if ((payload as { kept?: unknown }).kept === true) {
+        // What this browser knows from before, at once and with no relay asked.
+        const known = await keptYeses(signer);
+        return { read: false, computers: known?.computers ? true : null, sites: told(known?.yeses ?? {}) };
+      }
+      const [read, listed] = await Promise.all([readYeses(signer), agentComputers(signer)]);
+      if (session.signer !== signer) throw new Error("refused");
+      const computers = listed && listed.length > 0;
+      const kept = await keptYeses(signer);
+      const yeses = read?.yeses ?? kept?.yeses ?? {};
+      if (computers !== null && computers !== (kept?.computers ?? false)) await keepYeses(signer, yeses, kept?.readAt ?? 0, computers);
       if (read?.newest && read.without.length) {
         // The newest word, as it was signed, to those that missed it: a yes taken back at one relay ends at the others.
         // The answer doesn't wait for it: a phone signing a device in is waiting for that.
         const pool = readPool(read.without);
         void pool.publishAll(read.newest, 6000).catch(() => []).finally(() => pool.closeAll());
       }
-      return { read: read !== null, computers: computers && computers.length > 0, sites: AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 })) };
+      return { read: read !== null, computers, sites: told(yeses) };
     }
     case "siteYesSet": {
       const { signer } = requireUnlocked();

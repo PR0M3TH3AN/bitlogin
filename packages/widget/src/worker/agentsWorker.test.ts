@@ -319,7 +319,16 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     computerOf(account);
     const theirs = await worker([other, ...more]);
     expect((await theirs.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", importKey: bytesToHex(account) })).error ?? "").toBe("");
+    // Known from before only once it was seen, and then with no relay asked: the phone waits longer for those.
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ read: false, computers: null, sites: [{ site: FORGE, at: 0 }] });
     expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: true });
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ read: false, computers: true });
+    // A yes said since doesn't lose it; and once the list has no computer, that is what is known.
+    await theirs.ask("siteYesSet", { site: FORGE, on: true });
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ computers: true, sites: [{ site: FORGE, on: true }] });
+    bitrelay.clear();
+    expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: false });
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ computers: null });
     // As the browser tests have it, where BitLogin itself is on this machine: a computer whose relays are on it too.
     const near = generatePrivateKey();
     computerOf(near, now() + 90 * 86400, [other.url]);
