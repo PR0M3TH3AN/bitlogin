@@ -330,6 +330,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
 
     const usage = files.usage();
     $("files-usage").textContent = usage.length ? `You keep ${usage.map((u) => `${sizeOf(u.bytes)} in ${u.files} ${u.files === 1 ? "file" : "files"} on ${host(u.server)}`).join(", and ")}.` : "You keep nothing on any server yet.";
+    // A server counts all of an account's files: nobody should think some are lost.
+    $("files-usage-note").hidden = usage.length === 0;
     $("files-go-servers").hidden = !!request;
     resize("tall");
   };
