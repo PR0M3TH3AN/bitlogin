@@ -350,12 +350,22 @@ describe("a save from before the page was loaded again", () => {
     const said = [];
     for (let i = 0; i < 3; i++) said.push(await (await frame(key, { again: true })).earlier(one));
     expect(said).toEqual([{ ok: true }, { ok: true }, { ok: false, said: "rate-limited: too many older saves this hour" }]);
-    // The rest of the hour's sixty, over one more loading: three are used. The same one's fourth took none of them.
+    // The rest of the hour's sixty, over one more loading: four are used, one of them by the same one's fourth.
     const before = relay.events;
     const last = await frame(key, { again: true });
-    const more = (await Promise.all(Array.from({ length: 60 }, (_, n) => last.earlier(sealed(key, `s${n}`))))) as { ok: boolean }[];
-    expect(more.filter((m) => m.ok)).toHaveLength(57);
-    expect(relay.events - before).toBe(57);
+    const more = (await Promise.all(Array.from({ length: 80 }, (_, n) => last.earlier(sealed(key, `s${n}`))))) as { ok: boolean }[];
+    expect(more.filter((m) => m.ok)).toHaveLength(56);
+    expect(relay.events - before).toBe(56);
+    // What the browser keeps of it: one count for each that went, however many were asked for, and none after the hour.
+    const counts = () => [...disk!.keys()].filter((key) => key.includes(":earlier-"));
+    expect(counts()).toHaveLength(57);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_601_000 });
+    try {
+      expect(await last.earlier(sealed(key, "later"))).toEqual({ ok: true });
+      await vi.waitFor(() => expect(counts()).toHaveLength(1));
+    } finally {
+      vi.useRealTimers();
+    }
   }, 40_000);
 
   it("keeps BitLogin's own share of the room and the day, as for any other", async () => {

@@ -3629,8 +3629,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       } finally {
         wipe(conversationKey);
       }
-      // Counted where loading the page again doesn't start it anew: the same one, and all of them.
-      if (!(await takeWorldCount(`earlier-${event.id}`, site, EARLIER_SAME)) || !(await takeWorldCount("earlier", site, EARLIER_ALL))) return { ok: false, said: "rate-limited: too many older saves this hour" } satisfies RelaySent;
+      // Counted where loading the page again doesn't start it anew: all of them first, so that no more than those sixty
+      // leave a count of their own in the browser, each until its hour has passed.
+      if (!(await takeWorldCount("earlier", site, EARLIER_ALL)) || !(await takeWorldCount(`earlier-${event.id}`, site, EARLIER_SAME))) return { ok: false, said: "rate-limited: too many older saves this hour" } satisfies RelaySent;
       return worldSends.send(event, true);
     }
 
