@@ -259,6 +259,42 @@ describe("a comment to a session", () => {
     expect(await l.comments(SITE, [id])).toEqual([{ id, step: "given" }]);
   });
 
+  // The helper's answers word for word, as its own proof has them (2026-12-24).
+  it.each([
+    [{ ok: true, step: "waiting" }, { step: "waiting" }],
+    [{ ok: true, step: "waiting", build: false }, { step: "waiting" }],
+    [{ ok: true, step: "given" }, { step: "given" }],
+    [{ ok: true, step: "given", again: true }, { step: "given", again: true }],
+    [{ ok: false, step: "gone" }, { step: "gone" }],
+    [{ ok: false, step: "late" }, { step: "late" }],
+    [{ ok: false, step: "limited", why: "list" }, { step: "limited" }],
+    [{ ok: false, step: "field", code: "field", why: "size" }, { step: "field" }],
+    [{ ok: false, step: "unsure" }, { step: "unsure" }]
+  ])("hears %j", async (answer, told) => {
+    const t = setUp();
+    t.helper.answer = (m) => ({ ...answer, comment: JSON.parse(m.content).comment.id });
+    const l = t.line();
+    const { said } = await send(t, l);
+    const id = (said as { id: string }).id;
+    await settle();
+    expect(await l.comments(SITE, [id])).toEqual([{ id, ...told }]);
+  });
+
+  it("whose end and whose waiting were said in the same second has ended, in whichever order they come", async () => {
+    for (const end of ["given", "gone", "late", "unsure"]) {
+      const t = setUp();
+      const l = t.line();
+      const id = ((await send(t, l)).said as { id: string }).id;
+      const e = t.helper.comments()[0]!.message.id;
+      const at = Math.floor(Date.now() / 1000);
+      t.helper.say("result", { comment: id, step: end }, e, { at });
+      await settle();
+      t.helper.say("result", { comment: id, step: "waiting" }, e, { at });
+      await settle();
+      expect(await l.comments(SITE, [id])).toEqual([{ id, step: end }]);
+    }
+  });
+
   it("an older helper's \"unknown verb\" says so, and only of the comment it answers", async () => {
     const t = setUp();
     t.helper.answer = () => ({ ok: false, why: "unknown verb comment", protocol: 6 });

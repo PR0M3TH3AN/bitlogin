@@ -181,7 +181,8 @@ export class AgentsLine {
         // Answers come from several relays and out of order: an older word never replaces a newer one, and what a
         // session has isn't waiting again. "Nothing went" is about the one sending it answers, never a later one.
         if (at < (one.heard ?? 0) || (NOT_GONE.includes(step) && one.command !== command)) continue;
-        if (one.step === step || (one.step === "given" && at === one.heard)) continue;
+        // Times are whole seconds: said in the same one, waiting came first, and what a session has stays.
+        if (one.step === step || (at === one.heard && (step === "waiting" || one.step === "given"))) continue;
         one.heard = at;
         one.step = step;
         if ("again" in said && said.again) one.again = true;
