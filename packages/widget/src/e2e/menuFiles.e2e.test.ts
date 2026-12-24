@@ -182,6 +182,14 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await expect.poll(async () => (await path(page)).length).toBe(1);
       await shots(page, "list");
       expect(page.url()).toBe(address);
+      // A server that takes nothing: said on the page, and the list stays.
+      blossom.closed = true;
+      await page.locator("#files-input").setInputFiles({ name: "Refused.txt", mimeType: "text/plain", buffer: Buffer.from("no room") });
+      await page.locator("#files-error").waitFor({ state: "visible", timeout: 60_000 });
+      await shots(page, "error");
+      expect(await page.locator('#files-list li[data-file="Refused.txt"]').count()).toBe(0);
+      expect(await holds(page)).toBe("");
+      blossom.closed = false;
       // Long names, and more of them than fit.
       await folder("Photographs from the long weekend at the lake house with everybody, sorted by day and by who took them");
       await folder("Averyveryverylongnamewithoutasinglespaceinitthatcannotbebrokenanywhereatallexceptinthemiddle");

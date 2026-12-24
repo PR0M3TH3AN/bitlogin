@@ -24,6 +24,8 @@ export function createSteps({ show, busy, form, on = window, past = history }) {
       timer = setTimeout(arrived, 1000);
       past.go(by);
     });
+  /** To the entry the page is really at, however many steps were jumped over. Never by none: that loads the page anew. */
+  const back = (from, step) => (from.n === step.n ? undefined : move(from.n - step.n));
   const now = () => read(past.state) ?? { n: 0, at: "root" };
   const heard = (event) => {
     if (going) return arrived();
@@ -32,19 +34,22 @@ export function createSteps({ show, busy, form, on = window, past = history }) {
     const from = here;
     here = step;
     if (from.form) {
-      // Back out of a form is its "no". Forward into one that is over goes back out of it.
+      // Back out of a form is its "no", and the folder under it is on screen already. A jump further back draws where it
+      // landed.
       form();
+      if (step.n !== from.n - 1) show(step);
       return;
     }
     if (busy()) {
       // A question in the middle of the work (a server that charges) is answered "no"; the work itself goes on.
       form();
       here = from;
-      return void move(from.n > step.n ? 1 : -1);
+      return void back(from, step);
     }
+    // Forward into a form that is over: out of it again.
     if (step.form) {
       here = from;
-      return void move(-1);
+      return void back(from, step);
     }
     show(step);
   };

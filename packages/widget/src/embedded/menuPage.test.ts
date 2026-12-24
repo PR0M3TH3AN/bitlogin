@@ -212,6 +212,26 @@ describe("Back, one step at a time", () => {
     expect(shown.map((s) => s.at)).toEqual(["root"]);
   });
 
+  it("a jump over several steps ends where it says, also while something is saved and out of a form", async () => {
+    const { h, steps, shown, busy, refused } = await make();
+    for (const at of ["a", "b", "c"]) steps.to({ at });
+    busy(true);
+    h.past.go(-3);
+    await later();
+    await later();
+    expect([shown.length, h.at(), steps.here().at]).toEqual([0, 3, "c"]);
+    busy(false);
+    steps.openForm();
+    h.past.go(-3);
+    await later();
+    expect([refused(), h.at(), steps.here().at, shown.map((s) => s.at)]).toEqual([2, 1, "a", ["a"]]);
+    // Forward over two folders into the form that is over: back to where it was.
+    h.past.go(3);
+    await later();
+    await later();
+    expect([h.at(), steps.here().at, shown.length]).toEqual([1, "a", 1]);
+  });
+
   it("a page loaded again is in the folder it was in; an entry holds no name", async () => {
     const { createSteps } = await load("menu-steps.js");
     const h = fakeHistory();
