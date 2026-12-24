@@ -9,6 +9,7 @@
  * what, and the key of every private file are kept here, in an index sealed
  * to the account. One record per folder.
  */
+import { cleanOwn, type OwnMark } from "./ownVersions.js";
 
 export const ROOT = "root";
 /** How many files one folder may hold, so that its record stays small enough for any relay to take. */
@@ -29,6 +30,8 @@ export interface DriveFile {
   key?: string;
   /** When it was added, in seconds. */
   at: number;
+  /** A version of a site's own world (ownVersions.ts). */
+  own?: OwnMark;
 }
 
 export interface DriveFolder {
@@ -86,7 +89,9 @@ export function cleanFile(input: unknown): DriveFile | null {
   if (typeof f.id !== "string" || !ID.test(f.id) || !name || typeof f.sha256 !== "string" || !HEX64.test(f.sha256)) return null;
   if (typeof f.size !== "number" || !Number.isSafeInteger(f.size) || f.size < 0 || servers.length === 0) return null;
   if (f.key !== undefined && (typeof f.key !== "string" || !HEX64.test(f.key))) return null;
-  return { id: f.id, name, sha256: f.sha256, size: f.size, type: cleanType(f.type), servers, ...(f.key ? { key: f.key as string } : {}), at: typeof f.at === "number" && Number.isFinite(f.at) ? Math.floor(f.at) : 0 };
+  // A mark that doesn't read never costs the person the file, nor the folder: it is left out, and then nothing is deleted.
+  const own = f.own === undefined ? null : cleanOwn(f.own);
+  return { ...(own ? { own } : {}), id: f.id, name, sha256: f.sha256, size: f.size, type: cleanType(f.type), servers, ...(f.key ? { key: f.key as string } : {}), at: typeof f.at === "number" && Number.isFinite(f.at) ? Math.floor(f.at) : 0 };
 }
 
 /** A folder's record, read whole or not at all: one file that does not read means the record is not this drive's. */
@@ -274,7 +279,9 @@ export function createDrive(folders: readonly DriveFolder[], now: () => number =
       const { file } = find(fileId);
       const target = folder(to);
       room(target);
-      const copy: DriveFile = { ...file, servers: [...file.servers], id: newId(), name: freeName(file.name, namesIn(to)), at: now() };
+      // A copy of a version is the person's own file, and no version.
+      const { own, ...plain } = file;
+      const copy: DriveFile = { ...plain, ...(own ? { type: cleanType(own.type) } : {}), servers: [...file.servers], id: newId(), name: freeName(file.name, namesIn(to)), at: now() };
       target.files.push(copy);
       touch(target);
       return copy;
