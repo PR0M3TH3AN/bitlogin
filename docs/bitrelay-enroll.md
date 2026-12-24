@@ -44,6 +44,27 @@ Every call is made by the worker, to BitRelay's pinned address only, never by th
 The worker signs a proof, and makes a call, for those three calls only, with only the bodies above. BitRelay's address is pinned, and
 its staging address is in no build.
 
+## Using it
+
+BitRelay counts the larger room only on a connection signed in as the person (NIP-42). So the worker's kept
+connection to BitRelay signs in, and sends the record again, once BitRelay has answered a record of theirs with
+"auth-required" (`worker/bitRelayRoom.ts`; `signInAs` in core's `relay.ts`).
+
+- **BitRelay alone,** by its exact address. No other relay's challenge is answered on these connections.
+- **Only for a record the person's own key signed,** and with that key as it is at that moment: after another account
+  has signed in, a save still under way for the one before is not signed in for.
+- **Never** for a guest, for a headset's own key, or where the person stopped using BitRelay. Where their choice of
+  relays can't be read, there is no sign-in either.
+- **What BitRelay learns by it:** that this connection is the person's own.
+- No page or world sees any of it.
+
+**Records BitRelay has no copy of.** Wherever BitLogin reads its own records, from BitRelay and other relays together,
+and BitRelay has none or an older one, the newest is sent on, unchanged, as it was signed. This happens a few seconds
+after the reading, with nothing said and nothing waiting on it: settings soon after BitLogin opens, a folder's record
+when that folder is read. What the person has deleted since is looked up first, and the deletion is sent instead; where
+no other relay answers that, nothing is sent. It is done only for a claimed or paid room with at least 1 MB and 300
+records of the day to spare, for at most 200 records a session, and stops for ten minutes at BitRelay's first no.
+
 ## What this device keeps
 
 `bitrelay-enroll:<pubkey>` in the worker's store, beside its session, records three things:

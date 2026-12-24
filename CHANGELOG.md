@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · BitLogin signs in to BitRelay for a claimed room
+
+- Where BitRelay answers a record of BitLogin's own with "auth-required", BitLogin signs in there as the person and
+  sends it again, so the room they claimed counts. BitRelay alone; never for a guest, nor where the person stopped
+  using it (docs/bitrelay-enroll.md, "Using it").
+- A record of BitLogin's own that BitRelay has no copy of is sent on to it when BitLogin next reads that record.
+- Core: `RelayConnection` takes `signInAs`, in place of `authPrivateKey`: asked for a key only once the relay has
+  refused a record for want of a sign-in.
+
 ## Unreleased · A sealed text is signed only for the site it was sealed for
 
 - `client.encrypt` marks what it seals with the site that asked, in a way only the account itself can read. Any other
