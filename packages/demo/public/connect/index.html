@@ -6,12 +6,14 @@
 <meta name="referrer" content="no-referrer" />
 <meta name="robots" content="noindex" />
 <title>BitLogin — a site is asking</title>
+<script src="../assets/in-menu.js"></script>
 <link rel="icon" href="../assets/icon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="../assets/site.css" />
 <link rel="stylesheet" href="../assets/connect.css" />
 <link rel="stylesheet" href="../assets/ecash.css" />
 <link rel="stylesheet" href="../assets/files.css" />
 <link rel="stylesheet" href="../assets/approval.css" />
+<link rel="stylesheet" href="../assets/in-menu.css" />
   <script type="module" src="../assets/release.js"></script>
 </head>
 <body class="connect">
@@ -508,6 +510,8 @@
   </section>
 
   <section id="files" class="connect-card files" hidden>
+    <!-- Inside BitBrowser's menu only (docs/files.md): the folders at hand, beside the list. -->
+    <nav id="files-rail" class="files-rail" aria-label="Folders" hidden></nav>
     <p class="exp-note"><span class="exp-tag">Experimental</span> Files are new and have not been through much. Keep another copy of anything that matters.</p>
     <!-- A site asked to save a file, or for one of yours. Shown only then. -->
     <div id="files-for" hidden>

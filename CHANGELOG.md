@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Files inside BitBrowser's menu
+
+- `/connect/?in=menu#files` lays the Files page out for BitBrowser's menu. The address allows nothing more than the page
+  does without it. BitLogin's own page only: nothing to re-vendor.
+- A page of BitLogin's that is hidden is no longer loaded anew by a new release while a payment or a file is on its way.
+
 ## Unreleased · A sealed text is signed only for the site it was sealed for
 
 - `client.encrypt` marks what it seals with the site that asked, in a way only the account itself can read. Any other

@@ -4,6 +4,9 @@
 //
 // Nothing a file, a folder, a server or a site says is ever put on the page as markup: every word is written as text.
 
+import { sendingUntil, typedWhile } from "./holds.js";
+import { createSteps } from "./menu-steps.js";
+
 const $ = (id) => document.getElementById(id);
 const host = (url) => {
   try {
@@ -20,15 +23,19 @@ const el = (tag, props = {}, ...children) => {
 
 let lib = null;
 let tries = 0;
+/** The steps of the opening before this one: they end when Files is opened anew. */
+let lastSteps = null;
 
 /**
  * Open the file browser.
  *   worker   the page's headless signer, with a full session
  *   resize   tell a client the size this would like
  *   request  where a site asked: { site, save: { name, type, bytes, private } } or { site, pick: true }
+ *   pays     told of a payment to a file server, until the wallet is done with it
+ *   inMenu   inside BitBrowser's menu: folders beside the list, and Back goes one step back
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null }) {
+export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, pays = (work) => work, inMenu = false }) {
   // Only a standalone Files view gets a menu. A picker's open button would send the file.
   if (request || framedBySite) {
     menu?.draw(null);
@@ -42,6 +49,27 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   let carrying = null;
   let finished = false;
   let view = "loading";
+  /** Ends the open form with an answer; null while none is open. */
+  let endAsk = null;
+  let working = 0;
+  const inOwnMenu = inMenu && !request && !framedBySite;
+  lastSteps?.end();
+  const steps = (lastSteps = inOwnMenu
+    ? createSteps({
+        busy: () => working > 0 || !files || view === "loading",
+        form: () => endAsk?.(null, true),
+        show(step) {
+          if (step.view === "servers") return void drawServers();
+          at = step.at;
+          opened = "";
+          show("browse");
+          draw();
+        }
+      })
+    : null);
+  if (steps) at = steps.here().at;
+  const askTyped = () => endAsk !== null && !$("files-ask-input").hidden && $("files-ask-input").value !== $("files-ask-input").defaultValue;
+  typedWhile(() => !finished && !$("files").hidden && (askTyped() || $("files-server").value !== "" || (view === "servers" && $("files-autopay").value !== String(files?.state().settings.autoPaySats))));
 
   const error = (text) => {
     $("files-error").textContent = text || "";
@@ -57,13 +85,15 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   /** Do something that takes a moment: say what, and say plainly if it didn't work. */
   const doing = async (text, work) => {
     error("");
+    working++;
     busy(text);
     try {
-      return await work();
+      return await sendingUntil(work());
     } catch (err) {
       fail(err);
       return undefined;
     } finally {
+      working--;
       busy("");
       if (view === "browse") draw();
     }
@@ -71,6 +101,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const finish = (result) => {
     if (finished) return;
     finished = true;
+    steps?.end();
     menu?.draw(null);
     $("files").hidden = true;
     done(result);
@@ -88,6 +119,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     error("");
     $("files-nav").hidden = name === "loading" || (!!request && name === "browse");
     $("files-back").textContent = name === "servers" && files?.servers().length ? "Back to your files" : "Back to your account";
+    // In BitBrowser's menu there is no account page behind this one.
+    if (inOwnMenu) $("files-nav").hidden = name !== "servers" || !files?.servers().length;
   };
 
   /** One line to type, or a yes and a no, in the page itself: a framed page may not use the browser's own prompts. */
@@ -105,17 +138,23 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       const input = $("files-ask-input");
       $("files-ask-label").textContent = label;
       input.hidden = value === undefined;
-      input.value = value ?? "";
+      input.value = input.defaultValue = value ?? "";
       form.hidden = false;
       if (value !== undefined) {
         input.focus();
         input.select();
       }
-      const end = (answer) => {
+      // A form of its own, or a question in the middle of some work: only the first is a step to go back from.
+      if (!working) steps?.openForm();
+      const end = async (answer, wentBack = false) => {
+        if (endAsk !== end) return;
+        endAsk = null;
         form.hidden = true;
         form.onsubmit = null;
+        if (!wentBack) await steps?.closeForm();
         resolve(answer);
       };
+      endAsk = end;
       form.onsubmit = (e) => {
         e.preventDefault();
         if (careful && framedBySite && performance.now() - shownAt < CAREFUL_MS) return;
@@ -306,16 +345,48 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     const usage = files.usage();
     $("files-usage").textContent = usage.length ? `You keep ${usage.map((u) => `${sizeOf(u.bytes)} in ${u.files} ${u.files === 1 ? "file" : "files"} on ${host(u.server)}`).join(", and ")}.` : "You keep nothing on any server yet.";
     $("files-go-servers").hidden = !!request;
+    drawRail();
     resize("tall");
   };
-  const go = (id) => {
+  const go = async (id) => {
+    if (steps) {
+      if (steps.moving()) return;
+      if (endAsk && !working) await endAsk(null);
+      if (view !== "browse") show("browse");
+      else if (id === at) return void ((opened = ""), draw());
+      steps.to({ at: id });
+    }
     at = id;
     opened = "";
     draw();
   };
+  /** The folders at the top, and the servers, beside the list. A press on one goes there as a press in the list does. */
+  const drawRail = () => {
+    if (!inOwnMenu) return;
+    const drive = files.drive();
+    const inside = view === "browse" ? drive.path(at).map((folder) => folder.id) : [];
+    const step = (label, icon, current, run) => {
+      const button = el("button", { type: "button", onclick: run }, el("span", { className: `files-icon ${icon}`, ariaHidden: "true" }), el("span", { className: "files-name" }, label));
+      if (current) button.setAttribute("aria-current", "page");
+      return button;
+    };
+    const root = drive.folder("root");
+    $("files-rail").replaceChildren(
+      step(root.name, "folder", inside.length === 1, () => void go("root")),
+      ...drive.children("root").map((folder) => step(folder.name, "folder", inside[1] === folder.id, () => void go(folder.id))),
+      step("Servers and storage", "server", view === "servers", () => void toServers())
+    );
+    $("files-rail").hidden = false;
+  };
+  const toServers = async () => {
+    if (steps?.moving()) return;
+    if (steps && endAsk && !working) await endAsk(null);
+    if (steps && view !== "servers") steps.to({ at, view: "servers" });
+    void drawServers();
+  };
 
-  const goFromMenu = (id) => {
-    go(id);
+  const goFromMenu = async (id) => {
+    await go(id);
     focus();
   };
 
@@ -363,6 +434,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const drawServers = async () => {
     show("servers");
     resize("tall");
+    drawRail();
     const mine = files.servers();
     const usage = new Map(files.usage().map((u) => [u.server, u]));
     // Until the relays have answered, the list isn't known: not "none chosen", and nothing is suggested in its place.
@@ -442,9 +514,15 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     e.preventDefault();
     await doing("Saving.", () => files.setAutoPay(Math.max(0, Math.floor(Number($("files-autopay").value) || 0))));
   };
-  $("files-go-servers").onclick = () => void drawServers();
+  $("files-go-servers").onclick = () => void toServers();
   $("files-back").onclick = () => {
-    if (view === "servers" && files.servers().length) return void (show("browse"), draw());
+    if (view === "servers" && files.servers().length) {
+      // One step back, where there is one: the same as the browser's own Back.
+      if (steps?.here().view === "servers" && steps.here().n > 0) return steps.back();
+      steps?.instead({ at });
+      return void (show("browse"), draw());
+    }
+    if (inOwnMenu) return location.reload();
     finish(request ? null : undefined);
   };
 
@@ -471,7 +549,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         const wallet = ecash.createEcashWallet(worker.ecash);
         await wallet.open();
         const quoted = await wallet.quote(invoice);
-        return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await wallet.pay(quoted)).preimage };
+        return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await pays(wallet.pay(quoted))).preimage };
       }
     };
     files = lib.createFiles(worker.drive, { payer, confirmPay: (sats, server) => ask(`${host(server)} charges up to ${sats} sats to keep this file. Pay it from your ecash wallet?`).then((yes) => !!yes) });
@@ -514,6 +592,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     $("files-tools").hidden = true;
     error("Your files couldn't be opened. Nothing was changed.");
     $("files-nav").hidden = false;
+    if (inOwnMenu) $("files-back").textContent = "Try again";
     return;
   }
   if (request?.save) {

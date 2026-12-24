@@ -1,5 +1,6 @@
 import { editProfile } from "./profile-editor.js";
 import { pageActions } from "./page-actions.js";
+import { answerHolds, paysWhile } from "./holds.js";
 // BitLogin's sign-in window (docs/sign-in-window.md §SW3). A site that wants something signed opens this page in a
 // window of its own. It finds BitLogin's own embedded signer inside the page that opened it, shows which site that
 // is (the browser's word for it), and waits for Allow. Then the session's key moves to the signer, sealed inside
@@ -73,7 +74,8 @@ const inPanel = location.pathname.includes("/connect/panel/");
 // In a headset's browser (docs/sign-in-window.md SW21): BitBrowser shows this window as a panel over the world, read
 // from about a metre away and typed into on the headset's keyboard. Larger, and the sign-in opens at the password.
 const inHeadset = inHeadsetBrowser(navigator.userAgent);
-if (inHeadset) document.documentElement.classList.add("headset");
+// BitBrowser's menu has sizes of its own (in-menu.css).
+if (inHeadset && !document.documentElement.classList.contains("in-menu")) document.documentElement.classList.add("headset");
 /**
  * Opened by its own address (docs/account-at-its-own-address.md): at the top, with no site having opened it. Then it
  * is "My account" (ACCOUNT_NAME), the panel's own account page, at bitlogin.network itself.
@@ -87,6 +89,8 @@ const openedByOwnPanel = () => {
     return false;
   }
 };
+/** Laid out for BitBrowser's menu (in-menu.js). Read where a screen is laid out, and never where something is decided. */
+const inMenu = atOwnAddress && document.documentElement.classList.contains("in-menu");
 /** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
 const DOORS = { profile: "profile", wallet: "wallet", files: "files", purchases: "library" };
 let withdrawMenu = () => {};
@@ -95,6 +99,8 @@ let withdrawMenu = () => {};
 function syncOwnDoor(mode) {
   if (!atOwnAddress) return;
   withdrawMenu();
+  // The menu opened one page, and it stays that page through signing in and unlocking.
+  if (inMenu && mode === "account") return;
   if (location.hash && !Object.hasOwn(DOORS, location.hash.slice(1))) return;
   const door = Object.keys(DOORS).find((name) => DOORS[name] === mode);
   const hash = door ? "#" + door : "";
@@ -319,6 +325,7 @@ let worker = null;
 const over = new WeakSet();
 /** What is being paid for now, from the press until it is over: a site's question, or a payment of the person's own. */
 const moneyOut = new Set();
+paysWhile(() => moneyOut.size > 0);
 /** What a question's site is told, in place of "no", if it is put away once money may have gone for it. */
 const insteadOfNo = new WeakMap();
 /** Tips and invoices whose payment ended with nobody knowing whether it went: putting them away is not a "no". */
@@ -1404,7 +1411,7 @@ const showFiles = async () => {
     });
     filesMenu = menu;
   }
-  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
+  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client), pays: settling, inMenu });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
@@ -1974,6 +1981,8 @@ const showAccount = () => {
       securingGuest = false;
       $("guest").hidden = true;
       startOver();
+      // In BitBrowser's menu the sign-in stands in front of the page that was opened: that page is next.
+      if (inMenu && who && location.hash) return void openFromButton(DOORS[location.hash.slice(1)] ?? "files");
       void drawSessionsRelay();
     });
     $("account-slot").replaceChildren(widget);
@@ -2673,6 +2682,7 @@ if (inPanel) {
 } else if (atOwnAddress) {
   $("open-profile").onclick = () => void openFromButton("profile");
   withdrawMenu = pageActions(accountActions, () => closeEditor?.draft());
+  answerHolds();
   document.title = `BitLogin — ${ACCOUNT_NAME}`;
   for (const element of document.querySelectorAll("[data-own-only]")) element.hidden = false;
   const doorAsked = () => (Object.hasOwn(DOORS, location.hash.slice(1)) ? DOORS[location.hash.slice(1)] : null);
