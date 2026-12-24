@@ -406,8 +406,13 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         await page.waitForFunction(() => (window as any).isReady && (window as any).client.state().signedIn, null, { timeout: 60_000 });
         const answers = await slowly(context);
         await page.evaluate((buy) => { (window as any).next = { buy }; }, lamp.coordinate);
+        // Probe: the style file that hides Pay's foot comes late, as it can on a busy machine.
+        if (process.env.PROBE_SLOW_CSS) await context.route("**/assets/approval.css", async (route) => { await new Promise((done) => setTimeout(done, 700)); await route.continue(); });
         const [win] = await Promise.all([context.waitForEvent("page"), page.click("#buy")]);
-        await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+        // The mend: the question itself, not the empty button that stands in the page until its style has loaded.
+        if (process.env.PROBE_MEND) await win.locator("#shop-yes", { hasText: "Pay 50 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+        else await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+        console.log("PROBE seen", JSON.stringify(await win.evaluate(() => [Math.round(performance.now()), document.getElementById("shop-yes")!.textContent, document.getElementById("shop-yes")!.dataset.held ?? null, document.styleSheets.length])));
         await win.waitForTimeout(1300);
         // 311's one line of style: the same window with that rule as it was before, box for box (probe).
         const styled = await win.evaluate(() => {
