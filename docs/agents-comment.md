@@ -24,7 +24,11 @@ signed in, not a guest.
 - `id` of a session is a handle made for that site. It is the same each time there, and different at any other site.
 - `agents` answers at once with what is known, then `agents-changed` follows as computers answer.
 - `to` is a session's handle. `comment` is the whole NSWP-19 comment, whose `site` must be the world's own address.
-- A comment is never sent again by itself. A new press is a new comment with a new id.
+- The id belongs to the comment, not to the press. Pressed again, the same comment carries the same id, so it never arrives twice.
+- BitLogin never sends one again by itself. At a press with the same id it goes again only where nothing went, or where there was no word on it for 30
+  seconds, and then only to the same computer, which knows the id. Otherwise the answer is where it stands, `unsure` included.
+- A new id is for one case: the step is `unsure`, the person looked at the chat, it isn't there, and they press to send it again.
+- Step `old`: "This computer needs a newer BitAgents." Nothing went.
 
 Refused with `why`: `not-allowed` (ask with `agentsAllow`, from a press), `unread` (relays couldn't be read now, never a
 no), `no-session`, `unreadable` (not a comment as NSWP-19 has it, or too large), `slow` (6 a minute, 60 an hour).

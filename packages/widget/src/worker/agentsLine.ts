@@ -63,6 +63,8 @@ const SENT_PREFIX = "bitlogin:agent-comments:v1:";
 const SENT_MOST = 60;
 const ASK_AGAIN_SEC = 15;
 const LIST_SEC = 60;
+/** Sent, and no word on it for this long: nobody knows whether it arrived, and a press may send it again. */
+const NO_WORD_SEC = 30;
 const IDLE_MS = 10 * 60_000;
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -282,8 +284,9 @@ export class AgentsLine {
   }
 
   /**
-   * Send one comment, and say where it stands. The same id twice is one comment: it goes again only where nothing went
-   * the first time. Written down before it goes, so a page that is closed in the middle finds it again.
+   * Send one comment, and say where it stands. The id belongs to the comment, not to the press: the same id is one
+   * comment, however often it is pressed. It goes again where nothing went the first time; and where there was no word
+   * on it, to the same computer only, which knows the id and never gives it twice. Another wouldn't know it. Written down before it goes, so a page that is closed in the middle finds it again.
    */
   async comment(site: string, o: { to: string; comment: unknown; points?: unknown }): Promise<CommentState | { refused: SendRefusal }> {
     const comment = commentFrom(site, o.comment);
@@ -291,17 +294,22 @@ export class AgentsLine {
     const kept = await this.sentFrom(site);
     if (!(await this.ready())) return { refused: "unread" };
     const before = kept.get(comment.id);
-    if (before && !NOT_GONE.includes(before.step)) return this.tell(before);
+    const mayGo = (was: SentComment): boolean => NOT_GONE.includes(was.step) || (was.step === "sent" && this.now() - was.at >= NO_WORD_SEC);
+    if (before && !mayGo(before)) return this.tell(before);
     const to = await this.find(site, o.to);
     if (!to) return { refused: "no-session" };
+    const stays = (was: SentComment): boolean => !mayGo(was) || (was.step === "sent" && was.computer !== to.computer.pubkey);
     const message = commentCommand({
       from: this.deps.key.getPublicKey(), to: to.computer.pubkey, session: to.session, site, comment, ...(o.points !== undefined ? { points: o.points } : {}), nonce: hex(this.deps.random(16)), nowSeconds: this.now()
     });
     if (!message) return { refused: "unreadable" };
     const one: SentComment = { id: comment.id, computer: to.computer.pubkey, command: message.id, at: Math.floor(this.now()), step: "sent" };
+    // The first may have arrived: then one that reaches no relay now says nothing about it.
+    let maybeThere = false;
     const again = await this.inTurn(async () => {
       const there = kept.get(comment.id);
-      if (there && !NOT_GONE.includes(there.step)) return there;
+      if (there && stays(there)) return there;
+      maybeThere = there?.step === "sent";
       kept.set(comment.id, one);
       await this.keep(site, kept);
       return null;
@@ -309,7 +317,7 @@ export class AgentsLine {
     if (again) return this.tell(again);
     const went = await this.send(to.computer, message, AGENTS_LIMITS.commentSec, true).catch(() => false);
     // Its computer may have answered already: only what still stands as sent is said to have gone nowhere.
-    if (!went && one.step === "sent") {
+    if (!went && !maybeThere && one.step === "sent") {
       one.step = "unreached";
       await this.inTurn(() => this.keep(site, kept));
     }

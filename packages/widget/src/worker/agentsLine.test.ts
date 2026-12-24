@@ -186,6 +186,48 @@ describe("a comment to a session", () => {
     expect(t.helper.comments()).toHaveLength(1);
   });
 
+  it("with no word on it may be pressed again: the same id, to the same computer only, and it never says that nothing went", async () => {
+    const t = setUp();
+    let ahead = 0;
+    const l = t.line(() => Date.now() + ahead);
+    const other = new Helper(t.relay, t.me.getPublicKey());
+    const both = [t.helper, other].map((h, i) => ({ pubkey: h.key.getPublicKey(), name: `Computer ${i}`, relays: [RELAY] }));
+    t.set(both);
+    const at = async (name: string) => (await l.sessions(SITE))!.computers.find((c) => c.name === name)!.sessions[0]!.id;
+    const [to, elsewhere] = [await at("Computer 0"), await at("Computer 1")];
+    const id = (comment() as unknown as { id: string }).id;
+    expect(await l.comment(SITE, { to, comment: comment() })).toEqual({ id, step: "sent" });
+    ahead = 40_000;
+    // Another computer doesn't know the id, and could give it a second time.
+    expect(await l.comment(SITE, { to: elsewhere, comment: comment() })).toEqual({ id, step: "sent" });
+    expect(other.comments()).toHaveLength(0);
+    t.relay.up = false;
+    expect(await l.comment(SITE, { to, comment: comment() })).toEqual({ id, step: "sent" });
+    t.relay.up = true;
+    ahead = 80_000;
+    expect(await l.comment(SITE, { to, comment: comment() })).toEqual({ id, step: "sent" });
+    const got = t.helper.comments().map((g) => g.message);
+    expect(got.map((m) => JSON.parse(m.content).comment.id)).toEqual([id, id]);
+    // The word on the first counts for the comment, and once it is there nothing goes again.
+    t.helper.say("result", { comment: id, step: "given", again: true }, got[1]!.id);
+    await settle();
+    ahead = 120_000;
+    expect(await l.comment(SITE, { to, comment: comment() })).toEqual({ id, step: "given", again: true });
+    expect(t.helper.comments()).toHaveLength(2);
+  });
+
+  it("that may have arrived stays so with the same id, and nothing goes again", async () => {
+    const t = setUp();
+    let ahead = 0;
+    const l = t.line(() => Date.now() + ahead);
+    const { to, said } = await send(t, l);
+    t.helper.say("result", { comment: (said as { id: string }).id, step: "unsure" }, t.helper.comments()[0]!.message.id);
+    await settle();
+    ahead = 60_000;
+    expect(await l.comment(SITE, { to, comment: comment() })).toMatchObject({ step: "unsure" });
+    expect(t.helper.comments()).toHaveLength(1);
+  });
+
   it("is found again by its id after the page was closed, with what its computer said meanwhile", async () => {
     const t = setUp();
     const first = t.line();
