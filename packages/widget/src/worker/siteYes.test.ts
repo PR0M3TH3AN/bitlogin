@@ -11,13 +11,23 @@ describe("a yes kept with the account", () => {
     const me = key();
     const record = siteYesRecord(me, { [FORGE]: { on: true, at: 100 } }, 100);
     expect(record.content).not.toContain("forge");
-    expect(openSiteYeses(me, [record], 200)).toEqual({ yeses: { [FORGE]: { on: true, at: 100 } }, at: 100 });
+    expect(openSiteYeses(me, [record], 200)).toEqual({ yeses: { [FORGE]: { on: true, at: 100 } }, at: 100, rest: {} });
     expect(openSiteYeses(key(), [record], 200)).toBe("none");
   });
   it("one that can't be opened is unread, never a no and never a yes", () => {
     const me = key();
     expect(openSiteYeses(me, [me.signEvent({ kind: 30078, created_at: 5, tags: [["d", "bitlogin-site-yes"]], content: "?" })], 200)).toBe("unread");
     expect(readSiteYeses({ v: 2, agents: {} })).toBeNull();
+  });
+  it("what a later BitLogin keeps beside it is read past, and written back as it was", () => {
+    const me = key();
+    const files = { [FORGE]: { on: true, at: 7 } };
+    const theirs = me.signEvent({ kind: 30078, created_at: 5, tags: [["d", "bitlogin-site-yes"]], content: me.nip44Encrypt(me.getPublicKey(), JSON.stringify({ v: 1, files })) });
+    const read = openSiteYeses(me, [theirs], 200);
+    if (typeof read === "string") throw new Error(read);
+    expect(read).toEqual({ yeses: {}, at: 5, rest: { files } });
+    const written = siteYesRecord(me, { [FORGE]: { on: false, at: 9 } }, 9, read.rest);
+    expect(openSiteYeses(me, [theirs, written], 200)).toEqual({ yeses: { [FORGE]: { on: false, at: 9 } }, at: 9, rest: { files } });
   });
   it("the newest word on a site stands, and a no wins at the same second", () => {
     const yes = { [FORGE]: { on: true, at: 10 } };

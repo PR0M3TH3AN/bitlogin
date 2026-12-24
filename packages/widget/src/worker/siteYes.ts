@@ -27,7 +27,8 @@ export const YES_STANDS_SEC = 86_400;
 /** Null where it can't be read: that is never "nothing was allowed". Sites BitLogin doesn't know now are kept as they are. */
 export function readSiteYeses(raw: unknown): SiteYeses | null {
   if (!raw || typeof raw !== "object" || (raw as { v?: unknown }).v !== 1) return null;
-  const sites = (raw as { agents?: unknown }).agents;
+  // None said of this yet: the record holds something else the person allowed.
+  const sites = (raw as { agents?: unknown }).agents ?? {};
   if (!sites || typeof sites !== "object" || Array.isArray(sites)) return null;
   const out: SiteYeses = {};
   for (const [site, said] of Object.entries(sites).slice(0, SITES_MOST)) {
@@ -47,20 +48,24 @@ export function mergeSiteYeses(a: SiteYeses, b: SiteYeses): SiteYeses {
   return out;
 }
 
-export function openSiteYeses(key: MessageKey, events: readonly unknown[], nowSeconds: number): { yeses: SiteYeses; at: number } | "none" | "unread" {
+export function openSiteYeses(key: MessageKey, events: readonly unknown[], nowSeconds: number): { yeses: SiteYeses; at: number; rest: Record<string, unknown> } | "none" | "unread" {
   const newest: NostrEvent | null = newestOwnRecord(events, key.getPublicKey(), SITE_YES_D, nowSeconds);
   if (!newest || !verifyNostrEvent(newest)) return "none";
   try {
-    const yeses = readSiteYeses(JSON.parse(key.nip44Decrypt(key.getPublicKey(), newest.content)));
-    return yeses ? { yeses, at: newest.created_at } : "unread";
+    const raw = JSON.parse(key.nip44Decrypt(key.getPublicKey(), newest.content)) as Record<string, unknown>;
+    const yeses = readSiteYeses(raw);
+    if (!yeses) return "unread";
+    // What a later BitLogin keeps beside it is written back as it was: a page still open from before never drops it.
+    const { v: _v, agents: _agents, ...rest } = raw;
+    return { yeses, at: newest.created_at, rest };
   } catch {
     return "unread";
   }
 }
 
-export function siteYesRecord(key: MessageKey, yeses: SiteYeses, createdAt: number): NostrEvent {
+export function siteYesRecord(key: MessageKey, yeses: SiteYeses, createdAt: number, rest: Record<string, unknown> = {}): NostrEvent {
   const kept = Object.fromEntries(Object.entries(yeses).sort((a, b) => b[1].at - a[1].at).slice(0, SITES_MOST));
-  return key.signEvent({ kind: SITE_YES_KIND, created_at: Math.floor(createdAt), tags: [["d", SITE_YES_D]], content: key.nip44Encrypt(key.getPublicKey(), JSON.stringify({ v: 1, agents: kept })) });
+  return key.signEvent({ kind: SITE_YES_KIND, created_at: Math.floor(createdAt), tags: [["d", SITE_YES_D]], content: key.nip44Encrypt(key.getPublicKey(), JSON.stringify({ ...rest, v: 1, agents: kept })) });
 }
 
 /** Whether a site may send comments now: a yes that a site BitLogin knows for this holds, and that wasn't taken back since. */

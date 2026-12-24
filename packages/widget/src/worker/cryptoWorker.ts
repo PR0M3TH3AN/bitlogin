@@ -706,7 +706,7 @@ async function keepYeses(signer: NostrSigner, yeses: SiteYeses, readAt: number):
 }
 
 /** The yeses as the relays have them now, joined with what is held here. Null where none could be read. */
-async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: SiteYeses; at: number; answered: number } | null> {
+async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: SiteYeses; at: number; rest: Record<string, unknown> } | null> {
   const me = signer.getPublicKey();
   const pool = readPool(urls);
   try {
@@ -718,7 +718,7 @@ async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Pro
     const yeses = read === "none" ? had : mergeSiteYeses(had, read.yeses);
     if (session.signer !== signer) return null;
     await keepYeses(signer, yeses, Date.now() / 1000);
-    return { yeses, at: read === "none" ? 0 : read.at, answered: found.respondedCount };
+    return { yeses, at: read === "none" ? 0 : read.at, rest: read === "none" ? {} : read.rest };
   } catch {
     return null;
   } finally {
@@ -3809,7 +3809,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const next = { ...read.yeses, [p.site]: { on: p.on, at } };
       const pool = readPool(urls);
       try {
-        const accepted = countAcknowledgements(await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1)), 6000));
+        const accepted = countAcknowledgements(await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1), read.rest), 6000));
         const ok = accepted >= Math.min(2, urls.length);
         if (ok) await keepYeses(signer, next, Date.now() / 1000);
         return { ok, accepted, of: urls.length };
