@@ -113,6 +113,8 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "appEncrypt",
   "appDecrypt",
   "appDecryptEvent",
+  // Whether a note a site wants put to the person has a sealed text in it (worker/sealedText.ts). Signs nothing.
+  "sealedInside",
   // A room pass for the site the hand-off was sealed for, built whole in the worker (§SW16).
   "roomPass",
   // What a world keeps for its visitor (NSWP-12): written, found and opened for the site the session serves.

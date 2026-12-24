@@ -795,6 +795,9 @@ export class WorkerClient {
   appDecrypt(payload: AppCryptPayload) {
     return this.call("appDecrypt", payload);
   }
+  sealedInside(note: { kind: number; tags: string[][]; content: string }) {
+    return this.call("sealedInside", note);
+  }
   appDecryptEvent(payload: AppDecryptEventPayload) {
     return this.call("appDecryptEvent", payload);
   }

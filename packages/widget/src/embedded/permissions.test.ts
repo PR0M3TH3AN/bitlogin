@@ -326,11 +326,12 @@ describe("encrypting and reading", () => {
     expect(mayEncryptTo(perms, ME, ME)).toBe(true);
     expect(mayEncryptTo(perms, ME, SERVICE)).toBe(true);
     expect(mayEncryptTo(perms, ME, OTHER)).toBe(false);
-    expect(mayDecryptFrom(perms, SERVICE)).toBe(true);
+    expect(mayDecryptFrom(perms, ME, SERVICE)).toBe(true);
     // Raw decrypting against the user's own key would read everything they ever encrypted to themselves.
-    expect(mayDecryptFrom(perms, ME)).toBe(false);
-    expect(mayDecryptFrom(perms, OTHER)).toBe(false);
-    expect(mayDecryptFrom(perms, 5)).toBe(false);
+    expect(mayDecryptFrom(perms, ME, ME)).toBe(false);
+    expect(mayDecryptFrom(readPermissions({ peers: [ME, SERVICE] })!, ME, ME)).toBe(false);
+    expect(mayDecryptFrom(perms, ME, OTHER)).toBe(false);
+    expect(mayDecryptFrom(perms, ME, 5)).toBe(false);
   });
 
   it("reads only the kinds approved, against the right key", () => {

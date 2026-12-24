@@ -6,6 +6,20 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A sealed text is signed only for the site it was sealed for
+
+- `client.encrypt` marks what it seals with the site that asked, in a way only the account itself can read. Any other
+  application opens the text as before.
+- A note whose text is sealed is signed for an application where BitLogin sealed that text for the same site, or where
+  the same replaceable record already held it: a list whose public part changes keeps its private one. Otherwise it is
+  refused, and the application seals the text again. A site without a permission set has no sealed text signed.
+- A text in the older scheme (NIP-04) is judged by its form, so what comes back never depends on whether it opens. The
+  same goes for notes put to the person on BitLogin's own page.
+- `decryptEvent` opens BitLogin's own records for nobody, whatever note they lie in. The wallet's records (NIP-60) are
+  opened in their own kinds, for a set that names them, as before.
+- `decrypt` never takes the person's own key for a service, whatever the set names. Records of theirs are opened with
+  `decryptEvent`, as before.
+
 ## Unreleased · "Get more storage on BitRelay" says what it gives
 
 - The account page's button for BitRelay's free allowance names what is in it: 25 MB for files, 10 MB for posts and

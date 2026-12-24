@@ -73,6 +73,7 @@ import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { signBacklog } from "./backlog.js";
 import { postBacklogImport, previewBacklogImport } from "./backlogImport.js";
 import { importOrigin, type ImportRequest } from "../embedded/backlog.js";
+import { createSealedText, sealSchemeOf } from "./sealedText.js";
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
 import { selfNotice, vrNoticeText } from "../embedded/vrNotice.js";
@@ -704,7 +705,23 @@ function requireApp(): HandoffApp {
   return session.app;
 }
 
+/** What may be signed for a site where its text is sealed (worker/sealedText.ts). */
+const sealedText = createSealedText();
+const maySignText = (signer: NostrSigner, site: string | null, note: { kind: number; tags: string[][]; content: string }): Promise<boolean> =>
+  sealedText.may(signer, site, note, session.app?.permissions.peers ?? [], async (filter) => {
+    // Asked of where they write, and of the usual relays, as for a follow list.
+    const relayUrls = [...new Set([...cleanRelays(session.relays), ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
+    if (relayUrls.length === 0) return [];
+    const pool = readPool(relayUrls);
+    try {
+      return (await pool.queryQuorum(filter, 3500)).outcomes.flatMap((o) => o.events);
+    } finally {
+      pool.closeAll();
+    }
+  });
+
 function clearSession(): void {
+  sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
   relayKeeper.closeAll();
   session.signer?.destroy();
@@ -2724,7 +2741,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (targets.some((event) => !event)) throw new Error(`Only notes you posted through this world can be deleted from here. ${VR_OWN_PAGE}`);
       const lines = (targets as NostrEvent[]).map(firstLine);
       if (p.dry === true) return { lines };
-      const event = signer.signEvent(deletionTemplate(targets as NostrEvent[], p.reason, session.site, Date.now() / 1000));
+      const deletion = deletionTemplate(targets as NostrEvent[], p.reason, session.site, Date.now() / 1000);
+      if (!(await maySignText(signer, null, deletion))) throw new Error(VR_OWN_PAGE);
+      const event = signer.signEvent(deletion);
       void tellPhoneInVr({ deleted: ids.length }).catch(() => 0);
       return { lines, event };
     }
@@ -3645,7 +3664,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         throw new Error("refused");
       }
       if (typeof p.text !== "string" || p.text.length > 100_000 || !mayEncryptText(app.site, p.text)) throw new Error("refused");
-      return { text: p.scheme === "nip04" ? signer.nip04Encrypt(p.peerPublicKey, p.text) : signer.nip44Encrypt(p.peerPublicKey, p.text) };
+      // Sealed with the site's mark, which only this account can read: `sealedText` asks for it before signing.
+      const text = signer.sealFor(app.site, p.peerPublicKey, p.text, p.scheme === "nip04" ? "nip04" : "nip44");
+      sealedText.sealed(app.site, text);
+      return { text };
     }
 
     case "appDecrypt": {
@@ -3654,8 +3676,16 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const p = payload as AppCryptPayload;
       // Only against a key the user was shown. Never the user's own: that would read everything they ever
       // encrypted to themselves, whatever kind it was kept in.
-      if (!mayDecryptFrom(app.permissions, p.peerPublicKey) || typeof p.text !== "string") throw new Error("refused");
+      if (!mayDecryptFrom(app.permissions, signer.getPublicKey(), p.peerPublicKey) || typeof p.text !== "string") throw new Error("refused");
       return { text: p.scheme === "nip04" ? signer.nip04Decrypt(p.peerPublicKey, p.text) : signer.nip44Decrypt(p.peerPublicKey, p.text) };
+    }
+
+    // A note a site wants put to the person, to be signed on BitLogin's own page at their yes: held to the same rule
+    // before it is put to them, since that page signs as BitLogin itself. No site is named: nothing sealed goes in.
+    case "sealedInside": {
+      const { signer } = requireUnlocked();
+      const p = payload as { kind: number; tags: string[][]; content: string };
+      return { sealed: !(await maySignText(signer, null, { kind: p.kind, tags: p.tags, content: p.content })) };
     }
 
     case "appDecryptEvent": {
@@ -3665,16 +3695,19 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Reading is tied to an event that really is what it says: signed, of a kind the user approved reading.
       if (!verifyNostrEvent(event)) throw new Error("refused");
       const peers = readPeersFor(app.permissions, signer.getPublicKey(), event);
-      // Kind 4 is the older scheme, and says so in its content.
-      const older = event.kind === 4 || /\?iv=[A-Za-z0-9+/=]+$/u.test(event.content);
+      const older = sealSchemeOf(event) === "nip04";
       // Against the key the event names, and then, for one the user signed themselves, their own: a note saved
       // for them alone is sealed to their own key whatever tags it carries.
       for (const peer of peers) {
+        let text: string;
         try {
-          return { text: older ? signer.nip04Decrypt(peer, event.content) : signer.nip44Decrypt(peer, event.content) };
+          text = older ? signer.nip04Decrypt(peer, event.content) : signer.nip44Decrypt(peer, event.content);
         } catch {
           // Not sealed to that key: the next is tried, and with none left it is refused.
+          continue;
         }
+        if (!sealedText.mayRead(signer, app.site, event, peer, text)) throw new Error("refused");
+        return { text };
       }
       throw new Error("refused");
     }
@@ -4052,9 +4085,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         // the rest of that site's rules stay with the page.
         if (session.app) {
           const allowed = prepareForApp(session.app.permissions, p, session.app.site, Date.now() / 1000);
-          if (!allowed) throw new Error("refused");
+          if (!allowed || !(await maySignText(signer, session.app.site, allowed))) throw new Error("refused");
           return signer.signEvent(allowed);
         }
+        // A site that isn't an application has nothing sealed for it: no text that opens with their key goes in a note.
+        if (!(await maySignText(signer, null, { kind: p.kind, tags: p.tags ?? [], content: p.content }))) throw new Error("refused");
         // A guest account: a note, a reaction and its bag, and nothing else (docs/guest-accounts.md G4).
         if (session.guest) {
           const allowed = session.site ? prepareForGuest(p, session.site, Date.now() / 1000) : null;
@@ -4991,7 +5026,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "allowedStands", "signedOutOf", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
-  "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
+  "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",

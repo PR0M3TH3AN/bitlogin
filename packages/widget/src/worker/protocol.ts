@@ -813,6 +813,7 @@ export type WorkerActionMap = {
   appEncrypt: [AppCryptPayload, { text: string }];
   appDecrypt: [AppCryptPayload, { text: string }];
   appDecryptEvent: [AppDecryptEventPayload, { text: string }];
+  sealedInside: [{ kind: number; tags: string[][]; content: string }, { sealed: boolean }];
   loadProfile: [LoadProfilePayload, { profile?: Profile; relays?: string[] }];
   /** The words of the account's newest profile note, as relays hold them: to show what a new one would change (§SW20). Null where none was found. */
   publicProfileRead: [Record<string, never>, import("./profileEdit.js").ProfileDraft];

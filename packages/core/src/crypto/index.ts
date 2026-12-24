@@ -22,3 +22,5 @@ export {
   nip44Decrypt,
 } from "./nip44.js";
 export { getSharedSecret, nip04Encrypt, nip04Decrypt } from "./nip04.js";
+// Sealing under a name goes through NostrSigner. Only the form of the older scheme is asked for by itself.
+export { isNip04Form } from "./sealedFor.js";
