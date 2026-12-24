@@ -6930,19 +6930,6 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The order that tells is "after", out of VR: there the world signer takes the hand-off that carries the set.
         expect(await world.evaluate(() => (window as any).heard.filter((m: any) => m.permissions))).toEqual([]);
         expect(now.permissions).toBeUndefined();
-        if (inside) {
-          // The application's client: the same account, with no set and VR way's Allow offered. That Allow gives the set.
-          await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && !m.guest && m.allowInVr), null, { timeout: 30_000 });
-          const before = await world.evaluate(() => (window as any).askClient({ t: "state" }));
-          expect(before).toMatchObject({ unlocked: true, pubkey: guest.pubkey, allowInVr: true });
-          expect(before.permissions).toBeUndefined();
-          const card = await world.evaluate(() => (window as any).askClient({ t: "allow" }));
-          expect(card).toMatchObject({ t: "confirm", what: "allow", site: "https://w6.bitblocks.network" });
-          await world.waitForTimeout(1000);
-          const allowed = await world.evaluate((confirm) => (window as any).askClient({ t: "confirmed", confirm, yes: true, answer: "allow", account: 1 }), card.confirm);
-          expect(allowed).toMatchObject({ t: "state", unlocked: true, permissions: { sign: [1, 7] } });
-          expect(allowed.vr).toBeUndefined();
-        }
         await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && m.permissions), null, { timeout: 30_000 }).catch(async () => { throw new Error(`client not signed in with its set: ${JSON.stringify(await world.evaluate(() => (window as any).heardClient.slice(-3))).slice(0, 800)}`); });
         const client = await world.evaluate(() => (window as any).askClient({ t: "state" }));
         expect(client).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
@@ -6950,6 +6937,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(!!now.vr).toBe(inside);
         expect(now.permissions).toBeUndefined();
         expect(client.vr).toBeUndefined();
+        // The press on the phone was the only one: nothing was put to the person in VR, and no Allow is left to offer.
+        // (Until 2026-12-23 the set came with a second Allow, in VR; that card has a test of its own, above.)
+        expect(client.allowInVr).toBeUndefined();
+        expect(await world.evaluate(() => [...(window as any).heard, ...(window as any).heardClient].filter((m: any) => m.t === "confirm" || m.t === "asking"))).toEqual([]);
         await world.reload();
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready") && (window as any).heardClient.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
         const again = await world.evaluate(() => (window as any).ask({ t: "want", family: "https://*.bitblocks.network", guest: true }));
