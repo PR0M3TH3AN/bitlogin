@@ -353,6 +353,8 @@ export interface HeadlessSigner {
   appDecrypt(peerPublicKey: string, text: string, scheme?: "nip44" | "nip04"): Promise<string>;
   /** The content of a whole signed event of a kind the set may read. */
   appDecryptEvent(event: unknown): Promise<string>;
+  /** Whether a note has a text in it that is sealed to this account. */
+  sealedInside(note: { kind: number; tags: string[][]; content: string }): Promise<boolean>;
   /** Whether the unlocked session arrived by a hand-off and can only sign. */
   isSignerOnly(): Promise<boolean>;
   /**
@@ -860,6 +862,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async appDecrypt(peerPublicKey, text, scheme = "nip44") {
       return (await client.appDecrypt({ peerPublicKey, text, scheme })).text;
+    },
+    async sealedInside(note) {
+      return (await client.sealedInside(note)).sealed;
     },
     async appDecryptEvent(event) {
       return (await client.appDecryptEvent({ event })).text;

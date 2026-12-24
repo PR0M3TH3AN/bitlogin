@@ -163,9 +163,11 @@ describe("a session that arrived by a hand-off", () => {
   // site, by name.
   it("lets a handed-over session ask for nothing beyond signing, the grant, and what an application was approved for", () => {
     expect([...SIGNER_ONLY_ACTIONS].sort()).toEqual(
-      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signedOutOf", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
+      ["appDecrypt", "appDecryptEvent", "appEncrypt", "carryOpen", "carryReady", "carrySeal", "configure", "getPublicKey", "getSessionStatus", "guestSeal", "handoffAccept", "handoffBegin", "logout", "messagesAuth", "noAskSet", "pairBegin", "pairCancel", "pairPoll", "roomPass", "sealedInside", "sessionsAuth", "sessionsOpen", "sessionsSeal", "signEvent", "signedOutOf", "signerCheck", "signerCount", "signerForget", "signerHeld", "signerHold", "signerKeep", "signerRestore", "signerWatch", "vrAllowApp", "vrAllowMore", "worldAchieve", "worldBagAdd", "worldFind", "worldFollow", "worldOpen", "worldReach", "worldSave", "worldScore", "worldSeal", "worldUnwrap"]
     );
     // "roomPass" was added with the owner's say (2026-11-19, §SW16): a pass for the one site, built in the worker.
+    // "sealedInside" (2026-12-24): yes or no, whether a note a site wants put to the person has a sealed text in it, so
+    // that it is never put to them. It signs nothing, and the page around the frame can't ask it.
     // "signedOutOf" (2026-12-23): yes or no, whether the person signed out of this site here by their own press, so that
     // BitLogin's window puts its whole question then. It says nothing else, and the page around the frame can't ask it.
     // "signerCheck" likewise (docs/take-back.md): it asks the user's relays whether the site was taken back.

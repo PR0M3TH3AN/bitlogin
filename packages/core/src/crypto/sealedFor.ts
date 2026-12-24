@@ -6,11 +6,12 @@
  * account has. To anyone else it is random bytes, and the text opens anywhere as any other does. Nobody chooses a
  * nonce here either (§11.1): two texts share one only if their random halves do.
  */
+import { cbc } from "@noble/ciphers/aes.js";
 import { base64 } from "@scure/base";
 import { concatBytes, constantTimeEqual, utf8ToBytes } from "./encoding.js";
 import { hkdfExtract, hmacSha256, labelSalt } from "./hkdf.js";
 import { wipe } from "./memory.js";
-import { encryptWithIv, nip04Decrypt } from "./nip04.js";
+import { encryptWithIv, getSharedSecret } from "./nip04.js";
 import { encryptWithNonce, getConversationKey, nip44Decrypt } from "./nip44.js";
 import { randomBytes } from "./random.js";
 
@@ -18,20 +19,27 @@ export type SealScheme = "nip44" | "nip04";
 /** How long the nonce is: half of it random, half the mark. */
 const LENGTH = { nip44: 32, nip04: 16 } as const;
 
-function markOf(privateKey: Uint8Array, scheme: SealScheme, name: string, peer: string, random: Uint8Array, plaintext: string): Uint8Array {
+function markOf(privateKey: Uint8Array, scheme: SealScheme, name: string, peer: string, random: Uint8Array, padded: Uint8Array): Uint8Array {
   const key = hkdfExtract(labelSalt("bitlogin/sealed-for/v1"), privateKey);
   try {
     // Every part but the last has a length that is known or written down, so no two readings give the same bytes.
     const head = utf8ToBytes(JSON.stringify([scheme, name, peer]));
-    return hmacSha256(key, concatBytes(utf8ToBytes(`${head.length}:`), head, random, utf8ToBytes(plaintext))).slice(0, LENGTH[scheme] / 2);
+    return hmacSha256(key, concatBytes(utf8ToBytes(`${head.length}:`), head, random, padded)).slice(0, LENGTH[scheme] / 2);
   } finally {
     wipe(key);
   }
 }
 
+/** The text filled up to whole blocks, as AES-CBC does it (PKCS#7). */
+function blocks(text: Uint8Array): Uint8Array {
+  const more = 16 - (text.length % 16);
+  return concatBytes(text, new Uint8Array(more).fill(more));
+}
+
 export function sealFor(privateKey: Uint8Array, name: string, peer: string, plaintext: string, scheme: SealScheme): string {
   const random = randomBytes(LENGTH[scheme] / 2);
-  const nonce = concatBytes(random, markOf(privateKey, scheme, name, peer, random, plaintext));
+  const text = utf8ToBytes(plaintext);
+  const nonce = concatBytes(random, markOf(privateKey, scheme, name, peer, random, scheme === "nip04" ? blocks(text) : text));
   if (scheme === "nip04") return encryptWithIv(privateKey, peer, plaintext, nonce);
   const conversationKey = getConversationKey(privateKey, peer);
   try {
@@ -41,32 +49,41 @@ export function sealFor(privateKey: Uint8Array, name: string, peer: string, plai
   }
 }
 
+/** The two parts of a text in the older scheme's exact form, whatever is in it. Null for anything else, which never opens there. */
+function nip04Parts(payload: string): { ciphertext: Uint8Array; iv: Uint8Array } | null {
+  const at = payload.indexOf("?iv=");
+  if (at < 1) return null;
+  try {
+    const [ciphertext, iv] = [base64.decode(payload.slice(0, at)), base64.decode(payload.slice(at + 4))];
+    return iv.length === 16 && ciphertext.length > 0 && ciphertext.length % 16 === 0 ? { ciphertext, iv } : null;
+  } catch {
+    return null;
+  }
+}
+export const isNip04Form = (payload: string): boolean => nip04Parts(payload) !== null;
+
 /**
- * Whether a text opens with this reader's key, and was sealed by `sealFor` under this name. "closed" where it doesn't
- * open at all: then it is no sealed text of theirs.
+ * Whether a text was sealed by `sealFor` under this name, for this reader. Nothing else is said of it.
+ *
+ * The older scheme has nothing of its own against a changed text, so whether a changed one still opens must not show:
+ * its blocks are deciphered as they are, their filling is never looked at, and the mark is worked out over all of it,
+ * the same work whatever comes out. The newer scheme refuses a changed text by itself, before anything is deciphered.
  */
-export function whoseSeal(privateKey: Uint8Array, name: string | null, peer: string, payload: string, scheme: SealScheme): "closed" | "its-own" | "another's" {
-  // Most notes are plain words: told apart by their letters, before any key is worked out.
-  if (scheme === "nip44" && !/^[A-Za-z0-9+/]+=*$/u.test(payload)) return "closed";
-  let plaintext: string;
-  let nonce: Uint8Array;
+export function sealedUnder(privateKey: Uint8Array, name: string, peer: string, payload: string, scheme: SealScheme): boolean {
+  const half = LENGTH[scheme] / 2;
+  const holds = (nonce: Uint8Array, text: Uint8Array): boolean => constantTimeEqual(nonce.slice(half), markOf(privateKey, scheme, name, peer, nonce.slice(0, half), text));
   try {
     if (scheme === "nip04") {
-      plaintext = nip04Decrypt(privateKey, peer, payload);
-      nonce = base64.decode(payload.slice(payload.indexOf("?iv=") + 4));
-    } else {
-      const conversationKey = getConversationKey(privateKey, peer);
-      try {
-        plaintext = nip44Decrypt(conversationKey, payload);
-      } finally {
-        wipe(conversationKey);
-      }
-      nonce = base64.decode(payload).slice(1, 33);
+      const parts = nip04Parts(payload);
+      return !!parts && holds(parts.iv, cbc(getSharedSecret(privateKey, peer), parts.iv, { disablePadding: true }).decrypt(parts.ciphertext));
+    }
+    const conversationKey = getConversationKey(privateKey, peer);
+    try {
+      return holds(base64.decode(payload).slice(1, 33), utf8ToBytes(nip44Decrypt(conversationKey, payload)));
+    } finally {
+      wipe(conversationKey);
     }
   } catch {
-    return "closed";
+    return false;
   }
-  const half = LENGTH[scheme] / 2;
-  if (name === null || nonce.length !== half * 2) return "another's";
-  return constantTimeEqual(nonce.slice(half), markOf(privateKey, scheme, name, peer, nonce.slice(0, half), plaintext)) ? "its-own" : "another's";
 }

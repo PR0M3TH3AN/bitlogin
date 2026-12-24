@@ -708,7 +708,7 @@ function requireApp(): HandoffApp {
 /** What may be signed for a site where its text is sealed (worker/sealedText.ts). */
 const sealedText = createSealedText();
 const maySignText = (signer: NostrSigner, site: string | null, note: { kind: number; tags: string[][]; content: string }): Promise<boolean> =>
-  sealedText.may(signer, site, note, async (filter) => {
+  sealedText.may(signer, site, note, session.app?.permissions.peers ?? [], async (filter) => {
     // Asked of where they write, and of the usual relays, as for a follow list.
     const relayUrls = [...new Set([...cleanRelays(session.relays), ...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
     if (relayUrls.length === 0) return [];
@@ -3665,7 +3665,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
       if (typeof p.text !== "string" || p.text.length > 100_000 || !mayEncryptText(app.site, p.text)) throw new Error("refused");
       // Sealed with the site's mark, which only this account can read: `sealedText` asks for it before signing.
-      return { text: signer.sealFor(app.site, p.peerPublicKey, p.text, p.scheme === "nip04" ? "nip04" : "nip44") };
+      const text = signer.sealFor(app.site, p.peerPublicKey, p.text, p.scheme === "nip04" ? "nip04" : "nip44");
+      sealedText.sealed(app.site, text);
+      return { text };
     }
 
     case "appDecrypt": {
@@ -3676,6 +3678,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // encrypted to themselves, whatever kind it was kept in.
       if (!mayDecryptFrom(app.permissions, signer.getPublicKey(), p.peerPublicKey) || typeof p.text !== "string") throw new Error("refused");
       return { text: p.scheme === "nip04" ? signer.nip04Decrypt(p.peerPublicKey, p.text) : signer.nip44Decrypt(p.peerPublicKey, p.text) };
+    }
+
+    // A note a site wants put to the person, to be signed on BitLogin's own page at their yes: held to the same rule
+    // before it is put to them, since that page signs as BitLogin itself. No site is named: nothing sealed goes in.
+    case "sealedInside": {
+      const { signer } = requireUnlocked();
+      const p = payload as { kind: number; tags: string[][]; content: string };
+      return { sealed: !(await maySignText(signer, null, { kind: p.kind, tags: p.tags, content: p.content })) };
     }
 
     case "appDecryptEvent": {
@@ -3689,13 +3699,15 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // Against the key the event names, and then, for one the user signed themselves, their own: a note saved
       // for them alone is sealed to their own key whatever tags it carries.
       for (const peer of peers) {
+        let text: string;
         try {
-          const text = older ? signer.nip04Decrypt(peer, event.content) : signer.nip44Decrypt(peer, event.content);
-          sealedText.opened(event, signer.getPublicKey(), peer);
-          return { text };
+          text = older ? signer.nip04Decrypt(peer, event.content) : signer.nip44Decrypt(peer, event.content);
         } catch {
           // Not sealed to that key: the next is tried, and with none left it is refused.
+          continue;
         }
+        if (!sealedText.mayRead(signer, app.site, event, peer, text)) throw new Error("refused");
+        return { text };
       }
       throw new Error("refused");
     }
@@ -5014,7 +5026,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "allowedStands", "signedOutOf", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
-  "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
+  "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",

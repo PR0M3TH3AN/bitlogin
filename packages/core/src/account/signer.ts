@@ -7,7 +7,7 @@
 import { getPublicKeyHex } from "../crypto/secp256k1.js";
 import { getConversationKey, nip44Decrypt, nip44Encrypt } from "../crypto/nip44.js";
 import { nip04Decrypt, nip04Encrypt } from "../crypto/nip04.js";
-import { sealFor, whoseSeal, type SealScheme } from "../crypto/sealedFor.js";
+import { sealedUnder, sealFor, type SealScheme } from "../crypto/sealedFor.js";
 import { wipe } from "../crypto/memory.js";
 import { signNostrEvent, type NostrEvent, type NostrTag } from "../nostr/event.js";
 
@@ -73,15 +73,16 @@ export class NostrSigner {
     return nip04Decrypt(this.privateKey, peerPublicKeyHex, payload);
   }
 
-  /** Seal a text so that `whoseSeal` can say later that it was sealed under this name (crypto/sealedFor.ts). */
+  /** Seal a text so that `sealedUnder` can say later that it was sealed under this name (crypto/sealedFor.ts). */
   sealFor(name: string, peerPublicKeyHex: string, plaintext: string, scheme: SealScheme = "nip44"): string {
     this.assertAlive();
     return sealFor(this.privateKey, name, peerPublicKeyHex, plaintext, scheme);
   }
 
-  whoseSeal(name: string | null, peerPublicKeyHex: string, payload: string, scheme: SealScheme = "nip44"): "closed" | "its-own" | "another's" {
+  /** Whether this text was sealed under this name, for this reader. Says nothing else of it. */
+  sealedUnder(name: string, peerPublicKeyHex: string, payload: string, scheme: SealScheme = "nip44"): boolean {
     this.assertAlive();
-    return whoseSeal(this.privateKey, name, peerPublicKeyHex, payload, scheme);
+    return sealedUnder(this.privateKey, name, peerPublicKeyHex, payload, scheme);
   }
 
   /** Best-practical secret wipe (§11.10, §21.4): overwrites the private key buffer in place. */

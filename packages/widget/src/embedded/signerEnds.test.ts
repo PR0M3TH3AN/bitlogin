@@ -18,6 +18,8 @@ let restores: { makeGuest: boolean; visitor: boolean; onlyGuest: boolean }[];
 
 /** The sites signed out of by the person's own press. */
 const pressed: string[] = vi.hoisted(() => []);
+/** What the frame had its worker look at before it was put to the person. */
+const put: string[] = vi.hoisted(() => []);
 vi.mock("../headless.js", () => ({
   createHeadlessSigner: async () =>
     new Proxy({} as Record<string, unknown>, {
@@ -26,6 +28,7 @@ vi.mock("../headless.js", () => ({
         if (name === "destroy" || name === "onSignedOut" || name === "onTakenBack") return () => {};
         if (name === "onOwnStorage") return async () => kept.person !== null;
         if (name === "knownVisitor") return async () => (kept.person ? { pubkey: kept.person } : null);
+        if (name === "sealedInside") return async (note: { content: string }) => (put.push(note.content), note.content.startsWith("sealed"));
         if (name === "forgetSignerGrant") return async (site: string, _family?: string, byPress?: boolean) => void (forgotten.push(site), byPress && pressed.push(site), (kept.site = null));
         if (name === "restoreSignerGrant")
           return async (_site: string, _family: string, makeGuest = false, _app = false, visitor = false, _set: unknown, onlyGuest = false) => {
@@ -69,6 +72,7 @@ beforeEach(() => {
   kept = { site: null, guest: false, person: null };
   forgotten = [];
   pressed.length = 0;
+  put.length = 0;
   restores = [];
   heard = [];
   listeners = [];
@@ -159,5 +163,18 @@ describe("what a frame holds reaching its end", () => {
     await start();
     expect(await ask({ t: "lock" })).toMatchObject({ unlocked: false });
     expect(forgotten).toEqual([SITE]);
+  });
+});
+
+describe("a note a site wants put to the person", () => {
+  it("is looked at first, and never put to them with a sealed text in it", async () => {
+    kept.site = signedIn();
+    await start();
+    await ask({ t: "state" });
+    for (const event of [{ kind: 5, tags: [["e", "c".repeat(64)]], content: "sealed: x" }, { kind: 0, tags: [], content: "sealed: x" }]) {
+      expect(await ask({ t: "propose", event }), String(event.kind)).toMatchObject({ t: "refused" });
+    }
+    expect(put).toEqual(["sealed: x", "sealed: x"]);
+    expect(await ask({ t: "propose", event: { kind: 5, tags: [["e", "c".repeat(64)]], content: "by mistake" } })).toMatchObject({ t: "asking" });
   });
 });

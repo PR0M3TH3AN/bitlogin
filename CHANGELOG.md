@@ -13,6 +13,10 @@ would plausibly want. Newest first.
 - A note whose text is sealed is signed for an application where BitLogin sealed that text for the same site, or where
   the same replaceable record already held it: a list whose public part changes keeps its private one. Otherwise it is
   refused, and the application seals the text again. A site without a permission set has no sealed text signed.
+- A text in the older scheme (NIP-04) is judged by its form, so what comes back never depends on whether it opens. The
+  same goes for notes put to the person on BitLogin's own page.
+- `decryptEvent` opens BitLogin's own records for nobody, whatever note they lie in. The wallet's records (NIP-60) are
+  opened in their own kinds, for a set that names them, as before.
 - `decrypt` never takes the person's own key for a service, whatever the set names. Records of theirs are opened with
   `decryptEvent`, as before.
 

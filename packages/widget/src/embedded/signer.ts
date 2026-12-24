@@ -179,6 +179,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /** The question is over, unanswered: the site is told "refused", like every other no. */
+  /** Whether a note to be put to the person has a text in it that is sealed to them: never put to them, nor signed. */
+  const sealedIn = async (note: { kind: number; tags: string[][]; content: string }): Promise<boolean> =>
+    !headless || (await headless.sealedInside({ kind: note.kind, tags: note.tags, content: note.content }).catch(() => true));
   const dropPending = () => {
     if (!pending) return;
     clearTimeout(pending.timer);
@@ -880,6 +883,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (vr && !app) return no();
       const read = await readItemAsk(ask.item, ask.model, ask.thumb, Date.now() / 1000);
       if ("why" in read) return no(read.why);
+      if (await sealedIn(read.event as ItemNote)) return no();
       if (!askGates.item.take(Date.now())) return no("slow");
       const heldUp = await stands();
       if (heldUp) return isOpen(ask.id, heldUp);
@@ -906,6 +910,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // every answer is a press on BitLogin's page, and what is signed there is signed by BitLogin's own session.
       // Not a wallet: an application asks for one through the widget, at its own address.
       const asked: Asked | null = app && ask.t === "wallet" ? null : ask.t === "wallet" ? { what: "wallet" } : ask.t === "pay" ? { what: "pay", invoice: ask.invoice } : ask.t === "tip" ? { what: "tip", sats: ask.sats, ...(ask.to ? { to: ask.to } : {}) } : ask.t === "buy" ? { what: "buy", listing: ask.listing } : ask.t === "guests" ? (app ? null : { what: "guests", world: ask.world, list: (ask.list as never) ?? null, change: ask.change, key: ask.key, none: ask.none }) : ask.t === "file-pick" ? { what: "pick" } : ask.t === "file-save" ? { what: "save", name: ask.name, type: ask.type, bytes: ask.bytes, private: ask.private } : ((event) => (event ? { what: "sign", event } : null))(prepareAsked(ask.event, site, Date.now() / 1000));
+      if (asked?.what === "sign" && (await sealedIn(asked.event))) return refuse();
       // One question at a time: a new one ends the one before it, unless that is a payment or a note still shown.
       const heldUp = asked && (await stands());
       if (heldUp) return isOpen(ask.id, heldUp);
@@ -1092,7 +1097,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // person on BitLogin's page, each time, as `propose` puts one. Signed there, at the yes.
     if (visitor && app && prepared.kind === 5) {
       const asked = prepareAsked(ask.event, site, now / 1000);
-      if (!wantedAsks || !asked || !askGates.sign.take(now)) return refuse();
+      if (!wantedAsks || !asked || (await sealedIn(asked)) || !askGates.sign.take(now)) return refuse();
       const heldUp = await stands();
       if (heldUp) return isOpen(ask.id, heldUp);
       dropPending();
@@ -1101,7 +1106,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       return say({ t: "asking", id });
     }
     if (visitor && !noAsk && !app && !guest && prepared.kind === 1) {
-      if (!askGates.post.take(now)) return refuse();
+      if ((await sealedIn(prepared)) || !askGates.post.take(now)) return refuse();
       const heldUp = await stands();
       if (heldUp) return isOpen(ask.id, heldUp);
       dropPending();
