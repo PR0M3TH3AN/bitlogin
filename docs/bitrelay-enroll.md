@@ -58,6 +58,30 @@ connection to BitRelay signs in, and sends the record again, once BitRelay has a
 - **What BitRelay learns by it:** that this connection is the person's own.
 - No page or world sees any of it.
 
+**A world's saves.** A world's own connection never signs in, so its saves had only the public room. A world can hand
+BitLogin a record that was signed for it, and BitLogin's worker sends it to BitRelay, signed in as the person
+(`worker/worldSends.ts`). Nobody is asked anything, and the world never gets the sign-in.
+
+- **Where:** `state` says `supportsRelayPublish: true`. Never for a guest, a headset's own key or an application's set,
+  nor from a local copy of BitLogin.
+- **Ask:** `{ t: "relayPublish", id, event }`. Only a record BitLogin signed for that page in the last ten minutes, and
+  never a sealed private message (1059) or a live kind (20000 to 29999).
+- **Answer:** `{ t: "relayPublished", id, ok: true }` once BitRelay says that it has the record, or a newer one at the
+  same address. Else `ok: false` with BitRelay's words in `said` (160 characters at most), a `why`, or both:
+
+  | `why` | |
+  |---|---|
+  | `offline` | BitRelay didn't answer, its count couldn't be read, or the person doesn't use it |
+  | `full` | no room for a record that adds to what is stored; one that replaces another and doesn't grow still goes |
+  | `limited` | no more of the day's records for worlds, or this record was asked for more than three times |
+  | `unclaimed` | the person hasn't claimed a larger room |
+  | `not-ours` | not a record BitLogin signed for this page lately |
+
+- **What stays free** for BitLogin's own records: the last 1 MB of the storage, and a fifth of the day's records. A "no"
+  for either rests on BitRelay's own count (`GET /v1/me/usage`), read afresh.
+- **One after another.** A connection that drops is opened again and the record sent again, three connections at most.
+  Asked to slow down, BitLogin waits a second and sends it once more.
+
 **Records BitRelay has no copy of.** Wherever BitLogin reads its own records, from BitRelay and other relays together,
 and BitRelay has none or an older one, the newest is sent on, unchanged, as it was signed. This happens a few seconds
 after the reading, with nothing said and nothing waiting on it: settings soon after BitLogin opens, a folder's record

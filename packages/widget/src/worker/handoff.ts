@@ -119,6 +119,9 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "roomPass",
   // What a world keeps for its visitor (NSWP-12): written, found and opened for the site the session serves.
   "worldSave",
+  // One of those, or another record signed for the site a moment ago, sent to BitRelay alone, signed in there as the
+  // person (worldSends.ts). The world gets no sign-in.
+  "relayPublish",
   "worldFind",
   "worldOpen",
   // One person followed or unfollowed, for a world the user let do that (NSWP-14; embedded/follows.ts).
