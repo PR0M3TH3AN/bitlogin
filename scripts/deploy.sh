@@ -9,7 +9,7 @@
 #   npm run deploy:beta         beta, as pushed, to the beta site
 #
 # The served headers come from vercel.json, as before: `vercel build` writes them into .vercel/output/config.json,
-# and nothing here sets a header of its own.
+# and only one is added here: which files a browser may keep (scripts/keep-hashed.mjs), as their names change per build.
 #
 # Needs the Vercel CLI, logged in. Run it from a clean checkout that matches GitHub, so what is deployed is always a
 # commit anyone can look up.
@@ -53,6 +53,7 @@ built=.vercel/output/static/vendor/bitlogin/bitlogin.js
 [ -f "$built" ] || refuse "the build made no $built."
 want="$(sha256sum "$built" | cut -d' ' -f1)"
 grep -q '"Content-Security-Policy"' .vercel/output/config.json || refuse "the built config carries no Content-Security-Policy."
+hashed="$(node scripts/keep-hashed.mjs .vercel/output)" || refuse "the files a browser may keep could not be listed."
 
 echo "→ sending Vercel the built files only (--prebuilt)"
 log="$(mktemp)"
@@ -87,5 +88,15 @@ signer_headers="$(fetch /signer/ -I | tr 'A-Z' 'a-z')"
 case "$signer_headers" in *content-security-policy:*frame-ancestors*) ;; *) refuse "deployed, but $url/signer/ lacks its frame-ancestors policy." ;; esac
 connect_headers="$(fetch /connect/ -I | tr 'A-Z' 'a-z')"
 case "$connect_headers" in *"x-frame-options: deny"*) ;; *) refuse "deployed, but $url/connect/ can be framed." ;; esac
+# Kept for good: a file with a hash in its name. Never a page, a file with a fixed name, or "not found".
+cache_of() { { fetch "$1" -I || true; } | tr 'A-Z' 'a-z' | grep '^cache-control:' || true; }
+case "$(cache_of "$hashed")" in *immutable*) ;; *) refuse "deployed, but a browser doesn't keep $url$hashed." ;; esac
+for path in / /connect/ /signer/ /build.json /sw.js /vendor/bitlogin/bitlogin.js /vendor/bitlogin/cryptoWorker.js; do
+  case "$(cache_of "$path")" in *max-age=0*must-revalidate*) ;; *) refuse "deployed, but $url$path may be kept by a browser." ;; esac
+done
+# With the status, so that a look that failed isn't taken for a good answer.
+gone=/vendor/bitlogin/bitlogin-shared-00000000.js
+if [ "$target" = preview ]; then missing="$(vercel curl "$gone" --deployment "$url" -- -sS -I 2>/dev/null | tr 'A-Z' 'a-z' || true)"; else missing="$(curl -sS -m 20 -I "$url$gone" | tr 'A-Z' 'a-z' || true)"; fi
+case "$missing" in *immutable*) refuse "deployed, but a browser may keep \"not found\" for good." ;; http*" 404"*) ;; *) refuse "deployed, but the answer for a missing file could not be read." ;; esac
 
 echo "DEPLOYED: $url is running $commit, built here"
