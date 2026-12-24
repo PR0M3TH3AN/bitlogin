@@ -24,6 +24,7 @@ import type { BrowserContext, Frame, Locator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { askedToPay } from "./askedToPay.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
@@ -167,7 +168,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         look();
       })
     ).catch(() => NaN);
-    await page.frameLocator("#slot iframe").locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+    await askedToPay(page.frameLocator("#slot iframe")).waitFor({ state: "visible", timeout: 60_000 });
     // The question is drawn a moment before BitLogin says how tall it is; until then the frame has the height it began
     // with, or that of the line shown while it loaded. Waited for: the height said is the one of what is drawn.
     const drawn = () => panel()!.evaluate(() => Math.ceil([".nav", "main", "#shop-foot"].reduce((sum, part) => sum + document.querySelector(part)!.getBoundingClientRect().height, 0)) + 2);
@@ -466,7 +467,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       // BitLogin's own window, light and dark. The panel in a page is always dark.
       await turn(page);
       const [win] = await Promise.all([context.waitForEvent("page"), page.evaluate((l) => (window as any).buyInWindow(l), long.coordinate)]);
-      await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+      await askedToPay(win).waitFor({ state: "visible", timeout: 60_000 });
       for (const [name, width, height] of [["375x650", 375, 650], ["1920x1080", 1920, 1080]] as const)
         for (const colorScheme of ["light", "dark"] as const) {
           await win.setViewportSize({ width, height });
