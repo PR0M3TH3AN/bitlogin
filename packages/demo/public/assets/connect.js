@@ -30,6 +30,7 @@ import {
   declineFamily,
   describeAsked,
   describeFollow,
+  signAsked,
   describeItem,
   fillStandins,
   encodeNpub,
@@ -959,7 +960,7 @@ const askPostOrFollow = () => {
     try {
       session = await prepare();
       // Signed here, by BitLogin's own session, exactly as it was shown. The world's signer checks it is.
-      const signed = await session.signEvent({ kind: asked.event.kind, content: asked.event.content, tags: asked.event.tags, created_at: Math.floor(Date.now() / 1000) });
+      const signed = await signAsked(session, asked.event);
       await answered({ event: signed }, "Done. It was posted.");
     } catch {
       await answered(null);
@@ -1163,7 +1164,7 @@ const askSign = async () => {
     try {
       session = await prepare();
       // Signed here, by BitLogin's own session, exactly as it was shown. The site's signer checks it is.
-      const signed = await session.signEvent({ kind: event.kind, content: event.content, tags: event.tags, created_at: Math.floor(Date.now() / 1000) });
+      const signed = await signAsked(session, event);
       await answered({ event: signed }, "Done. It was signed, and handed to the site.");
     } catch {
       await answered(null);

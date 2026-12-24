@@ -126,7 +126,8 @@ export function createSealedText() {
      */
     async may(signer: NostrSigner, site: string | null, note: Note, peers: readonly string[], find: (filter: NostrFilter) => Promise<NostrEvent[]>): Promise<boolean> {
       const { content, tags } = note;
-      if (!content || typeof content !== "string") return true;
+      if (typeof content !== "string") return false;
+      if (!content) return true;
       const scheme = sealSchemeOf(note);
       const older = scheme === "nip04";
       // Most notes are plain words, told apart before any key is worked out.

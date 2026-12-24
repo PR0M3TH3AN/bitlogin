@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
+import { readFileSync } from "node:fs";
+import { signAsked } from "../embedded/window.js";
 import { createSealedText, isOwnRecord } from "./sealedText.js";
 
 const signer = new NostrSigner(generatePrivateKey());
@@ -83,5 +85,38 @@ describe("one of BitLogin's own records", () => {
       JSON.stringify([["p", "a".repeat(64)], ["word", "spoilers"]]),
       JSON.stringify({ kind: 14, content: "hi", tags: [] })
     ]) expect(isOwnRecord(text), text).toBe(false);
+  });
+});
+
+describe("what is looked at", () => {
+  it("is text: none of it is nothing to look at, and anything else is refused", async () => {
+    const [sealed, signer] = [createSealedText(), new NostrSigner(generatePrivateKey())];
+    const may = (content: unknown, site: string | null) => sealed.may(signer, site, { kind: 1, tags: [], content } as never, [], async () => []);
+    for (const site of [SITE, null]) {
+      expect(await may("", site)).toBe(true);
+      for (const content of [undefined, null, 0, 5, false, [], ["x"], {}, { toString: () => "" }]) expect(await may(content, site), JSON.stringify(content)).toBe(false);
+    }
+  });
+});
+
+describe("a note signed on BitLogin's own page", () => {
+  const event = { kind: 5, tags: [["e", "c".repeat(64)]], content: "by mistake" };
+  const session = (sealed: () => Promise<boolean>) => {
+    const signed: unknown[] = [];
+    return { signed, sealedInside: sealed, signEvent: async (note: unknown) => (signed.push(note), note as never) };
+  };
+  it("is looked at first, with the account that signs, and not signed with a sealed text in it or where it can't be told", async () => {
+    const plain = session(async () => false);
+    expect(await signAsked(plain, event)).toMatchObject(event);
+    for (const no of [async () => true, async () => Promise.reject(new Error("closed"))]) {
+      const theirs = session(no);
+      await expect(signAsked(theirs, event)).rejects.toThrow();
+      expect(theirs.signed).toEqual([]);
+    }
+  });
+  it("goes no other way: the page itself never signs a site's note directly", () => {
+    const page = readFileSync(new URL("../../../demo/public/assets/connect.js", import.meta.url), "utf8");
+    expect(page).not.toContain("signEvent(");
+    expect(page.match(/signAsked\(session, /gu)).toHaveLength(2);
   });
 });

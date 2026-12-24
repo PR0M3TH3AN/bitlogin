@@ -540,3 +540,16 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
     call();
   });
 }
+
+/**
+ * Sign, on BitLogin's own page, a note a site asked for, exactly as it was shown. Nothing with a text in it that is
+ * sealed to the account that signs: a site can't have what it says made theirs. Looked at here and not only in the
+ * site's frame, as this is the session that signs.
+ */
+export async function signAsked(
+  session: { sealedInside(note: { kind: number; tags: string[][]; content: string }): Promise<boolean>; signEvent(event: { kind: number; tags: string[][]; content: string; created_at: number }): Promise<NostrEvent> },
+  { kind, tags, content }: { kind: number; tags: string[][]; content: string }
+): Promise<NostrEvent> {
+  if (await session.sealedInside({ kind, tags, content })) throw new Error("refused");
+  return session.signEvent({ kind, content, tags, created_at: Math.floor(Date.now() / 1000) });
+}

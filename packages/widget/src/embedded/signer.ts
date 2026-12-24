@@ -178,10 +178,13 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
-  /** The question is over, unanswered: the site is told "refused", like every other no. */
-  /** Whether a note to be put to the person has a text in it that is sealed to them: never put to them, nor signed. */
+  /**
+   * Whether a note to be put to the person has a text in it that is sealed to them: then it isn't put to them.
+   * BitLogin's own page looks again before it signs, with the account it signs as (`signAsked`).
+   */
   const sealedIn = async (note: { kind: number; tags: string[][]; content: string }): Promise<boolean> =>
     !headless || (await headless.sealedInside({ kind: note.kind, tags: note.tags, content: note.content }).catch(() => true));
+  /** The question is over, unanswered: the site is told "refused", like every other no. */
   const dropPending = () => {
     if (!pending) return;
     clearTimeout(pending.timer);
@@ -883,7 +886,6 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (vr && !app) return no();
       const read = await readItemAsk(ask.item, ask.model, ask.thumb, Date.now() / 1000);
       if ("why" in read) return no(read.why);
-      if (await sealedIn(read.event as ItemNote)) return no();
       if (!askGates.item.take(Date.now())) return no("slow");
       const heldUp = await stands();
       if (heldUp) return isOpen(ask.id, heldUp);

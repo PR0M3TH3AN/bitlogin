@@ -177,4 +177,11 @@ describe("a note a site wants put to the person", () => {
     expect(put).toEqual(["sealed: x", "sealed: x"]);
     expect(await ask({ t: "propose", event: { kind: 5, tags: [["e", "c".repeat(64)]], content: "by mistake" } })).toMatchObject({ t: "asking" });
   });
+  it("is put to nobody who isn't signed in at the site, as before", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    await start();
+    expect(await ask({ t: "state" })).toMatchObject({ unlocked: false });
+    expect(await ask({ t: "propose", event: { kind: 5, tags: [["e", "c".repeat(64)]], content: "by mistake" } })).toMatchObject({ t: "refused" });
+    expect(put).toEqual([]);
+  });
 });
