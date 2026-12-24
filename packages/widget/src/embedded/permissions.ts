@@ -498,9 +498,12 @@ export function mayEncryptText(site: string, text: string): boolean {
   return isLocalAddress(here()) && isLocalAddress(site);
 }
 
-/** Whether an application may decrypt against this key outside an event: only one the user was shown. */
-export function mayDecryptFrom(perms: AppPermissions, peer: unknown): peer is string {
-  return typeof peer === "string" && HEX64.test(peer) && perms.peers.includes(peer);
+/**
+ * Whether an application may decrypt against this key outside an event: only one the user was shown, and never the
+ * user's own, whatever the set names: that would read everything they ever encrypted to themselves.
+ */
+export function mayDecryptFrom(perms: AppPermissions, me: string, peer: unknown): peer is string {
+  return typeof peer === "string" && HEX64.test(peer) && peer !== me && perms.peers.includes(peer);
 }
 
 /**
