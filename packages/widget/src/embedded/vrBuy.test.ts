@@ -86,6 +86,8 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const notices: number[] = [];
     const shownNotices: string[] = [];
     const said: Record<string, any>[] = [];
+    /** When the world last heard anything. */
+    const heard = { at: 0 };
     const taken: NostrEvent[] = [];
     const h = {
       ecash: store,
@@ -136,7 +138,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const handler = createVrHandler({
       signer: () => h,
       site: () => SITE,
-      say: (reply: SignerReply) => void said.push(reply as Record<string, any>),
+      say: (reply: SignerReply) => (heard.at = performance.now(), void said.push(reply as Record<string, any>)),
       pubkey: () => me,
       services: () => services,
       ...(o.lists !== undefined ? { lists: () => o.lists! } : {}),
@@ -161,7 +163,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       listed.set(made.coordinate, made.event);
       return made.coordinate;
     };
-    return { h, ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
+    return { h, heard, ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
   };
 
   /**
@@ -208,12 +210,12 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       log = [];
       t0 = performance.now();
       const got = await f.ask({ t: "confirmed", confirm: put.confirm, yes: true });
-      const paid = performance.now() - t0;
-      const after = row(log);
+      const paid = f.heard.at - t0;
+      const after = row(log.filter((one) => one.to <= paid));
       expect(got.t).toBe("bought");
       if (process.env.BITLOGIN_VR_TIME) appendFileSync(process.env.BITLOGIN_VR_TIME, `${ms} ms: Buy to question ${Math.round(asked)} (${before.length} in a row), press to receipt ${Math.round(paid)} (${after.length} in a row)\n${ms === 100 ? `${before.join("\n")}\n---- press\n${after.join("\n")}\n` : ""}`);
       expect(before.length, before.join("\n")).toBeLessThanOrEqual(8);
-      expect(after.length, after.join("\n")).toBeLessThanOrEqual(20);
+      expect(after.length, after.join("\n")).toBeLessThanOrEqual(17);
     } finally {
       globalThis.fetch = inner;
     }

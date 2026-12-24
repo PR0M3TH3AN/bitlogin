@@ -438,7 +438,9 @@ export function createVrHandler(deps: {
     const { completePurchase } = await import("../pay/unlock.js");
     const { listing, plan, client } = c;
     const site = deps.site();
-    const w = await openWallet(h);
+    // Read again since the question, once: the mint that pays is one the guard was told of when the parts were quoted.
+    const w = wallet ?? (await openWallet(h));
+    await w.open({ check: false });
     try {
       await h.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key: c.key, service: listing.service.endpoint, title: listing.title, via: site, client: "" });
     } catch {
@@ -472,10 +474,12 @@ export function createVrHandler(deps: {
       });
       // Kept before the world hears of it: in this browser first, then on the account's relays.
       await h.pay.keep([{ event: bought.receipt.event, title: listing.title, via: site }]).catch(() => null);
-      await h.pay.dropOrder(plan.order).catch(() => null);
       tellPhone(h, spent);
-      if (!deps.tookReceipt?.(bought.receipt.event, listing.coordinate)) return refuse(id, "It is paid, and its receipt is kept with your account. Ask again from the world.");
-      return deps.say({ t: "bought", id, receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) } as SignerReply);
+      if (!deps.tookReceipt?.(bought.receipt.event, listing.coordinate)) refuse(id, "It is paid, and its receipt is kept with your account. Ask again from the world.");
+      else deps.say({ t: "bought", id, receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) } as SignerReply);
+      // Let go only now: nobody waits for it, and one left by a page that closed first is found finished at its next look.
+      await h.pay.dropOrder(plan.order).catch(() => null);
+      return;
     } catch (err) {
       over = true;
       tellPhone(h, spent);
