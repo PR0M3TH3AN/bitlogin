@@ -78,6 +78,9 @@ function grantableAppData(prefix: string): boolean {
 // Backlog authority and replaceable items require a dedicated review, even for a previously kept set.
 export const NEVER_FOR_APPS: readonly number[] = [4442, 30441, 30442, 13194, 23194, 23195, 24133, 27301, 37304];
 
+/** Kinds of note only the address they belong to may have encrypted (`mayEncryptText`). */
+export const INSIDE_KINDS: readonly number[] = [24140];
+
 /**
  * Applications BitLogin knows by their address (owner's decision,
  * 2026-11-19; §SW9.10). Two things follow from being here, and nothing else:
@@ -87,23 +90,24 @@ export const NEVER_FOR_APPS: readonly number[] = [4442, 30441, 30442, 13194, 231
  * - `reserved` kinds may be asked for only by the address they are reserved
  *   to. NSWP's passes and grants (27300, 27302, 27303) can give a world a
  *   terminal on the user's own computer, so no other site may have them
- *   signed, whatever it declares and whatever the user presses.
+ *   signed, whatever it declares and whatever the user presses. `inside` is
+ *   the same for a note sealed inside a message.
  *
  * It is a list in the code of the sign-in address, changed only by a
  * reviewed release. Someone who serves their own sign-in address serves
  * their own list.
  */
-export const KNOWN_APPS: Readonly<Record<string, { name: string; reserved?: readonly number[]; names?: readonly string[] }>> = {
+export const KNOWN_APPS: Readonly<Record<string, { name: string; reserved?: readonly number[]; inside?: readonly number[]; names?: readonly string[] }>> = {
   "https://bitvid.network": { name: "Bitvid" },
   "https://beta.bitvid.network": { name: "Bitvid (beta)" },
   "https://unstable.bitvid.network": { name: "Bitvid (unstable)" },
   "https://bitunlock.network": { name: "BitUnlock" },
   // `bitportal/settings` is a visitor's BitPortal settings, sealed to their own key: BitPortal's to write, no one else's.
-  "https://portal.bitblocks.network": { name: "BitPortal", reserved: [27300, 27302, 27303], names: ["bitportal/"] },
+  "https://portal.bitblocks.network": { name: "BitPortal", reserved: [27300, 27302, 27303], inside: INSIDE_KINDS, names: ["bitportal/"] },
   // BitPortal's new address, the main one going forward (the owner, 2026-12-04/05: "bitportal.network is the main one
   // going forward"; BitPortal docs/plans/move-to-bitportal-network.md). The same app at both while it moves.
-  "https://bitportal.network": { name: "BitPortal", reserved: [27300, 27302, 27303], names: ["bitportal/"] },
-  "https://www.bitportal.network": { name: "BitPortal", reserved: [27300, 27302, 27303], names: ["bitportal/"] },
+  "https://bitportal.network": { name: "BitPortal", reserved: [27300, 27302, 27303], inside: INSIDE_KINDS, names: ["bitportal/"] },
+  "https://www.bitportal.network": { name: "BitPortal", reserved: [27300, 27302, 27303], inside: INSIDE_KINDS, names: ["bitportal/"] },
   "https://imsatisfied.app": { name: "Satisfied" },
   "https://adzaps.net": { name: "AdZap" },
   "https://www.adzaps.net": { name: "AdZap" },
@@ -473,6 +477,25 @@ export function prepareForApp(perms: AppPermissions, input: unknown, siteInput: 
 /** Whether an application may encrypt to this key outside an event: the user's own, or one they were shown. */
 export function mayEncryptTo(perms: AppPermissions, me: string, peer: unknown): peer is string {
   return typeof peer === "string" && HEX64.test(peer) && (peer === me || perms.peers.includes(peer));
+}
+
+/**
+ * Whether this text may be encrypted for this site: not where it is a note of a kind another address keeps to itself
+ * (`INSIDE_KINDS`). `site` is the browser's word for the page, as the hand-off or the kept grant was sealed for it.
+ * The text is read as whoever opens it reads it: from its bytes, which drops a mark of byte order at the start.
+ */
+export function mayEncryptText(site: string, text: string): boolean {
+  let note: unknown;
+  try {
+    note = JSON.parse(new TextDecoder().decode(new TextEncoder().encode(text)));
+  } catch {
+    return true;
+  }
+  const kind = note && typeof note === "object" ? (note as { kind?: unknown }).kind : undefined;
+  if (typeof kind !== "number" || !INSIDE_KINDS.includes(kind)) return true;
+  if (Object.hasOwn(KNOWN_APPS, site)) return KNOWN_APPS[site]!.inside?.includes(kind) ?? false;
+  // Two local copies, as with reserved kinds: so it can be tried before it is live.
+  return isLocalAddress(here()) && isLocalAddress(site);
 }
 
 /** Whether an application may decrypt against this key outside an event: only one the user was shown. */

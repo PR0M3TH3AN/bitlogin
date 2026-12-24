@@ -80,7 +80,7 @@ import { deletableInVr, deletionTemplate, firstLine, profileKeepsMoney, relayLis
 import { HISTORY_KIND, readHistory } from "../ecash/nip60.js";
 import { DEVICE_GRANT_MAX_SEC, DEVICE_KEYS, DEVICES_OUT_D, DEVICES_OUT_KIND, deviceGrantTemplate, devicesOutTemplate, FROM_PHONE, isDeviceOut, readDevicesOut } from "../embedded/deviceGrant.js";
 import { allowsInVr, inFamily, knownFamily, noAllowApp, readFamily } from "../embedded/family.js";
-import { APP_LIMITS, SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney, type AppPermissions } from "../embedded/permissions.js";
+import { APP_LIMITS, SIGN_IN_ADDRESSES, isLocalAddress, isSignInAddress, knownAppName, mayDecryptFrom, mayEncryptText, mayEncryptTo, mayHold, MESSAGE_KINDS, prepareForApp, readPeersFor, readPermissions, touchesMoney, type AppPermissions } from "../embedded/permissions.js";
 import { cleanOrigin, createSignGate, HELD_MOST, passAllowed, prepareAsked, prepareForGuest, SIGN_LIMITS, signClass } from "../embedded/policy.js";
 import { openSave, SAVE_LIMITS, saveAddress, sealSave } from "../embedded/saves.js";
 import { SCORE_LIMITS, scoreForWorld } from "../embedded/scores.js";
@@ -3614,7 +3614,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!mayEncryptTo(app.permissions, me, p.peerPublicKey) && !(sendsMessages && /^[0-9a-f]{64}$/u.test(String(p.peerPublicKey)))) {
         throw new Error("refused");
       }
-      if (typeof p.text !== "string" || p.text.length > 100_000) throw new Error("refused");
+      if (typeof p.text !== "string" || p.text.length > 100_000 || !mayEncryptText(app.site, p.text)) throw new Error("refused");
       return { text: p.scheme === "nip04" ? signer.nip04Encrypt(p.peerPublicKey, p.text) : signer.nip44Encrypt(p.peerPublicKey, p.text) };
     }
 
