@@ -4,7 +4,7 @@
  * failing before it was built.
  */
 import { describe, expect, it } from "vitest";
-import { CONFIRM_LIMITS, createConfirmGate, createVrFetchGuard, VR_CHOICES, VR_PARTS, VR_WAY, vrAllowedFor } from "./vrWay.js";
+import { CONFIRM_LIMITS, createConfirmGate, createVrFetchGuard, VR_ADDS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_PARTS, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 
 describe("VR way", () => {
   it("is on (2026-11-30), with the words given for the choice", () => {
@@ -12,6 +12,12 @@ describe("VR way", () => {
     expect(VR_PARTS).toEqual(["wallet", "files", "buy", "post", "lists"]);
     expect(VR_CHOICES.inside.label).toBe("Use BitLogin inside VR");
     expect(VR_CHOICES.inside.line).toBe("Convenient. A world you're in could show you anything, and act on your wallet, read your files and save to them, change your profile and relay list, and delete what you've published. No single payment or purchase can be over your limit. It can also find out what you bought elsewhere.");
+    // The phone's screen says it one thing to a line: the same things, in the same words, and none left out.
+    // The phone's list says the same, each on a line of its own, what a world can find out among them.
+    expect(VR_LISTED).toEqual([...VR_ADDS, "find out what you bought elsewhere"]);
+    expect(VR_CHOICES.inside.line).toContain(`and ${VR_ADDS.slice(0, -1).join(", ")}, and ${VR_ADDS.at(-1)}. ${VR_LIMIT_LINE}`);
+    expect(VR_WITH_SET.phone("BitPortal", ["Tessera"])).toBe("With one press BitPortal gets both lists above, and can do everything on them without asking you. The same goes for Tessera, once you allow its own list on this device.");
+    expect(VR_WITH_SET.phone("BitPortal", ["Tessera", "Forge"])).toContain("The same goes for Tessera and Forge, once you allow their own lists on this device.");
     expect(VR_CHOICES.out.label).toBe("Step out to BitLogin each time");
     expect(VR_CHOICES.out.line).toBe("Safer. Your wallet and files open on BitLogin's own page.");
   });
@@ -131,6 +137,17 @@ describe("VR way in the hand-off and the worker", () => {
     const portal = "https://portal.bitblocks.network";
     expect(openAppHandoff(seal({ site: portal, remember: true, family: "https://*.bitblocks.network", vr: true }), recipient)).toMatchObject({ vr: true, app: null, site: portal });
     expect(() => sealHandoff(generatePrivateKey(), to, generatePrivateKey(), { site: portal, permissions: { sign: [27300] } }, { site: portal, remember: true, family: "https://*.bitblocks.network", vr: true })).toThrow("VR way isn't offered for this.");
+    // Allowed in the same press on the phone, the set goes beside it: opened apart, never as this session's own.
+    const family = "https://*.bitblocks.network";
+    const set = { name: "BitPortal", sign: [1, 27300] };
+    const opened = openAppHandoff(seal({ site: portal, remember: true, family, vr: true, beside: set }), recipient);
+    expect(opened).toMatchObject({ vr: true, app: null, site: portal, family, beside: { sign: [1, 27300] } });
+    // Only with VR way, only for a family that is kept, and only a set the site may hold.
+    expect(() => seal({ site: portal, remember: true, family, beside: set })).toThrow("may be given");
+    expect(() => seal({ site: portal, remember: true, vr: true, beside: set })).toThrow("may be given");
+    expect(() => seal({ site: portal, visitOnly: true, remember: true, family, vr: true, beside: set })).toThrow();
+    expect(() => seal({ site: portal, remember: true, family, vr: true, beside: { sign: "all" } })).toThrow("may be given");
+    expect(() => seal({ site: "https://w1.bitblocks.network", remember: true, family, vr: true, beside: { sign: [27300] } })).toThrow("may be given");
     // A site BitLogin doesn't know, or anything but `true`: refused whole.
     expect(() => seal({ site: "https://stranger.example", remember: true, vr: true })).toThrow();
     expect(() => seal({ site: "https://w1.bitblocks.network", remember: true, family: "https://*.bitblocks.network", vr: "yes" })).toThrow();

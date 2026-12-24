@@ -132,7 +132,8 @@ export function cleanOrigin(input: unknown): string {
   }
 }
 
-/** A name as it may be shown: one line, nothing invisible that reorders or hides text, at most 48 characters. */
+/** A name as it may be shown: one line, nothing invisible that reorders or hides text, at most 48 characters. Cut, it ends in dots.
+ * For showing only: what is written to a profile is checked against this, never made with it (worker/profileEdit.ts). */
 export function cleanName(input: unknown): string {
   if (typeof input !== "string") return "";
   let out = "";
@@ -141,7 +142,8 @@ export function cleanName(input: unknown): string {
     const unseen = c <= 0x1f || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x2060 && c <= 0x206f) || c === 0xfeff;
     out += unseen ? " " : ch;
   }
-  return [...out.replace(/\s+/gu, " ").trim()].slice(0, 48).join("").trim();
+  const chars = [...out.replace(/\s+/gu, " ").trim()];
+  return chars.length > 48 ? `${chars.slice(0, 47).join("").trimEnd()}…` : chars.join("");
 }
 
 export interface UnsignedForSite {

@@ -132,21 +132,24 @@
           <p id="ask-app-local" class="connect-warning" hidden>This is a local copy of BitLogin, and this application is at a local address. It may ask here for things that BitLogin's real address keeps for one named site. Use an account you made for testing.</p>
         </div>
         <div id="ask-vr" hidden>
-          <p><strong>On this device, for these worlds:</strong></p>
+          <h2>BitLogin in VR</h2>
+          <p id="vr-where" class="connect-small"></p>
           <div class="cta-row">
             <button id="vr-inside" class="btn secondary" type="button" aria-pressed="false"></button>
             <button id="vr-out" class="btn secondary" type="button" aria-pressed="false"></button>
           </div>
           <p id="vr-line" class="connect-small" aria-live="polite"></p>
-          <p id="vr-later" class="connect-small" aria-live="polite" hidden></p>
+          <ul id="vr-adds" hidden></ul>
+          <p id="vr-limits" class="connect-small" hidden></p>
           <p id="vr-apps" class="connect-warning" aria-live="polite" hidden></p>
         </div>
         <p id="ask-only" class="connect-small">Only sign in a device you are holding.</p>
+        <p id="ask-first" class="connect-small" hidden></p>
       </div>
       <div class="cta-row approval-actions">
         <button id="ask-no" class="btn secondary" type="button">Not this one</button>
-        <button id="ask-site-only" class="btn primary" type="button"></button>
-        <button id="ask-family" class="btn primary" type="button" hidden></button>
+        <button id="ask-site-only" class="btn primary" type="button" aria-describedby="ask-first"></button>
+        <button id="ask-family" class="btn primary" type="button" aria-describedby="ask-first" hidden></button>
       </div>
     </div>
 

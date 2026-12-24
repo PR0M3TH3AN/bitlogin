@@ -6802,11 +6802,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
 
   // Each order the two signers' answers can reach BitLogin's page in, forced (2026-12-14, the desktop's gate at 521d2fd:
   // the client's first, so the page took it, and its key went with the worker it reloaded once its set was said).
-  // And with BitLogin inside VR (2026-12-22): the world signer has VR way, the application nothing of its set until an Allow
-  // in VR gives it.
+  // And both ways a headset may use BitLogin (2026-12-22): with BitLogin inside VR, the one press on the phone gives the
+  // world signer VR way and the application its set, each its own grant.
   for (const [first, inside] of [["client", false], ["world", false], ["world", true]] as const)
   it(
-    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)${inside ? "; with BitLogin inside VR, by an Allow in VR (2026-12-22)" : ""}`,
+    `Create an account using Phone for an application's world, as BitPortal's: its set is allowed on the phone, and the world ends signed in with it, its client made anew and answering ${first === "client" ? "before" : "after"} the world signer (2026-12-14)${inside ? ", with BitLogin inside VR (2026-12-22)" : ""}`,
     async () => {
       for (const relay of relays) relay.keepsEphemeral = false;
       vrWayOn = true;
@@ -6909,9 +6909,11 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         expect(await pair.locator("#ask-app").isVisible()).toBe(true);
         await pair.waitForTimeout(1000);
         await pair.locator(inside ? "#vr-inside" : "#vr-out").click();
-        // Inside VR gives the application none of its list, and the phone says so before the press.
-        expect(await pair.locator("#vr-later").isVisible()).toBe(inside);
-        expect(await pair.locator("#ask-app-title").textContent()).toBe(inside ? "What the app will ask for on the device" : "What the app can do without asking again");
+        if (inside) {
+          // Both at once, said before the press; and one address can't keep both, so the site alone isn't offered.
+          expect(await pair.locator("#vr-apps").textContent()).toContain(VR_WITH_SET.phone("w6.bitblocks.network", []).replace(/\.$/u, ""));
+          expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
+        }
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
         await page.locator("#back-button").waitFor({ state: "visible", timeout: 60_000 }).catch(async () => { throw new Error(`no back button: headset "${await page.locator("#said").textContent()}" phone "${await pair.locator("#said").textContent()}" world ${JSON.stringify(await world.evaluate(() => (window as any).heard.slice(-4))).slice(0, 800)}`); });
@@ -6928,26 +6930,23 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The order that tells is "after", out of VR: there the world signer takes the hand-off that carries the set.
         expect(await world.evaluate(() => (window as any).heard.filter((m: any) => m.permissions))).toEqual([]);
         expect(now.permissions).toBeUndefined();
-        if (inside) {
-          // The application's client: the same account, with no set and VR way's Allow offered. That Allow gives the set.
-          await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && !m.guest && m.allowInVr), null, { timeout: 30_000 });
-          const before = await world.evaluate(() => (window as any).askClient({ t: "state" }));
-          expect(before).toMatchObject({ unlocked: true, pubkey: guest.pubkey, allowInVr: true });
-          expect(before.permissions).toBeUndefined();
-          const card = await world.evaluate(() => (window as any).askClient({ t: "allow" }));
-          expect(card).toMatchObject({ t: "confirm", what: "allow", site: "https://w6.bitblocks.network" });
-          await world.waitForTimeout(1000);
-          const allowed = await world.evaluate((confirm) => (window as any).askClient({ t: "confirmed", confirm, yes: true, answer: "allow", account: 1 }), card.confirm);
-          expect(allowed).toMatchObject({ t: "state", unlocked: true, permissions: { sign: [1, 7] } });
-          expect(allowed.vr).toBeUndefined();
-        }
         await world.waitForFunction(() => (window as any).heardClient.some((m: any) => m.t === "state" && m.unlocked && m.permissions), null, { timeout: 30_000 }).catch(async () => { throw new Error(`client not signed in with its set: ${JSON.stringify(await world.evaluate(() => (window as any).heardClient.slice(-3))).slice(0, 800)}`); });
-        expect(await world.evaluate(() => (window as any).askClient({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        const client = await world.evaluate(() => (window as any).askClient({ t: "state" }));
+        expect(client).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
+        // VR way is the world signer's alone, and only where it was chosen; the set is the client's alone.
+        expect(!!now.vr).toBe(inside);
+        expect(now.permissions).toBeUndefined();
+        expect(client.vr).toBeUndefined();
+        // The press on the phone was the only one: nothing was put to the person in VR, and no Allow is left to offer.
+        // (Until 2026-12-23 the set came with a second Allow, in VR; that card has a test of its own, above.)
+        expect(client.allowInVr).toBeUndefined();
+        expect(await world.evaluate(() => [...(window as any).heard, ...(window as any).heardClient].filter((m: any) => m.t === "confirm" || m.t === "asking"))).toEqual([]);
         await world.reload();
         await world.waitForFunction(() => (window as any).heard.some((m: any) => m.t === "ready") && (window as any).heardClient.some((m: any) => m.t === "ready"), null, { timeout: 30_000 });
         const again = await world.evaluate(() => (window as any).ask({ t: "want", family: "https://*.bitblocks.network", guest: true }));
         expect(again).toMatchObject({ unlocked: true, pubkey: guest.pubkey });
         expect(again.guest).toBeUndefined();
+        expect(!!again.vr).toBe(inside);
         expect(await world.evaluate(() => (window as any).askClient({ t: "want", permissions: { sign: [1, 7] } }))).toMatchObject({ unlocked: true, pubkey: guest.pubkey, permissions: { sign: [1, 7] } });
         // Signed out in the world that asked for the guest: a guest at once, with no reload, and not the person's key.
         const signedOut = await world.evaluate(() => (window as any).ask({ t: "lock" }));
@@ -7214,46 +7213,23 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await pair.locator("#step-ask").waitFor({ state: "visible", timeout: 30_000 });
         await pair.waitForTimeout(1000);
         await pair.locator("#vr-inside").click();
-        // The phone names the application of these worlds, before the press.
-        expect(await pair.locator("#vr-apps").textContent()).toBe(VR_WITH_SET.pairing(["BitPortal", "Tessera"]));
+        // The set is allowed by this very press, so the phone says both at once first, then the other applications there.
+        expect(await pair.locator("#ask-app").isVisible()).toBe(true);
+        expect(await pair.locator("#vr-apps").textContent()).toBe(VR_WITH_SET.phone("BitPortal", ["Tessera"]));
+        expect(await pair.locator("#ask-site-only").isDisabled()).toBe(true);
         await pair.locator("#ask-family").click();
         await pair.locator("#said").filter({ hasText: "Sent." }).waitFor({ timeout: 60_000 });
         await pressBackIntoVr(page, 60_000);
         expect(await room.evaluate(() => (window as any).phoned.done)).toBe(true);
         expect(await room.evaluate(() => [...(window as any).kit.vr])).toEqual(["wallet", "files", "buy", "post", "lists"]);
-        // The application's client hears of it too. Its frame is a site of the family, like the other: it has no set
-        // yet, and says so (`needsMore`: "Sign in here").
-        // As the person's own account, not the guest's (kit 0.141.0's fix), whichever start it had. A guest start already
-        // said needsMore, as the guest: what is waited for is that said no longer as the guest.
-        await room.waitForFunction(() => (window as any).blState?.needsMore === true && (window as any).blState?.guest !== true, null, { timeout: 30_000 });
-        expect(await room.evaluate(() => (window as any).blState.signedIn)).toBe(false);
-        let states = await both({ t: "state" });
-        expect(states.every((state) => state.unlocked && !state.permissions && state.pubkey === mine)).toBe(true);
+        // As the person's own account, not the guest's (kit 0.141.0's fix), whichever start it had.
         expect(await room.evaluate(() => { const kit = (window as any).kit; return kit?.pubkey ?? kit?.account?.pubkey; })).toBe(mine);
         if (guestFirst) expect(guestFirst).not.toBe(mine);
 
-        // "Sign in here": the headset's own BitLogin, signed in, and the application's set allowed in the window.
-        const own = await headset.newPage();
-        await own.goto(`${SIGNIN}/demo.html`, { waitUntil: "domcontentloaded" });
-        const there = own.locator("bitlogin-auth");
-        await there.locator('[data-action="goto-login"]').click();
-        await there.locator('form[data-form="login"] input[name="loginName"]').fill(loginName);
-        await there.locator('form[data-form="login"] input[name="password"]').fill(password);
-        await there.locator('form[data-form="login"] button[type="submit"]').click();
-        await there.locator(".pubkey").waitFor({ timeout: 120_000 });
-        const [allow] = await Promise.all([headset.waitForEvent("page"), room.locator("#here").click()]);
-        await allow.locator("#allow-app").waitFor({ state: "visible", timeout: 30_000 });
-        // The window answers the frame that asked for the set, and says outright that this page will have both.
-        expect(await allow.locator("#app-site").textContent()).toBe(PORTAL);
-        expect(await allow.locator("#app-vr").isVisible()).toBe(true);
-        expect(await allow.locator("#app-vr").textContent()).toBe(VR_WITH_SET.allow("BitPortal"));
-        await allow.waitForTimeout(1000);
-        await allow.locator("#allow-app").click();
-        expect(await room.evaluate(() => (window as any).here)).toBe(true);
-
+        // Nothing left to allow in the headset (2026-12-22): the application's client is signed in with its set already.
         // One frame has the set and no VR way; the other has VR way and no set. Never both in one.
         await room.waitForFunction(() => (window as any).blState?.signedIn === true, null, { timeout: 30_000 });
-        states = await both({ t: "state" });
+        let states = await both({ t: "state" });
         const application = states.filter((state) => state.permissions);
         const familySite = states.filter((state) => state.vr);
         expect(application).toHaveLength(1);

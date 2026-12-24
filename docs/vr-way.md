@@ -156,6 +156,15 @@ application's page may hold two of BitLogin's signers, and so both.
 - So a page at a known application's address that declares no set, kit or not, gets what a family site gets and
   nothing of the application's. A frame is the application only from the moment its page declares a set that
   address may hold; until then it too is a site of the family.
+- **Both from one press on the phone (2026-12-22; way 3 of three, chosen on the owner's behalf on 2026-12-23: the owner
+  was told, and tries it on a headset once it is live).** Where the offer carries the application's set and the person
+  chooses BitLogin inside VR, the phone's one Allow gives both, as it shows them. The hand-off is the family's, with VR
+  way and no set; the set is sealed in it apart (`beside`). The headset's worker keeps two grants: the family's with VR
+  way, and the application's own at its address, as `vrAllowApp` writes it. No session holds both. The phone shows
+  two parts before the press: what the application can do, then what BitLogin inside VR adds and for which
+  worlds. Neither VR choice is made beforehand, and nobody can sign in before making one. One address keeps one grant, so
+  with a set "inside VR" goes with the family only: "Just this site" can't be pressed, and where no family can be kept (the lock is on) the choice isn't
+  offered.
 - Each keeps the other's grant whole: a family sign-in never deletes the application's set, and an application
   allowed with its family leaves the family's grant of the same account as it stands.
 - **Where two signers are on a page:** the sign-in window answers the one with something to put (a question, or a
@@ -171,6 +180,9 @@ application's page may hold two of BitLogin's signers, and so both.
   inside VR, at its own press." On the phone, on choosing BitLogin inside VR for a family with applications BitLogin
   knows: "{apps} is an application in these worlds. Where you have allowed it its own permissions on this headset, or
   allow them later, it has both at once: those, done without asking you, and BitLogin inside VR, at its own press."
+  Where the phone's one press gives both (2026-12-23), under the two parts: "With one press
+  {app} gets both lists above, and can do everything on them without asking you." What holds it is said as it is: "No
+  single payment or purchase can be over your limit."
 - **What it lets a page at a known application's address do that it couldn't:** hold both at once, where before it
   had one or the other. Nothing beyond that union. It applies to every known application in a known family, since
   the rule is by what a page declares, not by name.

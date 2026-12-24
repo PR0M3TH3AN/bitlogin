@@ -34,7 +34,7 @@ export { renderQrSvg } from "../qr.js";
 export { codeOnScreen, tellBrowser } from "../browserTold.js";
 export { MAKE_CODE_MS, qrNumberChoices, readQrText, SCAN_NUDGE_MS, SCAN_WAIT_MS, showQrNumber, TookTooLong, within } from "./pairQr.js";
 export { isSignInAddress } from "./permissions.js";
-export { knownAppsIn, VR_CHOICES, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
+export { knownAppsIn, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "./vrWay.js";
 export { describeAsked, describeFollow, type AskedWords } from "./careful.js";
 export { encodeNpub } from "@bitlogin/core/nostr";
 export { forgetRefusals, loadRefusals, type Refusal, type RefusalFix } from "./refusals.js";

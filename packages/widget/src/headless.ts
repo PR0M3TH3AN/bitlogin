@@ -342,7 +342,7 @@ export interface HeadlessSigner {
    */
   acceptHandoff(
     sealed: { senderPublicKey: string; payload: string }
-  ): Promise<{ pubkey: string; app?: { site: string; permissions: AppPermissions }; site?: string; profile?: Profile; remember?: boolean; family?: string; more?: WorldMore[]; /** Way 2: the headset's own key; `pubkey` is then the account's, and this the grant. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, chosen at the pairing. */ vr?: true; }>;
+  ): Promise<{ pubkey: string; app?: { site: string; permissions: AppPermissions }; site?: string; profile?: Profile; remember?: boolean; family?: string; more?: WorldMore[]; /** Way 2: the headset's own key; `pubkey` is then the account's, and this the grant. */ deviceGrant?: NostrEvent; devicePubkey?: string; /** VR way, chosen at the pairing. */ vr?: true; /** It carried an application's set too, for a grant of its own. */ beside?: true }>;
   /**
    * For a session an application was approved for (docs/sign-in-window.md
    * §SW9.5). Each rejects unless the session carries a permission set that
@@ -853,7 +853,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       const res = await client.handoffAccept(sealed);
       // Way 2: the session holds the headset's own key; who is signed in is the account the grant is from.
       pubkey = res.identity ?? res.everydayPublicKey;
-      return { pubkey, ...(res.deviceGrant ? { deviceGrant: res.deviceGrant, devicePubkey: res.everydayPublicKey } : {}), ...(res.vr ? { vr: true as const } : {}), ...(res.app ? { app: res.app } : {}), ...(res.site ? { site: res.site } : {}), ...(res.profile ? { profile: res.profile } : {}), ...(res.remember ? { remember: true } : {}), ...(res.family ? { family: res.family } : {}), ...(res.more?.length ? { more: res.more } : {}) };
+      return { pubkey, ...(res.deviceGrant ? { deviceGrant: res.deviceGrant, devicePubkey: res.everydayPublicKey } : {}), ...(res.vr ? { vr: true as const } : {}), ...(res.beside ? { beside: true as const } : {}), ...(res.app ? { app: res.app } : {}), ...(res.site ? { site: res.site } : {}), ...(res.profile ? { profile: res.profile } : {}), ...(res.remember ? { remember: true } : {}), ...(res.family ? { family: res.family } : {}), ...(res.more?.length ? { more: res.more } : {}) };
     },
     async appEncrypt(peerPublicKey, text, scheme = "nip44") {
       return (await client.appEncrypt({ peerPublicKey, text, scheme })).text;

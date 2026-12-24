@@ -6,6 +6,26 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · "Get more storage on BitRelay" says what it gives
+
+- The account page's button for BitRelay's free allowance names what is in it: 25 MB for files, 10 MB for posts and
+  settings, and more uploads a day, and says who can use the 10 MB so far. Its old comparison with an account that
+  hasn't claimed was out of date, and is gone. BitLogin's own page only: nothing to re-vendor.
+
+## Unreleased · One press on the phone covers BitLogin inside VR and an application's permissions
+
+- Signing in a headset from a phone: an application's permissions and "Use BitLogin inside VR" are given together, each
+  as a grant of its own. Nothing is left to allow in the headset.
+- The phone's screen shows them as two parts: what the application can do, then what BitLogin inside VR adds, one thing to
+  a line, and for which worlds.
+- A phone that can't finish says why, and the headset stops waiting.
+
+## Unreleased · A name that is cut ends in dots
+
+- A name over 48 characters, a person's or an application's, was cut without a sign. It now ends in "…", in BitLogin's
+  own windows and in what a site is told (`state().profile.name`). It is for showing: read the kind 0 note itself before
+  you write a profile back.
+
 ## Unreleased · A door opened by its address tells BitBrowser who is signed in
 
 - `/connect/#files`, `#wallet` and `#purchases` say it too, as the account page does, so BitBrowser closes its window to

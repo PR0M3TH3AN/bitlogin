@@ -23,7 +23,7 @@ import { knownFamily, readFamily } from "../embedded/family.js";
 import { readProfile, type Profile } from "../embedded/profile.js";
 import { cleanRelays } from "../embedded/takeBack.js";
 import { cleanMore, type WorldMore } from "../embedded/follows.js";
-import { SIGN_LIMITS } from "../embedded/policy.js";
+import { cleanName, SIGN_LIMITS } from "../embedded/policy.js";
 
 const GRANT_PREFIX = "bitlogin:signer-grant:v1:";
 const GRANT_DEVICE_KEY = "bitlogin:signer-grant-device-key:v1";
@@ -161,7 +161,7 @@ export async function saveSignerGrant(store: GrantStore, grant: SignerGrant, now
       site,
       key: toHex(grant.everydayPrivateKey),
       until,
-      ...(grant.name ? { name: grant.name.slice(0, 48) } : {}),
+      ...(cleanName(grant.name) ? { name: cleanName(grant.name) } : {}),
       ...(readProfile(grant.profile) ? { profile: readProfile(grant.profile) } : {}),
       // An application's public signatures are counted up to its own hourly limit, so more of them are kept.
       signed: grant.signed.filter((t) => Number.isFinite(t)).slice(-(grant.permissions ? APP_LIMITS.public.hourly : GRANT_LIMITS.signedKept)),
@@ -260,7 +260,7 @@ export async function loadSignerGrant(store: GrantStore, siteInput: string, nowS
       ...(p.vr === true && !deviceGrant && p.permissions === undefined ? { vr: true as const } : {}),
       everydayPrivateKey: Uint8Array.from(p.key.match(/.{2}/gu) ?? [], (pair) => Number.parseInt(pair, 16)),
       until,
-      ...(typeof p.name === "string" && p.name ? { name: p.name.slice(0, 48) } : {}),
+      ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
       ...(profile ? { profile } : {}),
       signed: times(p.signed, permissions ? APP_LIMITS.public.hourly : GRANT_LIMITS.signedKept),
       ...(times(p.signedPass, GRANT_LIMITS.passKept).length ? { signedPass: times(p.signedPass, GRANT_LIMITS.passKept) } : {}),
