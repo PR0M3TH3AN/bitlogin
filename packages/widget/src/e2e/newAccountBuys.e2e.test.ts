@@ -410,8 +410,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         holds === "no wallet yet"
           ? 'You have no ecash wallet yet. Press "Add sats" to start one, and add about 1,040 sats. Then you come back here.'
           : holds === "sats at two mints"
-            ? `With fees this needs up to 1,012 sats, and you hold 700 sats at ${new URL(mint.url).host}. 312 sats are missing.`
-          : "With fees this needs up to 1,012 sats, and you hold 1,000 sats. 12 sats are missing."
+            ? `312 sats are missing. With fees this needs up to 1,012 sats, and you hold 700 sats at ${new URL(mint.url).host}.`
+          : "12 sats are missing. With fees this needs up to 1,012 sats, and you hold 1,000 sats."
       );
       await picture("short");
       await page.waitForTimeout(1000);
@@ -444,7 +444,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         await panel.locator('#ecash-fund-form button[type="submit"]').click();
         await panel.locator("#ecash-qr svg").waitFor();
         mint.payAllFunding();
-        await panel.locator("#shop-short", { hasText: `you hold 800 sats at ${new URL(mint.url).host}. 212 sats are missing.` }).waitFor({ timeout: 60_000 });
+        await panel.locator("#shop-short", { hasText: `212 sats are missing. With fees this needs up to 1,012 sats, and you hold 800 sats at ${new URL(mint.url).host}.` }).waitFor({ timeout: 60_000 });
         expect([await add.isVisible(), await add.textContent(), await panel.locator("#shop-yes").isVisible()]).toEqual([true, "Add sats", false]);
         await picture("still-short");
         await page.waitForTimeout(1000);
@@ -467,7 +467,11 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await pay.click();
       await expect.poll(async () => (await heard()).at(-1), { timeout: 90_000 }).toMatchObject({ t: "bought", receipt: { pubkey: shop.pubkey } });
       expect(mint.paid).toHaveLength(2);
-      expect([...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate).map((o) => o.state)).toEqual(["fulfilled"]);
+      // The price is asked for each time the purchase opens, as before "Add sats": once at first, once for each way back.
+      // One order is paid and finished, and the last. Nothing was ever paid on the others.
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate);
+      expect(orders.map((o) => o.state)).toEqual([...Array(holds === "sats at two mints" ? 3 : 2).fill("quoted"), "fulfilled"]);
+      expect(orders.slice(0, -1).flatMap((o) => o.legs).filter((leg) => leg.status === "settled" || mint.paid.includes(leg.paymentRequest))).toEqual([]);
     } finally {
       selling = unlock;
       await browser.close();

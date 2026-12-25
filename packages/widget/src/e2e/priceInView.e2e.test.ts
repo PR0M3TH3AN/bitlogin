@@ -454,7 +454,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       // With too little in the wallet: the way to it, where Pay stood.
       await frame.evaluate(() => {
         // The longest it says (shop-ui.js): sats at two mints, and some of them waiting on an earlier payment.
-        document.getElementById("shop-short")!.textContent = "With fees this needs up to 1,262,502 sats, and you hold 1,250,000 sats at mint.lightning-savings.example. 1,249,000 of them wait on an earlier payment. 1,261,502 sats are missing.";
+        document.getElementById("shop-short")!.textContent = "1,261,502 sats are missing. With fees this needs up to 1,262,502 sats, and you hold 1,250,000 sats at mint.lightning-savings.example. 1,249,000 of them wait on an earlier payment.";
         document.getElementById("shop-yes")!.hidden = true;
         document.getElementById("shop-wallet")!.textContent = "Add sats";
         document.getElementById("shop-wallet")!.hidden = false;

@@ -533,7 +533,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-short").hidden = !short;
     // Enough is there, and some of it waits on an earlier payment: adding more isn't what is needed.
     const onlyWaits = short && quotes.size > 0 && have >= owed + fees;
-    // What is missing, in numbers. "Add sats" opens with it filled in, worked out again there from the mint's own answer.
+    // What is missing, in numbers, and first: in a small frame the longest words don't all fit. "Add sats" opens with it filled in, worked out again there from the mint's own answer.
     const parts = due.map((leg) => ({ invoice: leg.invoice, sats: leg.sats }));
     const missing = !short || onlyWaits ? null : quotes.size ? { sure: true, sats: owed + fees - (have - waits) } : await lib.whatIsMissing(wallet, parts);
     if (!active()) return;
@@ -543,7 +543,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
         ? `This needs up to ${sats(owed + fees)}. Of the ${have.toLocaleString()} you hold${elsewhere ? " there" : ""}, ${waits.toLocaleString()} wait on an earlier payment. Ask again once that is settled.`
         : !missing.sure
           ? `You have no ecash wallet yet. Press "Add sats" to start one, and add about ${sats(missing.sats)}. Then you come back here.`
-          : `With fees this needs up to ${sats(owed + fees)}, and you hold ${sats(have)}${elsewhere ? ` at ${host(mint)}` : ""}.${waits ? ` ${waits.toLocaleString()} of them wait on an earlier payment.` : ""} ${missing.sats === 1 ? "1 sat is" : `${missing.sats.toLocaleString()} sats are`} missing.`;
+          : `${missing.sats === 1 ? "1 sat is" : `${missing.sats.toLocaleString()} sats are`} missing. With fees this needs up to ${sats(owed + fees)}, and you hold ${sats(have)}${elsewhere ? ` at ${host(mint)}` : ""}.${waits ? ` ${waits.toLocaleString()} of them wait on an earlier payment.` : ""}`;
     // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
     const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;
