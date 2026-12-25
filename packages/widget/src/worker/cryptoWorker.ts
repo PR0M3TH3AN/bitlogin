@@ -1064,7 +1064,6 @@ function clearSession(): void {
   session.activeCredentialEvent = null;
   session.activeRecoveryEvent = null;
   session.everydayKeyDerived = false;
-  session.madeAt = 0;
   session.vault?.destroy();
   session.vault = null;
   if (session.connectionVaultRoot) session.connectionVaultRoot.fill(0);
@@ -1075,6 +1074,7 @@ function clearSession(): void {
   session.site = null;
   session.profile = null;
   session.remember = false;
+  session.madeAt = 0;
   session.grantAt = null;
   session.relays = [];
   session.family = null;
