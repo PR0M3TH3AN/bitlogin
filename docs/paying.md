@@ -47,8 +47,11 @@ minute, ten an hour. An application the person approved may ask them too.
 - `delivery` is what the purchase released, as text of at most 20,000
   characters, where the listing delivers something (a key for a sealed
   world). Left out otherwise.
-- `refused` never says why: over the limit, said no, no lightning address,
-  a listing that couldn't be checked, and a timeout all look the same.
+- `refused` gives a `why` only for what a site may know: that the person said
+  no, that an earlier question still stands, that the site asked too often and
+  nobody was asked, or that how it ended isn't known (sign-in-window.md §SW20).
+  Over the limit, no lightning address, a listing that couldn't be checked and
+  a timeout all look the same.
 - `pay` (an invoice the site made) is unchanged in the messages. Its page
   now says "A payment to this site" and "No receipt: nothing will be
   recorded as yours", and it is held to the limit below.
@@ -515,7 +518,7 @@ finish the payment", and the buyer could pay again. `buy` now never answers null
   it's paid and not to pay again. It is finished from Purchases on BitLogin, or by asking again, and is never charged
   twice. `order` is the service's order id, where BitLogin's page had it.
 - `null`: not confirmed. The person said no, closed it, or was never asked, or nobody could say how it ended. Where
-  `options.why` is told "declined" first, nothing was paid, and only then is that certain. Otherwise look before you ask
+  `options.why` is told "declined" or "slow" (asked too often, so nobody was asked) first, nothing was paid, and only then is that certain. Otherwise look before you ask
   again. With `panel` it is told too.
 
 The signer answers `{ t: "unconfirmed", id, order? }`, from BitLogin's page's answer `unconfirmed: { order, paidSats }`,

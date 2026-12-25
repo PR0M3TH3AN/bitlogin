@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A question asked too often says so
+
+- A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and
+  the application client passes it on: nobody was asked and nothing was paid. It heard only "refused" before, which a
+  site had to take for "not known". How often a site may ask is unchanged (docs/sign-in-window.md §SW20).
+
 ## Unreleased · Restoring compares the mints in your wallet first
 
 - Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice
@@ -21,6 +27,20 @@ would plausibly want. Newest first.
 
 - A change to a world's guest or block list looks up the newest list again at the press. Where another device changed it
   meanwhile, nothing is signed and the page says so. `guests.sign()` now takes the list it replaces, or null.
+
+## Unreleased · A guest is told in one line, and "Make this your account"
+
+- The guest's line and its button say the same in the panel and in the sign-in window: "Make this your account", in place
+  of "Secure this account". The step at sign-up is called "Save your 12 words".
+
+## Unreleased · A new account's 12 words stay until they are saved
+
+- The step that shows a new account's 12 words is part of the sign-in until it is finished: opened again, BitLogin goes
+  back to it, for a password's account and a passkey's. Until then the words are kept sealed with the sign-in, in this
+  browser only, and they are deleted when the step ends. No `bitlogin-login` is sent and `readCachedSession()` answers
+  `null` before that, as at a sign-up.
+- `logout()` during that step shows it again, with what signing out would lose; asked a second time, it signs out. The step
+  has a "Sign out" of its own, which asks twice too.
 
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 

@@ -1,5 +1,6 @@
 /** Request/response envelope for the main-thread <-> crypto-worker RPC channel. */
 import type { RelaySent } from "./worldSends.js";
+import type { UnsavedWords } from "./sessionCache.js";
 import type { NostrEvent, NostrTag } from "@bitlogin/core/nostr";
 import type { RebroadcastResult, RecoveryExportFile, ReplicaHealthResult } from "@bitlogin/core/account";
 import type { AppPermissions } from "../embedded/permissions.js";
@@ -61,6 +62,8 @@ export interface RegisterPayload {
    * headset sealed to this phone, which this browser kept sealed for the sign-up. Nothing of the phone's is touched.
    */
   fromPaired?: boolean;
+  /** The login name and password come from a passkey: said again where the step with the 12 words is shown later. */
+  passkey?: boolean;
 }
 export interface RegisterResult {
   recoveryPhrase: string;
@@ -541,6 +544,8 @@ export interface RestoreSessionResult {
   everydayPublicKey?: string;
   accountId?: string;
   everydayKeyDerived?: boolean;
+  /** Made in this browser, and its 12 words not said to be saved yet: that step comes before anything else. */
+  wordsUnsaved?: true;
   /** Not restored because a cached session couldn't be read: the error's name, and nothing else (2026-12-03). */
   why?: string;
 }
@@ -747,6 +752,10 @@ export type WorkerActionMap = {
   publicRelaysSave: [{ id: string }, PublicRelays];
   getSessionStatus: [Record<string, never>, SessionStatusResult];
   restoreSession: [Record<string, never>, RestoreSessionResult];
+  /** The 12 words of the account signed in here, made in this browser and not said to be saved yet; or none. */
+  wordsWaiting: [Record<string, never>, { words: UnsavedWords | null }];
+  /** The person has them: they are kept here no longer. */
+  wordsSaved: [Record<string, never>, Record<string, never>];
   handoffBegin: [Record<string, never>, HandoffBeginResult];
   handoffExport: [HandoffExportPayload, HandoffSealed];
   /** Asked of relays before a site is handed again what was allowed earlier. False where that couldn't be learned. */

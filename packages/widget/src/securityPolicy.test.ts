@@ -112,7 +112,7 @@ describe("widget security policy", () => {
     // granted in exactly one place.
     const verifyBody = widgetSource.slice(
       widgetSource.indexOf("private async handleVerifyPhraseSubmit"),
-      widgetSource.indexOf("private handleSaveKeySubmit"),
+      widgetSource.indexOf("private async handleSaveKeySubmit"),
     );
     // Both ways of keeping the phrase (three words typed, or the file read; 2026-12-23) end in the same step.
     expect(widgetSource.split("await this.phraseSaved()").length - 1).toBe(2);
@@ -126,8 +126,8 @@ describe("widget security policy", () => {
     }
 
     const saveBody = widgetSource.slice(
-      widgetSource.indexOf("private handleSaveKeySubmit"),
-      widgetSource.indexOf("private finishRegistration"),
+      widgetSource.indexOf("private async handleSaveKeySubmit"),
+      widgetSource.indexOf("private async finishRegistration"),
     );
     const refusal = saveBody.indexOf("if (!this.keySavedCheckbox)");
     expect(refusal).toBeGreaterThan(-1);
@@ -135,6 +135,11 @@ describe("widget security policy", () => {
     expect(saveBody).not.toContain("dispatchLogin");
 
     expect(widgetSource.split("this.finishRegistration()").length - 1).toBe(2);
+    // And the words kept in this browser until then go first, at that one place (2026-12-25).
+    const grantBody = widgetSource.slice(widgetSource.indexOf("private async finishRegistration"));
+    expect(grantBody.indexOf("await this.worker.wordsSaved()")).toBeGreaterThan(-1);
+    expect(grantBody.indexOf("await this.worker.wordsSaved()")).toBeLessThan(grantBody.indexOf("this.dispatchLogin()"));
+    expect(widgetSource.split("worker.wordsSaved()").length - 1).toBe(1);
   });
 
   it("a phrase rebuild publishes nothing until the user confirms the identity shown", () => {

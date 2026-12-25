@@ -105,11 +105,14 @@ describe.skipIf(!has)("a worker's store in Safari's engine", () => {
       const page = await (await browser.newContext()).newPage();
       await page.goto(`${at}host`);
       await page.waitForFunction(() => !!(document.getElementById("widget") as unknown as { worker?: unknown } | null)?.worker, undefined, { timeout: 20_000 });
-      const made = await page.evaluate(() =>
-        (document.getElementById("widget") as unknown as { worker: { register(p: object): Promise<unknown> } }).worker
+      // The step with the 12 words ended, as a person would: until then the account opens nowhere but there.
+      const made = await page.evaluate(() => {
+        const { worker } = document.getElementById("widget") as unknown as { worker: { register(p: object): Promise<unknown>; wordsSaved(): Promise<unknown> } };
+        return worker
           .register({ loginName: "store-by-page", password: "a throwaway password for one test 7" })
-          .then(() => "made", (e: Error) => e.message)
-      );
+          .then(() => worker.wordsSaved())
+          .then(() => "made", (e: Error) => e.message);
+      });
       expect(made).toBe("made");
       let writtenInAll = 0;
       let cutShort = 0;
