@@ -520,7 +520,24 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
           w.trueNow ??= Date.now.bind(Date);
           Date.now = () => w.trueNow() + ms;
         }, ahead);
-      const picture = async (name: string) => SHOTS && (await page.locator("#panel").screenshot({ path: join(SHOTS, `too-late-${name}.png`) }));
+      const picture = async (name: string) => {
+        if (!SHOTS) return;
+        const width = (to: string) => page.evaluate((w) => { const { style } = document.getElementById("panel")!; const was = style.width; style.width = w; return was; }, to);
+        await page.locator("#panel").screenshot({ path: join(SHOTS, `too-late-${name}.png`) });
+        const was = await width("355px");
+        await expect.poll(() => panel.locator("body").evaluate(() => window.innerWidth), { timeout: 10_000 }).toBe(355);
+        await page.locator("#panel").screenshot({ path: join(SHOTS, `too-late-${name}-355.png`) });
+        await width(was);
+      };
+      /**
+       * The same world, opened again. A site may put two purchases a minute to the person (ASK_LIMITS). Truly, minutes
+       * go by before a site has stopped waiting; here the panel's clock is only set on, so the count starts anew.
+       */
+      const reopened = async () => {
+        await inWorld().evaluate(() => void ((window as any).before = true));
+        await page.evaluate((to) => (window as any).goTo(to), at);
+        await expect.poll(() => inWorld()?.evaluate(() => !(window as any).before && !!(window as any).heard?.some((m: any) => m.t === "ready")).catch(() => false), { timeout: 30_000 }).toBe(true);
+      };
       const ends = async (words: string) => {
         await panel.locator("#shop-done", { hasText: words }).waitFor({ state: "visible", timeout: 30_000 });
         expect(await panel.locator("#shop-done").textContent()).toBe(words);
@@ -556,6 +573,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       legs[0]!.status = "settled";
       await tooLate("part", /^Pay the [\d,]+ sats? that is left$/u, "The site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
       for (const leg of legs) leg.status = "settled";
+      await reopened();
       await tooLate("whole", "Finish, nothing more to pay", "You've already paid for this. The site has stopped waiting, so go back to it and press Buy again. You won't pay twice.");
       await ask("finish", lamp.coordinate);
       await panel.locator("#shop-yes", { hasText: "Finish, nothing more to pay" }).waitFor({ state: "visible", timeout: 60_000 });
@@ -566,6 +584,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await page.evaluate(() => (window as any).hidePanel());
 
       // ---- Too long at the wallet: the sats arrive, and the shop isn't asked again.
+      await reopened();
       await ask("added", chair.coordinate);
       const add = panel.locator("#shop-wallet");
       await add.waitFor({ state: "visible", timeout: 60_000 });
