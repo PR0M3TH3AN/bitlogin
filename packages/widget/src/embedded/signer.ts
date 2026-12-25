@@ -27,6 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
+import { HandedOver } from "./handedOver.js";
 import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
@@ -43,7 +44,7 @@ import type { SignedWhat } from "../worker/protocol.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
-import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
+import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, isSignInAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
 import { noteRefusal } from "./refusals.js";
 import type { Profile } from "./profile.js";
 import {
@@ -506,7 +507,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         /* nothing kept, or no storage here: the user is asked, as before */
       }
     })());
+  /** What this page was handed as signed: only that is sent to BitRelay for it. */
+  const handedOver = new HandedOver();
   const say = (reply: SignerReply) => {
+    handedOver.note(reply, Date.now());
     if (site) window.parent.postMessage(signerMessage(reply), site);
   };
   /** An earlier question still stands in BitLogin's window: this one is not put, and that one goes on. */
@@ -571,6 +575,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   /** Comments to the person's agents (embedded/agents.ts): a world on the list, and a person, not a guest or a headset's own key. */
   const agentsHere = (): boolean => !!pubkey && !guest && !deviceGrant && mayCommentToAgents(site);
+  /** A world's records sent to BitRelay as the person (docs/bitrelay-enroll.md): where BitRelay answers this address. */
+  const sendsHere = (): boolean => !!pubkey && !guest && !deviceGrant && !app && isSignInAddress(me) && !isLocalAddress(me);
   const state = (id?: string): SignerReply => {
     if (pubkey && Date.now() / 1000 >= until) void lock(false);
     return {
@@ -596,6 +602,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // Who the visitor is, where nothing is allowed here yet and they let BitLogin's frame keep its own storage.
       ...(!pubkey && known ? { known } : {}),
       ...(agentsHere() ? { agents: true as const } : {}),
+      ...(sendsHere() ? { supportsRelayPublish: true as const } : {}),
       ...(pubkey && deviceGrant ? { device: true as const } : {}),
       ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => (part !== "buy" || buyingOpenAt(me)) && (part !== "lists" || VR_LISTS)) } : {}),
       ...(allowInVrHere() ? { allowInVr: true as const } : {})
@@ -1050,6 +1057,19 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         const sealed = await headless.worldSeal(ask.to, ask.text);
         if (sealed.message.pubkey !== pubkey || sealed.seals.some((seal) => seal.pubkey !== pubkey)) return refuse();
         return say({ t: "sealed", id: ask.id, message: sealed.message, seals: sealed.seals });
+      } catch {
+        return refuse();
+      }
+    }
+
+    if (ask.t === "relayPublish") {
+      if (!sendsHere()) return refuse();
+      if (!handedOver.has(ask.event, Date.now())) return say({ t: "relayPublished", id: ask.id, ok: false, why: "not-ours" });
+      const signer = headless;
+      try {
+        const how = await signer.relayPublish(ask.event);
+        // Signed out, or in as someone else, meanwhile: the page hears nothing of how that one went.
+        return headless === signer && pubkey ? say({ t: "relayPublished", id: ask.id, ...how }) : refuse();
       } catch {
         return refuse();
       }

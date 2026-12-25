@@ -40,6 +40,9 @@ export const READS_OUTSIDE_QUEUE = new Set(["loadProfile", "profileContent", "ec
  */
 export const AGENTS_OUTSIDE_QUEUE = new Set(["agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet"]);
 
+/** A world's records on their way to BitRelay (worldSends.ts): in a line of their own, dropped when the session goes. */
+export const SENDS_OUTSIDE_QUEUE = new Set(["relayPublish"]);
+
 /**
  * Run outside the queue. NIP-46 calls touch none of the account/vault state the queue exists to order, and a signer
  * waiting minutes for a human's approval must not block every other worker call behind it (getSessionStatus, vault
@@ -47,7 +50,7 @@ export const AGENTS_OUTSIDE_QUEUE = new Set(["agentsSessions", "agentsComment", 
  * screen while the queue is busy asking relays (docs/panel-speed-2026-11-23.md).
  */
 export function outsideQueue(action: string): boolean {
-  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
+  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || SENDS_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
 }
 
 /** The action's line, or null to run alone. */
