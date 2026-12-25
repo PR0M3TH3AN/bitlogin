@@ -6,6 +6,16 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A world can keep its saves in a folder of its own in the person's files
+
+- A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, alone) can save its worlds as files of the person's, on
+  their own file server, and open them again on another device. It is given back only files it made. BitLogin sends each one,
+  reads it back, lists it, and only then lets an older one make room.
+- Asked once, on BitLogin's own page or in the phone's one Allow, and kept with the account. Taken back on Sites you allowed.
+- A pairing offer carries `own: true` where the world asks for it. Older pages leave it unread.
+- `/connect/#files-largest` opens Files with every file in one list, the largest first.
+- The messages are in docs/own-files.md. A site not on the list has nothing to change.
+
 ## Unreleased · A comment in a world can go straight to the person's agents
 
 - A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of

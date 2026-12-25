@@ -23,6 +23,7 @@ import { worldSetNow, type FrameSaid } from "./worldSet.js";
 
 export { describePermissions, knownAppName, nameOfAddress, type AppPermissions, type PermissionWords };
 export { AGENT_COMMENT_SITES, AGENTS_WORDS, mayCommentToAgents } from "./agents.js";
+export { FOLDER_WORDS, mayHaveOwnFolder } from "./ownFolder.js";
 export { declineFamily, standingFor, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
@@ -150,6 +151,8 @@ export interface FoundSigner {
   findAgain(timeoutMs?: number): Promise<"same" | "new" | "none">;
   /** The signer is signed in as its family's guest account, not yet secured. */
   readonly guest: boolean;
+  /** It asks for a folder of its own in the person's files (ownFolder.ts), and knows of no yes to that yet. */
+  readonly own: boolean;
   /** This address has BitLogin inside VR, by the family's grant: said on the Allow screen for an application's set. */
   readonly vr: boolean;
   /**
@@ -391,6 +394,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         },
         get guest() {
           return chosen.guest === true;
+        },
+        get own() {
+          return !wants && chosen.own === true;
         },
         get vr() {
           return chosen.vr === true;

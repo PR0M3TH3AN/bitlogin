@@ -60,7 +60,8 @@ import {
   leavingWaits,
   paymentBegins,
   storageAccessState,
-  AGENTS_WORDS
+  AGENTS_WORDS,
+  FOLDER_WORDS
 } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
@@ -89,7 +90,7 @@ const openedByOwnPanel = () => {
   }
 };
 /** A door opened straight from the address, at the page's own address only: `/connect/#wallet`. Nothing else is read. */
-const DOORS = { profile: "profile", wallet: "wallet", files: "files", purchases: "library" };
+const DOORS = { profile: "profile", wallet: "wallet", files: "files", purchases: "library", "files-largest": "files" };
 let withdrawMenu = () => {};
 // BitBrowser routes the active menu by the committed URL. replaceState emits no
 // hashchange, so withdraw the previous choices explicitly, even on the way back.
@@ -97,6 +98,8 @@ function syncOwnDoor(mode) {
   if (!atOwnAddress) return;
   withdrawMenu();
   if (location.hash && !Object.hasOwn(DOORS, location.hash.slice(1))) return;
+  // Files opened at the largest things keeps its own address.
+  if (Object.hasOwn(DOORS, location.hash.slice(1)) && DOORS[location.hash.slice(1)] === mode) return;
   const door = Object.keys(DOORS).find((name) => DOORS[name] === mode);
   const hash = door ? "#" + door : "";
   if (location.hash === hash) return;
@@ -594,6 +597,23 @@ const lasting = (what, row, box, label, line, after) => {
 let familyAsked = false;
 /** What a world may ask to be let do, as it is put on the button. */
 const MORE_WORDS = { follows: "change who I follow", messages: "send and read my private messages", items: "put things it offers in my bag" };
+/**
+ * The world asks for a folder of its own in the person's files, in this same Allow. Not where they allowed that before,
+ * on any device, as this browser knows it; not with the lock on; and not for a session that was itself handed over,
+ * which can't keep a yes. `of`: whose it was looked up for.
+ */
+const folder = { of: "", shown: false };
+const FOLDER_LOOK_MS = 1500;
+/** The site's sign-in waits this long for the yes to be kept, so its first look finds it, then goes on without. */
+const FOLDER_KEEP_MS = 3000;
+const lookForFolder = async () => {
+  const [site, of] = [found.site, who.pubkey];
+  const known = prepare().then((session) => session.siteYesList(true)).then((list) => list.files.some((f) => f.site === site && f.on));
+  const on = await Promise.race([known.catch(() => true), new Promise((done) => setTimeout(() => done(true), FOLDER_LOOK_MS))]);
+  if (found?.site !== site || who?.pubkey !== of || finished) return;
+  Object.assign(folder, { of, shown: !on });
+  ask();
+};
 const familyShown = () => !lockOn && (familyAsked || (!!offer && $("remember").checked));
 const showFamily = () => {
   const shown = familyShown();
@@ -612,7 +632,7 @@ const showFamily = () => {
   $("has-line").hidden = had.length === 0;
   $("has-line").textContent = had.length ? `You already let it ${had.map(yours).join(" and ")}. That stays as it is whichever you choose.` : "";
   $("cant").textContent =
-    had.length || asked.length
+    had.length || asked.length || folder.shown
       ? "Apart from what is said above, it can't read your messages, change your profile or who you follow, or touch your account or anything in it."
       : "It can't read your messages, change your profile or who you follow, or touch your account or anything in it.";
   $("allow-more").textContent = `Allow, and let it ${asked.map((name) => MORE_WORDS[name]).join(" and ")}`;
@@ -971,26 +991,32 @@ const askPostOrFollow = () => {
   };
 };
 /**
- * Whether one world may send the person's comments to their own agents (embedded/agents.ts). A standing yes, kept with
- * the account by this page before it answers, so it counts in a headset that was signed in earlier too.
+ * What one world may do for good, asked once: send the person's comments to their own agents (embedded/agents.ts), or
+ * keep its worlds in a folder of its own in their files (embedded/ownFolder.ts). A standing yes, kept with the account
+ * by this page before it answers, so it counts in a headset that was signed in earlier too.
  */
-const askAgents = () => {
+const STANDING = {
+  agents: { words: AGENTS_WORDS, said: "A site asks to send your comments to your agents." },
+  files: { words: FOLDER_WORDS, said: "A site asks to save your worlds in your files." }
+};
+const askStanding = (what) => {
   if (!sameAccount()) return;
+  const { words, said } = STANDING[what];
   const question = found;
   const answered = (result, done) => answerTo(question, result, done);
-  $("confirm-title").textContent = AGENTS_WORDS.line;
+  $("confirm-title").textContent = words.line;
   $("confirm-site").textContent = found.site;
   $("confirm-each").textContent = "This site is asking. You are asked once, and it counts on all your devices.";
   $("confirm-who").textContent = who.name || "An account with no name";
   $("confirm-who-key").textContent = who.npub;
-  $("confirm-warning").textContent = AGENTS_WORDS.small;
+  $("confirm-warning").textContent = words.small;
   fill("confirm-lines", []);
   $("confirm-what").hidden = true;
   $("confirm-who-label").textContent = "Your account";
   $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Allow";
   $("confirm-no").textContent = "Not now";
-  announce("A site asks to send your comments to your agents.");
+  announce(said);
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
@@ -1004,7 +1030,7 @@ const askAgents = () => {
     const session = await prepare().catch(() => null);
     // Their relay list first, for a moment: the yes goes to their own relays too, where a headset reads.
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
-    const kept = await session?.siteYesSet(question.site, true).catch(() => null);
+    const kept = await session?.siteYesSet(question.site, true, what).catch(() => null);
     endWorker(session);
     if (kept?.ok) return void answered({ confirmed: true }, "Done. You can take it back in your sites list.");
     // The question stays open: nothing was allowed, and another press tries again.
@@ -1447,7 +1473,7 @@ const showFiles = async () => {
     });
     filesMenu = menu;
   }
-  await openFiles({ worker: session, menu: filesMenu, resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
+  await openFiles({ worker: session, menu: filesMenu, largest: atOwnAddress && location.hash === "#files-largest", resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
 /** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
@@ -1568,10 +1594,15 @@ const ask = () => {
   if (found.ask?.what === "backlog") return void askBacklog();
   if (found.ask && found.ask.what !== "buy") handOverReceipts();
   if (found.ask) ($("confirm-what").hidden = false), ($("confirm-who-label").textContent = "Signing as");
-  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "agents" ? askAgents() : found.ask.what === "unseal" ? askUnseal() : void askSign();
+  if (found.ask) return found.ask.what === "wallet" ? askWallet() : found.ask.what === "pay" || found.ask.what === "tip" ? void askPay() : found.ask.what === "buy" ? void askBuy() : found.ask.what === "guests" ? void askGuests() : found.ask.what === "save" || found.ask.what === "pick" ? void askFile() : found.ask.what === "look" ? void askLook() : found.ask.what === "item" ? void askItem() : found.ask.what === "post" || found.ask.what === "follow" ? askPostOrFollow() : found.ask.what === "agents" || found.ask.what === "files" ? askStanding(found.ask.what) : found.ask.what === "unseal" ? askUnseal() : void askSign();
   toClient({ t: "size", size: "menu" });
   void prepare().catch(() => {});
   if (found.wants) return askApp();
+  if (!found.own || lockOn) folder.shown = false;
+  else if (folder.of !== who.pubkey) return void lookForFolder();
+  $("own-folder").hidden = !folder.shown;
+  $("own-folder-line").textContent = FOLDER_WORDS.line;
+  $("own-folder-small").textContent = FOLDER_WORDS.small;
   $("site").textContent = found.site;
   $("ask").querySelector("details").open = false;
   // It asked for more than it may have here: said plainly, so the smaller question is not mistaken for all of it.
@@ -2185,11 +2216,17 @@ const allow = async (button, forFamily = false, withMore = false) => {
     // Choosing the family is itself the remembering: a family is never for one visit.
     const asked = !lockOn && (asFamily || $(found.wants ? "remember-app" : "remember").checked);
     const bought = boughtHere(session);
+    // The line on the card, kept with the account beside the sign-in and never in its way: said at the end only where
+    // it didn't work.
+    const kept = found.own && folder.shown ? session.siteYesSet(found.site, true, "files").catch(() => ({ ok: false, unsure: true })) : Promise.resolve({ ok: true });
+    await Promise.race([kept, new Promise((done) => setTimeout(done, FOLDER_KEEP_MS))]);
     const ok = await found.grant(session, who.name, asked, asFamily, withMore);
     $("ask").hidden = true;
     $("ask-app").hidden = true;
     if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
     await handOverBought(bought);
+    const folderKept = await Promise.race([kept, new Promise((done) => setTimeout(() => done({ ok: false, unsure: true }), 9000))]);
+    const folderSaid = folderKept.ok ? "" : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
     // The site's own frame has said whether it could keep it: where this browser gave it nothing to keep it in, it is
@@ -2200,17 +2237,17 @@ const allow = async (button, forFamily = false, withMore = false) => {
       recordAllowed({ site: found.family, members: [found.site, ...(offer ? [offer.site] : [])], pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true });
       // An application allowed with its family keeps its own grant too, with its set: listed as its own.
       if (found.wants) recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true, wants: found.wants });
-      status(`Done. Every ${familyDomain(found.family)} site can sign notes as you until you sign out of one of them.`);
-      setTimeout(() => leave(true), 700);
+      status(`Done. Every ${familyDomain(found.family)} site can sign notes as you until you sign out of one of them.${folderSaid}`);
+      setTimeout(() => leave(true), folderSaid ? 4000 : 700);
       return;
     }
     // A site let read private messages is kept seven days at most, as the signer keeps it.
     const messages = [...found.has, ...(withMore ? found.more : [])].includes("messages");
     recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: remember ? (messages ? at + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil) : at + SIGN_LIMITS.visitSec, remembered: remember, ...(found.wants ? { wants: found.wants } : {}) });
     const how = remember ? "until you sign out of it" : visitOnly ? "for this visit. This browser won't keep it: you'll be asked again next time" : "for this visit";
-    status(found.wants ? `Done. That application can act as you, as you allowed, ${how}.` : withMore ? `Done. That site can sign notes as you, and do what you just allowed, ${how}.` : `Done. That site can sign notes as you ${how}.`);
+    status(found.wants ? `Done. That application can act as you, as you allowed, ${how}.` : withMore ? `Done. That site can sign notes as you, and do what you just allowed, ${how}.${folderSaid}` : `Done. That site can sign notes as you ${how}.${folderSaid}`);
     // Long enough to read where there is something new to read. The site is signed in already.
-    setTimeout(() => leave(true), visitOnly ? 4000 : 700);
+    setTimeout(() => leave(true), visitOnly || folderSaid ? 4000 : 700);
   } catch {
     $("ask").hidden = true;
     $("ask-app").hidden = true;

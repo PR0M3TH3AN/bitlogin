@@ -767,7 +767,7 @@ export type WorkerActionMap = {
   pairPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; everydayPublicKey?: string; site?: string; profile?: Profile; remember?: boolean; family?: string }];
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
-  headsetBegin: [{ site: string; device: string; to?: string; create?: boolean; wants?: unknown; /** The whole account: this page's own key, from handoffBegin (docs/phone-shows-the-code.md W2). */ account?: string; /** The text of the phone's QR, as the browser's scan gave it (Q2). */ scanned?: string }, { code: string; expires: number }];
+  headsetBegin: [{ site: string; device: string; to?: string; create?: boolean; wants?: unknown; /** The whole account: this page's own key, from handoffBegin (docs/phone-shows-the-code.md W2). */ account?: string; /** The text of the phone's QR, as the browser's scan gave it (Q2). */ scanned?: string; /** The world asks for a folder of its own. */ own?: boolean }, { code: string; expires: number }];
   headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }];
   /** The whole account from a phone, opened by this page's own worker (W5). */
   accountAccept: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string; accountId?: string; everydayKeyDerived?: boolean }];

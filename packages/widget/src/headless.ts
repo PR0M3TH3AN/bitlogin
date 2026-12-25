@@ -451,7 +451,7 @@ export interface HeadlessSigner {
    * Way 1, on BitLogin's own /headset/ page: offer a code for the world's signer (`to`, its one-time hand-off key, from
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
-  headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string, /** The phone's QR, as the browser's scan read it: answered instead of a code offered (Q2, Q3). */ scanned?: string): Promise<{ code: string; expires: number }>;
+  headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string, /** The phone's QR, as the browser's scan read it: answered instead of a code offered (Q2, Q3). */ scanned?: string, /** The world asks for a folder of its own in the person's files: said on the phone, in the same Allow. */ own?: boolean): Promise<{ code: string; expires: number }>;
   headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; /** Ended by a phone that couldn't finish. */ failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }>;
   /** The whole account from a phone, opened by this page's own worker and kept as a password sign-in is (W5). */
   acceptAccount(sealed: { senderPublicKey: string; payload: string }): Promise<{ session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string }>;
@@ -1028,8 +1028,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairCancel() {
       await client.pairCancel();
     },
-    async headsetBegin(site, device, to, create, wants, account, scanned) {
-      return client.headsetBegin(site, device, to, create, wants, account, scanned);
+    async headsetBegin(site, device, to, create, wants, account, scanned, own) {
+      return client.headsetBegin(site, device, to, create, wants, account, scanned, own);
     },
     async acceptAccount(sealed) {
       return client.accountAccept(sealed);

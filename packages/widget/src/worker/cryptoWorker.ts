@@ -2621,7 +2621,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; account?: unknown; scanned?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; own?: unknown; account?: unknown; scanned?: unknown };
       if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
       // The phone showed the code, and this page read it (docs/phone-shows-the-code.md Q2): only BitLogin's own page,
       // at one of its sign-in addresses, answers a QR. What isn't Q1's address is said plainly and not acted on.
@@ -2654,7 +2654,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // A creating offer carries the set too (docs/pair-a-headset.md P1, 2026-12-11): allowed on the phone, once the account is made.
       const asked = p.wants === undefined ? null : readPermissions(p.wants);
       const wants = asked && mayHold(site, asked) ? asked : undefined;
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(account ? { account } : {}), ...(qr ? { qr } : {}) });
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(p.own === true && mayHaveOwnFolder(site) ? { own: true } : {}), ...(account ? { account } : {}), ...(qr ? { qr } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {

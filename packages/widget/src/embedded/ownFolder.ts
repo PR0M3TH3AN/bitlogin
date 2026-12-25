@@ -5,3 +5,9 @@
  */
 export const OWN_FOLDER_SITES: readonly string[] = ["https://forge.bitblocks.network"];
 export const mayHaveOwnFolder = (site: unknown): site is string => typeof site === "string" && OWN_FOLDER_SITES.includes(site);
+
+/** The one permission, in the owner's own words (2026-12-24): everywhere it is asked, listed or taken back. */
+export const FOLDER_WORDS = {
+  line: "Save your worlds in your files, in a folder of their own",
+  small: "For this it sees only the files it made. It can save by itself while its page is open. It can't make them public or pay for storage."
+} as const;
