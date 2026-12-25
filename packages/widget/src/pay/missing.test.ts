@@ -117,6 +117,14 @@ describe("back at a purchase whose sum changed", () => {
     expect(lateWords(false)).toBe("The site has stopped waiting, so nothing was paid just now. Go back to it and press Buy again.");
   });
 
+  it("once the site has stopped waiting, and something was paid before: that it counts, and never to buy it again", () => {
+    const whole = "You've already paid for this. The site has stopped waiting, so go back to it and press Buy to finish. You won't pay again.";
+    expect([lateWords(false, { before: 500, left: 0 }), lateWords(true, { before: 500, left: 0 })]).toEqual([whole, whole]);
+    expect(lateWords(false, { before: 100, left: 400 })).toBe("The site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
+    expect(lateWords(true, { before: 100, left: 400 })).toBe("Your sats are here, and the site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
+    expect(lateWords(false, { before: 0, left: 500 })).toBe(lateWords(false));
+  });
+
   it("says both sums, and says nothing where there is nothing to say", () => {
     const was = { price: 1000, most: 1012 };
     expect(changedWords(null, was)).toBe("");

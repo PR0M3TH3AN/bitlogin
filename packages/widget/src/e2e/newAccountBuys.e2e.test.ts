@@ -537,6 +537,33 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await clock(0);
       await page.evaluate(() => (window as any).hidePanel());
 
+      // ---- Some of it was paid in another browser, then all of it: never "buy again", and the next Buy is that same order.
+      const lamps = () => [...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate);
+      expect(lamps()).toHaveLength(1);
+      const { orderId, legs } = lamps()[0]!;
+      const tooLate = async (id: string, offers: string | RegExp, words: string) => {
+        await ask(id, lamp.coordinate);
+        await panel.locator("#shop-yes", { hasText: offers }).waitFor({ state: "visible", timeout: 60_000 });
+        await clock(5 * 60_000);
+        await ends(words);
+        await picture(id);
+        await panel.locator("#shop-close").click();
+        await expect.poll(() => heard(id), { timeout: 30_000 }).toEqual(["asking", "refused"]);
+        await clock(0);
+        await page.evaluate(() => (window as any).hidePanel());
+      };
+      legs[0]!.status = "settled";
+      await tooLate("part", /^Pay the [\d,]+ sats? that is left$/u, "The site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
+      for (const leg of legs) leg.status = "settled";
+      await tooLate("whole", "Finish, nothing more to pay", "You've already paid for this. The site has stopped waiting, so go back to it and press Buy to finish. You won't pay again.");
+      await ask("finish", lamp.coordinate);
+      await panel.locator("#shop-yes", { hasText: "Finish, nothing more to pay" }).waitFor({ state: "visible", timeout: 60_000 });
+      await page.waitForTimeout(1200);
+      await panel.locator("#shop-yes").click();
+      await expect.poll(() => heard("finish"), { timeout: 60_000 }).toEqual(["asking", "bought"]);
+      expect([lamps().map((o) => [o.orderId, o.state]), mint.paid], "the same order, and nothing more was paid").toEqual([[[orderId, "fulfilled"]], []]);
+      await page.evaluate(() => (window as any).hidePanel());
+
       // ---- Too long at the wallet: the sats arrive, and the shop isn't asked again.
       await ask("added", chair.coordinate);
       const add = panel.locator("#shop-wallet");

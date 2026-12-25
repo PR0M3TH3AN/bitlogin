@@ -10,7 +10,7 @@ would plausibly want. Newest first.
 
 - A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
   what sending costs included, and leads back to the purchase once they have arrived. The site waits for its
-  answer for about five minutes; after that Pay is no longer offered, and it says to ask again. Nothing
+  answer for about five minutes; after that Pay is no longer offered, and it says to press Buy again. Nothing
   is paid without the person's press (docs/paying.md PY18).
 - On a phone the invoice has "Open a wallet app", as a phone can't scan its own screen.
 - What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.

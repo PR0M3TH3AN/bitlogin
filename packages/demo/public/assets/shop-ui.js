@@ -266,7 +266,8 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
    * "Try again" isn't offered: here it would only find the same. The computer may have slept, so the clock is read again
    * and again and no single timer is trusted.
    */
-  const late = () => Date.now() >= payBy && (stop(lib.lateWords(added)), true);
+  let paidSoFar = quotedBefore?.paid;
+  const late = () => Date.now() >= payBy && (stop(lib.lateWords(added, paidSoFar)), true);
   const watchTime = () => {
     const question = views.find((view) => view.dataset.shop === "confirm");
     const watch = setInterval(() => {
@@ -581,6 +582,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-no").textContent = owed === 0 ? "Not now" : "Don't buy";
     $("shop-wallet").hidden = !short;
     $("shop-wallet").textContent = onlyWaits ? "Open my wallet" : "Add sats";
+    paidSoFar = { before: plan.totalSats - owed, left: owed };
     if (late()) return;
     show("confirm");
     resize("tall");
@@ -596,7 +598,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet((arrived = false) => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, payBy, settling, client: shownBy }, lookedAtService, true, added || arrived, { order: plan.order, key, client: clientKey, asked: listing.priceSats, came }), { title: listing.title, ...(onlyWaits ? {} : { parts }) });
+      openWallet((arrived = false) => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, payBy, settling, client: shownBy }, lookedAtService, true, added || arrived, { order: plan.order, key, client: clientKey, asked: listing.priceSats, came, paid: paidSoFar }), { title: listing.title, ...(onlyWaits ? {} : { parts }) });
     };
     const say = (text) => {
       $("shop-short").textContent = text;
