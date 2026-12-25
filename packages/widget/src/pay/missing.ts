@@ -58,3 +58,20 @@ export async function whatIsMissing(wallet: Asked, parts: readonly DuePart[], at
   const least = Math.max(0, price + costs - free);
   return { mint, price, costs, free, sats: Math.ceil(least / 10) * 10, sure: false };
 }
+
+/** What a purchase came to when it was last shown: its price, and with the most sending can cost, where that was known. */
+export interface CameTo {
+  price: number;
+  most: number | null;
+}
+/** Whether an order quoted before may go on: only at the price its seller asks now. Else a new one is made, at that price. */
+export const goesOn = <T extends { asked: number }>(before: T | null | undefined, priceSats: number): T | null => (before && before.asked === priceSats ? before : null);
+
+/** Back at a purchase whose sum isn't what it was: said, with both. "" where it is the same, or costs less to send. */
+export function changedWords(before: CameTo | null | undefined, now: CameTo): string {
+  const sats = (n: number): string => `${n.toLocaleString("en-US")} ${n === 1 ? "sat" : "sats"}`;
+  if (!before) return "";
+  if (before.price !== now.price) return `The price changed while you were away: it was ${sats(before.price)}, and is ${sats(now.price)} now.`;
+  if (before.most !== null && now.most !== null && now.most > before.most) return `The fees changed while you were away: with them it was up to ${sats(before.most)}, and is up to ${sats(now.most)} now.`;
+  return "";
+}

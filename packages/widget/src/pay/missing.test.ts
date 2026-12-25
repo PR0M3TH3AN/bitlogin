@@ -8,7 +8,7 @@ import { ecashFunding } from "../worker/ecashFunding.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
 import { startMockMint, type MockMint, type MockMintOptions } from "../ecash/mockMint.js";
-import { guessCosts, whatIsMissing } from "./missing.js";
+import { changedWords, goesOn, guessCosts, whatIsMissing } from "./missing.js";
 
 const mints: MockMint[] = [];
 afterEach(async () => {
@@ -101,5 +101,25 @@ describe("what is missing before a purchase can be paid (docs/paying.md PY18)", 
     const unread = await whatIsMissing(wallet, [{ invoice: "lnbc10000n1unread", sats: 1000 }], mint.url);
     expect(unread).toMatchObject({ sure: false, free: 100, costs: guessCosts([{ invoice: "", sats: 1000 }]) });
     expect(unread.sats).toBe(930);
+  });
+});
+
+describe("back at a purchase whose sum changed", () => {
+  it("goes on with the order quoted before only at the price asked now", () => {
+    const before = { order: "order_1", asked: 1000 };
+    expect(goesOn(before, 1000)).toBe(before);
+    for (const now of [999, 1001]) expect(goesOn(before, now)).toBeNull();
+    expect(goesOn(null, 1000)).toBeNull();
+  });
+
+  it("says both sums, and says nothing where there is nothing to say", () => {
+    const was = { price: 1000, most: 1012 };
+    expect(changedWords(null, was)).toBe("");
+    expect(changedWords(was, { ...was })).toBe("");
+    expect(changedWords(was, { price: 1000, most: 1010 })).toBe("");
+    // The first time there was no wallet, so what sending costs wasn't known.
+    expect(changedWords({ price: 1000, most: null }, was)).toBe("");
+    expect(changedWords(was, { price: 1200, most: 1214 })).toBe("The price changed while you were away: it was 1,000 sats, and is 1,200 sats now.");
+    expect(changedWords(was, { price: 1000, most: 1020 })).toBe("The fees changed while you were away: with them it was up to 1,012 sats, and is up to 1,020 sats now.");
   });
 });

@@ -454,6 +454,11 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await panel.locator('#ecash-fund-form button[type="submit"]').click();
       await panel.locator("#ecash-qr svg").waitFor();
       await picture("invoice");
+      // The price runs out while they are away: the same order gets new invoices, and the old ones are never paid.
+      const orders = () => [...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate);
+      const invoices = () => orders().flatMap((o) => o.legs.map((leg) => leg.paymentRequest));
+      const old = invoices();
+      if (holds === "exactly 1,000 sats") shop.expire(orders()[0]!.orderId);
 
       // ---- Paid: back at the purchase by itself, which still waits for a press.
       mint.payAllFunding();
@@ -462,13 +467,17 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       expect(await pay.textContent()).toBe("Pay 1,000 sats");
       expect(await add.isVisible()).toBe(false);
       expect(mint.paid, "nothing is paid without the press").toHaveLength(0);
+      // The sum is what it was, so nothing is said of it.
+      expect(await panel.locator("#shop-short").isVisible()).toBe(false);
       await picture("enough");
       await page.waitForTimeout(1200);
       await pay.click();
       await expect.poll(async () => (await heard()).at(-1), { timeout: 90_000 }).toMatchObject({ t: "bought", receipt: { pubkey: shop.pubkey } });
       expect(mint.paid).toHaveLength(2);
       // However often the person went for sats and came back, the shop has one order: a seller sees every one quoted.
-      expect([...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate).map((o) => o.state)).toEqual(["fulfilled"]);
+      expect(orders().map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort()).toEqual(invoices().sort());
+      if (holds === "exactly 1,000 sats") expect(mint.paid.filter((paid) => old.includes(paid))).toEqual([]);
     } finally {
       selling = unlock;
       await browser.close();

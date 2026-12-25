@@ -554,7 +554,8 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
   and "a little more for fees", and no sum. The exact one is filled in once the mint is chosen. Where a mint doesn't
   answer, the wallet guesses rather too much, and says "about".
 - **It stays one order.** The seller sees every order that was ever quoted, so on the way back the service is asked for the
-  same one again. An invoice that ran out meanwhile is replaced on it. Only where that can't be done is a new one made.
+  same one again. An invoice that ran out meanwhile is replaced on it. Only where that can't be done, or the seller asks another price by then, is a new one made.
+  Where the price or the fees went up, or the seller changed the price, the question says both sums; otherwise nothing.
 - **Once the sats have arrived, the purchase comes back by itself,** read afresh: the plan, the mint's quotes and what is
   held. Nothing is paid without the press on Pay. The wallet's way back says "Back to what you're buying".
 - **Only the mint that pays is counted.** Every part is paid from one mint, so sats at another can't be used for it.
