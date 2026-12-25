@@ -23,6 +23,8 @@ export interface FileAnswer {
 
 const SENT = ["authorization", "content-type", "x-sha-256", "x-content-length", "x-content-type"];
 const READ = ["x-reason", "x-reason-code", "x-room", "x-uploads-today", "x-file-limit", "retry-after"];
+/** How a redirect is told to the worker: no address, and never a file. */
+const SENT_ELSEWHERE = 302;
 /** What sealing adds to a file, with room to spare; and the most an answer that isn't a file may be. */
 const BYTES_MOST = DRIVE_LIMITS.fileBytes + 1024;
 const WORDS_MOST = 64 * 1024;
@@ -61,8 +63,10 @@ export async function carryFileAsk(input: unknown, inner: typeof fetch, local: b
       credentials: "omit",
       referrerPolicy: "no-referrer",
       // Never sent on to another address, a file that is fetched neither: the person chose this one.
-      redirect: "error"
+      redirect: "manual"
     });
+    // It answered, but would send it elsewhere: said as that, which isn't the same as no answer.
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return { status: SENT_ELSEWHERE, headers: {}, body: new Uint8Array(0) };
     const headers: Record<string, string> = {};
     for (const name of READ) {
       const value = response.headers.get(name);

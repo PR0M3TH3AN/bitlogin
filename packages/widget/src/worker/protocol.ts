@@ -930,8 +930,8 @@ export type WorkerActionMap = {
   blossomAuth: [{ verb: "upload" | "delete" | "get"; server: string; sha256: string }, { token: string }];
   /** The account's own server list (BUD-03), and the servers people use, the user's follows first. */
   /** `ranked`: also the servers people use, for the screen where one is chosen. Without it, the account's own list alone. */
-  /** `sure`: they have servers, or every relay asked answered and none holds one. */
-  blossomServers: [{ ranked?: boolean; /** Every relay is asked, also one just now silent. */ surely?: boolean }, { mine: string[]; ranked: RankedServer[]; sure: boolean }];
+  /** `sure`, only where asked `surely`: they have servers, or it was read well enough to know they have none. */
+  blossomServers: [{ ranked?: boolean; /** Read so that an empty list can be believed (`sureServerList`). */ surely?: boolean }, { mine: string[]; ranked: RankedServer[]; sure: boolean }];
   blossomSetServers: [{ servers: string[] }, { mine: string[] }];
   /** Whom a tip is for: the name and lightning address in that account's own signed profile. */
   payProfile: [{ pubkey: string }, { name: string; /** From their signed profile, where it names one. Shown as an image only. */ picture?: string; address: string; answered: boolean }];

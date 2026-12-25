@@ -43,7 +43,9 @@ export class BlossomError extends Error {
     /** What the server said, where it said anything. For a person to read: never acted on. */
     readonly reason = "",
     /** What it said for a program to read, where it did. */
-    readonly says: ServerSays = {}
+    readonly says: ServerSays = {},
+    /** Whether the server failed, rather than said no: it may take the file another time. */
+    readonly failed = false
   ) {
     super(message);
     this.name = "BlossomError";
@@ -169,7 +171,7 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
   if (response.status === 415) throw new BlossomError("kind", "That server takes only some kinds of file, often pictures and video. A private file is sealed, so a server can't see what kind it is: it needs a server that takes any file.", reasonOf(response));
   if (response.status === 429) throw new BlossomError("quota", "That server won't take more from you just now: a limit was reached.", reasonOf(response), saysIn(response.headers));
   if (response.status === 402) throw new BlossomError("payment", "The server did not accept the payment.", reasonOf(response));
-  if (!response.ok) throw new BlossomError("refused", "The server would not take the file.", reasonOf(response), saysIn(response.headers));
+  if (!response.ok) throw new BlossomError("refused", "The server would not take the file.", reasonOf(response), saysIn(response.headers), response.status >= 500);
   let descriptor: { sha256?: unknown; url?: unknown };
   try {
     descriptor = (await response.json()) as typeof descriptor;
@@ -187,7 +189,7 @@ export async function downloadBlob(server: string, sha256: string, sign?: Blosso
   if ((response.status === 401 || response.status === 403) && sign) response = await request(`${server}/${sha256}`, { method: "GET", headers: authHeader(await sign("get", server, sha256)) });
   if (response.status === 404) throw new BlossomError("not-found", "That server no longer has the file.");
   if (response.status === 402) throw new BlossomError("payment", "That server wants paying to hand the file back.", reasonOf(response));
-  if (!response.ok) throw new BlossomError("refused", "The server would not hand the file over.", reasonOf(response));
+  if (!response.ok) throw new BlossomError("refused", "The server would not hand the file over.", reasonOf(response), {}, response.status >= 500);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if ((await sha256Hex(bytes)) !== sha256) throw new BlossomError("mismatch", "The server handed back something other than the file.");
   return bytes;

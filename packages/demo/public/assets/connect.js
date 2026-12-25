@@ -606,7 +606,7 @@ const MORE_WORDS = { follows: "change who I follow", messages: "send and read my
  */
 const folder = { of: "", shown: false, bitrelay: false };
 const FOLDER_LOOK_MS = 1500;
-/** Longer, and only where the line is shown: whether they have a file server is read from their relays. */
+/** Both looks begin together, and the card waits this long for them at most. */
 const SERVERS_LOOK_MS = 3000;
 /** "none": their list of file servers was read and is empty. "unread": it couldn't be read. "": they have some. */
 const lookForServers = (session) => session.drive.servers(false, true).then(({ mine, sure }) => (mine.length ? "" : sure ? "none" : "unread"), () => "unread");
@@ -614,11 +614,14 @@ const lookForServers = (session) => session.drive.servers(false, true).then(({ m
 const FOLDER_KEEP_MS = 3000;
 const lookForFolder = async () => {
   const [site, of] = [found.site, who.pubkey];
+  status("One moment.");
+  const servers = Promise.race([prepare().then(lookForServers).catch(() => "unread"), new Promise((done) => setTimeout(() => done("unread"), SERVERS_LOOK_MS))]);
   const known = prepare().then((session) => session.siteYesList(true)).then((list) => list.files.some((f) => f.site === site && f.on));
   const on = await Promise.race([known.catch(() => true), new Promise((done) => setTimeout(() => done(true), FOLDER_LOOK_MS))]);
-  const servers = on ? "" : await Promise.race([prepare().then(lookForServers).catch(() => "unread"), new Promise((done) => setTimeout(() => done("unread"), SERVERS_LOOK_MS))]);
+  const has = on ? "" : await servers;
   if (found?.site !== site || who?.pubkey !== of || finished) return;
-  Object.assign(folder, { of, shown: !on, bitrelay: servers === "none" });
+  Object.assign(folder, { of, shown: !on, bitrelay: has === "none" });
+  status("");
   ask();
 };
 const familyShown = () => !lockOn && (familyAsked || (!!offer && $("remember").checked));

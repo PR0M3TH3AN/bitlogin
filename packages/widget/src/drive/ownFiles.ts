@@ -25,7 +25,7 @@ export interface OwnDeps {
   dayOf?(atSec: number): string;
 }
 
-export type OwnWhy = "no-server" | "unreachable" | "full" | "folders-full" | "too-many-today" | "too-big" | "payment-needed" | "server-refused" | "unread" | "slow" | "not-found" | "unclear" | "missing" | "newer";
+export type OwnWhy = "no-server" | "no-fitting-server" | "unreachable" | "full" | "folders-full" | "too-many-today" | "too-big" | "server-refused" | "unread" | "slow" | "not-found" | "unclear" | "missing" | "newer";
 /** What uses the storage of the server a save goes to, in bytes, by this account's own list. `rest`: what isn't on it. */
 export interface OwnRoom {
   used: number;
@@ -44,6 +44,13 @@ export class OwnRefusal extends Error {
     this.name = "OwnRefusal";
   }
 }
+
+/** Of several servers' refusals the one that helps most: what the person can do something about, or what passes. */
+const HELPS: readonly OwnWhy[] = ["full", "too-many-today", "slow", "unreachable", "server-refused", "too-big", "no-fitting-server"];
+const mostHelpful = (all: readonly OwnRefusal[]): OwnRefusal => {
+  const rank = (e: OwnRefusal): number => (e.why && HELPS.includes(e.why) ? HELPS.indexOf(e.why) : HELPS.length);
+  return [...all].sort((a, b) => rank(a) - rank(b))[0]!;
+};
 
 export interface OwnPut {
   key: string;
@@ -125,8 +132,20 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     if (says.code === "daily-key" || says.code === "daily-network" || says.code === "daily-all") return new OwnRefusal("too-many-today", says.after ? { after: says.after } : {});
     // This same file is still arriving there, or going: neither full nor saved. The site keeps it and asks again.
     if (says.code === "busy") return new OwnRefusal("slow", { after: says.after ?? 60 });
-    return new OwnRefusal("server-refused", said ? { said } : {});
+    // With a word of its own it is this server's state. With none, it doesn't take such files, or not from them.
+    return new OwnRefusal(says.code ? "server-refused" : "no-fitting-server", said ? { said } : {});
   };
+  /** What went wrong at one server, as a refusal: whether it can't be reached, won't now, or doesn't take these files. */
+  const why = (err: unknown): OwnRefusal => {
+    if (err instanceof OwnRefusal) return err;
+    if (!(err instanceof BlossomError) || err.code === "network") return new OwnRefusal("unreachable");
+    if (err.code === "quota" && !err.says.code) return new OwnRefusal("too-many-today", err.says.after ? { after: err.says.after } : {});
+    if (err.code === "too-large" && !err.says.code) return new OwnRefusal("too-big");
+    if (err.failed && !err.says.code) return new OwnRefusal("server-refused", err.reason ? { said: err.reason } : {});
+    return refused(err.says, err.reason);
+  };
+  /** Servers that took a file here and couldn't hand it back: asked last, so that not every save goes there first. */
+  const unfit = new Set<string>();
 
   /**
    * The server is full: what made room already and is waiting out its day goes, one file at a time, and the server is
@@ -205,57 +224,75 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     const blob = { sha256: await sha256Hex(sealed), size: sealed.length, type: "application/octet-stream" };
     const makeWay = (at: string): Promise<void> =>
       freeUp(at, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
-    let server = "";
     // BitRelay goes on an empty list with the person's Allow alone. Emptied since, it isn't chosen for them here.
     if (chosen.length === 0) throw new OwnRefusal("no-server");
-    for (const one of chosen) {
-      const check = await checkUpload(one, blob, deps.auth);
-      if (check.state === "unreachable") continue;
-      if (check.state === "paid") throw new OwnRefusal("payment-needed");
-      const says = check.says ?? {};
-      const mayGo = says.code === "room-full" || !(says.code || check.state === "closed" || check.state === "too-large" || check.state === "media-only");
-      const wait = mayGo ? await deps.pace?.take(one, says.today) : null;
+
+    /** Sent to one server and read back from it, or why not. Nothing of it is left there then. */
+    const sendTo = async (server: string): Promise<ServerSays> => {
+      const check = await checkUpload(server, blob, deps.auth);
+      if (check.state === "unreachable") throw new OwnRefusal("unreachable");
+      const asked = check.says ?? {};
+      if (check.state === "paid") throw new OwnRefusal("no-fitting-server", check.reason ? { said: check.reason } : {});
+      if (check.state === "too-large" && !asked.code) throw new OwnRefusal("too-big");
+      if (asked.code !== "room-full" && (asked.code || check.state === "closed" || check.state === "media-only")) throw refused(asked, check.reason);
+      const wait = await deps.pace?.take(server, asked.today);
       if (wait) throw new OwnRefusal(wait.why, { after: wait.after });
-      if (says.code === "room-full") {
-        await makeWay(one).catch(async (err: unknown) => {
-          await deps.pace?.back(one);
+      if (asked.code === "room-full") {
+        await makeWay(server).catch(async (err: unknown) => {
+          await deps.pace?.back(server);
           throw err;
         });
-      } else if (!mayGo) throw refused(says, check.reason);
-      server = one;
-      break;
-    }
-    if (!server) throw new OwnRefusal("unreachable");
-
-    const sent = { sha256: blob.sha256, servers: [server] };
-    let says: ServerSays = {};
-    let handed = false;
-    try {
+      }
+      let there = false;
       try {
         const upload = async (): Promise<ServerSays> => (await uploadBlob(server, sealed, blob.type, blob.sha256, deps.auth)).says;
-        says = await upload().catch(async (err: unknown) => {
+        const says = await upload().catch(async (err: unknown) => {
           // There was room when it was asked, and something else took it since: room is made once, and it is sent once more.
           if (!(err instanceof BlossomError) || err.says.code !== "room-full") throw err;
           await makeWay(server);
           return upload();
         });
+        there = true;
         step("checking");
         const back = await downloadBlob(server, blob.sha256, deps.auth);
         if ((await sha256Hex(await openFile(back, key))) !== sha256) throw new BlossomError("mismatch", "");
+        unfit.delete(server);
+        return says;
       } catch (err) {
         // Full, or still busy with this very file: the server says so before it takes anything.
         if ((err instanceof OwnRefusal && err.why === "full") || (err instanceof BlossomError && (err.says.code === "room-full" || err.says.code === "busy"))) await deps.pace?.back(server);
-        if (err instanceof OwnRefusal) throw err;
-        const e = err instanceof BlossomError ? err : null;
-        if (e?.code === "network" || !e) throw new OwnRefusal("unreachable");
-        if (e.code === "payment") throw new OwnRefusal("payment-needed");
-        if (e.code === "quota" && !e.says.code) throw new OwnRefusal("too-many-today", e.says.after ? { after: e.says.after } : {});
-        if (e.says.code === "room-full") {
-          const room = roomOf(await read(), e.says, server, ask.key);
+        if (there) unfit.add(server);
+        // Bytes just sealed are nobody else's.
+        await forget({ sha256: blob.sha256, servers: [server] });
+        if (err instanceof BlossomError && err.says.code === "room-full") {
+          const room = roomOf(await read(), err.says, server, ask.key);
           throw new OwnRefusal("full", room ? { room } : {});
         }
-        throw refused(e.says, e.reason);
+        throw err instanceof OwnRefusal || err instanceof BlossomError ? err : new OwnRefusal("unreachable");
       }
+    };
+    let server = "";
+    let says: ServerSays = {};
+    const no: OwnRefusal[] = [];
+    // Each of the person's servers in their order, until one has it whole. Only where none has, the save is refused.
+    for (const one of [...chosen.filter((s) => !unfit.has(s)), ...chosen.filter((s) => unfit.has(s))]) {
+      if (no.length) step("sending");
+      try {
+        says = await sendTo(one);
+        server = one;
+        break;
+      } catch (err) {
+        // The folders couldn't be read or written: that is no server's doing, and the next one wouldn't help.
+        if (!(err instanceof OwnRefusal) && !(err instanceof BlossomError)) throw err;
+        if (err instanceof OwnRefusal && (err.why === "unread" || err.why === null)) throw err;
+        no.push(why(err));
+      }
+    }
+    if (!server) throw mostHelpful(no);
+
+    const sent = { sha256: blob.sha256, servers: [server] };
+    let handed = false;
+    try {
       step("listing");
       const { made, state } = await change(
         (drive) => {

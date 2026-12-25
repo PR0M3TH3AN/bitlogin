@@ -64,4 +64,15 @@ describe("how often a site's own files go", () => {
     expect((await many(b, pace)).sent).toBe(12);
     expect(b.box.size).toBe(0);
   });
+
+  it("counts each server by itself, so going to and fro between two gives neither a new day", async () => {
+    const b = browser();
+    expect((await many(b, b.page())).sent).toBe(12);
+    b.how.now += 61_000;
+    expect(await b.page().take("https://files.example")).toBeNull();
+    expect(await b.page().today()).toEqual({ used: 1, of: OWN_PACE.unsaid.other });
+    expect(await b.page().take(SUGGESTED_SERVER)).toMatchObject({ why: "too-many-today" });
+    await b.page().back(SUGGESTED_SERVER);
+    expect(await b.page().take(SUGGESTED_SERVER)).toBeNull();
+  });
 });

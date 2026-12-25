@@ -340,9 +340,11 @@ const ask = async () => {
     show(null);
     say("One moment.");
     const look = lookForAgents();
+    // Begun with the others, so the question waits for the slowest of them and not for one after another.
+    const servers = offer.own === true ? within(worker.blossomServers(false, true), AGENTS_KNOWN_WAIT_MS).then(({ mine, sure }) => sure && mine.length === 0, () => false) : null;
     agentsShown = (await within(look, (await agentsLook?.known) ? AGENTS_KNOWN_WAIT_MS : AGENTS_WAIT_MS).catch(() => false)) === true;
     folderShown = offer.own === true && !!agentsLook && !(await within(agentsLook.folder(), AGENTS_WAIT_MS).catch(() => true));
-    if (folderShown) folderBitrelay = (await within(worker.blossomServers(false, true), AGENTS_KNOWN_WAIT_MS).then(({ mine, sure }) => sure && mine.length === 0, () => false)) === true;
+    if (folderShown) folderBitrelay = (await servers) === true;
     if (offer !== asked) return;
     say("");
   }

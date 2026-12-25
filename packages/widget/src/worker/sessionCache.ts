@@ -35,6 +35,8 @@ export interface CachedSessionData {
   /** The capsule's hint that the recovery phrase alone rebuilds this identity
    *  (spec §12.1). Absent in cache entries written before the field existed. */
   everydayKeyDerived?: boolean;
+  /** When this account was made in this browser, in unix seconds. Absent for one signed in to or brought in. */
+  madeAt?: number;
 }
 
 interface PlainSession {
@@ -46,6 +48,8 @@ interface PlainSession {
   connectionVaultRootHex?: string;
   vaultEnabled?: boolean;
   everydayKeyDerived?: boolean;
+  /** When this account was made in this browser, in unix seconds. Absent for one signed in to or brought in. */
+  madeAt?: number;
 }
 
 interface EncryptedSession {
@@ -136,7 +140,8 @@ export async function saveCachedSession(store: SessionStore, data: CachedSession
         }
       : {}),
     ...(data.vaultEnabled !== undefined ? { vaultEnabled: data.vaultEnabled } : {}),
-    ...(data.everydayKeyDerived !== undefined ? { everydayKeyDerived: data.everydayKeyDerived } : {})
+    ...(data.everydayKeyDerived !== undefined ? { everydayKeyDerived: data.everydayKeyDerived } : {}),
+    ...(data.madeAt ? { madeAt: data.madeAt } : {})
   };
   // Best-effort: a full disk or a browser blocking IndexedDB (some private-
   // browsing modes) shouldn't break the login/register/rotate call that
@@ -236,7 +241,8 @@ export async function loadCachedSession(store: SessionStore, lockKey?: Uint8Arra
           }
         : {}),
       ...(typeof parsed.vaultEnabled === "boolean" ? { vaultEnabled: parsed.vaultEnabled } : {}),
-      ...(typeof parsed.everydayKeyDerived === "boolean" ? { everydayKeyDerived: parsed.everydayKeyDerived } : {})
+      ...(typeof parsed.everydayKeyDerived === "boolean" ? { everydayKeyDerived: parsed.everydayKeyDerived } : {}),
+      ...(typeof parsed.madeAt === "number" ? { madeAt: parsed.madeAt } : {})
     };
   } catch (error) {
     // Corrupt or unrecognized cache entry -- treat as "no session," not an error.

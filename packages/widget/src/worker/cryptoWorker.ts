@@ -253,6 +253,8 @@ interface SessionState {
   /** The capsule's hint that the recovery phrase alone rebuilds this identity
    *  (spec §12.1). False for imported, rotated, pre-v0.7 and unknown. */
   everydayKeyDerived: boolean;
+  /** When this account was made in this browser, in unix seconds; 0 for any other. */
+  madeAt: number;
   /** Connection Vault root (§CV5.2), or null when the account predates the
    *  vault OR the restored cache predates the field — vaultKnown tells the
    *  two apart. The SUDO key is deliberately NOT session state: personal-tier
@@ -319,6 +321,7 @@ const session: SessionState = {
   activeRecoveryEvent: null,
   pendingRecovery: null,
   everydayKeyDerived: false,
+  madeAt: 0,
   connectionVaultRoot: null,
   vaultKnown: false,
   vault: null,
@@ -837,28 +840,62 @@ async function drivePool(signer: NostrSigner, lists: boolean): Promise<ReturnTyp
 async function ownServerList(pool: ReturnType<typeof storePool>, me: string): Promise<string[]> {
   return (await readServerList(pool, me)).mine;
 }
-/**
- * `sure`: there are servers on it, or every relay answered. Where one was silent, an empty answer may be only theirs.
- * `surely`: one that is passed over for having been silent a moment ago is asked too, so "Try again" tries again.
- */
-async function readServerList(pool: ReturnType<typeof storePool>, me: string, surely = false): Promise<{ mine: string[]; sure: boolean; at: number }> {
-  const filter = { kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 };
-  const found = await pool.queryQuorum(filter, 4000);
-  if (surely && found.respondedCount < found.totalCount && !found.outcomes.some((o) => o.events.length)) {
-    found.outcomes = await Promise.all(
-      found.outcomes.map(async (o) => {
-        if (o.responded || !/^(?:timeout: an extra|Not waited for)/u.test(o.error ?? "")) return o;
-        const alone = readPool([o.relayUrl]);
-        return alone.queryQuorum(filter, 4000).then((r) => r.outcomes[0] ?? o, () => o).finally(() => alone.closeAll());
-      })
-    );
-    found.respondedCount = found.outcomes.filter((o) => o.responded).length;
-  }
+type Found = Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+type Ask = Parameters<RelayPool["queryQuorum"]>[0];
+/** Every relay asked, also one passed over for having been silent a moment ago: "Try again" then tries again. */
+async function askEvery(pool: RelayPool, filter: Ask, timeoutMs: number): Promise<Found["outcomes"]> {
+  const { outcomes } = await pool.queryQuorum(filter, timeoutMs);
+  return Promise.all(
+    outcomes.map(async (o) => {
+      if (o.responded || !/^(?:timeout: an extra|Not waited for)/u.test(o.error ?? "")) return o;
+      const alone = readPool([o.relayUrl]);
+      return alone.queryQuorum(filter, timeoutMs).then((r) => r.outcomes[0] ?? o, () => o).finally(() => alone.closeAll());
+    })
+  );
+}
+const serverListIn = (outcomes: Found["outcomes"], me: string) => {
   // Silence is not "no servers": a list written from it would replace the real one.
-  if (found.respondedCount === 0) throw new Error("No relay answered for your server list.");
-  const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
-  const mine = newest ? serversIn(newest) : [];
-  return { mine, sure: mine.length > 0 || found.respondedCount === found.totalCount, at: newest?.created_at ?? 0 };
+  if (!outcomes.some((o) => o.responded)) throw new Error("No relay answered for your server list.");
+  const newest = outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+  return { mine: newest ? serversIn(newest) : [], at: newest?.created_at ?? 0 };
+};
+async function readServerList(pool: RelayPool, me: string): Promise<{ mine: string[]; at: number }> {
+  return serverListIn((await pool.queryQuorum({ kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes, me);
+}
+/** An account made here this lately has no list elsewhere. What was written from here since is still looked for. */
+const JUST_MADE_SEC = 1800;
+const JUST_MADE_LOOK_MS = 1500;
+/**
+ * The person's list of file servers, and whether an empty one is `sure`: their own relays are known and every one of
+ * them answered, BitRelay too, and more than half of all that were asked. A list only a silent relay has isn't replaced.
+ */
+async function sureServerList(signer: NostrSigner): Promise<{ mine: string[]; at: number; sure: boolean; pool: RelayPool }> {
+  const me = signer.getPublicKey();
+  const justMade = session.signer === signer && session.madeAt > 0 && Math.abs(Date.now() / 1000 - session.madeAt) < JUST_MADE_SEC;
+  let own = [...session.relays];
+  let known = own.length > 0 || justMade;
+  if (!known) {
+    const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+    try {
+      const said = await askEvery(finder, { kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000);
+      own = writeRelaysFrom(said.flatMap((o) => o.events), me);
+      if (own.length && session.signer === signer) session.relays = own;
+      known = own.length > 0 || said.filter((o) => o.responded).length * 2 > said.length;
+    } finally {
+      finder.closeAll();
+    }
+  }
+  const pool = storePool([...new Set([...own, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 16));
+  try {
+    const said = await askEvery(pool, { kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, justMade ? JUST_MADE_LOOK_MS : 4000);
+    const answered = new Set(said.filter((o) => o.responded).map((o) => o.relayUrl));
+    const must = [...own, ...(pool.relayUrls.includes(BITRELAY_KEEPS) ? [BITRELAY_KEEPS] : [])];
+    const read = justMade && answered.size === 0 ? { mine: [], at: 0 } : serverListIn(said, me);
+    return { ...read, sure: read.mine.length > 0 || justMade || (known && must.every((url) => answered.has(url)) && answered.size * 2 > said.length), pool };
+  } catch (err) {
+    pool.closeAll();
+    throw err;
+  }
 }
 /** The standard, public list (BUD-03): it is how other apps find a person's files when a link breaks. */
 async function writeServerList(pool: ReturnType<typeof storePool>, signer: NostrSigner, servers: string[], after = 0): Promise<boolean> {
@@ -867,17 +904,15 @@ async function writeServerList(pool: ReturnType<typeof storePool>, signer: Nostr
 }
 /** A folder is allowed only where files have a place to go: null, or why not. BitRelay is put on an empty list only where the person read that it is. */
 async function serversForFolder(signer: NostrSigner, bitrelay: boolean): Promise<"none" | "unread" | "unsaved" | null> {
-  const pool = await drivePool(signer, true);
+  const read = await sureServerList(signer).catch(() => null);
+  if (!read) return "unread";
   try {
-    const read = await readServerList(pool, signer.getPublicKey(), true);
     if (read.mine.length) return null;
     if (!read.sure) return "unread";
     if (!bitrelay) return "none";
-    return (await writeServerList(pool, signer, [SUGGESTED_SERVER], read.at)) ? null : "unsaved";
-  } catch {
-    return "unread";
+    return (await writeServerList(read.pool, signer, [SUGGESTED_SERVER], read.at)) ? null : "unsaved";
   } finally {
-    pool.closeAll();
+    read.pool.closeAll();
   }
 }
 
@@ -1029,6 +1064,7 @@ function clearSession(): void {
   session.activeCredentialEvent = null;
   session.activeRecoveryEvent = null;
   session.everydayKeyDerived = false;
+  session.madeAt = 0;
   session.vault?.destroy();
   session.vault = null;
   if (session.connectionVaultRoot) session.connectionVaultRoot.fill(0);
@@ -1130,7 +1166,8 @@ async function persistSession(): Promise<void> {
     activeRecoveryEvent: session.activeRecoveryEvent,
     ...(session.connectionVaultRoot ? { connectionVaultRoot: session.connectionVaultRoot } : {}),
     ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
-    everydayKeyDerived: session.everydayKeyDerived
+    everydayKeyDerived: session.everydayKeyDerived,
+    ...(session.madeAt ? { madeAt: session.madeAt } : {})
   };
   const sealWith = lock && lockKey ? lockKey : null;
   await saveCachedSession(store, data, sealWith);
@@ -1224,6 +1261,7 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   session.activeCredentialEvent = cached.activeCredentialEvent;
   session.activeRecoveryEvent = cached.activeRecoveryEvent;
   session.everydayKeyDerived = cached.everydayKeyDerived ?? false;
+  session.madeAt = cached.madeAt ?? 0;
   session.connectionVaultRoot = cached.connectionVaultRoot ?? null;
   // vaultKnown only when the cache recorded a definitive answer; an old
   // cache entry leaves it false so requireVault says "sign in again"
@@ -4403,6 +4441,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.activeRecoveryEvent = result.recoveryEvent;
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
+      // A new key: not one brought in, nor a guest's.
+      if (!p.importKey && !guest && !paired) session.madeAt = Math.floor(Date.now() / 1000);
       await persistSession();
       await markSignedIn();
       return {
@@ -4909,7 +4949,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const deps = { signer, store, relays: pool };
         if (action === "driveLoad") return await loadDrive(deps);
         if (action === "driveSave") return await saveDrive(deps, payload as DriveSave);
-        const ownList = () => readServerList(pool, me, (payload as { surely?: unknown }).surely === true);
+        const ownList = async () => {
+          if ((payload as { surely?: unknown }).surely !== true) return { mine: await ownServerList(pool, me), sure: false };
+          const read = await sureServerList(signer);
+          read.pool.closeAll();
+          return { mine: read.mine, sure: read.sure };
+        };
         if (action === "blossomSetServers") {
           const servers = [...new Set(((payload as { servers?: unknown }).servers as unknown[] | undefined ?? []).map(cleanServer).filter(Boolean))].slice(0, DRIVE_LIMITS.servers);
           if (servers.length === 0) throw new Error("Name at least one file server, by its https address.");

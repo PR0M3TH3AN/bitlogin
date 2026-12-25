@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
@@ -239,9 +239,11 @@ describe("a save that fails", () => {
   const steps: [string, (a: ReturnType<typeof account>) => void, string][] = [
     ["no relay answers", (a) => (a.how.silent = true), "unread"],
     ["the server can't be reached", (a) => (a.how.servers = ["http://127.0.0.1:9"]), "unreachable"],
-    ["the server takes nothing", () => (server.closed = true), "server-refused"],
-    ["the server wants paying", () => (server.price = { invoice: "lnbc1x", proof: "p" }), "payment-needed"],
-    ["the server hands back something else", () => (server.lie = true), "server-refused"],
+    ["the server takes nothing", () => (server.closed = true), "no-fitting-server"],
+    ["the server takes pictures only", () => (server.mediaOnly = true), "no-fitting-server"],
+    ["the server takes smaller files only", () => (server.maxBytes = 5), "too-big"],
+    ["the server wants paying", () => (server.price = { invoice: "lnbc1x", proof: "p" }), "no-fitting-server"],
+    ["the server hands back something else", () => (server.lie = true), "no-fitting-server"],
     ["the day's uploads are used up", () => (server.daily = 0), "too-many-today"]
   ];
   it.each(steps)("where %s, nothing is removed and nothing is left behind", async (_name, breaks, why) => {
@@ -251,7 +253,7 @@ describe("a save that fails", () => {
     breaks(a);
     expect(await refusal(save(a.forge, "next", { base: ids.at(-1)! }))).toMatchObject({ why });
     Object.assign(a.how, { silent: false, servers: [server.url] });
-    Object.assign(server, { closed: false, price: null, lie: false, daily: null });
+    Object.assign(server, { closed: false, price: null, lie: false, daily: null, mediaOnly: false, maxBytes: 10_000_000 });
     expect(await listed(a.forge)).toEqual(before);
     expect([...server.blobs.keys()].sort()).toEqual(bytes);
   }, 30_000);
@@ -289,6 +291,58 @@ describe("where the person's files are kept", () => {
     // BitRelay goes on an empty list with their Allow, on BitLogin's own page, and never by itself here.
     expect(asked).toEqual([]);
     expect(server.requests).toEqual([]);
+  });
+});
+
+describe("several servers on the person's list", () => {
+  let second: Awaited<ReturnType<typeof startMockBlossom>>;
+  beforeEach(async () => void (second = await startMockBlossom()));
+  afterEach(() => second.close());
+  const both = () => {
+    const a = account();
+    a.how.servers = [server.url, second.url];
+    return a;
+  };
+
+  it.each<[string, () => void]>([
+    ["takes pictures only", () => (server.mediaOnly = true)],
+    ["is closed to them", () => (server.closed = true)],
+    ["wants paying", () => (server.price = { invoice: "lnbc1x", proof: "p" })],
+    ["takes smaller files only", () => (server.maxBytes = 5)],
+    ["can't hand the file back", () => (server.lie = true)],
+    ["is full, and nothing can make room", () => (server.room = 5)],
+    ["has had its day's uploads", () => (server.daily = 0)]
+  ])("where the first one %s, the next one keeps the world, and nothing is left at the first", async (_name, breaks) => {
+    const a = both();
+    breaks();
+    const steps: string[] = [];
+    const saved = await save(a.forge, "the first", {}, (at) => steps.push(at));
+    expect(saved).toMatchObject({ listed: true, servers: [new URL(second.url).host] });
+    expect([server.blobs.size, second.blobs.size]).toEqual([0, 1]);
+    expect(steps.at(-1)).toBe("listing");
+    expect(new TextDecoder().decode((await a.device().forge.get(saved.file)).bytes)).toBe("the first");
+  });
+
+  it("one that couldn't hand a file back is asked last from then on, not again at every save", async () => {
+    const a = both();
+    server.lie = true;
+    const first = await save(a.forge, "one");
+    const before = server.requests.length;
+    expect((await save(a.forge, "two", { base: first.file })).servers).toEqual([new URL(second.url).host]);
+    expect(server.requests.length).toBe(before);
+  });
+
+  it("where none takes it, the reason is the one that helps most", async () => {
+    const a = both();
+    server.mediaOnly = second.closed = true;
+    expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "no-fitting-server" });
+    second.closed = false;
+    second.room = 5;
+    expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "full" });
+    second.room = null;
+    a.how.servers = [server.url, "http://127.0.0.1:9"];
+    expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "unreachable" });
+    expect([server.blobs.size, second.blobs.size]).toEqual([0, 0]);
   });
 });
 

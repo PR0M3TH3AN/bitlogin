@@ -38,9 +38,13 @@ from; `open` the version on screen. `newest` is the version to open: it isn't al
 A save is sent, read back from the server and only then listed. `listed: false` means that the file is there and the list isn't yet: the same
 bytes again finish it, and nothing is sent twice.
 
-A refusal is `refused` with `why`: `not-allowed`, `signed-out`, `no-server`, `unreachable`, `full` (with `room`), `folders-full`, `too-many-today` and
-`slow` (with `after`, in seconds), `too-big` (with `limit`), `payment-needed`, `server-refused`, `unread`, `not-found`, `missing` and `newer` (with `files`), or
+A refusal is `refused` with `why`: `not-allowed`, `signed-out`, `no-server`, `no-fitting-server`, `unreachable`, `full` (with `room`), `folders-full`, `too-many-today` and
+`slow` (with `after`, in seconds), `too-big` (with `limit`), `server-refused`, `unread`, `not-found`, `missing` and `newer` (with `files`), or
 `unclear`: it may have been saved, so the same bytes are sent again. Without `why`, the request itself wasn't one BitLogin takes.
+
+A save goes to the first server on the person's list, and to the next where that one doesn't take it, or can't hand it back. A full one
+is first made room in, as below. Only where none is left it is refused, with the reason that helps most. `no-fitting-server`: none of them
+takes such files, as one for pictures only, or one that wants paying. Each server's day is counted by itself.
 
 ## What stays
 
@@ -62,8 +66,9 @@ worker takes the addresses from the person's own server list alone: a server the
 older version kept there either.
 
 Somebody with no server on that list reads one line more before Allow: "Your files are kept on BitRelay. You can choose another
-place under Files." Their Allow then puts BitRelay on the list; "Not now" changes nothing. A list counts as empty only where every
-relay asked has answered. Otherwise nothing is added or allowed: "Your list of servers couldn't be read. Try again." Emptied later,
+place under Files." Their Allow then puts BitRelay on the list; "Not now" changes nothing. A list counts as empty only
+where the person's own relays are known and all of them have answered, BitRelay too, and more than half of all that were asked. For an
+account made in this browser in the last half hour no relay's word is waited for. Otherwise nothing is added or allowed: "Your list of servers couldn't be read. Try again." Emptied later,
 the next save is refused with `no-server`.
 
 The site can't put a request, and the frame carries none for a guest, at an address that may have no folder, or without the person's yes.

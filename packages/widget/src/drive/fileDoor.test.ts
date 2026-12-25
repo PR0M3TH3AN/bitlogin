@@ -37,14 +37,16 @@ describe("what the signer frame carries for a site's own folder", () => {
     expect(await carryFileAsk({ method: "PUT", url: `${at}/upload`, headers: AUTH, body: new Uint8Array(3) }, fetch, true)).toEqual({ status: 413, headers: { "x-reason-code": "room-full", "x-room": "used=5;of=5" }, body: new Uint8Array([102, 117, 108, 108]) });
   });
   it("is never sent on to another address, a file that is fetched neither", async () => {
+    // Said as an answer that hands nothing over, so the next server on the list is tried; no address is told.
+    const ELSEWHERE = { status: 302, headers: {}, body: new Uint8Array(0) };
     const got: string[] = [];
     const at = await start((req, res) => {
       got.push(`${req.method} ${req.url}`);
       if (req.url === "/elsewhere") return void res.writeHead(200).end("ok");
       res.writeHead(307, { location: "/elsewhere" }).end();
     });
-    expect(await carryFileAsk({ method: "PUT", url: `${at}/upload`, headers: AUTH, body: new Uint8Array(3) }, fetch, true)).toBeNull();
-    for (const method of ["DELETE", "HEAD", "GET"]) expect(await carryFileAsk(get(`${at}/${HASH}`, { method }), fetch, true)).toBeNull();
+    expect(await carryFileAsk({ method: "PUT", url: `${at}/upload`, headers: AUTH, body: new Uint8Array(3) }, fetch, true)).toEqual(ELSEWHERE);
+    for (const method of ["DELETE", "HEAD", "GET"]) expect(await carryFileAsk(get(`${at}/${HASH}`, { method }), fetch, true)).toEqual(ELSEWHERE);
     expect(got.some((one) => one.endsWith("/elsewhere"))).toBe(false);
     expect(got).toHaveLength(4);
   });

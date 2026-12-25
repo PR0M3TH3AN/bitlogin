@@ -27,17 +27,20 @@ export interface OwnPace {
   back(server: string): Promise<void>;
   today(): Promise<OwnToday | undefined>;
 }
-interface Day extends OwnToday {
+/** Each server counts by itself; `last` is the one a file went to last. */
+interface Day {
   day: number;
-  server: string;
+  last: string;
+  servers: Record<string, OwnToday>;
 }
 const DAY_MS = 86_400_000;
 const TURN_MS = 2000;
 
 const readDay = (raw: unknown, day: number): Day | null => {
   const d = raw as Partial<Day> | null;
+  if (!d || typeof d !== "object" || d.day !== day || typeof d.last !== "string" || !d.servers || typeof d.servers !== "object") return null;
   const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-  return d && typeof d === "object" && d.day === day && whole(d.used) && whole(d.of) && typeof d.server === "string" ? { day, used: d.used, of: d.of, server: d.server } : null;
+  return { day, last: d.last, servers: Object.fromEntries(Object.entries(d.servers).filter(([, n]) => whole(n?.used) && whole(n?.of)).slice(0, 20).map(([server, n]) => [server, { used: n.used, of: n.of }])) };
 };
 
 export function createOwnPace(o: {
@@ -59,16 +62,18 @@ export function createOwnPace(o: {
       /* nothing readable: what was counted here */
     }
     const mine = here?.day === day() ? here : null;
-    return found && mine && found.server === mine.server ? { ...found, used: Math.max(found.used, mine.used) } : (found ?? mine);
+    if (!found || !mine) return found ?? mine;
+    const servers = { ...found.servers };
+    for (const [server, n] of Object.entries(mine.servers)) servers[server] = { used: Math.max(n.used, servers[server]?.used ?? 0), of: servers[server]?.of ?? n.of };
+    return { ...found, servers };
   };
   const count = async (server: string, says?: { used: number; of: number }): Promise<OwnWait | null> => {
     const was = await kept();
     const of = says ? Math.floor(says.of * OWN_PACE.share) : server === SUGGESTED_SERVER ? OWN_PACE.unsaid.bitrelay : OWN_PACE.unsaid.other;
-    // Another server counts by itself.
-    const used = was?.server === server ? was.used : 0;
+    const used = was?.servers[server]?.used ?? 0;
     if (used >= of) return { why: "too-many-today", after: Math.max(1, Math.ceil(((day() + 1) * DAY_MS - o.now()) / 1000)) };
     if ((await takeKeptCount({ store: o.store, memory, key: `${o.key}:minute`, limits: OWN_PACE.minute, outlives: false, write: true, now: o.now, locks: undefined })) !== "ok") return { why: "slow", after: 60 };
-    here = { day: day(), used: used + 1, of, server };
+    here = { day: day(), last: server, servers: { ...was?.servers, [server]: { used: used + 1, of } } };
     await o.store.set(o.key, JSON.stringify(here)).catch(() => {});
     return null;
   };
@@ -93,13 +98,14 @@ export function createOwnPace(o: {
     back: (server) =>
       inTurn(async () => {
         const was = await kept();
-        if (was?.server !== server || was.used === 0) return;
-        here = { ...was, used: was.used - 1 };
+        const had = was?.servers[server];
+        if (!was || !had?.used) return;
+        here = { ...was, servers: { ...was.servers, [server]: { ...had, used: had.used - 1 } } };
         await o.store.set(o.key, JSON.stringify(here)).catch(() => {});
       }),
     async today() {
       const now = await kept();
-      return now ? { used: now.used, of: now.of } : undefined;
+      return now?.servers[now.last];
     }
   };
 }

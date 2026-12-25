@@ -39,7 +39,7 @@ class Relay {
   /** What it does with a yes for a site: takes it, turns it down, takes it without a word, or loses it without one. */
   yeses: "takes" | "refuses" | "says nothing" | "loses" = "takes";
   /** Whether it answers when it is asked for a list of file servers. */
-  lists: "answers" | "silent" = "answers";
+  lists: "answers" | "silent" | "silent, of relays too" = "answers";
   constructor(private readonly server: WebSocketServer, private readonly asks: boolean) {
     server.on("connection", (socket) => {
       const challenge = `c-${Math.trunc(performance.now() * 1000)}`;
@@ -70,7 +70,8 @@ class Relay {
         }
         if (type === "CLOSE") return void mine.delete(a);
         const filter = b as NostrFilter;
-        if (this.lists === "silent" && filter.kinds?.includes(10063)) return;
+        if (this.lists !== "answers" && filter.kinds?.includes(10063)) return;
+        if (this.lists === "silent, of relays too" && filter.kinds?.includes(10002)) return;
         if (this.asks && filter.kinds?.includes(1059) && !((filter["#p"] as string[] | undefined) ?? []).every((p) => p === as)) {
           this.refused++;
           say("CLOSED", a, "auth-required: sign in to read your messages");
@@ -339,9 +340,9 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     for (const e of kept) expect(e.pubkey).toBe(me), expect(JSON.stringify(e)).not.toContain("forge");
   }, 60_000);
 
-  const signedUp = async () => {
+  const signedUp = async (/** Brought in with their own key, as somebody who was on Nostr before. */ key?: Uint8Array) => {
     const w = await worker([other, ...more]);
-    const made = await w.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7" });
+    const made = await w.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", ...(key ? { importKey: bytesToHex(key) } : {}) });
     expect(made.error ?? "").toBe("");
     return w;
   };
@@ -358,25 +359,56 @@ describe("a comment straight to the person's agents, through BitLogin's own work
   }, 60_000);
 
   const lists = () => [other, ...more].flatMap((r) => r.events).filter((e) => e.kind === 10063);
+  const allowFor = (w: Awaited<ReturnType<typeof signedUp>>) => async (bitrelay?: boolean) => (await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", ...(bitrelay ? { bitrelay } : {}) })).result;
+  const onNow = async (w: Awaited<ReturnType<typeof signedUp>>) => ((await w.ask("siteYesList")).result as { files: { on: boolean }[] }).files[0]!.on;
+  const UNREAD = { ok: false, accepted: 0, of: 3, servers: "unread" };
+  const sure = async (w: Awaited<ReturnType<typeof signedUp>>) => (await w.ask("blossomServers", { surely: true })).result;
   it("a folder is allowed only where files have a place: BitRelay goes on an empty list once the person read that, and nowhere else", async () => {
-    const w = await signedUp();
-    const allow = async (bitrelay?: boolean) => (await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", ...(bitrelay ? { bitrelay } : {}) })).result;
-    const on = async () => ((await w.ask("siteYesList")).result as { files: { on: boolean }[] }).files[0]!.on;
+    const w = await signedUp(generatePrivateKey());
+    const allow = allowFor(w);
     // Not read that yet: nothing is written, and nothing is allowed.
     expect(await allow()).toEqual({ ok: false, accepted: 0, of: 3, servers: "none" });
-    expect((await w.ask("blossomServers")).result).toMatchObject({ mine: [], sure: true });
-    // One relay doesn't answer: their list may be there, so it isn't taken for empty.
-    more[1]!.lists = "silent";
-    expect((await w.ask("blossomServers")).result).toMatchObject({ mine: [], sure: false });
-    expect(await allow(true)).toEqual({ ok: false, accepted: 0, of: 3, servers: "unread" });
-    expect(await on()).toBe(false);
+    expect(await sure(w)).toMatchObject({ mine: [], sure: true });
+    // Half and more of the relays don't answer: their list may be there, so it isn't taken for empty.
+    for (const r of more) r.lists = "silent";
+    expect(await sure(w)).toMatchObject({ mine: [], sure: false });
+    expect(await allow(true)).toEqual(UNREAD);
+    // Which relays are theirs couldn't be read: that isn't the same as none.
+    for (const r of [other, ...more]) r.lists = "answers";
+    for (const r of more) r.lists = "silent, of relays too";
+    expect(await allow(true)).toEqual(UNREAD);
+    expect(await onNow(w)).toBe(false);
     expect(lists()).toEqual([]);
-    more[1]!.lists = "answers";
+    // One of the others alone is silent, and none of theirs: that is no reason to wait.
+    more[0]!.lists = "answers";
     expect(await allow(true)).toMatchObject({ ok: true });
-    expect(await on()).toBe(true);
+    expect(await onNow(w)).toBe(true);
     expect(lists().length).toBeGreaterThan(0);
     for (const list of lists()) expect(list.tags).toEqual([["server", "https://blossom.bitblocks.network"]]);
-  }, 60_000);
+  }, 90_000);
+
+  it("one of the person's own relays that is silent may hold their list: nothing is added until it answers", async () => {
+    const key = generatePrivateKey();
+    other.put(new NostrSigner(key).signEvent({ kind: 10002, created_at: now() - 100, tags: [["r", BITRELAY]], content: "" }));
+    const w = await signedUp(key);
+    const allow = allowFor(w);
+    bitrelay.lists = "silent";
+    expect(await allow(true)).toMatchObject({ ok: false, accepted: 0, servers: "unread" });
+    expect(lists()).toEqual([]);
+    bitrelay.lists = "answers";
+    expect(await allow(true)).toMatchObject({ ok: true });
+  }, 90_000);
+
+  it("an account made here a moment ago waits for no relay's word that it has no list, and what it chose since still counts", async () => {
+    const w = await signedUp();
+    for (const r of more) r.lists = "silent, of relays too";
+    expect(await sure(w)).toMatchObject({ mine: [], sure: true });
+    const files = await signedUp();
+    for (const r of more) r.lists = "answers";
+    expect((await files.ask("blossomSetServers", { servers: ["https://files.example.org"] })).error ?? "").toBe("");
+    expect(await allowFor(files)(true)).toMatchObject({ ok: true });
+    expect(new Set(lists().map((e) => e.tags[0]![1]))).toEqual(new Set(["https://files.example.org"]));
+  }, 90_000);
 
   it("a list of their own is left as it is, even where BitRelay was offered and a relay is silent", async () => {
     const w = await signedUp();
