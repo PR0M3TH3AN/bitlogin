@@ -1108,7 +1108,13 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   if (slot === undefined && isInHand(cached)) {
     wipe(cached.everydayPrivateKey);
     if (cached.connectionVaultRoot) wipe(cached.connectionVaultRoot);
-    return { restored: true, everydayPublicKey: session.signer!.getPublicKey(), accountId: cached.accountId, everydayKeyDerived: session.everydayKeyDerived };
+    return {
+      restored: true,
+      everydayPublicKey: session.signer!.getPublicKey(),
+      ...(cached.unsavedWords ? { wordsUnsaved: true as const } : {}),
+      accountId: cached.accountId,
+      everydayKeyDerived: session.everydayKeyDerived
+    };
   }
   clearSession();
   session.signer = new NostrSigner(cached.everydayPrivateKey);

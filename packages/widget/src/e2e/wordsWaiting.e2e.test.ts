@@ -152,6 +152,18 @@ describe("a new account's 12 words, until the person says they have them", () =>
     await locked.did("accountsRemove", { pubkey: first.everydayPublicKey });
   }, 120_000);
 
+  it("are said to be waiting also where the page's first look comes right behind the sign-in", async () => {
+    const here = await browser();
+    const page = await open(here);
+    const loginName = `words-${crypto.randomUUID().slice(0, 8)}`;
+    await page.did("register", { loginName, password: PASSWORD });
+    const [, look] = await Promise.all([page.did("login", { loginName, password: PASSWORD }), page.did("restoreSession")]);
+    expect(look).toMatchObject({ restored: true, wordsUnsaved: true });
+    expect(saidOpenly(here)).toBe(true);
+    await page.did("wordsSaved");
+    expect(await page.did("restoreSession")).not.toHaveProperty("wordsUnsaved");
+  }, 90_000);
+
   it("are still there after signing in again with the password, and leave this browser with a sign-out", async () => {
     const here = await browser();
     const page = await open(here);
