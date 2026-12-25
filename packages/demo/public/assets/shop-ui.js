@@ -206,8 +206,9 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   resize      tell a client the size this would like
  *   request     { site, listing }: the site that asked, and the listing's coordinate
  *   done        ({ receipt, delivery? } | null), once
- *   openWallet  (back) => void: the person asked for their wallet, to add sats. The site isn't answered: `back` brings
- *               them to this purchase again, asked afresh, and `done` is still called once, at its end
+ *   openWallet  (back, { title, parts? }) => void: the person asked for their wallet, to add what is missing for these
+ *               parts. The site isn't answered: `back` brings them to this purchase again, asked afresh, and `done` is
+ *               still called once, at its end
  *   again       () => void: "Try again" was pressed. Without it, the same worker is asked again
  *   active      () => boolean: whether this purchase is still the one on screen. Not: it writes nothing there
  *   paying      (on, order?) => void: money is about to go, for this order; then that it is over, with the order again
@@ -215,7 +216,7 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   settling    (work) => work: each payment the wallet makes, so that it is seen through after this stops waiting
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work, client: shownBy = "" }, lookedAtService = false) {
+export async function openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work, client: shownBy = "" }, lookedAtService = false, fromWallet = false, /** { order, key, client, asked, came }: what this purchase was quoted before the person went to their wallet. */ quotedBefore = null) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
@@ -397,6 +398,8 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     if (!pretend) {
       wallet = lib.createEcashWallet(worker.ecash);
       await wallet.open();
+      // Back from the wallet: sats paid for there may still be on their way in. Waited for a moment, and no longer.
+      if (fromWallet) await Promise.race([wallet.mended().catch(() => {}), new Promise((ready) => setTimeout(ready, 4000))]);
     }
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
@@ -404,6 +407,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
     begunBefore = !!open;
     let plan = null;
+    const before = lib.goesOn(quotedBefore, listing.priceSats);
     let known = { paid: [], open: [] };
     try {
       if (open) {
@@ -420,17 +424,22 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
         begunBefore = false;
       }
       // One begun elsewhere, with money in it, is finished here and never paid for twice.
-      plan ??= await client.resume(listing);
+      plan ??= await client.resume(listing, undefined, undefined, before?.order);
+      // Back from the wallet: the order this purchase was quoted before goes on, with new invoices where the old ran
+      // out. A seller sees each order that was ever quoted, so no second one is made. Nothing was paid on it: an order
+      // is kept with the account before that. Where it can't go on, there is a new one.
+      plan ??= before ? await client.refresh(listing, before.order).catch(() => null) : null;
     } catch (err) {
       if (err?.code !== "withdrawn") throw err;
       // It can't be finished. Said plainly, with what went: nothing here pretends otherwise.
       if (open) await worker.pay.dropOrder(open.order).catch(() => null);
       return stop(`${open?.title || listing.title} was withdrawn by its seller, and can't be finished. Anything you paid toward it went to the seller or to ${host(listing.service.endpoint)}, and can't be taken back from here: ask the seller.`);
     }
-    const key = open?.key ?? lib.newOrderKey();
+    const same = !open && !!plan && plan.order === before?.order;
+    const key = open?.key ?? (same ? before.key : lib.newOrderKey());
     // Who the client is, for a listing that shares its price with one: the page showing this panel, by the key its
     // own /.well-known/nswp.json names. Never a world's word. Decided before the first quote, and kept with the order.
-    const clientKey = !listing.shared ? "" : open ? open.client : shownBy ? (await lib.readWorld(shownBy, { local })).share : "";
+    const clientKey = !listing.shared ? "" : open ? open.client : same ? before.client : shownBy ? (await lib.readWorld(shownBy, { local })).share : "";
     plan ??= await client.quote(listing, key, clientKey);
     // The plan is held to what the seller wrote: an ordinary listing has no shares in it, and a shared one is divided
     // here by the rule and must match. Anything else is refused before a word of it is shown.
@@ -445,16 +454,23 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     let fees = 0;
     if (!pretend && wallet.state().mints.length > 0) {
       for (const leg of due) {
-        const quoted = await wallet.quote(leg.invoice);
+        // Every part from one mint: the one the first is quoted at.
+        const quoted = await wallet.quote(leg.invoice, [...quotes.values()][0]?.mint);
         if (quoted.amount !== leg.sats) return stop("The seller's service answered with a payment plan that doesn't match what was asked. Nothing was spent.");
         quotes.set(leg.hash, quoted);
         fees += quoted.feeReserve;
       }
     }
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
-    const have = pretend ? 0 : wallet.balance();
-    const waits = pretend ? 0 : wallet.waiting();
     const mint = quotes.size ? [...quotes.values()][0].mint : "";
+    // What the mint takes for itself, where it does: a part is paid only if that is there too.
+    const mintFees = mint ? await wallet.mintFees(mint, due.map((leg) => leg.sats)) : 0;
+    const routing = fees;
+    fees += mintFees;
+    // Of the mint that pays, and of no other: sats at another one can't be used for it.
+    const have = mint ? wallet.balance(mint) : 0;
+    const waits = mint ? wallet.waiting(mint) : 0;
+    const elsewhere = pretend ? 0 : wallet.balance() - have;
     const line = (label, value) => {
       const row = document.createElement("div");
       const dt = document.createElement("dt");
@@ -512,7 +528,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-lines").replaceChildren(
       ...(owed === 0 ? [] : [pays]),
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
-      ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Routing fees, at most", sats(fees)), line("From", host(mint)), line("You hold", sats(have))] : [])
+      ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Routing fees, at most", sats(routing)), ...(mintFees ? [line("The mint's own fees, at most", sats(mintFees))] : []), line("From", host(mint)), line(elsewhere ? "You hold there" : "You hold", sats(have))] : [])
     );
     $("shop-fees").hidden = pretend || fees === 0;
     $("shop-fees").textContent = `and at most ${fees.toLocaleString()} in fees`;
@@ -520,8 +536,23 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-lasts").textContent = listing.termSeconds ? `It lasts ${span(listing.termSeconds)}.` : "The receipt says how long it lasts.";
     // With every part paid there is nothing to quote and nothing to hold: it is only finished.
     const short = !pretend && owed > 0 && (quotes.size === 0 || have - waits < owed + fees);
-    $("shop-short").hidden = !short;
-    $("shop-short").textContent = !short ? "" : quotes.size === 0 ? "You have no ecash wallet yet. Open your wallet, add sats, then ask again." : have >= owed + fees ? `This needs up to ${sats(owed + fees)}. Of the ${have.toLocaleString()} you hold, ${waits.toLocaleString()} wait on an earlier payment. Ask again once that is settled.` : `This needs up to ${sats(owed + fees)}, and you hold ${sats(have)}. Open your wallet, add sats, then ask again.`;
+    // Back from the wallet, and it isn't the sum they went for: said, whether or not they hold enough for it.
+    const came = { price: plan.totalSats, most: quotes.size ? owed + fees : null };
+    const changed = lib.changedWords(quotedBefore?.came, came);
+    $("shop-short").hidden = !short && !changed;
+    // Enough is there, and some of it waits on an earlier payment: adding more isn't what is needed.
+    const onlyWaits = short && quotes.size > 0 && have >= owed + fees;
+    // What is missing, in numbers, and first: in a small frame the longest words don't all fit. "Add sats" opens with it filled in, worked out again there from the mint's own answer.
+    const parts = due.map((leg) => ({ invoice: leg.invoice, sats: leg.sats }));
+    const missing = !short || onlyWaits ? null : quotes.size ? owed + fees - (have - waits) : null;
+    $("shop-short").textContent = !short
+      ? changed
+      : onlyWaits
+        ? `This needs up to ${sats(owed + fees)}. Of the ${have.toLocaleString()} you hold${elsewhere ? " there" : ""}, ${waits.toLocaleString()} wait on an earlier payment. Ask again once that is settled.`
+        : missing === null
+          ? // No mint, so what sending costs isn't known: no sum is guessed here that the next page then changes.
+            `You have no ecash wallet yet. Press "Add sats" to start one. This needs ${sats(owed)} and a little more for fees, and the exact sum is filled in there. Then you come back here.`
+          : `${missing === 1 ? "1 sat is" : `${missing.toLocaleString()} sats are`} missing. With fees this needs up to ${sats(owed + fees)}, and you hold ${sats(have)}${elsewhere ? ` at ${host(mint)}` : ""}.${waits ? ` ${waits.toLocaleString()} of them wait on an earlier payment.` : ""}${changed ? ` ${changed}` : ""}`;
     // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
     const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;
@@ -532,6 +563,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // Nothing can be un-bought once every part is paid.
     $("shop-no").textContent = owed === 0 ? "Not now" : "Don't buy";
     $("shop-wallet").hidden = !short;
+    $("shop-wallet").textContent = onlyWaits ? "Open my wallet" : "Add sats";
     show("confirm");
     resize("tall");
     fitFoot();
@@ -545,7 +577,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, lookedAtService));
+      openWallet(() => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, lookedAtService, true, { order: plan.order, key, client: clientKey, asked: listing.priceSats, came }), { title: listing.title, ...(onlyWaits ? {} : { parts }) });
     };
     const say = (text) => {
       $("shop-short").textContent = text;
@@ -647,12 +679,14 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
   }
 }
 
+/** How many things with no name are looked up at one opening of Purchases. The rest are at the next. */
+const NAMES_MOST = 12;
 /** Paid orders asked for by themselves since this page was loaded: each once. After that it is the person's press. */
 const askedAlone = new Set();
 /** Which opening of Purchases is on screen: an earlier one draws nothing. */
 let libraryTurn = 0;
 /** What the person has bought, opened on its own from the account page. */
-export async function openLibrary({ worker, pubkey, resize, me, done, active, paying, hold, settling }) {
+export async function openLibrary({ worker, pubkey, resize, me, done, active, paying, hold, settling, openWallet }) {
   const turn = ++libraryTurn;
   const here = () => turn === libraryTurn && (!active || active());
   $("library").hidden = false;
@@ -762,10 +796,10 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       go.onclick = () => {
         libraryTurn++;
         $("library").hidden = true;
-        void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, me, active, paying, hold, settling, done: () => {
+        void openShop({ worker, pubkey, resize, request: { site: "", listing: order.listing }, me, active, paying, hold, settling, openWallet, done: () => {
           paying?.(false);
           if (active && !active()) return;
-          void openLibrary({ worker, pubkey, resize, me, done, active, paying, hold, settling });
+          void openLibrary({ worker, pubkey, resize, me, done, active, paying, hold, settling, openWallet });
         } });
       };
       row.append(what, go);
@@ -792,6 +826,18 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       if (!here()) continue;
       drawOpen(left);
       drawList(mine, status, asked, false);
+    }
+    // Something bought elsewhere is found with no name: its seller's own listing is asked for one, and it is kept with it.
+    const relays = new Map();
+    for (const { receipt, via } of mine.receipts.filter((item) => !item.title).slice(0, NAMES_MOST)) {
+      if (!here()) return;
+      const service = servicesKnown().find((one) => one.pubkey === receipt.service);
+      if (service && !relays.has(service)) relays.set(service, (await lib.createUnlockClient(service, keys).policy().catch(() => null))?.relays ?? []);
+      const found = await worker.pay.listing(receipt.listing, [...testRelays(), ...(relays.get(service) ?? [])]).catch(() => null);
+      const title = lib.nameOfListing(found?.event, receipt.listing);
+      if (!title || !(await worker.pay.keep([{ event: receipt.event, title, via }]).catch(() => null))) continue;
+      mine = await keptFrom(worker, pubkey, worker.pay.receiptsPeek()).catch(() => mine);
+      if (here()) drawList(mine, status, asked, false);
     }
   } catch (err) {
     console.error("bitlogin: purchases couldn't be opened:", err);

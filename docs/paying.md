@@ -233,8 +233,6 @@ it, which a `buy` or opening Purchases does.
   connection, a visitor's own issuers, refunds in the interface.
 - **The floor's screen** is not in a browser test: the rule is tested, the
   words that say it are not.
-- **Buying with no ecash wallet** stops with "Open my wallet". The
-  purchase is asked for again from the site afterwards.
 - **LUD-06's check of the invoice's description** against the address's
   metadata is not made. The amount is checked, which is what stops an
   overcharge. Left so on purpose (2026-12-09): the invoice comes from the same
@@ -544,3 +542,25 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
   for the foot, the foot doesn't stay, and Pay says to make the window larger.
 - **For a page that shows the panel (PY15):** a `max-height` on BitLogin's frame is enough. Give it at least 200 px. The
   panel goes on asking for the height of all its content.
+
+## PY18. Too few sats: "Add sats" knows what is missing (2026-12-24)
+
+- **Where the wallet holds too little, the question says how much is missing** and offers "Add sats" in place of Pay. The
+  site isn't answered meanwhile.
+- **The wallet opens on "Add sats" with that sum filled in:** the parts still to be paid, the most their routing can cost,
+  and what the mint takes for itself (NUT-02), less what that mint holds free. It is worked out there from the mint's own
+  answer, and again for another mint where one is chosen. The person may change it. What is left over stays theirs.
+- **With no wallet yet** a mint is chosen first. Until then nobody knows what sending costs, so the question names the price
+  and "a little more for fees", and no sum. The exact one is filled in once the mint is chosen. Where a mint doesn't
+  answer, the wallet guesses rather too much, and says "about".
+- **It stays one order.** The seller sees every order that was ever quoted, so on the way back the service is asked for the
+  same one again. An invoice that ran out meanwhile is replaced on it. Only where that can't be done, or the seller asks another price by then, is a new one made.
+  Where the price or the fees went up, or the seller changed the price, the question says both sums; otherwise nothing.
+- **Once the sats have arrived, the purchase comes back by itself,** read afresh: the plan, the mint's quotes and what is
+  held. Nothing is paid without the press on Pay. The wallet's way back says "Back to what you're buying".
+- **Only the mint that pays is counted.** Every part is paid from one mint, so sats at another can't be used for it.
+- Something bought elsewhere is found through its service with no name. Purchases reads it from the seller's own signed
+  listing, withdrawn or not, and keeps it with the receipt.
+- The sum is `whatIsMissing` in `packages/widget/src/pay/missing.ts`.
+- **On a phone, "Open a wallet app"** stands above "Copy invoice": an ordinary `lightning:` link, for a wallet on the same phone.
+  Not on a computer and not in a headset.

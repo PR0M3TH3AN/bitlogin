@@ -356,13 +356,18 @@ export function createVrHandler(deps: {
     const quotes = new Map<string, PayQuote>();
     let fees = 0;
     for (const leg of due) {
-      const quoted = await w.quote(leg.invoice);
+      // Every part from one mint: the one the first is quoted at.
+      const quoted = await w.quote(leg.invoice, [...quotes.values()][0]?.mint);
       if (quoted.amount !== leg.sats) return refuse(id, "The seller's service answered with a payment plan that doesn't match what was asked. Nothing was spent.");
       quotes.set(leg.hash, quoted);
       fees += quoted.feeReserve;
     }
     const owed = due.reduce((sum, leg) => sum + leg.sats, 0);
-    if (w.balance() < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(w.balance())}. Add sats, then ask again.`);
+    const mint = [...quotes.values()][0]?.mint;
+    // What the mint takes for itself, and what that mint holds free: sats at another one can't be used for it.
+    if (mint) fees += await w.mintFees(mint, due.map((leg) => leg.sats));
+    const free = mint ? w.free(mint) : 0;
+    if (owed > 0 && free < owed + fees) return refuse(id, `This needs up to ${sats(owed + fees)}, and you hold ${sats(free)}${w.balance() > free ? ` that ${host(mint!)} can use for it` : ""}. Add sats, then ask again.`);
     const seller = await h.pay.profile(listing.seller).catch(() => ({ name: "" }));
     const c = { what: "buy" as const, id, listing, plan, client, key, quotes, ...(heldElsewhere ? { held: true as const } : {}), ...(open ? { begun: true as const, paid: known.paid } : {}) };
     return deps.say({
@@ -378,7 +383,7 @@ export function createVrHandler(deps: {
       total: plan.totalSats,
       fee: fees,
       service: host(listing.service.endpoint),
-      mint: host([...quotes.values()][0]?.mint ?? ""),
+      mint: host(mint ?? ""),
       lasts: listing.termSeconds ?? 0,
       lines: plan.legs.map((leg) => ({ role: leg.role, sats: leg.sats, paid: leg.status === "settled", ...(leg.label ? { label: leg.label } : {}) }))
     } as SignerReply);
