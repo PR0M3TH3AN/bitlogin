@@ -49,6 +49,9 @@ export const unclear = (what: Asked["what"]) => ({ why: "unclear" as const, ...(
 /** Whether this question holds up the next one. One nobody was shown, or whose window was closed, doesn't. */
 export const holdsUp = (q: Standing | null): boolean => !!q && KEPT.includes(q.what) && isShown(q);
 
+/** Until when a payment for it may begin, by this computer's clock: its window is told, so that it offers none after. */
+export const payBy = (q: Standing | null): number | null => (q && MONEY.includes(q.what) ? q.at + BEGIN_WITHIN_MS : null);
+
 /** Whether a payment for it may begin now: only from the window it was shown in, and while the page still waits. */
 export const mayBegin = (q: Standing | null, from: unknown, now: number): boolean => !!q && q.shownIn === from && now - q.at <= BEGIN_WITHIN_MS;
 

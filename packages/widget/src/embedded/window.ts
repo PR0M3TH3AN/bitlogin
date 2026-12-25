@@ -10,7 +10,7 @@
  * origin is delivered to nothing else, so a site posing as the signer hears
  * nothing; and with no signer found, there is nothing to allow.
  */
-import { BEGIN_WAIT_MS } from "./openAsk.js";
+import { BEGIN_WAIT_MS, BEGIN_WITHIN_MS } from "./openAsk.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { handoffMessage, readHandoffMessage, type Asked, type HowItStands } from "./policy.js";
@@ -107,6 +107,11 @@ export interface FoundSigner {
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
   answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  /**
+   * Until when `begin` can still answer "stands", by `Date.now()`: after it the page has stopped waiting, and no payment
+   * may be offered. Never where the signer is one from before `begin`.
+   */
+  readonly payBy: number;
   /** How this question stands here, told to its signer when it asks. A panel is kept after its question was put away. */
   onHowItStands(say: () => HowItStands): void;
   /**
@@ -360,6 +365,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         onHowItStands(say) {
           howItStands = say;
         },
+        payBy: !msg.begins ? Infinity : Math.min(msg.payBy ?? Infinity, Date.now() + BEGIN_WITHIN_MS),
         async begin() {
           // A signer from before this was asked: as it always was.
           if (!msg.begins) return "stands";

@@ -8,7 +8,7 @@ import { ecashFunding } from "../worker/ecashFunding.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
 import { startMockMint, type MockMint, type MockMintOptions } from "../ecash/mockMint.js";
-import { changedWords, goesOn, guessCosts, whatIsMissing } from "./missing.js";
+import { changedWords, goesOn, guessCosts, lateWords, whatIsMissing } from "./missing.js";
 
 const mints: MockMint[] = [];
 afterEach(async () => {
@@ -110,6 +110,11 @@ describe("back at a purchase whose sum changed", () => {
     expect(goesOn(before, 1000)).toBe(before);
     for (const now of [999, 1001]) expect(goesOn(before, now)).toBeNull();
     expect(goesOn(null, 1000)).toBeNull();
+  });
+
+  it("once the site has stopped waiting: what to do, and that the sats are here only where some came", () => {
+    expect(lateWords(true)).toBe("Your sats are here. The site has stopped waiting, so go back to it and press Buy again.");
+    expect(lateWords(false)).toBe("The site has stopped waiting, so nothing was paid just now. Go back to it and press Buy again.");
   });
 
   it("says both sums, and says nothing where there is nothing to say", () => {

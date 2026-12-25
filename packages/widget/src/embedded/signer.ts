@@ -27,7 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
-import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
+import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, payBy, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
 import { isListAsked } from "./guests.js";
@@ -1267,7 +1267,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           void howItStands().then((how) => how === null && pending === was && dropPending());
         }
         if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, shownAs: msg.nonce });
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey, ...(payBy(standing()) ? { payBy: payBy(standing())! } : {}) } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }

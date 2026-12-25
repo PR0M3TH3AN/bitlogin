@@ -487,6 +487,92 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 300_000);
 
+  it("once the site has stopped waiting, Pay goes away by itself; and back from \"Add sats\" too late, the sats are here and nothing is asked of the shop", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await made(context);
+      await fundWallet(context, mint, 1000);
+      const lamp = shop.listing({ d: "a-lamp-too-late", priceSats: 500, title: "A lamp" });
+      const chair = shop.listing({ d: "a-chair-too-late", priceSats: 1000, title: "A chair" });
+      await publish(lamp.event);
+      await publish(chair.event);
+      const at = await freshWorld();
+      await page.evaluate((to) => (window as any).goTo(to), at);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+      const panel = page.frameLocator("#panel");
+      const heard = (id: string) => inWorld().evaluate((i) => (window as any).heard.filter((m: any) => m.id === i).map((m: any) => m.t), id);
+      const ask = async (id: string, listing: string) => {
+        await inWorld().evaluate(({ i, l }) => (window as any).ask(i, { t: "buy", listing: l }), { i: id, l: listing });
+        await expect.poll(() => heard(id), { timeout: 30_000 }).toEqual(["asking"]);
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+      };
+      /** The panel's clock, five minutes on from the true one, or true again. Its timers run as ever. */
+      const clock = (ahead: number) =>
+        page.frames().find((f) => new URL(f.url()).pathname === "/connect/panel/")!.evaluate((ms) => {
+          const w = window as any;
+          w.trueNow ??= Date.now.bind(Date);
+          Date.now = () => w.trueNow() + ms;
+        }, ahead);
+      const picture = async (name: string) => SHOTS && (await page.locator("#panel").screenshot({ path: join(SHOTS, `too-late-${name}.png`) }));
+      const ends = async (words: string) => {
+        await panel.locator("#shop-done", { hasText: words }).waitFor({ state: "visible", timeout: 30_000 });
+        expect(await panel.locator("#shop-done").textContent()).toBe(words);
+        expect([await panel.locator("#shop-yes").isVisible(), await panel.locator("#shop-again").isVisible(), await panel.locator("#shop-close").isVisible()]).toEqual([false, false, true]);
+      };
+
+      // ---- Read for too long: no press, and Pay goes.
+      await ask("read", lamp.coordinate);
+      await panel.locator("#shop-yes", { hasText: "Pay 500 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+      await clock(5 * 60_000);
+      await ends("The site has stopped waiting, so nothing was paid just now. Go back to it and press Buy again.");
+      await picture("read");
+      await panel.locator("#shop-close").click();
+      await expect.poll(() => heard("read"), { timeout: 30_000 }).toEqual(["asking", "refused"]);
+      await clock(0);
+      await page.evaluate(() => (window as any).hidePanel());
+
+      // ---- Too long at the wallet: the sats arrive, and the shop isn't asked again.
+      await ask("added", chair.coordinate);
+      const add = panel.locator("#shop-wallet");
+      await add.waitFor({ state: "visible", timeout: 60_000 });
+      await page.waitForTimeout(1000);
+      await add.click();
+      await expect.poll(() => panel.locator("#ecash-fund-amount").inputValue(), { timeout: 30_000 }).toBe("12");
+      await panel.locator('#ecash-fund-form button[type="submit"]').click();
+      await panel.locator("#ecash-qr svg").waitFor();
+      const before = JSON.stringify([...shop.orders.values()]);
+      await clock(5 * 60_000);
+      mint.payAllFunding();
+      await ends("Your sats are here. The site has stopped waiting, so go back to it and press Buy again.");
+      await picture("added");
+      expect(JSON.stringify([...shop.orders.values()]), "nothing was asked of the shop").toBe(before);
+      expect(mint.paid, "nothing was paid").toEqual([]);
+      await panel.locator("#shop-close").click();
+      await expect.poll(() => heard("added"), { timeout: 30_000 }).toEqual(["asking", "refused"]);
+      await clock(0);
+      await page.evaluate(() => (window as any).hidePanel());
+
+      // ---- Asked again: the sats are there, and it is bought.
+      await ask("again", chair.coordinate);
+      await panel.locator("#shop-yes", { hasText: "Pay 1,000 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+      await page.waitForTimeout(1200);
+      await panel.locator("#shop-yes").click();
+      await expect.poll(() => heard("again"), { timeout: 90_000 }).toEqual(["asking", "bought"]);
+      expect(mint.paid).toHaveLength(2);
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   it("\"Add sats\" on a phone: the invoice opens in a wallet app there; on a computer only the code and the copy are offered", async () => {
     const mint = await startMockMint();
     const browser = await playwright!.chromium.launch({ channel: "chromium" });

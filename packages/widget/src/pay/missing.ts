@@ -75,3 +75,7 @@ export function changedWords(before: CameTo | null | undefined, now: CameTo): st
   if (before.most !== null && now.most !== null && now.most > before.most) return `The fees changed while you were away: with them it was up to ${sats(before.most)}, and is up to ${sats(now.most)} now.`;
   return "";
 }
+
+/** What a purchase says once its site has stopped waiting: in place of Pay, which could do nothing any more. */
+export const lateWords = (added: boolean): string =>
+  added ? "Your sats are here. The site has stopped waiting, so go back to it and press Buy again." : "The site has stopped waiting, so nothing was paid just now. Go back to it and press Buy again.";

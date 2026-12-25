@@ -705,7 +705,7 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
           if (request) return void goOn();
           if (!stillHere()) return;
           // Back to the purchase, which reads what is held afresh. Nothing is paid there without a press.
-          if (buying?.parts) return finish();
+          if (buying?.parts) return finish({ added: true });
           // Said below, as added: not a second time as arrived.
           wallet.arrived();
           arrivedLine = "";
