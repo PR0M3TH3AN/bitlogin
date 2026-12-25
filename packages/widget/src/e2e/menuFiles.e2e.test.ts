@@ -69,7 +69,8 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
     await page.setViewportSize(SIZES.menu);
   };
   /** What the page would answer BitBrowser: read from the page's own module. */
-  const holds = (page: Page) => page.evaluate(async () => ((await import(new URL("../assets/holds.js", location.href).href)) as { holds(): string }).holds());
+  // As text: written as a function, its import would be rewritten here before it reached the page.
+  const holds = (page: Page) => page.evaluate<string>(`import(new URL("../assets/holds.js", location.href).href).then((m) => m.holds())`);
   /** The browser's own Back, and what its history holds after it: no step may be added by the page on the way. */
   const back = async (page: Page) => {
     const devtools = await page.context().newCDPSession(page);

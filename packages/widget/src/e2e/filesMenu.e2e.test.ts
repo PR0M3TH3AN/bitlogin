@@ -22,7 +22,7 @@ it.skipIf(!existsSync(chromium.executablePath()))("navigates Files without sendi
         contentType: "application/javascript",
         body: "export const createFiles = store => store, sizeWords = n => n + ' B';"
       });
-      if (/^\/assets\/(files-ui|files-menu|page-actions|profile-editor)\.js$/u.test(path))
+      if (/^\/assets\/(files-ui|files-menu|page-actions|profile-editor|holds|menu-steps)\.js$/u.test(path))
         return route.fulfill({ path: join(root, path), contentType: "application/javascript" });
       errors.push(path);
       return route.abort();
