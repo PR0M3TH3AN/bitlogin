@@ -60,6 +60,8 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
   });
 
   const shots = async (page: Page, name: string) => {
+    // The pointer rests where nothing lights up under it.
+    if (SHOTS) await page.mouse.move(0, 0);
     for (const [size, box] of Object.entries(SIZES)) {
       await page.setViewportSize(box);
       // Nothing beside or under the surface: it is filled, and only parts of it scroll.
