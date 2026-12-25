@@ -1,9 +1,12 @@
 /** Request/response envelope for the main-thread <-> crypto-worker RPC channel. */
+import type { RelaySent } from "./worldSends.js";
 import type { NostrEvent, NostrTag } from "@bitlogin/core/nostr";
 import type { RebroadcastResult, RecoveryExportFile, ReplicaHealthResult } from "@bitlogin/core/account";
 import type { AppPermissions } from "../embedded/permissions.js";
 import type { PairOffer } from "../embedded/pair.js";
 import type { Profile } from "../embedded/profile.js";
+import type { SessionsForWorld } from "../embedded/agents.js";
+import type { CommentState, SendRefusal } from "./agentsLine.js";
 import type { WorldMore } from "../embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "../embedded/messages.js";
 import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./sessionsRelay.js";
@@ -309,6 +312,11 @@ export interface WorldSavePayload {
 export interface WorldFindPayload {
   slot: string;
 }
+export interface RelayPublishPayload {
+  /** A record this session signed for its site, as the page handed it back. Checked whole by the worker. */
+  event: unknown;
+}
+
 export interface WorldOpenPayload {
   event: unknown;
 }
@@ -641,7 +649,12 @@ export interface Nip46NostrconnectAwaitResult {
  * carry the information -- the signer's interactive-approval URL arrives in
  * the middle of a still-pending connect call.
  */
+/** Why nothing was done for a world's comment. "unread": what it needs couldn't be read now, which is never a no. */
+export type AgentsRefusal = SendRefusal | "not-allowed" | "slow";
+
 export type WorkerNotification =
+  /** What a world was told of the person's agents, or of a comment it sent, has changed. Says nothing else. */
+  | { notify: "agents-changed" }
   | { notify: "nip46-auth-url"; url: string }
   /** Locked in another frame, through the lock-keeper (lockKeeper.ts): locked here too. */
   | { notify: "locked" }
@@ -858,6 +871,7 @@ export type WorkerActionMap = {
   worldSave: [WorldSavePayload, NostrEvent];
   worldFind: [WorldFindPayload, { d: string }];
   worldOpen: [WorldOpenPayload, WorldOpenResult];
+  relayPublish: [RelayPublishPayload, RelaySent];
   worldFollow: [WorldFollowPayload, NostrEvent];
   worldBagAdd: [WorldBagAddPayload, WorldBagAddResult];
   worldScore: [WorldScorePayload, NostrEvent];
@@ -871,6 +885,15 @@ export type WorkerActionMap = {
   sessionsSeal: [SessionsSealPayload, { message: SessionsMessage; seals: [NostrEvent, NostrEvent] }];
   sessionsOpen: [SessionsOpenPayload, { message: SessionsMessage } | { refused: OpenRefusal }];
   /** BitLogin's own account page only: the sessions relay set, or none. */
+  /** A comment straight to the person's agents (embedded/agents.ts): for the one site this signer serves, at the yes kept with the account. */
+  agentsSessions: [Record<string, never>, SessionsForWorld | { refused: AgentsRefusal }];
+  agentsComment: [{ to: string; comment: unknown; points?: number }, CommentState | { refused: AgentsRefusal }];
+  agentsComments: [{ ids: string[] }, { comments: CommentState[] } | { refused: AgentsRefusal }];
+  /** Whether that yes stands. `fresh`: relays are asked now. */
+  agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
+  siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }];
+  siteYesSet: [{ site: string; on: boolean }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true }];
   sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
   sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];
   driveLoad: [Record<string, never>, DriveState];

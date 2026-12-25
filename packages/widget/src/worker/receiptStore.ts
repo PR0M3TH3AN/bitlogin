@@ -168,7 +168,10 @@ export async function loadReceipts(deps: Deps): Promise<ReceiptsState> {
   return state(local, false);
 }
 
-/** Keep receipts: in this browser first, then on relays. One already kept is left as it is. */
+/**
+ * Keep receipts: in this browser first, then on relays. One already kept is left as it is, but for a name it had none
+ * of: something bought elsewhere is found with no name, and its listing's is learned afterwards.
+ */
 export async function keepReceipts(deps: Deps, input: unknown): Promise<ReceiptsState> {
   const { signer, store } = deps;
   const me = signer.getPublicKey();
@@ -177,7 +180,13 @@ export async function keepReceipts(deps: Deps, input: unknown): Promise<Receipts
   const local = await readLocal(store, signer);
   const changed: string[] = [];
   for (const kept of offered as KeptReceipt[]) {
-    if (local.has(kept.event.id)) continue;
+    const had = local.get(kept.event.id);
+    if (had) {
+      if (had.title || !kept.title) continue;
+      local.set(kept.event.id, { ...had, title: kept.title, saved: false });
+      changed.push(kept.event.id);
+      continue;
+    }
     if (local.size >= RECEIPTS_MOST) throw new Error("This account keeps as many receipts as it can.");
     local.set(kept.event.id, { ...kept, saved: false });
     changed.push(kept.event.id);

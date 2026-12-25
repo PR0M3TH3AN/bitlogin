@@ -12,6 +12,53 @@ would plausibly want. Newest first.
   does without it. BitLogin's own page only: nothing to re-vendor.
 - A page of BitLogin's that is hidden is no longer loaded anew by a new release while a payment or a file is on its way.
 
+## Unreleased · A world's saves can use the room claimed on BitRelay
+
+- A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
+  as the person, so that it counts towards the room they claimed. The world never gets the sign-in. Offered as
+  `supportsRelayPublish` in `state`; not to a guest or an application's set (docs/bitrelay-enroll.md, "A world's saves").
+- The last 1 MB there, and a fifth of the day's records, stay free for BitLogin's own.
+
+## Unreleased · "Add sats" knows what a purchase is missing
+
+- A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
+  what sending costs included, and leads back to the purchase once they have arrived. The site keeps waiting for its
+  answer. Nothing is paid without the person's press (docs/paying.md PY18).
+- On a phone the invoice has "Open a wallet app", as a phone can't scan its own screen.
+- What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.
+- Purchases names something that was bought elsewhere by its seller's own listing.
+- Nothing for a site to change.
+
+## Unreleased · A comment in a world can go straight to the person's agents
+
+- A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of
+  the person's own agent sessions, with no agents page open anywhere. BitLogin's worker seals it, sends it over its own
+  connection signed in as the person, and hears how it went. The world gets names, a handle for each session and the
+  comment's step: no key, envelope, relay or challenge.
+- Asked once, on BitLogin's own page, and kept sealed with the person's account, so a headset signed in earlier has it
+  too. A phone that signs a headset in to such a world shows the line beside the rest, before its one Allow. Given and
+  taken back on Sites you allowed.
+- `@bitlogin/core`: `RelayConnection` takes `askAgainSignedIn`, which asks its open questions again once a relay has
+  taken its sign-in. Off unless set.
+- The messages are in docs/agents-comment.md. A site not on the list has nothing to change.
+
+## Unreleased · BitLogin signs in to BitRelay for a claimed room
+
+- Where BitRelay answers a record of BitLogin's own with "auth-required", BitLogin signs in there as the person and
+  sends it again, so the room they claimed counts. BitRelay alone; never for a guest, nor where the person stopped
+  using it (docs/bitrelay-enroll.md, "Using it").
+- A record of BitLogin's own that BitRelay has no copy of is sent on to it when BitLogin next reads that record.
+- Core: `RelayConnection` takes `signInAs`, in place of `authPrivateKey`: asked for a key only once the relay has
+  refused a record for want of a sign-in.
+
+## Unreleased · The mark of a success is shorter
+
+- The ring and tick after a sign-in, a new account or a saved wallet covers the widget for half a second, not for 1.1.
+  Nothing under it can be pressed until it is gone. Where less motion is asked for, it doesn't fade.
+- On the page that signs in a headset, a notice that is a list has its marks inside its frame.
+- The account page says when an account already has more storage on BitRelay, and when BitRelay didn't answer. Before,
+  the button was just missing.
+
 ## Unreleased · A sealed text is signed only for the site it was sealed for
 
 - `client.encrypt` marks what it seals with the site that asked, in a way only the account itself can read. Any other

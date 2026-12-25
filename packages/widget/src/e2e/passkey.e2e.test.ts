@@ -45,6 +45,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { startMockBlossom } from "../drive/mockBlossom.js";
 import { RelayPool } from "../../../core/src/nostr/pool.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { askedToPay } from "./askedToPay.js";
 
 /**
  * "Back into VR" pressed on the headset page, which then closes: the close is what is checked. Playwright can report
@@ -1607,8 +1608,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             // Paid as the seller wrote, the service's part first and the seller's last.
             expect(mint.paid.slice(2).map((invoice) => /^lnbc(\d+)n1/u.exec(invoice)![1])).toEqual(["210", "1050", "2100", "17640"]);
 
-            // More than the wallet holds (2026-12-17, the owner's "It breaks at the 'open my wallet'"): "Open my wallet"
-            // opens it without answering the site, and once sats are added the same purchase comes back to Pay. The
+            // More than the wallet holds (2026-12-17, the owner's "It breaks at the 'open my wallet'"): "Add sats" opens it
+            // without answering the site, on what is missing (2026-12-24), and once sats are added the same purchase
+            // comes back to Pay by itself. The
             // world's buy() is still waiting all the while, and is answered once, with the receipt.
             const dear = unlock.listing({ d: "season-pass-gold", priceSats: 5000, title: "Season pass, gold", delivers: "the gold key", seller });
             await publish([dear.event]);
@@ -1622,19 +1624,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             expect(await panel.locator("#shop-yes").isVisible()).toBe(false);
             await page.waitForTimeout(1000);
             await panel.locator("#shop-wallet").click();
-            await panel.locator("#ecash-go-fund").waitFor({ state: "visible", timeout: 30_000 });
+            // Filled in, and the person's own number goes before it.
+            await expect.poll(async () => Number(await panel.locator("#ecash-fund-amount").inputValue()), { timeout: 30_000 }).toBeGreaterThan(0);
             const answeredB3 = () => worldFrame.evaluate(() => (window as any).heard.some((m: any) => m.data?.id === "b3" && m.data.t !== "asking"));
             expect(await answeredB3(), "the world isn't answered while the wallet is open").toBe(false);
-            await panel.locator("#ecash-go-fund").click();
             await panel.locator("#ecash-fund-amount").fill("6000");
             await panel.locator('#ecash-fund-form button[type="submit"]').click();
             await panel.locator("#ecash-qr svg").waitFor({ timeout: 30_000 });
             mint.payAllFunding();
-            await panel.locator("#ecash-note").filter({ hasText: "Added 6,000 sats." }).waitFor({ timeout: 30_000 });
-            expect(await answeredB3()).toBe(false);
-            await panel.locator("#ecash-back").click();
             // Back at the same purchase, asked afresh: now it can be paid.
-            await panel.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+            await askedToPay(panel).waitFor({ state: "visible", timeout: 60_000 });
             expect(await panel.locator("#shop-title").textContent()).toBe("Season pass, gold");
             expect(await panel.locator("#shop-yes").textContent()).toBe("Pay 5,000 sats");
             expect(await answeredB3()).toBe(false);
@@ -1654,7 +1653,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await propose({ t: "buy", listing: later.coordinate }, "b4");
             await asking("b4");
             await showFor();
-            await panel.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+            await askedToPay(panel).waitFor({ state: "visible", timeout: 60_000 });
             await page.waitForTimeout(1000);
             await panel.locator("#shop-yes").click();
             await panel.locator("#shop-done").filter({ hasText: "not finished" }).waitFor({ timeout: 60_000 });

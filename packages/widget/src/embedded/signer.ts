@@ -27,6 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
+import { HandedOver } from "./handedOver.js";
 import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
@@ -43,7 +44,7 @@ import type { SignedWhat } from "../worker/protocol.js";
 import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
-import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
+import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, isSignInAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
 import { noteRefusal } from "./refusals.js";
 import type { Profile } from "./profile.js";
 import {
@@ -75,12 +76,16 @@ import {
   DRIVE_HASHES_MOST
 } from "./policy.js";
 import { WORLD_MORE, type WorldMore } from "./follows.js";
+import { mayCommentToAgents } from "./agents.js";
+import type { AgentsRefusal } from "../worker/protocol.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
 import { grantedStorageHandle } from "../storageAccess.js";
 import { SIGNER_CHANNEL } from "../publicSession.js";
 import { createHelloKeys } from "./helloKey.js";
 
 
+/** How long the account's own yes is waited for before the question is put (`agentsAllow`). */
+const YES_WAIT_MS = 800;
 /** Allow in VR's card (docs/vr-way.md): the window's own words for each part, in its groups. Never the world's. */
 const ALLOW_WORDS: Readonly<Record<WorldMore, string>> = { follows: "Change who you follow", messages: "Send and read your private messages", items: "Put things it offers in your bag" };
 const ALLOW_GROUPS: Readonly<Record<WorldMore, string>> = { follows: "People", messages: "Messages", items: "Your bag" };
@@ -177,7 +182,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let pending: { id: string; ask: Asked; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
-  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /**
    * Whether a note to be put to the person has a text in it that is sealed to them: then it isn't put to them.
    * BitLogin's own page looks again before it signs, with the account it signs as (`signAsked`).
@@ -280,6 +285,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (headless !== made) return;
       drop(CLEARED_KEEP_MS);
       say(state());
+    });
+    made.onAgentsChanged(() => {
+      if (headless === made && agentsHere()) say({ t: "agents-changed" });
     });
     // Taken back elsewhere, heard while this page was visible: the worker ended the grant. Locked, as at a check.
     made.onTakenBack(() => {
@@ -499,7 +507,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         /* nothing kept, or no storage here: the user is asked, as before */
       }
     })());
+  /** What this page was handed as signed: only that is sent to BitRelay for it. */
+  const handedOver = new HandedOver();
   const say = (reply: SignerReply) => {
+    handedOver.note(reply, Date.now());
     if (site) window.parent.postMessage(signerMessage(reply), site);
   };
   /** An earlier question still stands in BitLogin's window: this one is not put, and that one goes on. */
@@ -562,6 +573,10 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     noAsk = true;
     await headless?.noAskSet().catch(() => false);
   };
+  /** Comments to the person's agents (embedded/agents.ts): a world on the list, and a person, not a guest or a headset's own key. */
+  const agentsHere = (): boolean => !!pubkey && !guest && !deviceGrant && mayCommentToAgents(site);
+  /** A world's records sent to BitRelay as the person (docs/bitrelay-enroll.md): where BitRelay answers this address. */
+  const sendsHere = (): boolean => !!pubkey && !guest && !deviceGrant && !app && isSignInAddress(me) && !isLocalAddress(me);
   const state = (id?: string): SignerReply => {
     if (pubkey && Date.now() / 1000 >= until) void lock(false);
     return {
@@ -586,6 +601,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       ...(!app ? { offers: [...WORLD_MORE] } : {}),
       // Who the visitor is, where nothing is allowed here yet and they let BitLogin's frame keep its own storage.
       ...(!pubkey && known ? { known } : {}),
+      ...(agentsHere() ? { agents: true as const } : {}),
+      ...(sendsHere() ? { supportsRelayPublish: true as const } : {}),
       ...(pubkey && deviceGrant ? { device: true as const } : {}),
       ...(pubkey && vr ? { vr: VR_PARTS.filter((part) => (part !== "buy" || buyingOpenAt(me)) && (part !== "lists" || VR_LISTS)) } : {}),
       ...(allowInVrHere() ? { allowInVr: true as const } : {})
@@ -1045,6 +1062,60 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
     }
 
+    if (ask.t === "relayPublish") {
+      if (!sendsHere()) return refuse();
+      if (!handedOver.has(ask.event, Date.now())) return say({ t: "relayPublished", id: ask.id, ok: false, why: "not-ours" });
+      const signer = headless;
+      try {
+        const how = await signer.relayPublish(ask.event);
+        // Signed out, or in as someone else, meanwhile: the page hears nothing of how that one went.
+        return headless === signer && pubkey ? say({ t: "relayPublished", id: ask.id, ...how }) : refuse();
+      } catch {
+        return refuse();
+      }
+    }
+
+    if (ask.t === "agents" || ask.t === "agentsAllow" || ask.t === "agentsSend" || ask.t === "agentsComments") {
+      // The worker holds the rest: the site on the list, the yes kept with the account, the count, and the whole of
+      // what is sealed and sent (embedded/agents.ts).
+      if (!agentsHere()) return refuse();
+      const id = ask.id;
+      const no = (why: AgentsRefusal) => say({ t: "refused", id, why });
+      try {
+        if (ask.t === "agentsAllow") {
+          // A browser lets one press open a window for only a few seconds, so a slow relay isn't waited for: the
+          // question stands meanwhile, and a yes found late answers it, where no window has taken it up yet.
+          const reading = headless.agentsAllowed(true).catch(() => null);
+          const may = await Promise.race([reading, new Promise<null>((soon) => setTimeout(() => soon(null), YES_WAIT_MS))]);
+          if (may) return say({ t: "agents-allowed", id });
+          // Asked on BitLogin's own page, never on a card the world draws.
+          if (!askGates.agents.take(Date.now())) return no("slow");
+          const heldUp = await stands();
+          if (heldUp) return isOpen(id, heldUp);
+          dropPending();
+          pending = { id, ask: { what: "agents" }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
+          say({ t: "asking", id });
+          const late = await reading;
+          if (!late || pending?.id !== id || pending.shownAs !== undefined) return;
+          clearTimeout(pending.timer);
+          pending = null;
+          return say({ t: "agents-allowed", id });
+        }
+        if (ask.t === "agentsSend") {
+          const sent = await headless.agentsComment({ to: ask.to, comment: ask.comment, ...(ask.points ? { points: ask.points } : {}) });
+          return "refused" in sent ? no(sent.refused) : say({ t: "agents-sent", id, comment: sent });
+        }
+        if (ask.t === "agentsComments") {
+          const got = await headless.agentsComments(ask.ids);
+          return "refused" in got ? no(got.refused) : say({ t: "agents-comments", id, comments: got.comments });
+        }
+        const got = await headless.agentsSessions();
+        return "refused" in got ? no(got.refused) : say({ t: "agents", id, ...got });
+      } catch {
+        return refuse();
+      }
+    }
+
     if (ask.t === "sessionsAuth" || ask.t === "sessionsSeal" || ask.t === "sessionsOpen") {
       // Your sessions relay (docs/sessions-relay.md): never for an application's set. The worker holds the rest: the
       // relay set with the account, and this site being that relay's own address, read again before each sign-in.
@@ -1317,6 +1388,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           /* refused, below */
         }
       }
+      // BitLogin's page kept the yes with the account: read there again, and never taken from the page's word.
+      if (was.ask.what === "agents" && msg.confirmed && headless && (await headless.agentsAllowed(true).catch(() => null))) reply = { t: "agents-allowed", id: was.id };
       if (was.ask.what === "sign" && msg.event) {
         // BitLogin's own page signed it, with the person's say. It is passed on only if it is exactly what was
         // put to them: signed by the account this site is signed in as, the same kind, words and tags, and now.

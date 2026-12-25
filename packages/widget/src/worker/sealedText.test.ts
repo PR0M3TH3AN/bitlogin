@@ -70,6 +70,7 @@ describe("one of BitLogin's own records", () => {
       { v: 1, all_before: 0, sites: [] },
       { v: 1, apps: [{ site: SITE, at: 1 }] },
       { v: 1, agents: { [SITE]: { at: 1, on: true } } },
+      { v: 1, agents: {}, files: { [SITE]: { at: 1, on: false } }, later: 1 },
       { v: 1, world: SITE, slot: "main", data: "x" }
     ]) expect(isOwnRecord(JSON.stringify(record)), JSON.stringify(record)).toBe(true);
   });

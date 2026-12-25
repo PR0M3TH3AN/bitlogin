@@ -35,13 +35,22 @@ export const LANE: Record<string, string> = {
 export const READS_OUTSIDE_QUEUE = new Set(["loadProfile", "profileContent", "ecashMints"]);
 
 /**
+ * The line to the person's agents (agentsLine.ts): it waits on relays and computers, holds its own order, and is closed
+ * whole when the session goes, after which it seals and sends nothing. A sign-out never waits for it.
+ */
+export const AGENTS_OUTSIDE_QUEUE = new Set(["agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet"]);
+
+/** A world's records on their way to BitRelay (worldSends.ts): in a line of their own, dropped when the session goes. */
+export const SENDS_OUTSIDE_QUEUE = new Set(["relayPublish"]);
+
+/**
  * Run outside the queue. NIP-46 calls touch none of the account/vault state the queue exists to order, and a signer
  * waiting minutes for a human's approval must not block every other worker call behind it (getSessionStatus, vault
  * requests, even logout). The peeks read the browser's own sealed copy and change nothing, and they are what is on
  * screen while the queue is busy asking relays (docs/panel-speed-2026-11-23.md).
  */
 export function outsideQueue(action: string): boolean {
-  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || READS_OUTSIDE_QUEUE.has(action);
+  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || SENDS_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
 }
 
 /** The action's line, or null to run alone. */

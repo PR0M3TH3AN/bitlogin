@@ -1,0 +1,6161 @@
+{
+  "description": "Comments made in a place (protocol/19-spatial-comments.md). `reading`: a comment as it came, and what a reader makes of it (`readSpatialComment`), or null where it is refused whole. `joining`: private messages as they were opened (`from`, `to`, `text`, `at`), and the comments in them (`joinCommentParts`). `address`: who such a message is to, the SHA-256 of `phrase` and \":0\", which nobody holds the key of. `words`: what a page in a client's frame says to it, with the origin the browser gave, and what the client reads. `answers`: what a world makes of the client's answer. `wrap`: the tags of the outer wrap, beside `p`, of a comment sent at `now`; `filter`: what its reader asks relays for at `now`.",
+  "limits": {
+    "text": 500,
+    "name": 100,
+    "token": 300,
+    "marks": 12,
+    "points": 384,
+    "mm": 1000000000,
+    "chars": 240000,
+    "parts": 4,
+    "partChars": 1880,
+    "keptDays": 7
+  },
+  "address": "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34",
+  "phrase": "NSWP spatial comments, version 1: nobody holds the key of this address",
+  "label": "nswp.comment",
+  "now": 1794430800,
+  "reading": [
+    {
+      "name": "a_line_and_words",
+      "description": "A whole comment, from the Forge.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "nothing_pointed_at",
+      "description": "`object` is left out where the world doesn't know.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep."
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep."
+      }
+    },
+    {
+      "name": "a_line_and_no_words",
+      "description": "The words may be empty where a line was drawn.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "a_spot_and_words",
+      "description": "One mark of one point is a spot.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "tip",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "tip",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "a_spot_and_no_words",
+      "description": "A spot alone says nothing.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "tip",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": " \n ",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "unknown_fields",
+      "description": "What a reader doesn't know is dropped: a comment carries no command.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab",
+          "model": "any"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        },
+        "thread": "main",
+        "send": true
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "hidden_letters",
+      "description": "Letters that are never drawn, or that reorder what is, are taken out: an agent would read them and a person wouldn't.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bell\u2066water\n",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Raise\u200b it\u202e \udb40\udc61\udb40\udc62here",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Raise it here",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "an_emoji_of_several",
+      "description": "One emoji made of several is kept whole.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Here 👩🏽\u200d🚀 ❤️",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Here 👩🏽\u200d🚀 ❤️",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "a_capital_colour",
+      "description": "A colour is read in small letters.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#FFBB32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "as_many_words_as_may_be",
+      "description": "500 characters.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "too_many_words",
+      "description": "501 characters are refused, never cut.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "as_far_as_may_be",
+      "description": "A million metres from zero.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1000000000,
+          -1000000000,
+          0
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "plane",
+            "pointsMm": [
+              [
+                1000000000,
+                -1000000000,
+                0
+              ],
+              [
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1000000000,
+          -1000000000,
+          0
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "plane",
+            "pointsMm": [
+              [
+                1000000000,
+                -1000000000,
+                0
+              ],
+              [
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "too_far",
+      "description": "One millimetre more.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1000000001,
+          0,
+          0
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "plane",
+            "pointsMm": [
+              [
+                1000000001,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "half_a_millimetre",
+      "description": "Coordinates are whole.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          0.5,
+          0,
+          0
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "plane",
+            "pointsMm": [
+              [
+                0.5,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "another_anchor",
+      "description": "The anchor is the first point of the first mark.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          0,
+          0,
+          0
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "no_marks",
+      "description": "At least one mark.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "too_many_points",
+      "description": "385 points in one mark.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ],
+              [
+                1202,
+                0,
+                -3400
+              ],
+              [
+                1203,
+                0,
+                -3400
+              ],
+              [
+                1204,
+                0,
+                -3400
+              ],
+              [
+                1205,
+                0,
+                -3400
+              ],
+              [
+                1206,
+                0,
+                -3400
+              ],
+              [
+                1207,
+                0,
+                -3400
+              ],
+              [
+                1208,
+                0,
+                -3400
+              ],
+              [
+                1209,
+                0,
+                -3400
+              ],
+              [
+                1210,
+                0,
+                -3400
+              ],
+              [
+                1211,
+                0,
+                -3400
+              ],
+              [
+                1212,
+                0,
+                -3400
+              ],
+              [
+                1213,
+                0,
+                -3400
+              ],
+              [
+                1214,
+                0,
+                -3400
+              ],
+              [
+                1215,
+                0,
+                -3400
+              ],
+              [
+                1216,
+                0,
+                -3400
+              ],
+              [
+                1217,
+                0,
+                -3400
+              ],
+              [
+                1218,
+                0,
+                -3400
+              ],
+              [
+                1219,
+                0,
+                -3400
+              ],
+              [
+                1220,
+                0,
+                -3400
+              ],
+              [
+                1221,
+                0,
+                -3400
+              ],
+              [
+                1222,
+                0,
+                -3400
+              ],
+              [
+                1223,
+                0,
+                -3400
+              ],
+              [
+                1224,
+                0,
+                -3400
+              ],
+              [
+                1225,
+                0,
+                -3400
+              ],
+              [
+                1226,
+                0,
+                -3400
+              ],
+              [
+                1227,
+                0,
+                -3400
+              ],
+              [
+                1228,
+                0,
+                -3400
+              ],
+              [
+                1229,
+                0,
+                -3400
+              ],
+              [
+                1230,
+                0,
+                -3400
+              ],
+              [
+                1231,
+                0,
+                -3400
+              ],
+              [
+                1232,
+                0,
+                -3400
+              ],
+              [
+                1233,
+                0,
+                -3400
+              ],
+              [
+                1234,
+                0,
+                -3400
+              ],
+              [
+                1235,
+                0,
+                -3400
+              ],
+              [
+                1236,
+                0,
+                -3400
+              ],
+              [
+                1237,
+                0,
+                -3400
+              ],
+              [
+                1238,
+                0,
+                -3400
+              ],
+              [
+                1239,
+                0,
+                -3400
+              ],
+              [
+                1240,
+                0,
+                -3400
+              ],
+              [
+                1241,
+                0,
+                -3400
+              ],
+              [
+                1242,
+                0,
+                -3400
+              ],
+              [
+                1243,
+                0,
+                -3400
+              ],
+              [
+                1244,
+                0,
+                -3400
+              ],
+              [
+                1245,
+                0,
+                -3400
+              ],
+              [
+                1246,
+                0,
+                -3400
+              ],
+              [
+                1247,
+                0,
+                -3400
+              ],
+              [
+                1248,
+                0,
+                -3400
+              ],
+              [
+                1249,
+                0,
+                -3400
+              ],
+              [
+                1250,
+                0,
+                -3400
+              ],
+              [
+                1251,
+                0,
+                -3400
+              ],
+              [
+                1252,
+                0,
+                -3400
+              ],
+              [
+                1253,
+                0,
+                -3400
+              ],
+              [
+                1254,
+                0,
+                -3400
+              ],
+              [
+                1255,
+                0,
+                -3400
+              ],
+              [
+                1256,
+                0,
+                -3400
+              ],
+              [
+                1257,
+                0,
+                -3400
+              ],
+              [
+                1258,
+                0,
+                -3400
+              ],
+              [
+                1259,
+                0,
+                -3400
+              ],
+              [
+                1260,
+                0,
+                -3400
+              ],
+              [
+                1261,
+                0,
+                -3400
+              ],
+              [
+                1262,
+                0,
+                -3400
+              ],
+              [
+                1263,
+                0,
+                -3400
+              ],
+              [
+                1264,
+                0,
+                -3400
+              ],
+              [
+                1265,
+                0,
+                -3400
+              ],
+              [
+                1266,
+                0,
+                -3400
+              ],
+              [
+                1267,
+                0,
+                -3400
+              ],
+              [
+                1268,
+                0,
+                -3400
+              ],
+              [
+                1269,
+                0,
+                -3400
+              ],
+              [
+                1270,
+                0,
+                -3400
+              ],
+              [
+                1271,
+                0,
+                -3400
+              ],
+              [
+                1272,
+                0,
+                -3400
+              ],
+              [
+                1273,
+                0,
+                -3400
+              ],
+              [
+                1274,
+                0,
+                -3400
+              ],
+              [
+                1275,
+                0,
+                -3400
+              ],
+              [
+                1276,
+                0,
+                -3400
+              ],
+              [
+                1277,
+                0,
+                -3400
+              ],
+              [
+                1278,
+                0,
+                -3400
+              ],
+              [
+                1279,
+                0,
+                -3400
+              ],
+              [
+                1280,
+                0,
+                -3400
+              ],
+              [
+                1281,
+                0,
+                -3400
+              ],
+              [
+                1282,
+                0,
+                -3400
+              ],
+              [
+                1283,
+                0,
+                -3400
+              ],
+              [
+                1284,
+                0,
+                -3400
+              ],
+              [
+                1285,
+                0,
+                -3400
+              ],
+              [
+                1286,
+                0,
+                -3400
+              ],
+              [
+                1287,
+                0,
+                -3400
+              ],
+              [
+                1288,
+                0,
+                -3400
+              ],
+              [
+                1289,
+                0,
+                -3400
+              ],
+              [
+                1290,
+                0,
+                -3400
+              ],
+              [
+                1291,
+                0,
+                -3400
+              ],
+              [
+                1292,
+                0,
+                -3400
+              ],
+              [
+                1293,
+                0,
+                -3400
+              ],
+              [
+                1294,
+                0,
+                -3400
+              ],
+              [
+                1295,
+                0,
+                -3400
+              ],
+              [
+                1296,
+                0,
+                -3400
+              ],
+              [
+                1297,
+                0,
+                -3400
+              ],
+              [
+                1298,
+                0,
+                -3400
+              ],
+              [
+                1299,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                0,
+                -3400
+              ],
+              [
+                1301,
+                0,
+                -3400
+              ],
+              [
+                1302,
+                0,
+                -3400
+              ],
+              [
+                1303,
+                0,
+                -3400
+              ],
+              [
+                1304,
+                0,
+                -3400
+              ],
+              [
+                1305,
+                0,
+                -3400
+              ],
+              [
+                1306,
+                0,
+                -3400
+              ],
+              [
+                1307,
+                0,
+                -3400
+              ],
+              [
+                1308,
+                0,
+                -3400
+              ],
+              [
+                1309,
+                0,
+                -3400
+              ],
+              [
+                1310,
+                0,
+                -3400
+              ],
+              [
+                1311,
+                0,
+                -3400
+              ],
+              [
+                1312,
+                0,
+                -3400
+              ],
+              [
+                1313,
+                0,
+                -3400
+              ],
+              [
+                1314,
+                0,
+                -3400
+              ],
+              [
+                1315,
+                0,
+                -3400
+              ],
+              [
+                1316,
+                0,
+                -3400
+              ],
+              [
+                1317,
+                0,
+                -3400
+              ],
+              [
+                1318,
+                0,
+                -3400
+              ],
+              [
+                1319,
+                0,
+                -3400
+              ],
+              [
+                1320,
+                0,
+                -3400
+              ],
+              [
+                1321,
+                0,
+                -3400
+              ],
+              [
+                1322,
+                0,
+                -3400
+              ],
+              [
+                1323,
+                0,
+                -3400
+              ],
+              [
+                1324,
+                0,
+                -3400
+              ],
+              [
+                1325,
+                0,
+                -3400
+              ],
+              [
+                1326,
+                0,
+                -3400
+              ],
+              [
+                1327,
+                0,
+                -3400
+              ],
+              [
+                1328,
+                0,
+                -3400
+              ],
+              [
+                1329,
+                0,
+                -3400
+              ],
+              [
+                1330,
+                0,
+                -3400
+              ],
+              [
+                1331,
+                0,
+                -3400
+              ],
+              [
+                1332,
+                0,
+                -3400
+              ],
+              [
+                1333,
+                0,
+                -3400
+              ],
+              [
+                1334,
+                0,
+                -3400
+              ],
+              [
+                1335,
+                0,
+                -3400
+              ],
+              [
+                1336,
+                0,
+                -3400
+              ],
+              [
+                1337,
+                0,
+                -3400
+              ],
+              [
+                1338,
+                0,
+                -3400
+              ],
+              [
+                1339,
+                0,
+                -3400
+              ],
+              [
+                1340,
+                0,
+                -3400
+              ],
+              [
+                1341,
+                0,
+                -3400
+              ],
+              [
+                1342,
+                0,
+                -3400
+              ],
+              [
+                1343,
+                0,
+                -3400
+              ],
+              [
+                1344,
+                0,
+                -3400
+              ],
+              [
+                1345,
+                0,
+                -3400
+              ],
+              [
+                1346,
+                0,
+                -3400
+              ],
+              [
+                1347,
+                0,
+                -3400
+              ],
+              [
+                1348,
+                0,
+                -3400
+              ],
+              [
+                1349,
+                0,
+                -3400
+              ],
+              [
+                1350,
+                0,
+                -3400
+              ],
+              [
+                1351,
+                0,
+                -3400
+              ],
+              [
+                1352,
+                0,
+                -3400
+              ],
+              [
+                1353,
+                0,
+                -3400
+              ],
+              [
+                1354,
+                0,
+                -3400
+              ],
+              [
+                1355,
+                0,
+                -3400
+              ],
+              [
+                1356,
+                0,
+                -3400
+              ],
+              [
+                1357,
+                0,
+                -3400
+              ],
+              [
+                1358,
+                0,
+                -3400
+              ],
+              [
+                1359,
+                0,
+                -3400
+              ],
+              [
+                1360,
+                0,
+                -3400
+              ],
+              [
+                1361,
+                0,
+                -3400
+              ],
+              [
+                1362,
+                0,
+                -3400
+              ],
+              [
+                1363,
+                0,
+                -3400
+              ],
+              [
+                1364,
+                0,
+                -3400
+              ],
+              [
+                1365,
+                0,
+                -3400
+              ],
+              [
+                1366,
+                0,
+                -3400
+              ],
+              [
+                1367,
+                0,
+                -3400
+              ],
+              [
+                1368,
+                0,
+                -3400
+              ],
+              [
+                1369,
+                0,
+                -3400
+              ],
+              [
+                1370,
+                0,
+                -3400
+              ],
+              [
+                1371,
+                0,
+                -3400
+              ],
+              [
+                1372,
+                0,
+                -3400
+              ],
+              [
+                1373,
+                0,
+                -3400
+              ],
+              [
+                1374,
+                0,
+                -3400
+              ],
+              [
+                1375,
+                0,
+                -3400
+              ],
+              [
+                1376,
+                0,
+                -3400
+              ],
+              [
+                1377,
+                0,
+                -3400
+              ],
+              [
+                1378,
+                0,
+                -3400
+              ],
+              [
+                1379,
+                0,
+                -3400
+              ],
+              [
+                1380,
+                0,
+                -3400
+              ],
+              [
+                1381,
+                0,
+                -3400
+              ],
+              [
+                1382,
+                0,
+                -3400
+              ],
+              [
+                1383,
+                0,
+                -3400
+              ],
+              [
+                1384,
+                0,
+                -3400
+              ],
+              [
+                1385,
+                0,
+                -3400
+              ],
+              [
+                1386,
+                0,
+                -3400
+              ],
+              [
+                1387,
+                0,
+                -3400
+              ],
+              [
+                1388,
+                0,
+                -3400
+              ],
+              [
+                1389,
+                0,
+                -3400
+              ],
+              [
+                1390,
+                0,
+                -3400
+              ],
+              [
+                1391,
+                0,
+                -3400
+              ],
+              [
+                1392,
+                0,
+                -3400
+              ],
+              [
+                1393,
+                0,
+                -3400
+              ],
+              [
+                1394,
+                0,
+                -3400
+              ],
+              [
+                1395,
+                0,
+                -3400
+              ],
+              [
+                1396,
+                0,
+                -3400
+              ],
+              [
+                1397,
+                0,
+                -3400
+              ],
+              [
+                1398,
+                0,
+                -3400
+              ],
+              [
+                1399,
+                0,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3400
+              ],
+              [
+                1401,
+                0,
+                -3400
+              ],
+              [
+                1402,
+                0,
+                -3400
+              ],
+              [
+                1403,
+                0,
+                -3400
+              ],
+              [
+                1404,
+                0,
+                -3400
+              ],
+              [
+                1405,
+                0,
+                -3400
+              ],
+              [
+                1406,
+                0,
+                -3400
+              ],
+              [
+                1407,
+                0,
+                -3400
+              ],
+              [
+                1408,
+                0,
+                -3400
+              ],
+              [
+                1409,
+                0,
+                -3400
+              ],
+              [
+                1410,
+                0,
+                -3400
+              ],
+              [
+                1411,
+                0,
+                -3400
+              ],
+              [
+                1412,
+                0,
+                -3400
+              ],
+              [
+                1413,
+                0,
+                -3400
+              ],
+              [
+                1414,
+                0,
+                -3400
+              ],
+              [
+                1415,
+                0,
+                -3400
+              ],
+              [
+                1416,
+                0,
+                -3400
+              ],
+              [
+                1417,
+                0,
+                -3400
+              ],
+              [
+                1418,
+                0,
+                -3400
+              ],
+              [
+                1419,
+                0,
+                -3400
+              ],
+              [
+                1420,
+                0,
+                -3400
+              ],
+              [
+                1421,
+                0,
+                -3400
+              ],
+              [
+                1422,
+                0,
+                -3400
+              ],
+              [
+                1423,
+                0,
+                -3400
+              ],
+              [
+                1424,
+                0,
+                -3400
+              ],
+              [
+                1425,
+                0,
+                -3400
+              ],
+              [
+                1426,
+                0,
+                -3400
+              ],
+              [
+                1427,
+                0,
+                -3400
+              ],
+              [
+                1428,
+                0,
+                -3400
+              ],
+              [
+                1429,
+                0,
+                -3400
+              ],
+              [
+                1430,
+                0,
+                -3400
+              ],
+              [
+                1431,
+                0,
+                -3400
+              ],
+              [
+                1432,
+                0,
+                -3400
+              ],
+              [
+                1433,
+                0,
+                -3400
+              ],
+              [
+                1434,
+                0,
+                -3400
+              ],
+              [
+                1435,
+                0,
+                -3400
+              ],
+              [
+                1436,
+                0,
+                -3400
+              ],
+              [
+                1437,
+                0,
+                -3400
+              ],
+              [
+                1438,
+                0,
+                -3400
+              ],
+              [
+                1439,
+                0,
+                -3400
+              ],
+              [
+                1440,
+                0,
+                -3400
+              ],
+              [
+                1441,
+                0,
+                -3400
+              ],
+              [
+                1442,
+                0,
+                -3400
+              ],
+              [
+                1443,
+                0,
+                -3400
+              ],
+              [
+                1444,
+                0,
+                -3400
+              ],
+              [
+                1445,
+                0,
+                -3400
+              ],
+              [
+                1446,
+                0,
+                -3400
+              ],
+              [
+                1447,
+                0,
+                -3400
+              ],
+              [
+                1448,
+                0,
+                -3400
+              ],
+              [
+                1449,
+                0,
+                -3400
+              ],
+              [
+                1450,
+                0,
+                -3400
+              ],
+              [
+                1451,
+                0,
+                -3400
+              ],
+              [
+                1452,
+                0,
+                -3400
+              ],
+              [
+                1453,
+                0,
+                -3400
+              ],
+              [
+                1454,
+                0,
+                -3400
+              ],
+              [
+                1455,
+                0,
+                -3400
+              ],
+              [
+                1456,
+                0,
+                -3400
+              ],
+              [
+                1457,
+                0,
+                -3400
+              ],
+              [
+                1458,
+                0,
+                -3400
+              ],
+              [
+                1459,
+                0,
+                -3400
+              ],
+              [
+                1460,
+                0,
+                -3400
+              ],
+              [
+                1461,
+                0,
+                -3400
+              ],
+              [
+                1462,
+                0,
+                -3400
+              ],
+              [
+                1463,
+                0,
+                -3400
+              ],
+              [
+                1464,
+                0,
+                -3400
+              ],
+              [
+                1465,
+                0,
+                -3400
+              ],
+              [
+                1466,
+                0,
+                -3400
+              ],
+              [
+                1467,
+                0,
+                -3400
+              ],
+              [
+                1468,
+                0,
+                -3400
+              ],
+              [
+                1469,
+                0,
+                -3400
+              ],
+              [
+                1470,
+                0,
+                -3400
+              ],
+              [
+                1471,
+                0,
+                -3400
+              ],
+              [
+                1472,
+                0,
+                -3400
+              ],
+              [
+                1473,
+                0,
+                -3400
+              ],
+              [
+                1474,
+                0,
+                -3400
+              ],
+              [
+                1475,
+                0,
+                -3400
+              ],
+              [
+                1476,
+                0,
+                -3400
+              ],
+              [
+                1477,
+                0,
+                -3400
+              ],
+              [
+                1478,
+                0,
+                -3400
+              ],
+              [
+                1479,
+                0,
+                -3400
+              ],
+              [
+                1480,
+                0,
+                -3400
+              ],
+              [
+                1481,
+                0,
+                -3400
+              ],
+              [
+                1482,
+                0,
+                -3400
+              ],
+              [
+                1483,
+                0,
+                -3400
+              ],
+              [
+                1484,
+                0,
+                -3400
+              ],
+              [
+                1485,
+                0,
+                -3400
+              ],
+              [
+                1486,
+                0,
+                -3400
+              ],
+              [
+                1487,
+                0,
+                -3400
+              ],
+              [
+                1488,
+                0,
+                -3400
+              ],
+              [
+                1489,
+                0,
+                -3400
+              ],
+              [
+                1490,
+                0,
+                -3400
+              ],
+              [
+                1491,
+                0,
+                -3400
+              ],
+              [
+                1492,
+                0,
+                -3400
+              ],
+              [
+                1493,
+                0,
+                -3400
+              ],
+              [
+                1494,
+                0,
+                -3400
+              ],
+              [
+                1495,
+                0,
+                -3400
+              ],
+              [
+                1496,
+                0,
+                -3400
+              ],
+              [
+                1497,
+                0,
+                -3400
+              ],
+              [
+                1498,
+                0,
+                -3400
+              ],
+              [
+                1499,
+                0,
+                -3400
+              ],
+              [
+                1500,
+                0,
+                -3400
+              ],
+              [
+                1501,
+                0,
+                -3400
+              ],
+              [
+                1502,
+                0,
+                -3400
+              ],
+              [
+                1503,
+                0,
+                -3400
+              ],
+              [
+                1504,
+                0,
+                -3400
+              ],
+              [
+                1505,
+                0,
+                -3400
+              ],
+              [
+                1506,
+                0,
+                -3400
+              ],
+              [
+                1507,
+                0,
+                -3400
+              ],
+              [
+                1508,
+                0,
+                -3400
+              ],
+              [
+                1509,
+                0,
+                -3400
+              ],
+              [
+                1510,
+                0,
+                -3400
+              ],
+              [
+                1511,
+                0,
+                -3400
+              ],
+              [
+                1512,
+                0,
+                -3400
+              ],
+              [
+                1513,
+                0,
+                -3400
+              ],
+              [
+                1514,
+                0,
+                -3400
+              ],
+              [
+                1515,
+                0,
+                -3400
+              ],
+              [
+                1516,
+                0,
+                -3400
+              ],
+              [
+                1517,
+                0,
+                -3400
+              ],
+              [
+                1518,
+                0,
+                -3400
+              ],
+              [
+                1519,
+                0,
+                -3400
+              ],
+              [
+                1520,
+                0,
+                -3400
+              ],
+              [
+                1521,
+                0,
+                -3400
+              ],
+              [
+                1522,
+                0,
+                -3400
+              ],
+              [
+                1523,
+                0,
+                -3400
+              ],
+              [
+                1524,
+                0,
+                -3400
+              ],
+              [
+                1525,
+                0,
+                -3400
+              ],
+              [
+                1526,
+                0,
+                -3400
+              ],
+              [
+                1527,
+                0,
+                -3400
+              ],
+              [
+                1528,
+                0,
+                -3400
+              ],
+              [
+                1529,
+                0,
+                -3400
+              ],
+              [
+                1530,
+                0,
+                -3400
+              ],
+              [
+                1531,
+                0,
+                -3400
+              ],
+              [
+                1532,
+                0,
+                -3400
+              ],
+              [
+                1533,
+                0,
+                -3400
+              ],
+              [
+                1534,
+                0,
+                -3400
+              ],
+              [
+                1535,
+                0,
+                -3400
+              ],
+              [
+                1536,
+                0,
+                -3400
+              ],
+              [
+                1537,
+                0,
+                -3400
+              ],
+              [
+                1538,
+                0,
+                -3400
+              ],
+              [
+                1539,
+                0,
+                -3400
+              ],
+              [
+                1540,
+                0,
+                -3400
+              ],
+              [
+                1541,
+                0,
+                -3400
+              ],
+              [
+                1542,
+                0,
+                -3400
+              ],
+              [
+                1543,
+                0,
+                -3400
+              ],
+              [
+                1544,
+                0,
+                -3400
+              ],
+              [
+                1545,
+                0,
+                -3400
+              ],
+              [
+                1546,
+                0,
+                -3400
+              ],
+              [
+                1547,
+                0,
+                -3400
+              ],
+              [
+                1548,
+                0,
+                -3400
+              ],
+              [
+                1549,
+                0,
+                -3400
+              ],
+              [
+                1550,
+                0,
+                -3400
+              ],
+              [
+                1551,
+                0,
+                -3400
+              ],
+              [
+                1552,
+                0,
+                -3400
+              ],
+              [
+                1553,
+                0,
+                -3400
+              ],
+              [
+                1554,
+                0,
+                -3400
+              ],
+              [
+                1555,
+                0,
+                -3400
+              ],
+              [
+                1556,
+                0,
+                -3400
+              ],
+              [
+                1557,
+                0,
+                -3400
+              ],
+              [
+                1558,
+                0,
+                -3400
+              ],
+              [
+                1559,
+                0,
+                -3400
+              ],
+              [
+                1560,
+                0,
+                -3400
+              ],
+              [
+                1561,
+                0,
+                -3400
+              ],
+              [
+                1562,
+                0,
+                -3400
+              ],
+              [
+                1563,
+                0,
+                -3400
+              ],
+              [
+                1564,
+                0,
+                -3400
+              ],
+              [
+                1565,
+                0,
+                -3400
+              ],
+              [
+                1566,
+                0,
+                -3400
+              ],
+              [
+                1567,
+                0,
+                -3400
+              ],
+              [
+                1568,
+                0,
+                -3400
+              ],
+              [
+                1569,
+                0,
+                -3400
+              ],
+              [
+                1570,
+                0,
+                -3400
+              ],
+              [
+                1571,
+                0,
+                -3400
+              ],
+              [
+                1572,
+                0,
+                -3400
+              ],
+              [
+                1573,
+                0,
+                -3400
+              ],
+              [
+                1574,
+                0,
+                -3400
+              ],
+              [
+                1575,
+                0,
+                -3400
+              ],
+              [
+                1576,
+                0,
+                -3400
+              ],
+              [
+                1577,
+                0,
+                -3400
+              ],
+              [
+                1578,
+                0,
+                -3400
+              ],
+              [
+                1579,
+                0,
+                -3400
+              ],
+              [
+                1580,
+                0,
+                -3400
+              ],
+              [
+                1581,
+                0,
+                -3400
+              ],
+              [
+                1582,
+                0,
+                -3400
+              ],
+              [
+                1583,
+                0,
+                -3400
+              ],
+              [
+                1584,
+                0,
+                -3400
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "too_many_marks",
+      "description": "13 marks.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          },
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "another_mode",
+      "description": "A mode from the closed list only.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "beam",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1201,
+                0,
+                -3400
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "milliseconds",
+      "description": "`created` is in seconds.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800000,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "not_a_secure_site",
+      "description": "https only.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "http://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "more_than_an_origin",
+      "description": "An origin, as a browser writes it, with nothing after it.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network/",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "a_view_that_isnt_turned",
+      "description": "`xyzw` is a turn of length one.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "too_few_numbers",
+      "description": "Sixteen numbers in `projection`.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "a_name_with_nothing_in_it",
+      "description": "A world has a name that can be seen.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "\u200b"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "a_bad_address",
+      "description": "An id, an address or a revision that is there has to be readable.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab",
+          "address": "two words"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "another_version",
+      "description": "Version 1.",
+      "comment": {
+        "type": "spatial-comment",
+        "version": 2,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "another_type",
+      "description": "The Forge's older notes are another format.",
+      "comment": {
+        "type": "forge-review",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      },
+      "expect": null
+    }
+  ],
+  "joining": [
+    {
+      "name": "one_part",
+      "description": "A small comment is one message.",
+      "messages": [
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 0f1df4275b0194980abf51702b55e46b9520821fca71bf239964cc811b412e10 1/1 H4sIAAAAAAAA/wF3Aoj9eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1NjciLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEzMDAsMjAsLTM0MDBdLFsxNDAwLDAsLTMzOTBdXX1dLCJjb2xvciI6IiNmZmJiMzIiLCJ3ZWlnaHQiOjEsInRleHQiOiJNYWtlIHRoaXMgYmFuayBsZXNzIHN0ZWVwLiIsIm9iamVjdCI6eyJuYW1lIjoiUml2ZXIgYmFuayJ9fcMU8Yp3AgAA",
+          "at": 1794430800
+        }
+      ],
+      "expect": [
+        {
+          "type": "spatial-comment",
+          "version": 1,
+          "id": "0123456789abcdef01234567",
+          "created": 1794430800,
+          "site": "https://forge.bitblocks.network",
+          "world": {
+            "name": "Bellwater",
+            "id": "89abcdef0123456789abcdef",
+            "revision": "abababababababababababababababababababababababababababababababab"
+          },
+          "frame": "recipe-mm-y-up",
+          "anchorMm": [
+            1200,
+            0,
+            -3400
+          ],
+          "view": {
+            "positionMm": [
+              0,
+              1600,
+              0
+            ],
+            "xyzw": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "projection": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1.5,
+              0,
+              0,
+              0,
+              0,
+              -1,
+              -1,
+              0,
+              0,
+              -0.2,
+              0
+            ],
+            "scale": 1,
+            "xr": false
+          },
+          "marks": [
+            {
+              "mode": "surface",
+              "pointsMm": [
+                [
+                  1200,
+                  0,
+                  -3400
+                ],
+                [
+                  1300,
+                  20,
+                  -3400
+                ],
+                [
+                  1400,
+                  0,
+                  -3390
+                ]
+              ]
+            }
+          ],
+          "color": "#ffbb32",
+          "weight": 1,
+          "text": "Make this bank less steep.",
+          "object": {
+            "name": "River bank"
+          }
+        }
+      ]
+    },
+    {
+      "name": "two_parts_in_any_order",
+      "description": "Parts come in any order, and twice.",
+      "messages": [
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 6a1b3767da3de2deb2cd3427a086fce43518dffd8b74ca4aed0173307aa141e1 2/2 NDgsLTE5NzVdLFszNTIwLDY2LC0xOTUwXSxbMzU2MCw4NiwtMTkyNV1dfV0sImNvbG9yIjoiI2ZmYmIzMiIsIndlaWdodCI6MSwidGV4dCI6Ik1ha2UgdGhpcyBiYW5rIGxlc3Mgc3RlZXAuIiwib2JqZWN0Ijp7Im5hbWUiOiJSaXZlciBiYW5rIn19EA+QqAAGAAA=",
+          "at": 1794430800
+        },
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 6a1b3767da3de2deb2cd3427a086fce43518dffd8b74ca4aed0173307aa141e1 1/2 H4sIAAAAAAAA/wEABv/5eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiJmZWRjYmE5ODc2NTQzMjEwZmVkY2JhOTgiLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEyNDAsMSwtMzM3NV0sWzEyODAsNCwtMzM1MF0sWzEzMjAsOSwtMzMyNV0sWzEzNjAsMTYsLTMzMDBdLFsxNDAwLDI1LC0zMjc1XSxbMTQ0MCwzNiwtMzI1MF0sWzE0ODAsNDksLTMyMjVdLFsxNTIwLDY0LC0zMjAwXSxbMTU2MCw4MSwtMzE3NV0sWzE2MDAsMywtMzE1MF0sWzE2NDAsMjQsLTMxMjVdLFsxNjgwLDQ3LC0zMTAwXSxbMTcyMCw3MiwtMzA3NV0sWzE3NjAsMiwtMzA1MF0sWzE4MDAsMzEsLTMwMjVdLFsxODQwLDYyLC0zMDAwXSxbMTg4MCw5NSwtMjk3NV0sWzE5MjAsMzMsLTI5NTBdLFsxOTYwLDcwLC0yOTI1XSxbMjAwMCwxMiwtMjkwMF0sWzIwNDAsNTMsLTI4NzVdLFsyMDgwLDk2LC0yODUwXSxbMjEyMCw0NCwtMjgyNV0sWzIxNjAsOTEsLTI4MDBdLFsyMjAwLDQzLC0yNzc1XSxbMjI0MCw5NCwtMjc1MF0sWzIyODAsNTAsLTI3MjVdLFsyMzIwLDgsLTI3MDBdLFsyMzYwLDY1LC0yNjc1XSxbMjQwMCwyNywtMjY1MF0sWzI0NDAsODgsLTI2MjVdLFsyNDgwLDU0LC0yNjAwXSxbMjUyMCwyMiwtMjU3NV0sWzI1NjAsODksLTI1NTBdLFsyNjAwLDYxLC0yNTI1XSxbMjY0MCwzNSwtMjUwMF0sWzI2ODAsMTEsLTI0NzVdLFsyNzIwLDg2LC0yNDUwXSxbMjc2MCw2NiwtMjQyNV0sWzI4MDAsNDgsLTI0MDBdLFsyODQwLDMyLC0yMzc1XSxbMjg4MCwxOCwtMjM1MF0sWzI5MjAsNiwtMjMyNV0sWzI5NjAsOTMsLTIzMDBdLFszMDAwLDg1LC0yMjc1XSxbMzA0MCw3OSwtMjI1MF0sWzMwODAsNzUsLTIyMjVdLFszMTIwLDczLC0yMjAwXSxbMzE2MCw3MywtMjE3NV0sWzMyMDAsNzUsLTIxNTBdLFszMjQwLDc5LC0yMTI1XSxbMzI4MCw4NSwtMjEwMF0sWzMzMjAsOTMsLTIwNzVdLFszMzYwLDYsLTIwNTBdLFszNDAwLDE4LC0yMDI1XSxbMzQ0MCwzMiwtMjAwMF0sWzM0ODAs",
+          "at": 1794430800
+        },
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 6a1b3767da3de2deb2cd3427a086fce43518dffd8b74ca4aed0173307aa141e1 2/2 NDgsLTE5NzVdLFszNTIwLDY2LC0xOTUwXSxbMzU2MCw4NiwtMTkyNV1dfV0sImNvbG9yIjoiI2ZmYmIzMiIsIndlaWdodCI6MSwidGV4dCI6Ik1ha2UgdGhpcyBiYW5rIGxlc3Mgc3RlZXAuIiwib2JqZWN0Ijp7Im5hbWUiOiJSaXZlciBiYW5rIn19EA+QqAAGAAA=",
+          "at": 1794430809
+        }
+      ],
+      "expect": [
+        {
+          "type": "spatial-comment",
+          "version": 1,
+          "id": "fedcba9876543210fedcba98",
+          "created": 1794430800,
+          "site": "https://forge.bitblocks.network",
+          "world": {
+            "name": "Bellwater",
+            "id": "89abcdef0123456789abcdef",
+            "revision": "abababababababababababababababababababababababababababababababab"
+          },
+          "frame": "recipe-mm-y-up",
+          "anchorMm": [
+            1200,
+            0,
+            -3400
+          ],
+          "view": {
+            "positionMm": [
+              0,
+              1600,
+              0
+            ],
+            "xyzw": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "projection": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1.5,
+              0,
+              0,
+              0,
+              0,
+              -1,
+              -1,
+              0,
+              0,
+              -0.2,
+              0
+            ],
+            "scale": 1,
+            "xr": false
+          },
+          "marks": [
+            {
+              "mode": "surface",
+              "pointsMm": [
+                [
+                  1200,
+                  0,
+                  -3400
+                ],
+                [
+                  1240,
+                  1,
+                  -3375
+                ],
+                [
+                  1280,
+                  4,
+                  -3350
+                ],
+                [
+                  1320,
+                  9,
+                  -3325
+                ],
+                [
+                  1360,
+                  16,
+                  -3300
+                ],
+                [
+                  1400,
+                  25,
+                  -3275
+                ],
+                [
+                  1440,
+                  36,
+                  -3250
+                ],
+                [
+                  1480,
+                  49,
+                  -3225
+                ],
+                [
+                  1520,
+                  64,
+                  -3200
+                ],
+                [
+                  1560,
+                  81,
+                  -3175
+                ],
+                [
+                  1600,
+                  3,
+                  -3150
+                ],
+                [
+                  1640,
+                  24,
+                  -3125
+                ],
+                [
+                  1680,
+                  47,
+                  -3100
+                ],
+                [
+                  1720,
+                  72,
+                  -3075
+                ],
+                [
+                  1760,
+                  2,
+                  -3050
+                ],
+                [
+                  1800,
+                  31,
+                  -3025
+                ],
+                [
+                  1840,
+                  62,
+                  -3000
+                ],
+                [
+                  1880,
+                  95,
+                  -2975
+                ],
+                [
+                  1920,
+                  33,
+                  -2950
+                ],
+                [
+                  1960,
+                  70,
+                  -2925
+                ],
+                [
+                  2000,
+                  12,
+                  -2900
+                ],
+                [
+                  2040,
+                  53,
+                  -2875
+                ],
+                [
+                  2080,
+                  96,
+                  -2850
+                ],
+                [
+                  2120,
+                  44,
+                  -2825
+                ],
+                [
+                  2160,
+                  91,
+                  -2800
+                ],
+                [
+                  2200,
+                  43,
+                  -2775
+                ],
+                [
+                  2240,
+                  94,
+                  -2750
+                ],
+                [
+                  2280,
+                  50,
+                  -2725
+                ],
+                [
+                  2320,
+                  8,
+                  -2700
+                ],
+                [
+                  2360,
+                  65,
+                  -2675
+                ],
+                [
+                  2400,
+                  27,
+                  -2650
+                ],
+                [
+                  2440,
+                  88,
+                  -2625
+                ],
+                [
+                  2480,
+                  54,
+                  -2600
+                ],
+                [
+                  2520,
+                  22,
+                  -2575
+                ],
+                [
+                  2560,
+                  89,
+                  -2550
+                ],
+                [
+                  2600,
+                  61,
+                  -2525
+                ],
+                [
+                  2640,
+                  35,
+                  -2500
+                ],
+                [
+                  2680,
+                  11,
+                  -2475
+                ],
+                [
+                  2720,
+                  86,
+                  -2450
+                ],
+                [
+                  2760,
+                  66,
+                  -2425
+                ],
+                [
+                  2800,
+                  48,
+                  -2400
+                ],
+                [
+                  2840,
+                  32,
+                  -2375
+                ],
+                [
+                  2880,
+                  18,
+                  -2350
+                ],
+                [
+                  2920,
+                  6,
+                  -2325
+                ],
+                [
+                  2960,
+                  93,
+                  -2300
+                ],
+                [
+                  3000,
+                  85,
+                  -2275
+                ],
+                [
+                  3040,
+                  79,
+                  -2250
+                ],
+                [
+                  3080,
+                  75,
+                  -2225
+                ],
+                [
+                  3120,
+                  73,
+                  -2200
+                ],
+                [
+                  3160,
+                  73,
+                  -2175
+                ],
+                [
+                  3200,
+                  75,
+                  -2150
+                ],
+                [
+                  3240,
+                  79,
+                  -2125
+                ],
+                [
+                  3280,
+                  85,
+                  -2100
+                ],
+                [
+                  3320,
+                  93,
+                  -2075
+                ],
+                [
+                  3360,
+                  6,
+                  -2050
+                ],
+                [
+                  3400,
+                  18,
+                  -2025
+                ],
+                [
+                  3440,
+                  32,
+                  -2000
+                ],
+                [
+                  3480,
+                  48,
+                  -1975
+                ],
+                [
+                  3520,
+                  66,
+                  -1950
+                ],
+                [
+                  3560,
+                  86,
+                  -1925
+                ]
+              ]
+            }
+          ],
+          "color": "#ffbb32",
+          "weight": 1,
+          "text": "Make this bank less steep.",
+          "object": {
+            "name": "River bank"
+          }
+        }
+      ]
+    },
+    {
+      "name": "one_missing",
+      "description": "Nothing until all are there.",
+      "messages": [
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 6a1b3767da3de2deb2cd3427a086fce43518dffd8b74ca4aed0173307aa141e1 1/2 H4sIAAAAAAAA/wEABv/5eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiJmZWRjYmE5ODc2NTQzMjEwZmVkY2JhOTgiLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEyNDAsMSwtMzM3NV0sWzEyODAsNCwtMzM1MF0sWzEzMjAsOSwtMzMyNV0sWzEzNjAsMTYsLTMzMDBdLFsxNDAwLDI1LC0zMjc1XSxbMTQ0MCwzNiwtMzI1MF0sWzE0ODAsNDksLTMyMjVdLFsxNTIwLDY0LC0zMjAwXSxbMTU2MCw4MSwtMzE3NV0sWzE2MDAsMywtMzE1MF0sWzE2NDAsMjQsLTMxMjVdLFsxNjgwLDQ3LC0zMTAwXSxbMTcyMCw3MiwtMzA3NV0sWzE3NjAsMiwtMzA1MF0sWzE4MDAsMzEsLTMwMjVdLFsxODQwLDYyLC0zMDAwXSxbMTg4MCw5NSwtMjk3NV0sWzE5MjAsMzMsLTI5NTBdLFsxOTYwLDcwLC0yOTI1XSxbMjAwMCwxMiwtMjkwMF0sWzIwNDAsNTMsLTI4NzVdLFsyMDgwLDk2LC0yODUwXSxbMjEyMCw0NCwtMjgyNV0sWzIxNjAsOTEsLTI4MDBdLFsyMjAwLDQzLC0yNzc1XSxbMjI0MCw5NCwtMjc1MF0sWzIyODAsNTAsLTI3MjVdLFsyMzIwLDgsLTI3MDBdLFsyMzYwLDY1LC0yNjc1XSxbMjQwMCwyNywtMjY1MF0sWzI0NDAsODgsLTI2MjVdLFsyNDgwLDU0LC0yNjAwXSxbMjUyMCwyMiwtMjU3NV0sWzI1NjAsODksLTI1NTBdLFsyNjAwLDYxLC0yNTI1XSxbMjY0MCwzNSwtMjUwMF0sWzI2ODAsMTEsLTI0NzVdLFsyNzIwLDg2LC0yNDUwXSxbMjc2MCw2NiwtMjQyNV0sWzI4MDAsNDgsLTI0MDBdLFsyODQwLDMyLC0yMzc1XSxbMjg4MCwxOCwtMjM1MF0sWzI5MjAsNiwtMjMyNV0sWzI5NjAsOTMsLTIzMDBdLFszMDAwLDg1LC0yMjc1XSxbMzA0MCw3OSwtMjI1MF0sWzMwODAsNzUsLTIyMjVdLFszMTIwLDczLC0yMjAwXSxbMzE2MCw3MywtMjE3NV0sWzMyMDAsNzUsLTIxNTBdLFszMjQwLDc5LC0yMTI1XSxbMzI4MCw4NSwtMjEwMF0sWzMzMjAsOTMsLTIwNzVdLFszMzYwLDYsLTIwNTBdLFszNDAwLDE4LC0yMDI1XSxbMzQ0MCwzMiwtMjAwMF0sWzM0ODAs",
+          "at": 1794430800
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "from_two_people",
+      "description": "Parts are never put together across senders.",
+      "messages": [
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 6a1b3767da3de2deb2cd3427a086fce43518dffd8b74ca4aed0173307aa141e1 1/2 H4sIAAAAAAAA/wEABv/5eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiJmZWRjYmE5ODc2NTQzMjEwZmVkY2JhOTgiLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEyNDAsMSwtMzM3NV0sWzEyODAsNCwtMzM1MF0sWzEzMjAsOSwtMzMyNV0sWzEzNjAsMTYsLTMzMDBdLFsxNDAwLDI1LC0zMjc1XSxbMTQ0MCwzNiwtMzI1MF0sWzE0ODAsNDksLTMyMjVdLFsxNTIwLDY0LC0zMjAwXSxbMTU2MCw4MSwtMzE3NV0sWzE2MDAsMywtMzE1MF0sWzE2NDAsMjQsLTMxMjVdLFsxNjgwLDQ3LC0zMTAwXSxbMTcyMCw3MiwtMzA3NV0sWzE3NjAsMiwtMzA1MF0sWzE4MDAsMzEsLTMwMjVdLFsxODQwLDYyLC0zMDAwXSxbMTg4MCw5NSwtMjk3NV0sWzE5MjAsMzMsLTI5NTBdLFsxOTYwLDcwLC0yOTI1XSxbMjAwMCwxMiwtMjkwMF0sWzIwNDAsNTMsLTI4NzVdLFsyMDgwLDk2LC0yODUwXSxbMjEyMCw0NCwtMjgyNV0sWzIxNjAsOTEsLTI4MDBdLFsyMjAwLDQzLC0yNzc1XSxbMjI0MCw5NCwtMjc1MF0sWzIyODAsNTAsLTI3MjVdLFsyMzIwLDgsLTI3MDBdLFsyMzYwLDY1LC0yNjc1XSxbMjQwMCwyNywtMjY1MF0sWzI0NDAsODgsLTI2MjVdLFsyNDgwLDU0LC0yNjAwXSxbMjUyMCwyMiwtMjU3NV0sWzI1NjAsODksLTI1NTBdLFsyNjAwLDYxLC0yNTI1XSxbMjY0MCwzNSwtMjUwMF0sWzI2ODAsMTEsLTI0NzVdLFsyNzIwLDg2LC0yNDUwXSxbMjc2MCw2NiwtMjQyNV0sWzI4MDAsNDgsLTI0MDBdLFsyODQwLDMyLC0yMzc1XSxbMjg4MCwxOCwtMjM1MF0sWzI5MjAsNiwtMjMyNV0sWzI5NjAsOTMsLTIzMDBdLFszMDAwLDg1LC0yMjc1XSxbMzA0MCw3OSwtMjI1MF0sWzMwODAsNzUsLTIyMjVdLFszMTIwLDczLC0yMjAwXSxbMzE2MCw3MywtMjE3NV0sWzMyMDAsNzUsLTIxNTBdLFszMjQwLDc5LC0yMTI1XSxbMzI4MCw4NSwtMjEwMF0sWzMzMjAsOTMsLTIwNzVdLFszMzYwLDYsLTIwNTBdLFszNDAwLDE4LC0yMDI1XSxbMzQ0MCwzMiwtMjAwMF0sWzM0ODAs",
+          "at": 1794430800
+        },
+        {
+          "from": "9f291ef1d9b69e3f1bec4935f0fc53b2e471830509adcf8128076406bc5b6bd6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 6a1b3767da3de2deb2cd3427a086fce43518dffd8b74ca4aed0173307aa141e1 2/2 NDgsLTE5NzVdLFszNTIwLDY2LC0xOTUwXSxbMzU2MCw4NiwtMTkyNV1dfV0sImNvbG9yIjoiI2ZmYmIzMiIsIndlaWdodCI6MSwidGV4dCI6Ik1ha2UgdGhpcyBiYW5rIGxlc3Mgc3RlZXAuIiwib2JqZWN0Ijp7Im5hbWUiOiJSaXZlciBiYW5rIn19EA+QqAAGAAA=",
+          "at": 1794430800
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "to_someone_else",
+      "description": "Only messages to the comments' own address count.",
+      "messages": [
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "9f291ef1d9b69e3f1bec4935f0fc53b2e471830509adcf8128076406bc5b6bd6"
+          ],
+          "text": "Spatial comment v1 0f1df4275b0194980abf51702b55e46b9520821fca71bf239964cc811b412e10 1/1 H4sIAAAAAAAA/wF3Aoj9eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1NjciLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEzMDAsMjAsLTM0MDBdLFsxNDAwLDAsLTMzOTBdXX1dLCJjb2xvciI6IiNmZmJiMzIiLCJ3ZWlnaHQiOjEsInRleHQiOiJNYWtlIHRoaXMgYmFuayBsZXNzIHN0ZWVwLiIsIm9iamVjdCI6eyJuYW1lIjoiUml2ZXIgYmFuayJ9fcMU8Yp3AgAA",
+          "at": 1794430800
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "to_the_visitor_too",
+      "description": "A stranger can write to the visitor and the address at once. That isn't the visitor's own.",
+      "messages": [
+        {
+          "from": "9f291ef1d9b69e3f1bec4935f0fc53b2e471830509adcf8128076406bc5b6bd6",
+          "to": [
+            "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 0f1df4275b0194980abf51702b55e46b9520821fca71bf239964cc811b412e10 1/1 H4sIAAAAAAAA/wF3Aoj9eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1NjciLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEzMDAsMjAsLTM0MDBdLFsxNDAwLDAsLTMzOTBdXX1dLCJjb2xvciI6IiNmZmJiMzIiLCJ3ZWlnaHQiOjEsInRleHQiOiJNYWtlIHRoaXMgYmFuayBsZXNzIHN0ZWVwLiIsIm9iamVjdCI6eyJuYW1lIjoiUml2ZXIgYmFuayJ9fcMU8Yp3AgAA",
+          "at": 1794430800
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "another_hash",
+      "description": "Data that doesn't fit its hash is no comment.",
+      "messages": [
+        {
+          "from": "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6",
+          "to": [
+            "41629a7d5301b67fb2c271c242c1ed6f883451c77a5825898b5bab1ea158bb34"
+          ],
+          "text": "Spatial comment v1 1f1df4275b0194980abf51702b55e46b9520821fca71bf239964cc811b412e10 1/1 H4sIAAAAAAAA/wF3Aoj9eyJ0eXBlIjoic3BhdGlhbC1jb21tZW50IiwidmVyc2lvbiI6MSwiaWQiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1NjciLCJjcmVhdGVkIjoxNzk0NDMwODAwLCJzaXRlIjoiaHR0cHM6Ly9mb3JnZS5iaXRibG9ja3MubmV0d29yayIsIndvcmxkIjp7Im5hbWUiOiJCZWxsd2F0ZXIiLCJpZCI6Ijg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsInJldmlzaW9uIjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJmcmFtZSI6InJlY2lwZS1tbS15LXVwIiwiYW5jaG9yTW0iOlsxMjAwLDAsLTM0MDBdLCJ2aWV3Ijp7InBvc2l0aW9uTW0iOlswLDE2MDAsMF0sInh5enciOlswLDAsMCwxXSwicHJvamVjdGlvbiI6WzEsMCwwLDAsMCwxLjUsMCwwLDAsMCwtMSwtMSwwLDAsLTAuMiwwXSwic2NhbGUiOjEsInhyIjpmYWxzZX0sIm1hcmtzIjpbeyJtb2RlIjoic3VyZmFjZSIsInBvaW50c01tIjpbWzEyMDAsMCwtMzQwMF0sWzEzMDAsMjAsLTM0MDBdLFsxNDAwLDAsLTMzOTBdXX1dLCJjb2xvciI6IiNmZmJiMzIiLCJ3ZWlnaHQiOjEsInRleHQiOiJNYWtlIHRoaXMgYmFuayBsZXNzIHN0ZWVwLiIsIm9iamVjdCI6eyJuYW1lIjoiUml2ZXIgYmFuayJ9fcMU8Yp3AgAA",
+          "at": 1794430800
+        }
+      ],
+      "expect": []
+    }
+  ],
+  "words": [
+    {
+      "name": "from_its_own_site",
+      "data": {
+        "nswp": "comment",
+        "t": "comment",
+        "comment": {
+          "type": "spatial-comment",
+          "version": 1,
+          "id": "0123456789abcdef01234567",
+          "created": 1794430800,
+          "site": "https://forge.bitblocks.network",
+          "world": {
+            "name": "Bellwater",
+            "id": "89abcdef0123456789abcdef",
+            "revision": "abababababababababababababababababababababababababababababababab"
+          },
+          "frame": "recipe-mm-y-up",
+          "anchorMm": [
+            1200,
+            0,
+            -3400
+          ],
+          "view": {
+            "positionMm": [
+              0,
+              1600,
+              0
+            ],
+            "xyzw": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "projection": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1.5,
+              0,
+              0,
+              0,
+              0,
+              -1,
+              -1,
+              0,
+              0,
+              -0.2,
+              0
+            ],
+            "scale": 1,
+            "xr": false
+          },
+          "marks": [
+            {
+              "mode": "surface",
+              "pointsMm": [
+                [
+                  1200,
+                  0,
+                  -3400
+                ],
+                [
+                  1300,
+                  20,
+                  -3400
+                ],
+                [
+                  1400,
+                  0,
+                  -3390
+                ]
+              ]
+            }
+          ],
+          "color": "#ffbb32",
+          "weight": 1,
+          "text": "Make this bank less steep.",
+          "object": {
+            "name": "River bank"
+          }
+        }
+      },
+      "origin": "https://forge.bitblocks.network",
+      "expect": {
+        "type": "spatial-comment",
+        "version": 1,
+        "id": "0123456789abcdef01234567",
+        "created": 1794430800,
+        "site": "https://forge.bitblocks.network",
+        "world": {
+          "name": "Bellwater",
+          "id": "89abcdef0123456789abcdef",
+          "revision": "abababababababababababababababababababababababababababababababab"
+        },
+        "frame": "recipe-mm-y-up",
+        "anchorMm": [
+          1200,
+          0,
+          -3400
+        ],
+        "view": {
+          "positionMm": [
+            0,
+            1600,
+            0
+          ],
+          "xyzw": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "projection": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1.5,
+            0,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            0,
+            0,
+            -0.2,
+            0
+          ],
+          "scale": 1,
+          "xr": false
+        },
+        "marks": [
+          {
+            "mode": "surface",
+            "pointsMm": [
+              [
+                1200,
+                0,
+                -3400
+              ],
+              [
+                1300,
+                20,
+                -3400
+              ],
+              [
+                1400,
+                0,
+                -3390
+              ]
+            ]
+          }
+        ],
+        "color": "#ffbb32",
+        "weight": 1,
+        "text": "Make this bank less steep.",
+        "object": {
+          "name": "River bank"
+        }
+      }
+    },
+    {
+      "name": "from_another_site",
+      "data": {
+        "nswp": "comment",
+        "t": "comment",
+        "comment": {
+          "type": "spatial-comment",
+          "version": 1,
+          "id": "0123456789abcdef01234567",
+          "created": 1794430800,
+          "site": "https://forge.bitblocks.network",
+          "world": {
+            "name": "Bellwater",
+            "id": "89abcdef0123456789abcdef",
+            "revision": "abababababababababababababababababababababababababababababababab"
+          },
+          "frame": "recipe-mm-y-up",
+          "anchorMm": [
+            1200,
+            0,
+            -3400
+          ],
+          "view": {
+            "positionMm": [
+              0,
+              1600,
+              0
+            ],
+            "xyzw": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "projection": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1.5,
+              0,
+              0,
+              0,
+              0,
+              -1,
+              -1,
+              0,
+              0,
+              -0.2,
+              0
+            ],
+            "scale": 1,
+            "xr": false
+          },
+          "marks": [
+            {
+              "mode": "surface",
+              "pointsMm": [
+                [
+                  1200,
+                  0,
+                  -3400
+                ],
+                [
+                  1300,
+                  20,
+                  -3400
+                ],
+                [
+                  1400,
+                  0,
+                  -3390
+                ]
+              ]
+            }
+          ],
+          "color": "#ffbb32",
+          "weight": 1,
+          "text": "Make this bank less steep.",
+          "object": {
+            "name": "River bank"
+          }
+        }
+      },
+      "origin": "https://grove.bitblocks.network",
+      "expect": null
+    },
+    {
+      "name": "another_word",
+      "data": {
+        "nswp": "menu",
+        "t": "comment",
+        "comment": {
+          "type": "spatial-comment",
+          "version": 1,
+          "id": "0123456789abcdef01234567",
+          "created": 1794430800,
+          "site": "https://forge.bitblocks.network",
+          "world": {
+            "name": "Bellwater",
+            "id": "89abcdef0123456789abcdef",
+            "revision": "abababababababababababababababababababababababababababababababab"
+          },
+          "frame": "recipe-mm-y-up",
+          "anchorMm": [
+            1200,
+            0,
+            -3400
+          ],
+          "view": {
+            "positionMm": [
+              0,
+              1600,
+              0
+            ],
+            "xyzw": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "projection": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1.5,
+              0,
+              0,
+              0,
+              0,
+              -1,
+              -1,
+              0,
+              0,
+              -0.2,
+              0
+            ],
+            "scale": 1,
+            "xr": false
+          },
+          "marks": [
+            {
+              "mode": "surface",
+              "pointsMm": [
+                [
+                  1200,
+                  0,
+                  -3400
+                ],
+                [
+                  1300,
+                  20,
+                  -3400
+                ],
+                [
+                  1400,
+                  0,
+                  -3390
+                ]
+              ]
+            }
+          ],
+          "color": "#ffbb32",
+          "weight": 1,
+          "text": "Make this bank less steep.",
+          "object": {
+            "name": "River bank"
+          }
+        }
+      },
+      "origin": "https://forge.bitblocks.network",
+      "expect": null
+    },
+    {
+      "name": "written_out",
+      "data": {
+        "nswp": "comment",
+        "t": "comment",
+        "comment": "{\"type\":\"spatial-comment\",\"version\":1,\"id\":\"0123456789abcdef01234567\",\"created\":1794430800,\"site\":\"https://forge.bitblocks.network\",\"world\":{\"name\":\"Bellwater\",\"id\":\"89abcdef0123456789abcdef\",\"revision\":\"abababababababababababababababababababababababababababababababab\"},\"frame\":\"recipe-mm-y-up\",\"anchorMm\":[1200,0,-3400],\"view\":{\"positionMm\":[0,1600,0],\"xyzw\":[0,0,0,1],\"projection\":[1,0,0,0,0,1.5,0,0,0,0,-1,-1,0,0,-0.2,0],\"scale\":1,\"xr\":false},\"marks\":[{\"mode\":\"surface\",\"pointsMm\":[[1200,0,-3400],[1300,20,-3400],[1400,0,-3390]]}],\"color\":\"#ffbb32\",\"weight\":1,\"text\":\"Make this bank less steep.\",\"object\":{\"name\":\"River bank\"}}"
+      },
+      "origin": "https://forge.bitblocks.network",
+      "expect": null
+    }
+  ],
+  "answers": [
+    {
+      "name": "kept",
+      "data": {
+        "nswp": "comment",
+        "t": "comment-kept",
+        "id": "0123456789abcdef01234567"
+      },
+      "expect": {
+        "nswp": "comment",
+        "t": "comment-kept",
+        "id": "0123456789abcdef01234567"
+      }
+    },
+    {
+      "name": "refused_full",
+      "data": {
+        "nswp": "comment",
+        "t": "comment-refused",
+        "id": "0123456789abcdef01234567",
+        "why": "full"
+      },
+      "expect": {
+        "nswp": "comment",
+        "t": "comment-refused",
+        "id": "0123456789abcdef01234567",
+        "why": "full"
+      }
+    },
+    {
+      "name": "refused_off",
+      "data": {
+        "nswp": "comment",
+        "t": "comment-refused",
+        "id": "0123456789abcdef01234567",
+        "why": "off"
+      },
+      "expect": {
+        "nswp": "comment",
+        "t": "comment-refused",
+        "id": "0123456789abcdef01234567",
+        "why": "off"
+      }
+    },
+    {
+      "name": "refused_for_no_known_reason",
+      "data": {
+        "nswp": "comment",
+        "t": "comment-refused",
+        "id": "0123456789abcdef01234567",
+        "why": "<b>no</b>"
+      },
+      "expect": null
+    },
+    {
+      "name": "about_nothing",
+      "data": {
+        "nswp": "comment",
+        "t": "comment-kept"
+      },
+      "expect": null
+    }
+  ],
+  "wrap": [
+    [
+      "L",
+      "nswp.comment"
+    ],
+    [
+      "expiration",
+      "1795046400"
+    ]
+  ],
+  "filter": {
+    "kinds": [
+      1059
+    ],
+    "#p": [
+      "01b5370e39784301c3e347b0130266ebb005c5c6141be582e32cda7c367285c6"
+    ],
+    "#L": [
+      "nswp.comment"
+    ],
+    "since": 1793653200
+  }
+}

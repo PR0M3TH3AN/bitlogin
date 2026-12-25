@@ -18,6 +18,7 @@
  * Deploy `cryptoWorker.js` and the shared chunks alongside the headless build,
  * exactly as for `bitlogin.js` — the worker is where the keys live.
  */
+import type { RelaySent } from "./worker/worldSends.js";
 import { afterPayments } from "./paymentGate.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import type { AppPermissions } from "./embedded/permissions.js";
@@ -34,6 +35,9 @@ import type { PaidPart, TriedPart } from "./pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
 import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignedWhat, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
+import type { SessionsForWorld } from "./embedded/agents.js";
+import type { CommentState } from "./worker/agentsLine.js";
+import type { AgentsRefusal } from "./worker/protocol.js";
 import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
 import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./worker/sessionsRelay.js";
@@ -82,6 +86,16 @@ export interface HeadlessSigner {
   onSignedOut(listener: (why: "storage-cleared") => void): void;
   /** The embedded signer: its grant was taken back elsewhere, heard while listening (`watchTakenBack`). */
   onTakenBack(listener: () => void): void;
+  /** What the world was told of the person's agents has changed (embedded/agents.ts). */
+  onAgentsChanged(listener: () => void): void;
+  agentsSessions(): Promise<SessionsForWorld | { refused: AgentsRefusal }>;
+  agentsComment(ask: { to: string; comment: unknown; points?: number }): Promise<CommentState | { refused: AgentsRefusal }>;
+  agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
+  /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
+  agentsAllowed(fresh?: boolean): Promise<boolean | null>;
+  /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
+  siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }>;
+  siteYesSet(site: string, on: boolean): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true }>;
   /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
   watchTakenBack(on: boolean): Promise<void>;
   /**
@@ -300,6 +314,8 @@ export interface HeadlessSigner {
   worldSave(slot: string, data: string): Promise<NostrEvent>;
   worldFind(slot: string): Promise<string>;
   worldOpen(event: unknown): Promise<{ slot: string; data: string; at: number }>;
+  /** In the same kind of session: a record signed for that world a moment ago, sent to BitRelay, signed in there as the person. */
+  relayPublish(event: unknown): Promise<RelaySent>;
   /**
    * In the same kind of session, for a world the user let change who they
    * follow (NSWP-14): their follow list with one person added or taken out,
@@ -512,6 +528,29 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         pubkey = null;
         listener(why);
       };
+    },
+    onAgentsChanged(listener) {
+      client.onAgentsChanged = listener;
+    },
+    async agentsSessions() {
+      return client.agentsSessions();
+    },
+    async agentsComment(ask) {
+      return client.agentsComment(ask);
+    },
+    async agentsComments(ids) {
+      return client.agentsComments(ids);
+    },
+    async agentsAllowed(fresh) {
+      return (await client.agentsAllowed(fresh)).allowed;
+    },
+    async siteYesList(kept) {
+      await requirePubkey();
+      return client.siteYesList(kept);
+    },
+    async siteYesSet(site, on) {
+      await requirePubkey();
+      return client.siteYesSet(site, on);
     },
     onTakenBack(listener) {
       client.onTakenBack = () => {
@@ -809,6 +848,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async worldOpen(event) {
       return client.worldOpen({ event });
+    },
+    async relayPublish(event) {
+      return client.relayPublish({ event });
     },
     async worldFollow(list, change) {
       return client.worldFollow({ list, ...change });

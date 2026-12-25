@@ -1,0 +1,395 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { WebSocketServer, type WebSocket as Socket } from "ws";
+import { bytesToHex, generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
+import { computeEventId, matchesNostrFilter, verifyNostrEvent, type NostrEvent, type NostrFilter } from "@bitlogin/core/nostr";
+import { NostrSigner } from "@bitlogin/core/account";
+import { AGENTS_KIND, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
+import { SITE_YES_D, SITE_YES_KIND, siteYesRecord } from "./siteYes.js";
+import { sealHandoff } from "./handoff.js";
+
+/**
+ * BitLogin's own worker, whole, with relays on this machine: BitRelay as it is (private messages only to their signed-in
+ * reader, asked for with a CLOSED), and one ordinary relay. Nothing here reaches a real relay: every socket is counted,
+ * and BitRelay's address leads to the stand-in.
+ */
+const BITRELAY = "wss://relay.bitblocks.network";
+const FORGE = "https://forge.bitblocks.network";
+const HERE = "http://127.0.0.1:4173";
+const SESSION = "11111111-2222-4333-8444-555555555555";
+const vectors = JSON.parse(readFileSync(new URL("../embedded/spatial-comments.vectors.json", import.meta.url), "utf8"));
+const comment = () => ({ ...vectors.reading[0].comment, site: FORGE });
+const now = () => Math.floor(Date.now() / 1000);
+/** A purchase begun, as the pay settings remember it: made up, and paid by nobody. */
+const ORDER = { listing: `30078:${"cd".repeat(32)}:a-lantern`, order: "order_0123456789abcdef", key: "k".repeat(32), service: "https://api.bitunlock.network", title: "A lantern", via: "", client: "" };
+const tag = (e: { tags: string[][] }, name: string) => e.tags.find((t) => t[0] === name)?.[1];
+
+class Relay {
+  readonly events: NostrEvent[] = [];
+  readonly signedInAs: string[] = [];
+  /** The connections those sign-ins came on, in the same order. */
+  readonly signedInOn: Socket[] = [];
+  /** Takes a sealed record only from its signed-in author, as BitRelay does once the public allowance is used up. */
+  authorsOnly = false;
+  readonly subs = new Map<Socket, Map<string, NostrFilter>>();
+  readonly listeners: ((e: NostrEvent) => void)[] = [];
+  refused = 0;
+  /** What it does with a yes for a site: takes it, turns it down, takes it without a word, or loses it without one. */
+  yeses: "takes" | "refuses" | "says nothing" | "loses" = "takes";
+  constructor(private readonly server: WebSocketServer, private readonly asks: boolean) {
+    server.on("connection", (socket) => {
+      const challenge = `c-${Math.trunc(performance.now() * 1000)}`;
+      let as = "";
+      const mine = new Map<string, NostrFilter>();
+      this.subs.set(socket, mine);
+      const say = (...m: unknown[]) => socket.send(JSON.stringify(m));
+      socket.on("close", () => void this.subs.delete(socket));
+      socket.on("message", (raw) => {
+        const [type, a, b] = JSON.parse(String(raw)) as [string, never, never];
+        if (type === "AUTH") {
+          const e = a as NostrEvent;
+          const good = verifyNostrEvent(e) && e.kind === 22242 && tag(e, "challenge") === challenge && tag(e, "relay") === BITRELAY;
+          if (good) this.signedInAs.push((as = e.pubkey)), this.signedInOn.push(socket);
+          return say("OK", e.id, good, good ? "" : "invalid: no");
+        }
+        if (type === "EVENT" && this.authorsOnly && (a as NostrEvent).kind === 30078 && as !== (a as NostrEvent).pubkey) {
+          say("OK", (a as NostrEvent).id, false, "auth-required: sign in as the author to use your BitLogin allowance");
+          return say("AUTH", challenge);
+        }
+        if (type === "EVENT") {
+          if (tag(a as NostrEvent, "d") === SITE_YES_D && this.yeses !== "takes") {
+            if (this.yeses === "refuses") return say("OK", (a as NostrEvent).id, false, "blocked: not here");
+            return this.yeses === "loses" ? undefined : this.put(a as NostrEvent);
+          }
+          this.put(a as NostrEvent);
+          return say("OK", (a as NostrEvent).id, true, "");
+        }
+        if (type === "CLOSE") return void mine.delete(a);
+        const filter = b as NostrFilter;
+        if (this.asks && filter.kinds?.includes(1059) && !((filter["#p"] as string[] | undefined) ?? []).every((p) => p === as)) {
+          this.refused++;
+          say("CLOSED", a, "auth-required: sign in to read your messages");
+          return say("AUTH", challenge);
+        }
+        mine.set(a, filter);
+        for (const e of this.events.filter((e) => matchesNostrFilter(e, filter))) say("EVENT", a, e);
+        say("EOSE", a);
+      });
+    });
+  }
+  static start = (asks: boolean) =>
+    new Promise<Relay>((done) => {
+      const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+      server.on("listening", () => done(new Relay(server, asks)));
+    });
+  get url() {
+    return `ws://127.0.0.1:${(this.server.address() as { port: number }).port}`;
+  }
+  put(e: NostrEvent) {
+    this.events.push(e);
+    for (const [socket, subs] of this.subs) for (const [id, f] of subs) if (matchesNostrFilter(e, f)) socket.send(JSON.stringify(["EVENT", id, e]));
+    for (const on of this.listeners) on(e);
+  }
+  clear() {
+    this.events.length = this.signedInAs.length = this.signedInOn.length = this.listeners.length = this.refused = 0;
+    this.yeses = "takes";
+    this.authorsOnly = false;
+  }
+  stop = () => new Promise((done) => (this.server.clients.forEach((c) => c.terminate()), this.server.close(done)));
+}
+
+let bitrelay: Relay;
+let other: Relay;
+/** A sign-up is kept only once more than one relay has it. */
+let more: Relay[] = [];
+const outside: string[] = [];
+const RealSocket = globalThis.WebSocket;
+
+beforeAll(async () => {
+  [bitrelay, other, ...more] = (await Promise.all([Relay.start(true), Relay.start(false), Relay.start(false), Relay.start(false)])) as [Relay, Relay, ...Relay[]];
+});
+afterAll(async () => void (await Promise.all([bitrelay, other, ...more].map((r) => r.stop()))));
+beforeEach(() => {
+  vi.unstubAllGlobals();
+  outside.length = 0;
+  bitrelay.clear();
+  other.clear();
+  for (const r of more) r.clear();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  expect(outside, "relays reached that aren't stand-ins").toEqual([]);
+});
+
+/** Node has no IndexedDB: for a session that keeps something, its store is in memory. */
+async function storeInMemory() {
+  const { IndexedDbKeyValueStore: Store } = await import("../storage/indexedDbStore.js");
+  const box = new Map<string, string>();
+  const device = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  vi.spyOn(Store.prototype, "get").mockImplementation(async (key) => box.get(key));
+  vi.spyOn(Store.prototype, "set").mockImplementation(async (key, value) => void box.set(key, value));
+  vi.spyOn(Store.prototype, "delete").mockImplementation(async (key) => void box.delete(key));
+  vi.spyOn(Store.prototype, "keys").mockImplementation(async (prefix) => [...box.keys()].filter((key) => key.startsWith(prefix)));
+  vi.spyOn(Store.prototype, "getOrCreateDeviceKey").mockImplementation(async () => device);
+}
+
+/** One worker, as a page at BitLogin's address starts it. Each has a store of its own. */
+async function worker(relays: { url: string }[] = [other], keeps = false) {
+  vi.resetModules();
+  const waiting = new Map<string, (answer: { ok: boolean; result?: unknown; error?: string }) => void>();
+  const told: string[] = [];
+  let hear: ((e: unknown) => void) | null = null;
+  const location = { origin: HERE, hostname: "127.0.0.1", protocol: "http:", href: HERE + "/" };
+  vi.stubGlobal("location", location);
+  vi.stubGlobal(
+    "WebSocket",
+    class extends RealSocket {
+      constructor(url: string) {
+        const to = url.replace(/\/$/u, "") === BITRELAY ? bitrelay.url : url;
+        if (!to.startsWith("ws://127.0.0.1:")) outside.push(url);
+        super(to.startsWith("ws://127.0.0.1:") ? to : "ws://127.0.0.1:1");
+      }
+    }
+  );
+  vi.stubGlobal("self", {
+    location,
+    addEventListener: (what: string, on: (e: unknown) => void) => void (what === "message" && (hear = on)),
+    postMessage: (m: { id?: string; notify?: string }) => {
+      if (m.notify) told.push(m.notify);
+      if (m.id) waiting.get(m.id)?.(m as never);
+    }
+  });
+  if (keeps) await storeInMemory();
+  await import("./cryptoWorker.js");
+  let n = 0;
+  const ask = (action: string, payload: unknown = {}) =>
+    new Promise<{ ok: boolean; result?: unknown; error?: string }>((answer) => {
+      const id = `t${n++}`;
+      waiting.set(id, answer);
+      hear!({ data: { id, action, payload } });
+    });
+  await ask("configure", { vaultRelayUrls: relays.map((r) => r.url), discoveryRelayUrls: relays.map((r) => r.url) });
+  return { ask, told };
+}
+
+/** A world's signer: BitLogin's worker, holding what a hand-off for that site carried. */
+async function signerAt(site: string, account: Uint8Array, also: { vr?: true; remember?: true; family?: string } = {}, relays?: { url: string }[]) {
+  const w = await worker(relays, also.vr);
+  const begun = (await w.ask("handoffBegin")).result as { recipientPublicKey: string };
+  expect(await w.ask("handoffAccept", sealHandoff(account, begun.recipientPublicKey, generatePrivateKey(), undefined, { site, ...also }))).toMatchObject({ ok: true });
+  return w;
+}
+
+/** The person's own computer, reading what is for it, and answering as its helper does. */
+function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BITRELAY]) {
+  const me = new NostrSigner(account);
+  const key = new NostrSigner(generatePrivateKey());
+  const got: { kind: number; tags: string[][]; content: string; id: string; pubkey: string }[] = [];
+  const record = {
+    kind: COMPUTERS_KIND,
+    created_at: now(),
+    tags: [["d", COMPUTERS_D], ["expiration", String(ends)]],
+    content: me.nip44Encrypt(me.getPublicKey(), JSON.stringify({ v: 1, computers: [{ pubkey: key.getPublicKey(), name: "Laptop", relays, addedAt: now() }], forgotten: [] }))
+  };
+  bitrelay.put(me.signEvent(record));
+  const say = (verb: string, content: unknown, answers: string) => {
+    const written = { kind: AGENTS_KIND, pubkey: key.getPublicKey(), created_at: now(), tags: [["p", me.getPublicKey()], ["v", "1"], ["verb", verb], ["nonce", "0".repeat(32)], ["e", answers]], content: JSON.stringify(content) };
+    bitrelay.put(sealCommand(key, new NostrSigner(generatePrivateKey()), { ...written, id: computeEventId(written) }, { nowSeconds: now(), untilSeconds: now() + 1000, back: 0, words: false })!);
+  };
+  bitrelay.listeners.push((wrap) => {
+    if (wrap.kind !== 1059 || tag(wrap, "p") !== key.getPublicKey()) return;
+    const seal = JSON.parse(key.nip44Decrypt(wrap.pubkey, wrap.content)) as NostrEvent;
+    expect(seal.pubkey).toBe(me.getPublicKey());
+    const m = JSON.parse(key.nip44Decrypt(seal.pubkey, seal.content)) as (typeof got)[number];
+    got.push(m);
+    if (tag(m, "verb") === "list") say("state", { host: "laptop", at: now(), sessions: [{ id: SESSION, kind: "claude", title: "Forge work", folder: "/home/secret", state: "idle", lastUsed: now(), can: ["send"] }] }, m.id);
+    else say("result", { ok: true, comment: JSON.parse(m.content).comment.id, step: "given" }, m.id);
+  });
+  return { got };
+}
+const allow = (account: Uint8Array, on = true, at = now() - 10) => {
+  const me = new NostrSigner(account);
+  other.put(siteYesRecord(me, { [FORGE]: { on, at } }, at));
+};
+type Listed = { computers: { name: string; sessions: { id: string; name: string }[] }[]; refused?: string };
+
+describe("a comment straight to the person's agents, through BitLogin's own worker", () => {
+  it("goes over BitLogin's own signed-in connection, and what comes back is told", async () => {
+    const account = generatePrivateKey();
+    const computer = computerOf(account);
+    allow(account);
+    const w = await signerAt(FORGE, account);
+    expect((await w.ask("agentsAllowed")).result).toEqual({ allowed: true });
+    await w.ask("agentsSessions");
+    await vi.waitFor(async () => expect(((await w.ask("agentsSessions")).result as Listed).computers[0]?.sessions[0]?.name).toBe("Forge work"), { timeout: 8000, interval: 400 });
+    const listed = (await w.ask("agentsSessions")).result as Listed;
+    // BitRelay turned the first look away, and gave the messages once it was signed in as the person.
+    expect(bitrelay.refused).toBeGreaterThan(0);
+    expect(new Set(bitrelay.signedInAs)).toEqual(new Set([getPublicKeyHex(account)]));
+    // Nothing of the computer that the world has no use for.
+    expect(JSON.stringify(listed)).not.toMatch(/secret|11111111|127\.0\.0\.1|relay/u);
+    const sent = (await w.ask("agentsComment", { to: listed.computers[0]!.sessions[0]!.id, comment: comment() })).result as { id: string };
+    await vi.waitFor(async () => expect((await w.ask("agentsComments", { ids: [sent.id] })).result).toMatchObject({ comments: [{ id: sent.id, step: "given" }] }), { timeout: 8000, interval: 200 });
+    const command = computer.got.find((m) => tag(m, "verb") === "comment")!;
+    expect(command.kind).toBe(AGENTS_KIND);
+    expect(tag(command, "site")).toBe(FORGE);
+    expect(tag(command, "by")).toBe("bitlogin");
+    expect(JSON.parse(command.content)).toMatchObject({ session: SESSION, comment: { id: sent.id, site: FORGE } });
+    expect(w.told).toContain("agents-changed");
+    await w.ask("logout");
+  }, 30_000);
+
+  it("stays open on its own connection while BitLogin's own record signs in on another (bitRelayRoom.ts)", async () => {
+    const account = generatePrivateKey();
+    const me = getPublicKeyHex(account);
+    computerOf(account);
+    allow(account);
+    bitrelay.authorsOnly = true;
+    // A headset's session in that world: it writes one record of BitLogin's own, a purchase begun.
+    const w = await signerAt(FORGE, account, { vr: true, remember: true, family: "https://*.bitblocks.network" }, [{ url: BITRELAY }, other]);
+    await vi.waitFor(async () => expect(((await w.ask("agentsSessions")).result as Listed).computers[0]?.sessions[0]?.name).toBe("Forge work"), { timeout: 8000, interval: 400 });
+    expect(bitrelay.signedInAs).toEqual([me]);
+    const line = bitrelay.signedInOn[0]!;
+    const own = () => bitrelay.events.filter((e) => e.pubkey === me && tag(e, "d") === "bitlogin-pay-settings");
+    expect(own()).toHaveLength(0);
+    const saved = await w.ask("paySettingsSave", { addOrder: ORDER });
+    expect(saved, JSON.stringify(saved)).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(own()).toHaveLength(1), { timeout: 8000 });
+    // Refused, then signed in by itself: on a connection that isn't the agents' line.
+    expect(bitrelay.signedInAs).toEqual([me, me]);
+    expect(bitrelay.signedInOn[1]).not.toBe(line);
+    // And the line is the one it was: still open, still asked on, and a comment is answered over it.
+    expect(line.readyState).toBe(line.OPEN);
+    const to = ((await w.ask("agentsSessions")).result as Listed).computers[0]!.sessions[0]!.id;
+    const sent = (await w.ask("agentsComment", { to, comment: comment() })).result as { id: string };
+    await vi.waitFor(async () => expect((await w.ask("agentsComments", { ids: [sent.id] })).result).toMatchObject({ comments: [{ id: sent.id, step: "given" }] }), { timeout: 8000, interval: 200 });
+    expect([...bitrelay.subs].filter(([, subs]) => [...subs.values()].some((f) => f.kinds?.includes(1059))).map(([socket]) => socket)).toEqual([line]);
+    expect(bitrelay.signedInAs).toHaveLength(2);
+    // Signed out, neither stays.
+    await w.ask("logout");
+    await vi.waitFor(() => expect(bitrelay.subs.size).toBe(0), { timeout: 4000 });
+  }, 40_000);
+
+  it("does nothing before the yes, reads one given meanwhile, and stops at one taken back", async () => {
+    const account = generatePrivateKey();
+    const computer = computerOf(account);
+    const w = await signerAt(FORGE, account);
+    expect((await w.ask("agentsSessions")).result).toEqual({ refused: "not-allowed" });
+    expect((await w.ask("agentsComment", { to: "0".repeat(32), comment: comment() })).result).toEqual({ refused: "not-allowed" });
+    expect(computer.got).toEqual([]);
+    allow(account);
+    expect((await w.ask("agentsAllowed", { fresh: true })).result).toEqual({ allowed: true });
+    allow(account, false, now());
+    expect((await w.ask("agentsAllowed", { fresh: true })).result).toEqual({ allowed: false });
+    expect((await w.ask("agentsSessions")).result).toEqual({ refused: "not-allowed" });
+    expect(computer.got).toEqual([]);
+  }, 30_000);
+
+  it("asks no computer from a list past its date", async () => {
+    const account = generatePrivateKey();
+    const computer = computerOf(account, now() - 5);
+    allow(account);
+    const w = await signerAt(FORGE, account);
+    expect((await w.ask("agentsSessions")).result).toMatchObject({ computers: [], count: 0 });
+    expect(computer.got).toEqual([]);
+    await w.ask("logout");
+  }, 30_000);
+
+  it("can't be given by a world's signer, nor used at any other address", async () => {
+    const account = generatePrivateKey();
+    allow(account);
+    const forge = await signerAt(FORGE, account);
+    for (const action of ["siteYesSet", "siteYesList"]) expect(await forge.ask(action, { site: FORGE, on: true }), action).toMatchObject({ ok: false });
+    for (const site of ["https://bitunlock.network", "https://portal.bitblocks.network", "https://forge.bitblocks.network.example.org"]) {
+      const w = await signerAt(site, account);
+      for (const action of ["agentsAllowed", "agentsSessions", "agentsComment", "agentsComments"]) expect(await w.ask(action, { to: "0".repeat(32), comment: comment(), ids: [] }), `${site} ${action}`).toMatchObject({ ok: false });
+    }
+  }, 30_000);
+
+  it("is given on BitLogin's own page, kept sealed with the account, and taken back there", async () => {
+    const w = await worker([other, ...more]);
+    const made = await w.ask("register", { loginName: `agents-${now()}`, password: "a long stand-in password for this test 7" });
+    expect(made.error ?? "").toBe("");
+    const me = (made.result as { everydayPublicKey: string }).everydayPublicKey;
+    expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on: false }] });
+    expect(await w.ask("siteYesSet", { site: "https://example.org", on: true })).toMatchObject({ ok: false });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on: true }] });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: false })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: false }] });
+    const kept = other.events.filter((e) => e.kind === SITE_YES_KIND && tag(e, "d") === SITE_YES_D);
+    expect(kept.length).toBe(2);
+    for (const e of kept) expect(e.pubkey).toBe(me), expect(JSON.stringify(e)).not.toContain("forge");
+  }, 60_000);
+
+  const signedUp = async () => {
+    const w = await worker([other, ...more]);
+    const made = await w.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7" });
+    expect(made.error ?? "").toBe("");
+    return w;
+  };
+  const yesAt = (r: Relay) => r.events.filter((e) => tag(e, "d") === SITE_YES_D).length;
+
+  it("counts, and is said to, where exactly one relay took it; and the others get that same word at the next look", async () => {
+    const w = await signedUp();
+    for (const r of more) r.yeses = "refuses";
+    for (const on of [true, false]) {
+      expect((await w.ask("siteYesSet", { site: FORGE, on })).result).toEqual({ ok: true, accepted: 1, of: 3 });
+      expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on }] });
+    }
+    expect(more.map(yesAt)).toEqual([0, 0]);
+    for (const r of more) r.yeses = "takes";
+    await w.ask("siteYesList");
+    // The very note one relay took: signed once, and no newer than it was.
+    const last = other.events.filter((e) => tag(e, "d") === SITE_YES_D).at(-1)!;
+    for (const r of more) await vi.waitFor(() => expect(r.events.filter((e) => tag(e, "d") === SITE_YES_D).map((e) => e.id)).toEqual([last.id]), { timeout: 8000 });
+  }, 60_000);
+
+  it("isn't kept where every relay turned it down, and nothing says it was", async () => {
+    const w = await signedUp();
+    for (const r of [other, ...more]) r.yeses = "refuses";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: false, accepted: 0, of: 3 });
+    expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: false, at: 0 }] });
+  }, 60_000);
+
+  it("where a relay took it and never said so, it is found there, and said to stand", async () => {
+    const w = await signedUp();
+    for (const r of more) r.yeses = "refuses";
+    other.yeses = "says nothing";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: true, accepted: 0, of: 3 });
+    expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: true }] });
+  }, 60_000);
+
+  it("where nobody can say, it says so, and never that nothing was allowed", async () => {
+    const w = await signedUp();
+    for (const r of more) r.yeses = "refuses";
+    other.yeses = "loses";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: false, accepted: 0, of: 3, unsure: true });
+  }, 60_000);
+
+  it("says whether there is a computer to send to, and not that there is none where that couldn't be read", async () => {
+    const w = await signedUp();
+    expect((await w.ask("siteYesList")).result).toMatchObject({ computers: false });
+    const account = generatePrivateKey();
+    computerOf(account);
+    const theirs = await worker([other, ...more]);
+    expect((await theirs.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", importKey: bytesToHex(account) })).error ?? "").toBe("");
+    // Known from before only once it was seen, and then with no relay asked: the phone waits longer for those.
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ read: false, computers: null, sites: [{ site: FORGE, at: 0 }] });
+    expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: true });
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ read: false, computers: true });
+    // A yes said since doesn't lose it; and once the list has no computer, that is what is known.
+    await theirs.ask("siteYesSet", { site: FORGE, on: true });
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ computers: true, sites: [{ site: FORGE, on: true }] });
+    bitrelay.clear();
+    expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: false });
+    expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ computers: null });
+    // As the browser tests have it, where BitLogin itself is on this machine: a computer whose relays are on it too.
+    const near = generatePrivateKey();
+    computerOf(near, now() + 90 * 86400, [other.url]);
+    const nearby = await worker([other, ...more]);
+    expect((await nearby.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", importKey: bytesToHex(near) })).error ?? "").toBe("");
+    expect((await nearby.ask("siteYesList")).result).toMatchObject({ computers: true });
+  }, 90_000);
+});

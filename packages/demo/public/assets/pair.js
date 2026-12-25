@@ -5,7 +5,7 @@
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
 import { showHeld, TOO_SOON_MS } from "./press-guard.js";
-import { accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { AGENTS_WORDS, mayCommentToAgents, accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -254,6 +254,7 @@ const showQr = async () => {
 
 /** The headset is told a number, and the person is asked which number it shows. */
 const showNumbers = async () => {
+  void lookForAgents();
   number = await worker.pairFound(offer.id);
   say("");
   // From a QR, four digits (Q4), on the page that scanned it; from a typed code, two, beside the code.
@@ -332,7 +333,17 @@ $("create-yes").addEventListener("click", async () => {
 
 /** Whether a family's every site may be offered: the site's own, and one BitLogin knows, as the window offers it. */
 let family = "";
-const ask = () => {
+const ask = async () => {
+  agentsShown = false;
+  if (canOfferAgents()) {
+    const asked = offer;
+    show(null);
+    say("One moment.");
+    const look = lookForAgents();
+    agentsShown = (await within(look, (await agentsLook?.known) ? AGENTS_KNOWN_WAIT_MS : AGENTS_WAIT_MS).catch(() => false)) === true;
+    if (offer !== asked) return;
+    say("");
+  }
   family = familyOf(offer.site);
   // Not with the lock on: then it is for the headset's visit only, and a family is never kept for a visit.
   const offerFamily = !!family && knownFamily(family) && !lockOn && !(offer.account && !offer.to);
@@ -364,6 +375,11 @@ const ask = () => {
     $("ask-app-name").hidden = !app.name || !!known;
     $("ask-app-local").hidden = !offer.local;
   }
+  // Comments to their agents (embedded/agents.ts), for a world that can: in this one Allow, so nothing is left to ask
+  // where no window can open.
+  $("ask-agents").hidden = !agentsShown;
+  $("ask-agents-line").textContent = AGENTS_WORDS.line;
+  $("ask-agents-small").textContent = AGENTS_WORDS.small;
   $("ask-family").hidden = !offerFamily;
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
@@ -395,6 +411,26 @@ const NEEDS_PASSWORD = "Sign in to BitLogin on this phone with your password fir
 /** How long the device is given to be told that this phone gave up, before this page says so. */
 const TELL_END_MS = 8_000;
 
+/** Not beside the whole account alone, which signs in no world. */
+const canOfferAgents = () => !!offer?.to && !lockOn && mayCommentToAgents(offer.site);
+/** Whether the line was shown before the press: only then is it given with it. */
+let agentsShown = false;
+/** The sign-in waits this long to learn whether the line means anything to them, then goes on without it. */
+const AGENTS_WAIT_MS = 1000;
+/** Longer where this phone knows from before that it does: on a slow connection the line would be missing without a word. */
+const AGENTS_KNOWN_WAIT_MS = 3000;
+/** Whether they have a computer for agents, or said something on this before: to anyone else the line means nothing. */
+let agentsLook = null;
+const lookForAgents = () => {
+  if (!me || !canOfferAgents()) return Promise.resolve(false);
+  if (agentsLook?.id !== offer.id || agentsLook.of !== me.pubkey) {
+    const { id, site } = offer;
+    const means = (list) => list.computers === true || list.sites.some((s) => s.site === site && s.at > 0);
+    agentsLook = { id, of: me.pubkey, known: worker.siteYesList(true).then(means, () => false), found: worker.siteYesList().then(means, () => false) };
+  }
+  return agentsLook.found;
+};
+
 const answer = async (asFamily) => {
   if (!shownLongEnough()) return;
   show(null);
@@ -421,6 +457,13 @@ const answer = async (asFamily) => {
       );
     }
     const { device, deviceKey, account } = sent;
+    // Kept with the account, beside the sign-in and never in its way: said at the end only where it didn't work.
+    const agents = agentsShown ? worker.siteYesSet(offer.site, true).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
+    const agentsNote = async () => {
+      const kept = await within(agents, 12_000).catch(() => ({ unsure: true }));
+      if (kept.ok) return "";
+      return kept.unsure ? " Whether sending comments to your agents was kept isn't sure: look under Sites you allowed." : " Sending comments to your agents wasn't kept: allow it under Sites you allowed.";
+    };
     // The whole account alone: nothing to record under Sites you allowed, which lists sites' grants. The device says
     // whether it took it.
     if (offer.account && !offer.to) {
@@ -453,7 +496,7 @@ const answer = async (asFamily) => {
     const signedIn = await worker.pairOutcome().catch(() => null);
     end(
       signedIn === true
-        ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}`
+        ? `Signed in on the device at ${offer.site}. You can sign it out from Sites you allowed.${notWhole}${await agentsNote()}`
         : signedIn === false
           ? made
             ? `${MADE}The world on the device didn't take the sign-in. ${MADE_NEXT}`

@@ -245,7 +245,7 @@
       <p id="confirm-site" class="connect-site"></p>
       <p id="confirm-each" class="connect-small">You’re asked each time.</p>
       <div class="connect-account">
-        <p class="connect-small">Signing as</p>
+        <p class="connect-small" id="confirm-who-label">Signing as</p>
         <p class="connect-who"><strong id="confirm-who"></strong></p>
         <p id="confirm-who-key" class="connect-key"></p>
       </div>
@@ -253,7 +253,7 @@
     <div class="approval-summary">
       <p id="confirm-warning" class="connect-warning"></p>
       <p id="confirm-standing" class="connect-small" hidden>This world can then post and follow as you without asking again. You can take it back in your sites list.</p>
-      <p class="connect-what">What it says</p>
+      <p class="connect-what" id="confirm-what">What it says</p>
       <ul id="confirm-lines"></ul>
     </div>
     <div class="cta-row approval-actions">
@@ -360,6 +360,7 @@
     <div data-ecash="fund" hidden>
       <h1>Add sats</h1>
       <form id="ecash-fund-form" class="ecash-form">
+        <p id="ecash-fund-why" class="ecash-plain" role="status" hidden></p>
         <label for="ecash-fund-amount">How many sats</label>
         <input id="ecash-fund-amount" type="number" inputmode="numeric" min="1" max="1000000" step="1" required />
         <label for="ecash-fund-mint">At which mint</label>
@@ -370,6 +371,7 @@
         <p>Pay this from any Lightning wallet. The sats arrive here as soon as it is paid. You can leave this page. The sats arrive when you come back.</p>
         <div id="ecash-qr" class="ecash-qr"></div>
         <p id="ecash-invoice-text" class="ecash-code"></p>
+        <a id="ecash-invoice-open" class="btn primary" hidden>Open a wallet app</a>
         <button id="ecash-invoice-copy" class="btn secondary" type="button">Copy invoice</button>
         <p id="ecash-fund-status" class="ecash-waiting" role="status">Waiting for the payment.</p>
       </div>

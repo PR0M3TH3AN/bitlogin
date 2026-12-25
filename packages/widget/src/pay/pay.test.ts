@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
-import { belongsTo, bestReceipt, cleanCoordinate, localService, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
+import { belongsTo, bestReceipt, cleanCoordinate, localService, nameOfListing, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { EcashError } from "../ecash/wallet.js";
 import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
@@ -148,6 +148,13 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     // A listing whose price is divided between several people says so, and is not sold while that isn't built.
     const split = service.listing({ d: "shared-thing", priceSats: 1000, tags: [["nswp:share", made.seller.getPublicKey(), "9000"], ["nswp:share", "client", "1000"]] });
     expect(readListing(split.event, split.coordinate, services)).toMatchObject({ shared: true, nswp: true });
+    // What it is called, for something bought already: whoever sells it, and of no note but that listing as signed.
+    expect(nameOfListing(made.event, made.coordinate)).toBe("Season pass");
+    const inWords = made.seller.signEvent({ kind: 30078, created_at: 1_800_000_000, tags: [["d", "a-poem"], ["status", "withdrawn"]], content: JSON.stringify({ title: "A poem" }) });
+    expect(nameOfListing(inWords, `30078:${made.seller.getPublicKey()}:a-poem`)).toBe("A poem");
+    expect(nameOfListing({ ...inWords, content: JSON.stringify({ title: "Another" }) }, `30078:${made.seller.getPublicKey()}:a-poem`)).toBe("");
+    expect(nameOfListing(made.event, `30078:${made.seller.getPublicKey()}:other`)).toBe("");
+    expect(nameOfListing(null, made.coordinate)).toBe("");
     // Not for the real service's list, not under another coordinate, and not once a word is changed.
     expect(readListing(made.event, made.coordinate)).toBeNull();
     expect(readListing(made.event, `30078:${"ef".repeat(32)}:season-pass`, services)).toBeNull();
@@ -415,6 +422,34 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     // Not known to be paid isn't noted as paid.
     await expect(buy(async () => { throw new EcashError("mint", "no answer"); })).rejects.toMatchObject({ code: "unclear" });
     expect(noted).toHaveLength(2);
+  });
+
+  it("goes on with the order it was quoted, back from the wallet, and makes no second one the seller would see", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "add-sats", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer));
+    const orders = () => [...service.orders.values()].filter((o) => o.productCoordinate === listing.coordinate);
+    const plan = await client.quote(listing);
+    // Nothing paid on it: anybody else's is left alone, this purchase's own goes on.
+    expect(await client.resume(listing)).toBeNull();
+    expect(await client.resume(listing, undefined, undefined, "order_of-somebody-else")).toBeNull();
+    const back = await client.resume(listing, undefined, undefined, plan.order);
+    expect([back?.order, back?.legs]).toEqual([plan.order, plan.legs]);
+    // Its invoices ran out while the person was away: the same order, with new ones, and only those can be paid.
+    service.expire(plan.order);
+    const later = await client.resume(listing, undefined, undefined, plan.order);
+    expect(later?.order).toBe(plan.order);
+    expect(later!.legs.some((leg) => plan.legs.some((old) => old.invoice === leg.invoice))).toBe(false);
+    expect(later!.legs.every((leg) => leg.status === "pending")).toBe(true);
+    expect(orders()).toHaveLength(1);
+    // One with money in it comes first, whatever this page was quoted.
+    const other = await client.quote(listing);
+    paid.add(plan.legs[0]!.invoice);
+    paid.add(later!.legs[0]!.invoice);
+    await client.refresh(listing, plan.order);
+    expect((await client.resume(listing, undefined, undefined, other.order))?.order).toBe(plan.order);
   });
 
   it("takes up a purchase that stopped half way, and never pays a part twice", async () => {

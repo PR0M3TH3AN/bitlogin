@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { AGENTS_WORDS, describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -188,6 +188,81 @@ const draw = () => {
   );
 };
 draw();
+
+/**
+ * Worlds that can send comments to the person's own agents (embedded/agents.ts): the yes kept with the account, given
+ * or taken back here for every device, so a headset that was signed in before needs no sign-in again.
+ */
+const sayAgents = (text) => {
+  $("agents-said").textContent = text;
+  $("agents-said").hidden = !text;
+};
+const withAccount = async (work) => {
+  let session = null;
+  try {
+    session = await createHeadlessSigner({
+      vaultRelays: relayList(document.documentElement.dataset.vaultRelays),
+      discoveryRelays: relayList(document.documentElement.dataset.discoveryRelays)
+    });
+    if ((await session.restore())?.pubkey !== me?.pubkey) return null;
+    // Their relay list: the yes is read and kept there too.
+    await session.loadProfile().catch(() => {});
+    return await work(session);
+  } catch {
+    return null;
+  } finally {
+    session?.destroy();
+  }
+};
+const drawAgents = async (known) => {
+  if (!me) return;
+  const list = known ?? (await withAccount((session) => session.siteYesList()));
+  // Only for someone with a computer for agents, or who said something on this before: to anyone else it means nothing.
+  if (!list?.sites.length || (!list.computers && !list.sites.some((s) => s.at > 0))) return;
+  $("agents-title").textContent = AGENTS_WORDS.line;
+  $("agents-small").textContent = AGENTS_WORDS.small;
+  $("agents").hidden = false;
+  if (!list.read) sayAgents("Your relays can't be read right now, so this may not be the latest.");
+  $("agents-list").replaceChildren(
+    ...list.sites.map(({ site, on, at }) => {
+      const item = el("li");
+      item.dataset.site = site;
+      item.append(el("p", site, "connect-site"));
+      item.append(el("p", on ? `Allowed ${day(at)}, on all your devices.` : "Not allowed.", "connect-small"));
+      const press = el("button", on ? "Take it back" : "Allow", "btn secondary");
+      press.type = "button";
+      press.addEventListener("click", async () => {
+        press.disabled = true;
+        sayAgents(on ? "Taking it back." : "Keeping this with your account.");
+        const next = await withAccount(async (session) => {
+          const kept = await session.siteYesSet(site, !on);
+          return { kept, list: kept.ok ? await session.siteYesList().catch(() => null) : null };
+        });
+        press.disabled = false;
+        if (!next || next.kept.unsure) return sayAgents("Your relays haven't confirmed it, so it may or may not count. Try again.");
+        if (!next.kept.ok) return sayAgents("Your relays didn't take it, so nothing changed. Try again.");
+        // As it was said just now, where the list couldn't be read again.
+        const at = Math.floor(Date.now() / 1000);
+        await drawAgents(next.list?.read ? next.list : { read: true, computers: true, sites: list.sites.map((s) => (s.site === site ? { site, on: !on, at } : s)) });
+        const few = next.kept.accepted < 2 && next.kept.of > 1;
+        sayAgents(
+          few
+            ? on
+              ? "Taken back, but only one of your relays confirmed it. A device that can't reach that one may go on for now. Open this page again later, and BitLogin passes it on."
+              : "Allowed, but only one of your relays confirmed it. Another device may not see it yet. Open this page again later, and BitLogin passes it on."
+            : on
+              ? "Taken back. It stops on every device within five minutes."
+              : "Allowed. A device that is already signed in there can use it in a few seconds."
+        );
+      });
+      const row = el("div", "", "cta-row");
+      row.append(press);
+      item.append(row);
+      return item;
+    })
+  );
+};
+void drawAgents();
 
 /**
  * Worlds told "Don't ask again in this world" (docs/no-allow.md NA2): kept in BitLogin's own storage, read through its

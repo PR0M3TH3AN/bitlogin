@@ -18,6 +18,7 @@ import type { Browser, BrowserContext, Locator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { askedToPay } from "./askedToPay.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml" };
@@ -209,7 +210,7 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
       button.onclick = () => void (window as any).c.buy(l);
     }, lamp.coordinate);
     const [shop] = await Promise.all([context.waitForEvent("page"), page.locator("#buy").click()]);
-    await shop.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+    await askedToPay(shop).waitFor({ state: "visible", timeout: 60_000 });
     await shop.waitForTimeout(1500);
     await shop.locator("#shop-yes").click();
     await expect.poll(() => have(page, lamp.coordinate), { timeout: 60_000 }).toBe("receipt");
