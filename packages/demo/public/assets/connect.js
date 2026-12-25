@@ -1386,9 +1386,11 @@ const askGuests = async () => {
     if (performance.now() - askedNow < TOO_SOON_MS || (starting && !$("guests-new").checked)) return;
     $("guests-yes").disabled = true;
     try {
-      const signed = await session.guests.sign(world, scope, after, list ? list.created_at : undefined);
+      const signed = await session.guests.sign(world, scope, after, list ? { id: list.id, created_at: list.created_at } : null);
       await answered({ listed: signed }, "Done. The world has the new list, and sends it to relays.");
-    } catch {
+    } catch (err) {
+      // Changed on another device while this stood open: said here, and the world hears no once it is closed.
+      if (err?.name === "ListChangedError" && found === question) return error(err.message);
       await answered(null);
     }
   };

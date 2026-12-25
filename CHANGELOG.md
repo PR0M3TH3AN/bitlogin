@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A world's list is looked at again before it is signed
+
+- A change to a world's guest or block list looks up the newest list again at the press. Where another device changed it
+  meanwhile, nothing is signed and the page says so. `guests.sign()` now takes the list it replaces, or null.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
