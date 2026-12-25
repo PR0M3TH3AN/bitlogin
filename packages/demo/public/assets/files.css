@@ -56,6 +56,8 @@
   .files-beside { display: block; order: 2; flex: 0 0 100%; font-size: .84rem; color: var(--muted); }
   .files-open + .files-beside { padding-left: 2.2rem; }
   .files-seal, .files-seal.private { border: 0; padding: 0; font-size: inherit; color: inherit; }
+  /* Among private files, the one that anybody can open is the one to notice. */
+  .files-seal:not(.private) { color: var(--fg); font-weight: 600; }
   .files-where { display: inline; overflow-wrap: break-word; }
   .files-seal + .files-meta::before, .files-where::before { content: " · "; }
   .files-acts { padding-left: .2rem; }

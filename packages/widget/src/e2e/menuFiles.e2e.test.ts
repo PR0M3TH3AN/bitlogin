@@ -95,6 +95,13 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
           const right = more.top < box.bottom && more.bottom > box.top && more.left >= box.right && more.right <= edge && under.top >= box.bottom - 1 && under.right <= edge + 1 && lines <= 2;
           return right ? [] : [`${called.textContent}: ${lines} lines`];
         });
+        // A public file is the one to notice: its mark is stronger than a private one's, and than its size.
+        for (const row of rows) {
+          const mark = row.querySelector(".files-seal");
+          const open = mark && !mark.classList.contains("private");
+          const strong = mark && getComputedStyle(mark).fontWeight === "600" && getComputedStyle(mark).color !== getComputedStyle(row.querySelector(".files-meta")!).color;
+          if (mark && open !== strong) said.push(`${row.textContent}: ${open ? "public, not marked" : "private, marked"}`);
+        }
         const scrolls = document.querySelector('[data-files="browse"]')!;
         return [...said, ...(rows.length ? [] : ["no rows"]), ...(scrolls.scrollWidth > scrolls.clientWidth || document.documentElement.scrollWidth > innerWidth ? ["wider than the page"] : [])];
       });
