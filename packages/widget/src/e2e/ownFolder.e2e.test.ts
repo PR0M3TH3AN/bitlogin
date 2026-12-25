@@ -44,25 +44,22 @@ const worldPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><tit
   const SIGNIN = "${signIn}", frame = document.getElementById("signer");
   window.heard = [];
   window.windows = 0;
-  let allowing = "";
   const open = (path, name) => { window.windows++; window.open(SIGNIN + path, name, "popup,width=460,height=660"); };
   addEventListener("message", (e) => {
     if (e.source !== frame.contentWindow || e.origin !== SIGNIN) return;
     window.heard.push(e.data);
-    if (allowing && e.data.id === allowing && e.data.t === "asking") open("/connect/", "nswp-connect");
   });
   const post = (m) => frame.contentWindow.postMessage({ nswp: "nswp-signer", v: 1, ...m }, SIGNIN);
   let n = 0;
-  // The first answer to a question. From a press, "asking" is only its beginning: BitLogin's window opens for it.
-  window.ask = (m, pressed = false) => new Promise((done) => {
+  // The first answer to a question.
+  window.ask = (m) => new Promise((done) => {
     const id = "q" + ++n;
     const on = (e) => {
-      if (e.source !== frame.contentWindow || e.origin !== SIGNIN || !e.data || e.data.id !== id || (pressed && e.data.t === "asking")) return;
+      if (e.source !== frame.contentWindow || e.origin !== SIGNIN || !e.data || e.data.id !== id) return;
       removeEventListener("message", on);
       done(e.data);
     };
     addEventListener("message", on);
-    if (pressed) allowing = id;
     post({ ...m, id });
   });
   // One save, and how it ended.
@@ -78,7 +75,8 @@ const worldPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><tit
   });
   document.getElementById("in").onclick = () => open("/connect/", "nswp-connect");
   document.getElementById("phone").onclick = () => open("/headset/", "bitlogin-headset");
-  document.getElementById("allow").onclick = () => { window.allowed = window.ask({ t: "want", more: ["own-files"] }, true); };
+  // As the kit does: asked, and BitLogin's window opened, in the press itself. A browser opens none for an answer that comes later.
+  document.getElementById("allow").onclick = () => { window.ask({ t: "want", more: ["own-files"] }); open("/connect/", "nswp-connect"); };
 </script>`;
 
 describe.skipIf(!playwright)("a folder of its own in the person's files", () => {
@@ -257,7 +255,10 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
       await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
       const files = await context.newPage();
       await files.goto(`${origin}/connect/#files`, { waitUntil: "domcontentloaded" });
-      await files.locator('#files-mine li[data-server="https://blossom.bitblocks.network"]').waitFor({ state: "attached", timeout: 60_000 });
+      await files.locator("#files:not(.files-checking)").waitFor({ timeout: 60_000 });
+      // With a server on the list, Files opens at the files themselves: the servers are a press away.
+      await files.locator("#files-go-servers").click();
+      await files.locator('#files-mine li[data-server="https://blossom.bitblocks.network"]').waitFor({ timeout: 60_000 });
     } finally {
       await context.close();
     }
@@ -266,6 +267,8 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
   it("asked later from the world's own press, and taken back on Sites you allowed it ends", async () => {
     const context = await signedIn();
     try {
+      // This account has no file server, so its Allow puts BitRelay on the list. Nothing here goes to the real one.
+      await context.route("https://blossom.bitblocks.network/**", (route) => route.abort());
       const page = await forge(context);
       await ask(page, { t: "want", family: FAMILY });
       // Not asked for before the sign-in: the card says nothing of it.
@@ -278,6 +281,9 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
         expect(await win.locator("#confirm-title").innerText()).toBe(FOLDER_WORDS.line);
         expect(await win.locator("#confirm-warning").innerText()).toBe(FOLDER_WORDS.small);
         expect(await win.locator("#confirm-site").innerText()).toBe(FORGE);
+        // The short wait before Allow counts begins again when this line comes.
+        await win.locator("#confirm-server").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await win.locator("#confirm-server").innerText()).toBe(FOLDER_SERVER_LINE);
         await win.waitForTimeout(1200);
         return win;
       };
