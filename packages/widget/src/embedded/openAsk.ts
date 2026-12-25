@@ -45,6 +45,15 @@ export const UNCLEAR_WORDS = "This may have been paid. Check your wallet before 
 const MONEY: readonly Asked["what"][] = ["pay", "tip", "buy"];
 /** What the page is told of a question that was pressed, where how it ended isn't known. */
 export const unclear = (what: Asked["what"]) => ({ why: "unclear" as const, ...(MONEY.includes(what) ? { words: UNCLEAR_WORDS } : {}) });
+/**
+ * What the page is told of a question that came too soon after its earlier ones (ASK_LIMITS). The person was never
+ * asked, so it is certain that nothing was paid. `waitMs`: until it may ask again.
+ */
+export const askedTooOften = (what: string, waitMs: number) => {
+  const minutes = Math.ceil(waitMs / 60_000);
+  const paid = [...MONEY, "walletSend"].includes(what);
+  return { why: "slow" as const, ...(paid ? { words: `This was asked too often just now. Nothing was paid. Try again in ${minutes > 1 ? `${minutes} minutes` : "a minute"}.` } : {}) };
+};
 
 /** Whether this question holds up the next one. One nobody was shown, or whose window was closed, doesn't. */
 export const holdsUp = (q: Standing | null): boolean => !!q && KEPT.includes(q.what) && isShown(q);

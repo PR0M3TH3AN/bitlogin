@@ -27,7 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
-import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, payBy, THERE_MS, unclear, waitsOn } from "./openAsk.js";
+import { askedTooOften, asksOf, firstOf, heldUpWords, holdsUp, mayBegin, payBy, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { HandedOver } from "./handedOver.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
@@ -919,7 +919,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A note the world proposes is prepared here, as for BitLogin's page: only a careful kind that may be asked,
       // with this site's mark. Anything else is refused, as there.
       const proposed = ask.t === "propose" ? prepareAsked(ask.event, site, Date.now() / 1000) : null;
-      if (!pubkey || (ask.t === "propose" && !proposed) || !askGates[what as Exclude<Asked["what"], "backlog">].take(Date.now())) return refuse();
+      if (!pubkey || (ask.t === "propose" && !proposed)) return refuse();
+      const gate = askGates[what as Exclude<Asked["what"], "backlog">];
+      if (!gate.take(Date.now())) return say({ t: "refused", id: ask.id, ...askedTooOften(what, gate.wait(Date.now())) });
       return vrHandler.handle((proposed ? { t: "propose", id: ask.id, event: proposed } : ask) as unknown as VrAsk);
     }
 
@@ -933,7 +935,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // One question at a time: a new one ends the one before it, unless that is a payment or a note still shown.
       const heldUp = asked && (await stands());
       if (heldUp) return isOpen(ask.id, heldUp);
-      if (!asked || !askGates[asked.what].take(Date.now())) return refuse();
+      if (!asked) return refuse();
+      if (!askGates[asked.what].take(Date.now())) return say({ t: "refused", id: ask.id, ...askedTooOften(asked.what, askGates[asked.what].wait(Date.now())) });
       dropPending();
       const id = ask.id;
       pending = { id, ask: asked, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };

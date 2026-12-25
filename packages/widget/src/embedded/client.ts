@@ -306,12 +306,13 @@ export interface AskOptions {
    */
   show?: () => boolean | Promise<boolean>;
   /**
-   * Called before the answer null. "declined": the person said no, and nothing was paid: the only one that is certain.
+   * Called before the answer null. "declined": the person said no, and nothing was paid. "slow": this page asked too
+   * often, so the person was never asked, and nothing was paid: let them try again in a minute. Only these two are certain.
    * "open": an earlier question of this page still stands in BitLogin's window, which was brought to the front, and
    * this one was not put: say that it is finished there first. "unclear": anything else. It isn't confirmed, so look
    * before you ask again.
    */
-  why?: (reason: "declined" | "open" | "unclear") => void;
+  why?: (reason: "declined" | "slow" | "open" | "unclear") => void;
 }
 
 /** BitLogin's window with a question in it, for every client on this page: they all open it under the one name. */
@@ -826,7 +827,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   async function askThePerson(message: Record<string, unknown>, options?: AskOptions, /** An answer at once, with no question, is the answer. */ direct = false): Promise<Record<string, unknown> | null> {
     if (!raw.unlocked) return null;
     await introduce();
-    const nothing = (why: "declined" | "open" | "unclear"): null => {
+    const nothing = (why: "declined" | "slow" | "open" | "unclear"): null => {
       options?.why?.(why);
       return null;
     };
@@ -849,6 +850,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       return nothing("open");
     }
     if (direct && got && got.t !== "asking") return got;
+    // Said at once, so it was put to nobody. As a later answer it would be certain of nothing.
+    if (got?.t === "refused" && got.why === "slow") return nothing("slow");
     if (got?.t !== "asking") return nothing("unclear");
     // The answer comes later, under the same id, once they have answered on BitLogin's page.
     const second = answer(ASK_WAIT_MS + 10_000);

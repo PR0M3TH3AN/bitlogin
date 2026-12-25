@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A question asked too often says so
+
+- A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and
+  the application client passes it on: nobody was asked and nothing was paid. It heard only "refused" before, which a
+  site had to take for "not known". How often a site may ask is unchanged (docs/sign-in-window.md §SW20).
+
 ## Unreleased · Restoring compares the mints in your wallet first
 
 - Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice

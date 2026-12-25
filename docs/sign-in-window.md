@@ -1541,12 +1541,13 @@ site is signed in as, shows it, and brings back the answer.
   loaded anew opens beside it, never over it.
 - **What the site is told:** `{ t: "refused", id, why?, words? }`. `why` is
   "declined" for the person's own no with nothing paid, "open" for a question
-  that was not put because an earlier one stands, and "unclear" where it was
-  pressed and how it ended isn't known. Treat anything but "declined" as not
-  confirmed. A site signed out of meanwhile hears "unclear"; the window says
+  that was not put because an earlier one stands, "slow" for one that was not
+  put because the site asked too often, with nothing paid, and "unclear" where
+  it was pressed and how it ended isn't known. Treat anything but "declined"
+  and "slow" as not confirmed. A site signed out of meanwhile hears "unclear"; the window says
   how it ended.
-- **From the client,** `options.why` is told "declined", "open" or "unclear"
-  before the answer `null`. `null` means not confirmed: look before you ask
+- **From the client,** `options.why` is told "declined", "slow", "open" or
+  "unclear" before the answer `null`. `null` means not confirmed: look before you ask
   again.
 - **The embedded signer signs none of it.** Its session still signs a note
   and a reaction and nothing else: the worker's floor (§SW4) is unchanged.

@@ -222,6 +222,8 @@ function prepare(input: unknown, site: string, nowSeconds: number, kindAllowed: 
 export interface SignGate {
   /** Whether another signature may be made for this site now. Counts it if so. `now` is in milliseconds. */
   take(now: number): boolean;
+  /** How long until `take` says yes again, in milliseconds. 0: it would now. Counts nothing. */
+  wait(now: number): number;
   /** When the counted signatures were made, to keep across a page load. */
   times(): number[];
 }
@@ -235,6 +237,11 @@ export function createSignGate(limits: { burst: number; perMs: number; hourly: n
   let times: number[] = already.filter((t) => typeof t === "number" && Number.isFinite(t));
   return {
     times: () => [...times],
+    wait(now) {
+      // The one that has to be `ms` old first, for fewer than `most` to be left within that time.
+      const until = (most: number, ms: number) => (times.filter((t) => now - t < ms).sort((a, b) => b - a)[most - 1] ?? -Infinity) + ms - now;
+      return Math.max(0, until(limits.hourly, 3_600_000), until(limits.burst, limits.perMs));
+    },
     take(now) {
       times = times.filter((t) => now - t < 3_600_000);
       if (times.length >= limits.hourly) return false;
@@ -516,7 +523,7 @@ export type SignerReply =
   | ({ t: "relayPublished"; id: string } & RelaySent)
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** ("slow", to one of those: this site asked too often, so the person was never asked, and nothing was paid.) To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
   | { t: "standing"; id: string; open: boolean }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
