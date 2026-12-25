@@ -194,13 +194,13 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
       expect(await first(page).count()).toBe(0);
       page = await reopened(page, how);
       expect(await wordsShown(page)).toEqual(words);
-      expect((await first(page).textContent())!.trim()).toBe("Save your 12 words first. They're the only way back into your account.");
+      expect((await first(page).textContent())!.trim()).toBe("Save your 12 words first. If you lose your password, they're the only way back in.");
       await nobodyYet(page);
       expect(await page.evaluate(() => (window as any).bitlogin.readCachedSession())).toBeNull();
       await shoot(page, `again-${how.replace(" ", "-")}`);
       // Asked to sign out, it says what that would lose, and stays.
       await page.evaluate(() => (document.querySelector("bitlogin-auth") as any).logout());
-      expect(await w(page).locator(".error").textContent()).toContain("Save your 12 words first.");
+      expect(await w(page).locator("[data-leave-said]").textContent()).toContain("Your 12 words aren't saved yet, and signing out would take them off this browser for good.");
       expect(await wordsShown(page)).toEqual(words);
       await shoot(page, `again-signout-${how.replace(" ", "-")}`);
       const text = await save(page);
@@ -214,6 +214,32 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
       expect(await page.evaluate(() => (window as any).bitlogin.readCachedSession())).toMatchObject({ npub });
     }, 240_000);
   }
+
+  it("somebody who has to go can sign out of the step: said once, done at the next press, and the words are gone", async () => {
+    let page = await open();
+    await act(page, "goto-create").click();
+    await nameAndPassword(page, "words-leave");
+    await wordsShown(page);
+    const out = act(page, "logout");
+    // A double press is one press: it says what signing out loses, and the words stay.
+    await out.dblclick();
+    expect(await w(page).locator("[data-leave-said]").textContent()).toContain("If you don't want this account, press sign out again.");
+    expect(await wordsShown(page)).toHaveLength(12);
+    await shoot(page, "leave");
+    // Another way taken meanwhile, it is asked anew.
+    await act(page, "goto-verify-phrase").click();
+    await act(page, "goto-confirm-phrase").click();
+    await page.waitForTimeout(1200);
+    await out.click();
+    expect(await wordsShown(page)).toHaveLength(12);
+    await page.waitForTimeout(1200);
+    await out.click();
+    await act(page, "goto-create").waitFor({ timeout: 30_000 });
+    await nobodyYet(page);
+    page = await reopened(page, "reload");
+    await act(page, "goto-create").waitFor({ timeout: 30_000 });
+    expect(await w(page).locator(".phrase-word").count()).toBe(0);
+  }, 240_000);
 
   it("typing three of them after the page was closed finishes too", async () => {
     let page = await open();
@@ -244,7 +270,7 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     // Its page closed here, a passkey's words are there again too, and its file still names the passkey.
     await page.reload({ waitUntil: "domcontentloaded" });
     expect(await wordsShown(page)).toEqual(words);
-    expect(await first(page).count()).toBe(1);
+    expect(await first(page).textContent()).toContain("If you lose your passkey, they're the only way back in.");
     expect(await save(page)).toContain("You sign in with:  a passkey");
     await readIt(page);
     await signedIn(page);

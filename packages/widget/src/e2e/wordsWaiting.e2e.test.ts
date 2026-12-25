@@ -159,8 +159,15 @@ describe("a new account's 12 words, until the person says they have them", () =>
     const made = await page.did("register", { loginName, password: PASSWORD });
     await page.did("login", { loginName, password: PASSWORD });
     expect((await page.did("wordsWaiting")).words).toMatchObject({ phrase: made.recoveryPhrase });
+    expect((await opened(here)).all).toContain(made.recoveryPhrase);
     await page.did("logout");
     expect(saidOpenly(here)).toBe(false);
+    // Nothing of them, nor of the sign-in they were kept in, in anything left here.
+    const left = await opened(here);
+    expect(left.sealed).toBe(0);
+    const words = made.recoveryPhrase.split(" ");
+    for (let i = 0; i < 11; i++) expect(left.all).not.toContain(`${words[i]} ${words[i + 1]}`);
+    expect(left.all).not.toMatch(/unsavedWords|everydayPrivateKeyHex/u);
     await page.did("login", { loginName, password: PASSWORD });
     expect((await page.did("wordsWaiting")).words).toBeNull();
   }, 90_000);

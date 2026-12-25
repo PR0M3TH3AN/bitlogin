@@ -12,7 +12,8 @@ would plausibly want. Newest first.
   back to it, for a password's account and a passkey's. Until then the words are kept sealed with the sign-in, in this
   browser only, and they are deleted when the step ends. No `bitlogin-login` is sent and `readCachedSession()` answers
   `null` before that, as at a sign-up.
-- `logout()` during that step shows it again, with what signing out would lose.
+- `logout()` during that step shows it again, with what signing out would lose; asked a second time, it signs out. The step
+  has a "Sign out" of its own, which asks twice too.
 
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 

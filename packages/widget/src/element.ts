@@ -212,7 +212,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private phraseDone = false;
   /** Locked, with an account behind it whose 12 words aren't saved: signing out would lose them, so it is asked twice. */
   private lockedWords = false;
-  private lockedWordsSaid = false;
+  /** When signing out with words unsaved was asked, and what it loses said; null where it wasn't. The next press does it. */
+  private leaveSaidAt: number | null = null;
   /** Lets go of the file's words, held for the browser to save. */
   private dropPhraseFile: (() => void) | null = null;
 
@@ -626,15 +627,16 @@ export class BitLoginAuthElement extends HTMLElement {
     // take a while with nothing on screen to say so.
     if (this.signingOut) return;
     // Words not saved yet leave this browser with the sign-out: said first, and the step with them shown.
-    if (this.session && this.recoveryPhrase) {
-      this.goto("confirm-phrase");
-      this.errorMessage = "Save your 12 words first. Signing out would take them off this browser, and nobody can get them back.";
-      return this.render();
-    }
-    if (this.lockedWords && this.screen === "unlock" && !this.lockedWordsSaid) {
-      this.lockedWordsSaid = true;
-      this.errorMessage = "Your 12 words aren't saved yet, and signing out would take them off this browser for good. Unlock it to save them first. If you can't, press sign out again.";
-      return this.render();
+    // A second press signs out all the same, so nobody has to leave their words on a computer that isn't theirs. Not the
+    // second of a double press.
+    const atStep = Boolean(this.session && this.recoveryPhrase);
+    if (atStep || (this.lockedWords && this.screen === "unlock")) {
+      if (this.leaveSaidAt !== null && performance.now() - this.leaveSaidAt < PHRASE_FILE_READ_MS) return;
+      if (this.leaveSaidAt === null) {
+        if (atStep) this.goto("confirm-phrase");
+        this.leaveSaidAt = performance.now();
+        return this.render();
+      }
     }
     this.signingOut = true;
     this.render();
@@ -655,6 +657,8 @@ export class BitLoginAuthElement extends HTMLElement {
     this.signingOut = false;
     this.finishingPayment = false;
     this.session = null;
+    this.forgetWords();
+    this.exportedNsec = "";
     this.passkeySession = false;
     this.phraseRebuildsIdentity = false;
     clearActiveSession(this);
@@ -683,8 +687,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.stopTakeBackChecks();
     const had = Boolean(this.session);
     this.session = null;
-    this.recoveryPhrase = "";
-    this.phraseAgain = false;
+    this.forgetWords();
     this.passkeySession = false;
     this.phraseRebuildsIdentity = false;
     this.loginName = "";
@@ -1553,6 +1556,7 @@ export class BitLoginAuthElement extends HTMLElement {
         this.goto("dashboard");
         return;
       case "goto-verify-phrase":
+        this.leaveSaidAt = null;
         this.goto("verify-phrase");
         return;
       case "download-phrase":
@@ -2130,6 +2134,16 @@ export class BitLoginAuthElement extends HTMLElement {
     void this.offerToSaveCredential(this.loginName, password);
   }
 
+  /** The words, and the file made of them, let go from this page. */
+  private forgetWords(): void {
+    this.recoveryPhrase = "";
+    this.confirmSlots = [];
+    this.phraseAgain = false;
+    this.phraseFileAt = null;
+    this.leaveSaidAt = null;
+    this.dropPhraseFile?.();
+  }
+
   /** Sets up the step that shows an account's 12 words. */
   private askWords(words: UnsavedWords): void {
     this.recoveryPhrase = words.phrase;
@@ -2140,6 +2154,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.phraseAgain = false;
     this.phraseProved = true;
     this.phraseDone = false;
+    this.leaveSaidAt = null;
     this.confirmSlots = pickRandomIndices(words.phrase.split(" ").length, 3).map((index) => ({ index, value: "" }));
   }
 
@@ -2208,10 +2223,7 @@ export class BitLoginAuthElement extends HTMLElement {
       return this.fail(err);
     }
     const again = this.phraseAgain;
-    this.recoveryPhrase = "";
-    this.phraseAgain = false;
-    this.phraseFileAt = null;
-    this.dropPhraseFile?.();
+    this.forgetWords();
     this.sessionWarnings = [];
     this.noteSignerClaim(this.claimSigner());
     this.takingUpKept = !this.phraseProved;
@@ -2556,8 +2568,7 @@ export class BitLoginAuthElement extends HTMLElement {
     const had = Boolean(this.session);
     this.lockAsks = "";
     this.lockedWords = this.recoveryPhrase !== "";
-    this.lockedWordsSaid = false;
-    this.recoveryPhrase = "";
+    this.forgetWords();
     this.session = null;
     clearActiveSession(this);
     this.releaseSigner();
@@ -2999,6 +3010,7 @@ export class BitLoginAuthElement extends HTMLElement {
       "text/plain"
     );
     this.phraseFileAt = performance.now();
+    this.leaveSaidAt = null;
     this.render();
   }
 
@@ -3136,6 +3148,17 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   /** The two ways on from the phrase: a file of it, or written down and three words asked. */
+  /** What signing out loses, said after the first press. Below the button: above it, what is pressed next would move. */
+  private renderLeaveSaid(instead: string): string {
+    return this.leaveSaidAt === null ? "" : `<div class="notice error" role="alert" data-leave-said>Your 12 words aren't saved yet, and signing out would take them off this browser for good. ${instead}, press sign out again.</div>`;
+  }
+
+  /** The way out of a new account's last steps, below the ways on: quiet, and asked twice (logout). */
+  private renderLeaveStep(): string {
+    return `<button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? this.signingOutWords() : "Sign out"}</button>
+          ${this.renderLeaveSaid("Save them first. If you don't want this account")}`;
+  }
+
   private renderPhraseWays(): string {
     if (this.phraseFileAt !== null) {
       return `
@@ -3782,7 +3805,7 @@ export class BitLoginAuthElement extends HTMLElement {
       case "confirm-phrase":
         return `
           <h2>Save your recovery phrase</h2>
-          ${this.phraseAgain ? `<div class="notice warn" role="status" data-words-first>Save your 12 words first. They're the only way back into your account.</div>` : ""}
+          ${this.phraseAgain ? `<div class="notice warn" role="status" data-words-first>Save your 12 words first. If you lose your ${this.phraseOfPasskey ? "passkey" : "password"}, they're the only way back in.</div>` : ""}
           <p class="sub">These 12 words can recover your identity if you forget your password or lose all your devices. We cannot recover these words for you.</p>
           <p class="small">${
             this.registeredByImport
@@ -3798,6 +3821,7 @@ export class BitLoginAuthElement extends HTMLElement {
           </div>
           ${this.renderError()}
           ${this.renderPhraseWays()}
+          ${this.renderLeaveStep()}
         `;
 
       case "verify-phrase":
@@ -3837,6 +3861,7 @@ export class BitLoginAuthElement extends HTMLElement {
             </label>
             <button class="primary" type="submit">Finish</button>
           </form>
+          ${this.renderLeaveStep()}
         `;
 
       case "login":
@@ -4043,6 +4068,7 @@ export class BitLoginAuthElement extends HTMLElement {
           </form>
           <p class="small">The PIN opens only what this browser kept. It is not your password, and it is never sent anywhere.</p>
           <button class="link" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? this.signingOutWords() : "Forgot it? Sign out of this browser, and sign in again"}</button>
+          ${this.renderLeaveSaid("Unlock it to save them first. If you can't")}
         `;
 
       case "lock-settings": {

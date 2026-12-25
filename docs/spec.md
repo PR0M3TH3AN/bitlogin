@@ -188,7 +188,7 @@ The user keeps the words in one of two ways before registration completes (the o
 * **As a text file.** `bitlogin-recovery-phrase.txt` is made in the page and sent nowhere. The client then asks the user to open it and check that the 12 words can be read, and goes on only at their press: a page cannot know whether a file was saved. No words are asked for.
 * **Written down.** The user confirms selected words.
 
-The step comes before anything else until it is finished. Its page closed or loaded again, the client goes back to it, and grants no session before its end. Until then the phrase is kept in that browser only, inside the sealed session (and under the lock, where one is set); it is deleted when the user finishes the step. A sign-out during the step says first what it would lose.
+The step comes before anything else until it is finished. Its page closed or loaded again, the client goes back to it, and grants no session before its end. Until then the phrase is kept in that browser only, inside the sealed session (and under the lock, where one is set); it is deleted when the user finishes the step. A sign-out, offered on the step itself, says first what it would lose; asked for a second time, it is done, and nothing of the phrase is left.
 
 In a headset, writing down is offered first, since the file would stay in the headset.
 
