@@ -67,10 +67,11 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       // Nothing beside or under the surface: it is filled, and only parts of it scroll.
       expect(await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]), `${name} at ${size}`).toEqual([0, 0]);
       // What scrolls reaches down to the edge, or to the line or the button under it: no empty band.
+      // What went wrong is said in a frame of its own, which keeps its margin to the edge.
       const left = await page.evaluate(() => {
         const files = document.querySelector("#files");
         if (!files || (files as HTMLElement).hidden) return 0;
-        const bottoms = [...files.children].filter((e) => !e.matches(".files-rail, .exp-note") && e.getClientRects().length > 0).map((e) => e.getBoundingClientRect().bottom);
+        const bottoms = [...files.children].filter((e) => !e.matches(".files-rail, .exp-note") && e.getClientRects().length > 0).map((e) => e.getBoundingClientRect().bottom + (e.id === "files-error" ? parseFloat(getComputedStyle(e).marginBottom) : 0));
         return Math.round(innerHeight - Math.max(...bottoms));
       });
       expect(left, `${name} at ${size}: from the last row to the lower edge`).toBeLessThanOrEqual(1);

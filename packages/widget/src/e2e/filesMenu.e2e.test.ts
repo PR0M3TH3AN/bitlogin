@@ -6,7 +6,9 @@ import { expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "../../../demo/public");
 const html = readFileSync(join(root, "connect/index.html"), "utf8");
-const section = html.slice(html.indexOf('<section id="files"'), html.indexOf("</section>", html.indexOf('<section id="files"')) + 10);
+// To its own end, at the depth it began: there are sections inside it.
+const start = html.indexOf('  <section id="files"');
+const section = html.slice(start, html.indexOf("\n  </section>", start) + "\n  </section>".length);
 
 it.skipIf(!existsSync(chromium.executablePath()))("navigates Files without sending, fetching or changing a file", async () => {
   const browser = await chromium.launch({ headless: true });
@@ -40,7 +42,11 @@ it.skipIf(!existsSync(chromium.executablePath()))("navigates Files without sendi
       const drive = {
         folder: id => id==="root" ? files : docs,
         path: id => id==="root" ? [files] : [files,docs],
-        children: id => id==="root" ? [docs] : []
+        children: id => id==="root" ? [docs] : [],
+        shown: id => [...(id==="root" ? files : docs).files],
+        ownSize: () => null,
+        hiddenSize: () => 0,
+        removedWorlds: () => []
       };
       const worker = {drive:{
         peek:async()=>null, open:async()=>{}, loadServers:async()=>{}, serversRead:()=>true, servers:()=>["https://example.test"],
