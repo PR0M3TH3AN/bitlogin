@@ -182,8 +182,13 @@ describe("a third purchase within a minute", () => {
     kept.site = { ...signedIn(), vr: true };
     await start();
     expect(await ask({ t: "state" })).toHaveProperty("vr");
-    for (let i = 0; i < 2; i++) expect(await ask({ t: "pay", invoice: "lnbc1nothing" }).catch(() => null), "never too often").not.toMatchObject(slow);
+    // The first two are looked at, which takes longer than the flush; the third is answered at once.
+    const before = heard.length;
+    for (let i = 0; i < 2; i++) await ask({ t: "pay", invoice: "lnbc1nothing" }).catch(() => null);
     expect(await ask({ t: "pay", invoice: "lnbc1nothing" })).toMatchObject(slow);
+    // Waited for, so that nothing of them is said after the test, to a page that is gone.
+    while (heard.length < before + 3) await new Promise((next) => setImmediate(next));
+    expect(heard.slice(before).filter((m) => m.why === "slow")).toHaveLength(1);
   });
 });
 
