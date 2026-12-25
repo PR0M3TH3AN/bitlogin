@@ -13,6 +13,7 @@ import { pageActions } from "./page-actions.js";
 // is told nothing else: no key, no name, no account.
 import { followReviewDetails, showPermissions } from "./approval.js";
 import { showHeld, TOO_SOON_MS } from "./press-guard.js";
+import { wordsBox } from "./words-box.js";
 import {
   ACCOUNT_NAME,
   approvalWindowFeatures,
@@ -2055,7 +2056,9 @@ async function showProfile() {
   });
 }
 
+const lookAtWords = wordsBox($("words-said"), readWho);
 const showAccount = () => {
+  void lookAtWords();
   codeTurn++;
   syncOwnDoor("account");
   clearFilesMenu();
@@ -2074,6 +2077,7 @@ const showAccount = () => {
     if (inPanel || atOwnAddress) widget.setAttribute("fresh-secrets", "");
     widget.addEventListener("bitlogin-logout", (e) => {
       who = null;
+      lookAtWords.away();
       $("sessions-relay").hidden = true;
       startOver();
       // Signed out by clearing (2026-12-03): the panel's worker says so itself, and it and the frame are kept a few
@@ -2088,6 +2092,7 @@ const showAccount = () => {
     });
     widget.addEventListener("bitlogin-login", async () => {
       who = await readWho();
+      void lookAtWords();
       // Signed in, or the guest secured: no longer a guest here.
       securingGuest = false;
       $("guest").hidden = true;
