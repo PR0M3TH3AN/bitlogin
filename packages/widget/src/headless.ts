@@ -18,6 +18,7 @@
  * Deploy `cryptoWorker.js` and the shared chunks alongside the headless build,
  * exactly as for `bitlogin.js` — the worker is where the keys live.
  */
+import type { OwnWorker } from "./embedded/ownFrame.js";
 import { afterPayments } from "./paymentGate.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import type { AppPermissions } from "./embedded/permissions.js";
@@ -92,6 +93,14 @@ export interface HeadlessSigner {
   agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
   /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
   agentsAllowed(fresh?: boolean): Promise<boolean | null>;
+  /** The site's own worlds in the person's files (embedded/ownFrame.ts). */
+  ownAllowed: OwnWorker["ownAllowed"];
+  ownPut: OwnWorker["ownPut"];
+  ownWorlds: OwnWorker["ownWorlds"];
+  ownVersions: OwnWorker["ownVersions"];
+  ownGet: OwnWorker["ownGet"];
+  ownName: OwnWorker["ownName"];
+  ownRemove: OwnWorker["ownRemove"];
   /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
   siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; files: { site: string; on: boolean; at: number }[] }>;
   siteYesSet(site: string, on: boolean, what?: "agents" | "files"): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true }>;
@@ -541,6 +550,15 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async agentsAllowed(fresh) {
       return (await client.agentsAllowed(fresh)).allowed;
     },
+    async ownAllowed(fresh) {
+      return (await client.ownAllowed(fresh)).allowed;
+    },
+    ownPut: (ask, step) => client.ownPut(ask, step),
+    ownWorlds: () => client.ownWorlds(),
+    ownVersions: (key) => client.ownVersions(key),
+    ownGet: (file) => client.ownGet(file),
+    ownName: (file, name) => client.ownName(file, name),
+    ownRemove: (file) => client.ownRemove(file),
     async siteYesList(kept) {
       await requirePubkey();
       return client.siteYesList(kept);

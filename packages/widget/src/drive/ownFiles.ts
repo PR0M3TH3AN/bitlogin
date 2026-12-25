@@ -38,7 +38,7 @@ export interface OwnRoom {
 export class OwnRefusal extends Error {
   constructor(
     readonly why: OwnWhy | null,
-    readonly more: { files?: string[]; limit?: number; after?: number; room?: OwnRoom; said?: string } = {}
+    readonly more: { files?: string[]; cleared?: number; limit?: number; after?: number; room?: OwnRoom; said?: string } = {}
   ) {
     super(why ?? "refused");
     this.name = "OwnRefusal";
@@ -65,6 +65,8 @@ export interface OwnSaved {
   listed: boolean;
   servers: string[];
   already?: true;
+  /** How many versions went because the storage was full. Not there: none. */
+  cleared?: number;
   room?: OwnRoom;
   today?: OwnToday;
 }
@@ -73,6 +75,8 @@ export interface OwnVersion {
   sha256: string;
   size: number;
   at: number;
+  /** Whether relays have the record that names it. */
+  listed: boolean;
   uses: string[];
   base?: string;
   checkpoint?: string;
@@ -130,7 +134,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
    * The server is full: what this world can do without goes, one file at a time, and the server is asked again after
    * each. Before the first one, the server itself says that it has the newest five.
    */
-  const freeUp = async (server: string, ask: OwnPut, fits: () => Promise<{ ok: boolean; says: ServerSays }>): Promise<void> => {
+  const freeUp = async (server: string, ask: OwnPut, cleared: { n: number }, fits: () => Promise<{ ok: boolean; says: ServerSays }>): Promise<void> => {
     // Nor what the new version itself needs, which nothing here names yet.
     const open = [...(ask.open ?? []), ...ask.uses, ...(ask.base ? [ask.base] : [])];
     let state = await read();
@@ -153,6 +157,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       });
       state = after;
       if (after.unsaved) throw full(last.says);
+      if (made) cleared.n++;
       if (made) await forget(made);
       last = await fits();
       if (last.ok) return;
@@ -171,7 +176,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     if (!state.unsaved) await Promise.all(made.map(forget));
   };
 
-  const shown = (f: OwnFile): OwnVersion => ({ file: f.id, sha256: f.own.sha256, size: f.own.size, at: f.at, uses: f.own.uses, ...(f.own.base ? { base: f.own.base } : {}), ...(f.own.checkpoint ? { checkpoint: f.own.checkpoint } : {}) });
+  const shown = (f: OwnFile, listed: boolean): OwnVersion => ({ file: f.id, sha256: f.own.sha256, size: f.own.size, at: f.at, listed, uses: f.own.uses, ...(f.own.base ? { base: f.own.base } : {}), ...(f.own.checkpoint ? { checkpoint: f.own.checkpoint } : {}) });
   const mustList = (drive: Drive, id: string): OwnFile => {
     const file = ownFiles(drive.folders(), site).find((f) => f.id === id);
     if (!file || !isListed(file)) throw new OwnRefusal("not-found");
@@ -179,6 +184,15 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
   };
 
   const put = async (ask: OwnPut, step: (at: OwnStep) => void): Promise<OwnSaved> => {
+    const cleared = { n: 0 };
+    try {
+      const saved = await send(ask, step, cleared);
+      return cleared.n ? { ...saved, cleared: cleared.n } : saved;
+    } catch (err) {
+      throw cleared.n && err instanceof OwnRefusal ? new OwnRefusal(err.why, { ...err.more, cleared: cleared.n }) : err;
+    }
+  };
+  const send = async (ask: OwnPut, step: (at: OwnStep) => void, cleared: { n: number }): Promise<OwnSaved> => {
     const checkpoint = ask.checkpoint === undefined ? "" : cleanFileName(ask.checkpoint);
     if (!WORLD_KEY.test(ask.key) || !cleanFileName(ask.name) || ask.uses.length > OWN_LIMITS.uses || ![...ask.uses, ...(ask.open ?? []), ...(ask.base ? [ask.base] : [])].every((id) => FILE_ID.test(id))) throw new OwnRefusal(null);
     if (ask.bytes.length > DRIVE_LIMITS.fileBytes) throw new OwnRefusal("too-big", { limit: DRIVE_LIMITS.fileBytes });
@@ -202,7 +216,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     const { sealed, key } = await sealFile(ask.bytes);
     const blob = { sha256: await sha256Hex(sealed), size: sealed.length, type: "application/octet-stream" };
     const makeWay = (at: string): Promise<void> =>
-      freeUp(at, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
+      freeUp(at, ask, cleared, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
     let server = "";
     for (const one of chosen.length ? chosen : [SUGGESTED_SERVER]) {
       const check = await checkUpload(one, blob, deps.auth);
@@ -225,12 +239,12 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     let handed = false;
     try {
       try {
-        const send = async (): Promise<ServerSays> => (await uploadBlob(server, sealed, blob.type, blob.sha256, deps.auth)).says;
-        says = await send().catch(async (err: unknown) => {
+        const upload = async (): Promise<ServerSays> => (await uploadBlob(server, sealed, blob.type, blob.sha256, deps.auth)).says;
+        says = await upload().catch(async (err: unknown) => {
           // There was room when it was asked, and something else took it since: room is made once, and it is sent once more.
           if (!(err instanceof BlossomError) || err.says.code !== "room-full") throw err;
           await makeWay(server);
-          return send();
+          return upload();
         });
         step("checking");
         const back = await downloadBlob(server, blob.sha256, deps.auth);
@@ -308,7 +322,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       const today = await deps.pace?.today();
       const files = ownFiles(folders, site);
       const newest = newestOf(files, key)?.id;
-      return { name: folders.find((f) => f.own?.site === site && f.own.key === key && !f.own.part)?.name ?? "", versions: versionsOf(files, key).map(shown), ...(newest ? { newest } : {}), ...(room ? { room } : {}), ...(today ? { today } : {}) };
+      return { name: folders.find((f) => f.own?.site === site && f.own.key === key && !f.own.part)?.name ?? "", versions: versionsOf(files, key).map((f) => shown(f, !state.unsaved)), ...(newest ? { newest } : {}), ...(room ? { room } : {}), ...(today ? { today } : {}) };
     },
     /** One of its files, whole. One that made room or was removed is handed over only while a listed version needs it. */
     async get(id: string): Promise<{ name: string; type: string; bytes: Uint8Array }> {

@@ -77,6 +77,8 @@ import {
 import { WORLD_MORE, type WorldMore } from "./follows.js";
 import { mayCommentToAgents } from "./agents.js";
 import type { AgentsRefusal } from "../worker/protocol.js";
+import { mayHaveOwnFolder } from "./ownFolder.js";
+import { createOwnFrame, OWN_FILES } from "./ownFrame.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
 import { grantedStorageHandle } from "../storageAccess.js";
 import { SIGNER_CHANNEL } from "../publicSession.js";
@@ -160,6 +162,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** What a world was let do beyond a note and a reaction, and what it has asked to be, by name (follows.ts). */
   let more: WorldMore[] = [];
   let wantedMore: WorldMore[] = [];
+  /** The site would have a folder of its own in their files: BitLogin's window puts that line under the Allow. */
+  let ownWanted = false;
   /** The family the grant taken up here was made for, or made within (`memberOf`): Allow in VR is only ever on it. */
   let grantFamily: string | null = null;
   /** Allow in VR's cards (docs/vr-way.md), each answered once, after the press guard and within a minute. */
@@ -181,7 +185,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   let pending: { id: string; ask: Asked; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
-  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
+  const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), files: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /**
    * Whether a note to be put to the person has a text in it that is sealed to them: then it isn't put to them.
    * BitLogin's own page looks again before it signs, with the account it signs as (`signAsked`).
@@ -569,6 +573,14 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     noAsk = true;
     await headless?.noAskSet().catch(() => false);
   };
+  /** A folder of the site's own in the person's files: an address on the list, and never an application's set. */
+  const folderHere = (): boolean => !app && !deviceGrant && mayHaveOwnFolder(site);
+  const own = createOwnFrame({
+    worker: () => headless,
+    who: () => (pubkey && !guest && folderHere() ? pubkey : null),
+    say: (reply) => say(reply),
+    tell: () => say(state())
+  });
   /** Comments to the person's agents (embedded/agents.ts): a world on the list, and a person, not a guest or a headset's own key. */
   const agentsHere = (): boolean => !!pubkey && !guest && !deviceGrant && mayCommentToAgents(site);
   const state = (id?: string): SignerReply => {
@@ -590,9 +602,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // An application is told what it was approved for, so it can tell that from what it now wants.
       ...(pubkey && app ? { permissions: app } : {}),
       // A world is told what more it was let do, so it asks for nothing that isn't there.
-      ...(pubkey && !app && more.length ? { more } : {}),
+      ...(pubkey && !app && (more.length || own.on()) ? { more: [...more, ...(own.on() ? [OWN_FILES] as const : [])] } : {}),
       // What can be asked for here at all, said locked or unlocked. Not to an application: it is held to its set.
-      ...(!app ? { offers: [...WORLD_MORE] } : {}),
+      ...(!app ? { offers: [...WORLD_MORE, ...(folderHere() ? [OWN_FILES] as const : [])] } : {}),
       // Who the visitor is, where nothing is allowed here yet and they let BitLogin's frame keep its own storage.
       ...(!pubkey && known ? { known } : {}),
       ...(agentsHere() ? { agents: true as const } : {}),
@@ -621,6 +633,19 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
   });
 
+  /**
+   * The question for a folder, on BitLogin's own page: it stands from here on, for the window the site opens in the same
+   * press. The site is told by its state, whichever way it ends. Not put where a payment is under way.
+   */
+  const askForFolder = async (id: string): Promise<void> => {
+    if (pending?.ask.what === "files") return;
+    const heldUp = await stands();
+    if (heldUp) return isOpen(id, heldUp);
+    if (!askGates.files.take(Date.now())) return say({ t: "refused", id, why: "slow" });
+    dropPending();
+    pending = { id, ask: { what: "files" }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
+  };
+
   const fromSite = async (e: MessageEvent) => {
     const from = cleanOrigin(e.origin);
     if (!from) return;
@@ -634,6 +659,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // request this signer knows, and gets no answer.
     if (ask.t === "buy" && !buyingOpenAt(me)) return;
     await remember();
+    // The yes for a folder is the account's, and may have been given or taken back elsewhere: read behind the answer.
+    own.look();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "standing") return say({ t: "standing", id: ask.id, open: (await stands()) !== null });
     if (ask.t === "lock") {
@@ -657,7 +684,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
     if (ask.t === "wantMore") {
       // Remembered for the window to show, in BitLogin's own words. It approves nothing.
-      wantedMore = ask.more;
+      // A folder of its own is another matter than what is allowed in a grant, and leaves that ask as it was.
+      if (ask.more.length || !ask.own) wantedMore = ask.more;
+      if (ask.own && folderHere()) {
+        ownWanted = true;
+        if (pubkey && !guest && !own.on()) await askForFolder(ask.id);
+      }
       return say(state(ask.id));
     }
     if (ask.t === "want") {
@@ -1055,6 +1087,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       }
     }
 
+    if (ask.t === "own-put" || ask.t === "own-list" || ask.t === "own-get" || ask.t === "own-name" || ask.t === "own-remove") {
+      if (!pubkey) return say({ t: "refused", id: ask.id, why: "signed-out" });
+      return own.asked(ask);
+    }
+
     if (ask.t === "agents" || ask.t === "agentsAllow" || ask.t === "agentsSend" || ask.t === "agentsComments") {
       // The worker holds the rest: the site on the list, the yes kept with the account, the count, and the whole of
       // what is sealed and sent (embedded/agents.ts).
@@ -1267,7 +1304,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           void howItStands().then((how) => how === null && pending === was && dropPending());
         }
         if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, shownAs: msg.nonce });
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(ownWanted && folderHere() && !own.on() ? { own: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }
@@ -1367,6 +1404,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         } catch {
           /* refused, below */
         }
+      }
+      if (was.ask.what === "files") {
+        // The site learns it from its state, as it would where the yes was given on the phone.
+        const ok = msg.confirmed === true && (await own.again());
+        say(state());
+        return back({ t: "done", nonce: msg.nonce, ok: ok || !msg.confirmed });
       }
       // BitLogin's page kept the yes with the account: read there again, and never taken from the page's word.
       if (was.ask.what === "agents" && msg.confirmed && headless && (await headless.agentsAllowed(true).catch(() => null))) reply = { t: "agents-allowed", id: was.id };

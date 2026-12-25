@@ -299,8 +299,11 @@ describe("a full server", () => {
     await a.forge.name(ids[0]!, "Named");
     server.room = used();
     const saved = await save(a.forge, `${a.how.clock + 1}`, { base: ids.at(-1)! });
-    expect(saved).toMatchObject({ listed: true, room: { of: server.room } });
+    expect(saved).toMatchObject({ listed: true, room: { of: server.room }, cleared: 1 });
     expect(await listed(a.forge)).toEqual([saved.file, ...ids.slice(2).reverse(), ids[0]]);
+    // The usual clearing after a save isn't counted, nor is there a word where nothing went.
+    server.room = null;
+    expect((await save(a.forge, "with room", { base: saved.file })).cleared).toBeUndefined();
   });
   it("still full with the newest five left: nothing saved halfway, and the answer says what uses the room", async () => {
     const a = account();
@@ -308,7 +311,7 @@ describe("a full server", () => {
     await a.forge.name(ids[0]!, "Named");
     server.room = used();
     const no = await refusal(save(a.forge, "x".repeat(2000), { base: ids.at(-1)! }));
-    expect(no.why).toBe("full");
+    expect(no).toMatchObject({ why: "full", more: { cleared: 3 } });
     expect(await listed(a.forge)).toEqual([...ids.slice(4).reverse(), ids[0]]);
     expect(no.more.room).toMatchObject({ of: server.room, used: used(), rest: 0, others: 0 });
     expect(no.more.room!.versions).toBeGreaterThan(no.more.room!.checkpoints);
