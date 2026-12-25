@@ -46,10 +46,10 @@ function recordOf({ kind, tags }: Note): { kind: number; d: string | null } | nu
 }
 
 /** The records of an ecash wallet (NIP-60). An application shown "read the money in your wallet" reads them there. */
-const WALLET_KINDS: readonly number[] = [7375, 7376, 17375];
+const WALLET_KINDS: readonly number[] = [7374, 7375, 7376, 17375];
 
 /**
- * Whether an opened text is one of BitLogin's own records: the wallet's keys, money and history, the folders and the
+ * Whether an opened text is one of BitLogin's own records: the wallet's keys, money and history, sats being added, the folders and the
  * keys of private files, receipts, settings, what was taken back, a world's saves. By what each is written with.
  */
 export function isOwnRecord(text: string): boolean {
@@ -68,7 +68,7 @@ export function isOwnRecord(text: string): boolean {
   const inside = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
   const only = (...names: string[]): boolean => names.every((name) => name in r) && Object.keys(r).every((name) => name === "v" || names.includes(name));
   return (
-    ("mint" in r && Array.isArray(r.proofs)) ||
+    ("mint" in r && (Array.isArray(r.proofs) || Array.isArray(r.outputs) || ("quote" in r && "invoice" in r))) ||
     Array.isArray(inside(r.folder).files) ||
     "autoPaySats" in inside(r.settings) ||
     ("limitSats" in r && "orders" in r) ||

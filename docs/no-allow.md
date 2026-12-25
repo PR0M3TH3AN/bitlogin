@@ -137,7 +137,7 @@ one Allow.
   sealing to the account, and reading what the set names, direct messages and other sealed messages included. The
   application's own limits (`appGates`) count as for any application.
 - **Asked each time, on BitLogin's page,** with no "Don't ask again":
-  - **Opening a NIP-60 wallet record** (7375 tokens, 7376 history, 17375 the wallet; `MONEY_RECORD_KINDS`). The
+  - **Opening a NIP-60 wallet record** (7374 sats being added, 7375 tokens, 7376 history, 17375 the wallet; `MONEY_RECORD_KINDS`). The
     frame keeps the record; the page is told only its kind and when it was made (`what: "unseal"`), and the frame opens
     it at the yes. Where the app was allowed the old way, it is opened at once, as before.
   - **A deletion** (5), signed by the page at the yes, as `propose` puts one. `propose` itself is unchanged.

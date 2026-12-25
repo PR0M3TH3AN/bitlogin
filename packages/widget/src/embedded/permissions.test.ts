@@ -497,7 +497,7 @@ describe("describePermissions", () => {
   });
 
   it("puts a set into words, the ones that deserve a second look apart", () => {
-    const words = describePermissions(set({ sign: [0, 1, 5, 7, 24242, 27235, 30078, 30310, 9999], read: [30078, 1059, 7375] }), SITE);
+    const words = describePermissions(set({ sign: [0, 1, 5, 7, 24242, 27235, 30078, 30310, 9999], read: [30078, 1059, 7374, 7375] }), SITE);
     expect(words.ordinary).toEqual([
       "prove who you are to app.example, api.example",
       "post notes",
@@ -513,6 +513,7 @@ describe("describePermissions", () => {
       "delete what you have posted, which can include records BitLogin keeps for you on relays",
       "upload, list and delete your files at file hosts",
       "read your private messages",
+      "read the invoices you add sats with, and collect those sats",
       "read the money in your Cashu wallet"
     ]);
   });
