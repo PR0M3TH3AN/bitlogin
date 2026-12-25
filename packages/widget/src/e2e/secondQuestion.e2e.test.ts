@@ -15,6 +15,7 @@ import { registerAccount } from "../../../core/src/account/create.js";
 import { startMockUnlock } from "../pay/mockUnlock.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { askedToPay } from "./askedToPay.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".woff2": "font/woff2" };
@@ -407,7 +408,7 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         const answers = await slowly(context);
         await page.evaluate((buy) => { (window as any).next = { buy }; }, lamp.coordinate);
         const [win] = await Promise.all([context.waitForEvent("page"), page.click("#buy")]);
-        await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+        await askedToPay(win).waitFor({ state: "visible", timeout: 60_000 });
         await win.waitForTimeout(1300);
         const wake = await sleeper(page);
         await win.locator("#shop-yes").click();

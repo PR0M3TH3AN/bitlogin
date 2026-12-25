@@ -46,6 +46,17 @@ describe("where a person's receipts are kept (docs/paying.md)", () => {
     expect((await keepReceipts(deps, [{ event: one, title: "x", via: "" }])).receipts).toHaveLength(1);
   });
 
+  it("a receipt kept with no name takes one later, and one that has a name keeps it", async () => {
+    const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() };
+    const one = receipt(deps.signer.getPublicKey(), 9);
+    await keepReceipts(deps, [{ event: one, title: "", via: "https://world.example" }]);
+    const named = await keepReceipts(deps, [{ event: one, title: "A lamp", via: "" }]);
+    expect(named).toEqual({ receipts: [{ event: one, title: "A lamp", via: "https://world.example" }], offline: false, unsaved: false });
+    // On relays too: another device reads the name.
+    expect((await loadReceipts({ ...deps, store: new InMemoryKeyValueStore() })).receipts).toEqual(named.receipts);
+    for (const title of ["Another name", ""]) expect((await keepReceipts(deps, [{ event: one, title, via: "" }])).receipts).toEqual(named.receipts);
+  });
+
   it("holds a receipt no relay took, says so, and sends it again later", async () => {
     const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() };
     const me = deps.signer.getPublicKey();

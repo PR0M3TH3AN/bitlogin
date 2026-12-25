@@ -13,6 +13,16 @@ would plausibly want. Newest first.
   `supportsRelayPublish` in `state`; not to a guest or an application's set (docs/bitrelay-enroll.md, "A world's saves").
 - The last 1 MB there, and a fifth of the day's records, stay free for BitLogin's own.
 
+## Unreleased · "Add sats" knows what a purchase is missing
+
+- A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
+  what sending costs included, and leads back to the purchase once they have arrived. The site keeps waiting for its
+  answer. Nothing is paid without the person's press (docs/paying.md PY18).
+- On a phone the invoice has "Open a wallet app", as a phone can't scan its own screen.
+- What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.
+- Purchases names something that was bought elsewhere by its seller's own listing.
+- Nothing for a site to change.
+
 ## Unreleased · A comment in a world can go straight to the person's agents
 
 - A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, first) can send a spatial comment to one of

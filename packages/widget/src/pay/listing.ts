@@ -147,6 +147,25 @@ export function readListing(event: unknown, coordinate: string, services: readon
 }
 
 /**
+ * What its seller calls it, for something bought already: read of a listing withdrawn since, too. "" where the note
+ * isn't that listing as its seller signed it, or gives it no name.
+ */
+export function nameOfListing(event: unknown, coordinate: string): string {
+  const wanted = cleanCoordinate(coordinate);
+  const e = event as NostrEvent | null;
+  if (!wanted || !e || typeof e !== "object" || !Array.isArray(e.tags) || !verifyNostrEvent(e)) return "";
+  if (e.kind !== LISTING_KIND || e.pubkey !== sellerOf(wanted) || `30078:${e.pubkey}:${tag(e, "d")}` !== wanted) return "";
+  let words: { title?: unknown; name?: unknown } = {};
+  try {
+    const parsed: unknown = JSON.parse(e.content || "{}");
+    if (parsed && typeof parsed === "object") words = parsed as typeof words;
+  } catch {
+    words = {};
+  }
+  return cleanWords(tag(e, "title") || words.title || words.name, 80);
+}
+
+/**
  * What finishing a purchase of it does, in its seller's word: "static" hands over what is ready, "execution" starts a
  * provider's work. Read of a listing withdrawn since, too. "" where the note isn't that listing, or doesn't say.
  */
