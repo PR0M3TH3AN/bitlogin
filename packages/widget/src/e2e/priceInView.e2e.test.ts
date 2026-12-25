@@ -5,7 +5,7 @@
  * - with the longest title and names, an account with no name, larger text set in the browser, and a headset's wide panel;
  * - in a frame too short for the foot, Pay pays nothing and says why;
  * - of a purchase begun before, the sum is what is left, and one paid in full shows none;
- * - Pay and "Don't buy" are at least 44 px tall and 8 px apart, and a press as the question appears, as the second of a
+ * - Pay and "Don't pay" are at least 44 px tall and 8 px apart, and a press as the question appears, as the second of a
  *   double click at the shop's own button, pays nothing;
  * - in BitLogin's own window too, light and dark.
  * Four states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest,
@@ -225,7 +225,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       };
     });
   /**
-   * Don't buy, pressed, and the page hears no. A panel lets no press through in its first moments (TOO_SOON_MS in
+   * Don't pay, pressed, and the page hears no. A panel lets no press through in its first moments (TOO_SOON_MS in
    * connect.js, for a click meant for the site): such a press leaves the question open and answers nothing, and the
    * next one, as a person makes it, counts. A press that was let through and wasn't heard is a fault.
    */
@@ -247,7 +247,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
     await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 }).catch(async () => {
       const there = await page.evaluate(() => ({ result: (window as any).result ?? String((window as any).result), why: (window as any).why, frame: !!document.querySelector("#slot iframe") }));
       const inside = frame.isDetached() ? "gone" : await frame.evaluate(() => ({ heard: (window as any).heardPresses, shop: !document.getElementById("shop")!.hidden, status: document.getElementById("status")!.textContent }));
-      throw new Error(`${where}: Don't buy was pressed and the page heard no no: ${JSON.stringify({ there, inside })}`);
+      throw new Error(`${where}: Don't pay was pressed and the page heard no no: ${JSON.stringify({ there, inside })}`);
     });
   };
   const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string) => {
@@ -519,7 +519,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         expect(await frame.locator("#shop-yes").innerText()).toBe(yes);
         expect(await frame.locator("#shop-item").innerText()).toBe("A lamp stand");
         // Nothing can be un-bought once every part is paid.
-        expect(await frame.locator("#shop-no").innerText()).toBe(name === "all-paid" ? "Not now" : "Don't buy");
+        expect(await frame.locator("#shop-no").innerText()).toBe(name === "all-paid" ? "Not now" : "Don't pay");
         const state = await seen(frame);
         await shot(page, `375x650-${name}`);
         expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
@@ -581,7 +581,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       // Nothing moved, no word changed, and a screen reader is told nothing new.
       expect(later.boxes).toEqual(first.boxes);
       expect(later.told).toEqual(first.told);
-      // Pay, Don't buy and the × were each pressed at once: nothing happened then, nor by itself since.
+      // Pay, Don't pay and the × were each pressed at once: nothing happened then, nor by itself since.
       expect(pressed.open).toBe(true);
       expect(await page.evaluate(() => String((window as any).result))).toBe("undefined");
       expect(unlock.requests.slice(paid).some((r) => r.endsWith("/unlock"))).toBe(false);
@@ -592,7 +592,7 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
           await page.screenshot({ path: join(SHOTS, `pay-in-view-buttons-${held ? "held" : "free"}.png`), animations: "disabled" });
         }
       }
-      // The next question: Don't buy, pressed the moment it stands in full, counts.
+      // The next question: Don't pay, pressed the moment it stands in full, counts.
       await frame.evaluate(() => sessionStorage.setItem("free", "1"));
       await refuse(page, frame, "held");
       await turn(page);

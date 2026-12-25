@@ -309,10 +309,11 @@ export interface AskOptions {
    * Called before the answer null. "declined": the person said no, and nothing was paid. "slow": this page asked too
    * often, so the person was never asked, and nothing was paid: let them try again in a minute. Only these two are certain.
    * "open": an earlier question of this page still stands in BitLogin's window, which was brought to the front, and
-   * this one was not put: say that it is finished there first. "unclear": anything else. It isn't confirmed, so look
+   * this one was not put: say that it is finished there first. "failed": they said yes, and it couldn't be done: nothing
+   * was, so offer it again. Never said of a payment. "unclear": anything else. It isn't confirmed, so look
    * before you ask again.
    */
-  why?: (reason: "declined" | "slow" | "open" | "unclear") => void;
+  why?: (reason: "declined" | "slow" | "open" | "failed" | "unclear") => void;
 }
 
 /** BitLogin's window with a question in it, for every client on this page: they all open it under the one name. */
@@ -827,7 +828,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   async function askThePerson(message: Record<string, unknown>, options?: AskOptions, /** An answer at once, with no question, is the answer. */ direct = false): Promise<Record<string, unknown> | null> {
     if (!raw.unlocked) return null;
     await introduce();
-    const nothing = (why: "declined" | "slow" | "open" | "unclear"): null => {
+    const nothing = (why: "declined" | "slow" | "open" | "failed" | "unclear"): null => {
       options?.why?.(why);
       return null;
     };
@@ -876,7 +877,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     const reply = await second;
     // Kept while its window goes on with a payment this page stopped waiting for.
     if (shownNow()?.mine === mine && reply !== null) setShown(null);
-    if (reply === null || reply.t === "refused") return nothing(reply?.why === "declined" ? "declined" : "unclear");
+    if (reply === null || reply.t === "refused") return nothing(reply?.why === "declined" ? "declined" : (reply?.why === "failed" || reply?.why === "host") && !["pay", "tip", "buy"].includes(String(message.t)) ? "failed" : "unclear");
     return reply;
   }
 

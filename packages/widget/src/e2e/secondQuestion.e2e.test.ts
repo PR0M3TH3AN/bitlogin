@@ -16,6 +16,7 @@ import { startMockUnlock } from "../pay/mockUnlock.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { liveHeaders } from "./liveHeaders.js";
 import { askedToPay } from "./askedToPay.js";
+import { endingSaid } from "./endingSaid.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".woff2": "font/woff2" };
@@ -337,6 +338,66 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       const [next] = await Promise.all([o.context.waitForEvent("page"), again.click("#pay")]);
       await next.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
       expect(await next.locator("#ecash-pay-amount").textContent()).toBe("30");
+    }), 240_000);
+
+  it("closed by the browser's own X, or by Escape, or by Close: the page hears not now at once", () =>
+    run(async ({ context, ask, heard, why, first, one }) => {
+      const ways: [string, (win: Page) => Promise<void>][] = [
+        ["one", (win) => win.close()],
+        ["escape", (win) => win.keyboard.press("Escape")],
+        ["button", (win) => win.locator("#close").click()]
+      ];
+      for (const [name, way] of ways) {
+        let win: Page;
+        if (name === "one") win = await first();
+        else {
+          [win] = await Promise.all([context.waitForEvent("page"), ask(name, one)]);
+          await win.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
+          await win.waitForTimeout(1300);
+        }
+        await way(win);
+        // Far sooner than the whole wait for an answer.
+        await expect.poll(() => heard(name), { timeout: 5000, message: name }).toMatchObject({ answer: null });
+        expect(await why(name), name).toBe("declined");
+        await expect.poll(() => win.isClosed(), { timeout: 5000, message: name }).toBe(true);
+      }
+    }), 240_000);
+
+  it("paid: a tick and the sum, long enough to read, and the window closes by itself", () =>
+    run(async ({ first, heard }) => {
+      const win = await first();
+      const said = await endingSaid(win);
+      const closed = new Promise<number>((done) => win.once("close", () => done(Date.now())));
+      await win.locator("#ecash-pay-yes").click();
+      const at = await closed;
+      expect(said[0]).toMatchObject({ tick: true, said: "Paid 21 sats." });
+      expect(at - said[0]!.at).toBeGreaterThan(1500);
+      expect(await heard("one")).toMatchObject({ answer: { preimage: "00".repeat(32) } });
+    }), 240_000);
+
+  it("a browser that won't close the window: it says so, and keeps a Close to press", () =>
+    run(async ({ first, heard, why }) => {
+      const win = await first();
+      await win.evaluate(() => { const w = window as any; w.reallyClose = window.close.bind(window); window.close = () => { w.tried = (w.tried ?? 0) + 1; }; });
+      await win.locator("#ecash-pay-no").click();
+      await expect.poll(() => win.locator("#ended-said").innerText(), { timeout: 10_000 }).toBe("You can close this window.");
+      expect(await win.locator("#ecash").isVisible()).toBe(false);
+      await win.evaluate(() => { window.close = (window as any).reallyClose; });
+      await win.locator("#ended-close").click();
+      await expect.poll(() => win.isClosed(), { timeout: 5000 }).toBe(true);
+      expect(await heard("one")).toMatchObject({ answer: null });
+      expect(await why("one")).toBe("declined");
+    }), 240_000);
+
+  it("while a payment is on its way, Escape does nothing and the page isn't told not now", () =>
+    run(async (o) => {
+      const { win, answers } = await paying(o);
+      await win.keyboard.press("Escape");
+      await win.waitForTimeout(1500);
+      expect(win.isClosed()).toBe(false);
+      expect(await o.heard("one")).toBeUndefined();
+      answers();
+      await expect.poll(() => o.heard("one"), { timeout: 20_000 }).toMatchObject({ answer: { preimage: "00".repeat(32) } });
     }), 240_000);
 
   it("their own no is told as declined", () =>

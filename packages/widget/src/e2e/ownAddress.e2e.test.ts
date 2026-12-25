@@ -353,7 +353,7 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         // A page opens it, as a site would: it looks for a signer there and finds none. (A blank page, with no
         // opener policy of its own: BitLogin's own pages cut the link to any window they open.)
         const [popup] = await Promise.all([context.waitForEvent("page"), page.evaluate((url) => void window.open(url, "bitlogin"), `${site.origin}/connect/`)]);
-        await popup.locator("#status", { hasText: "No BitLogin signer was found" }).waitFor({ timeout: 60_000 });
+        await popup.locator("#ended-said", { hasText: "BitLogin can't find the site that asked." }).waitFor({ timeout: 60_000 });
         expect(await popup.locator("#account").isVisible()).toBe(false);
         expect(await popup.locator("nav .links").isVisible()).toBe(false);
         expect(await popup.title()).not.toBe(`BitLogin — ${ACCOUNT_NAME}`);

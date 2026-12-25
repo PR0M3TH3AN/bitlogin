@@ -106,9 +106,12 @@ export interface FoundSigner {
   backlogPending(): Promise<boolean>;
   /**
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
-   * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
+   * nothing (they said no). Resolves true once the signer has passed it on, or heard the no; false where it refused it;
+   * null where it said nothing in time, so nobody knows.
    */
-  answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean | null>;
+  /** This browser gives the site's frame nothing to keep a yes in: known before the press, and said there. */
+  readonly visit: boolean;
   /**
    * Until when `begin` can still answer "stands", by `Date.now()`: after it the page has stopped waiting, and no payment
    * may be offered. Never where the signer is one from before `begin`.
@@ -387,9 +390,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           return said;
         },
         async answer(result) {
-          const answered = new Promise<boolean>((done) => {
+          const answered = new Promise<boolean | null>((done) => {
             onDone = done;
-            setTimeout(() => done(false), 8000);
+            setTimeout(() => done(null), 8000);
           });
           frame!.postMessage(handoffMessage({ t: "answer", nonce, world, ...(msg.ask?.what === "backlog" ? { review: msg.ask.review } : {}), ...(result ?? {}) }), me);
           const ok = await answered;
@@ -401,6 +404,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         },
         get guest() {
           return chosen.guest === true;
+        },
+        get visit() {
+          return chosen.visit === true;
         },
         get own() {
           return !wants && chosen.own === true;

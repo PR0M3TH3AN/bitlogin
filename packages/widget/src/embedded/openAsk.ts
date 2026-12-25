@@ -15,6 +15,8 @@ export interface Standing {
   at: number;
   /** BitLogin's window or panel that was told of it. A browser says of any window whether it is closed. */
   shownIn?: { readonly closed?: boolean } | null;
+  /** That is a window of its own, and not a panel: a client may take its panel out of the page and put it back. */
+  ownWindow?: boolean;
   /** The person pressed, and money may be on its way. */
   begun?: boolean;
 }
@@ -45,6 +47,8 @@ export const UNCLEAR_WORDS = "This may have been paid. Check your wallet before 
 const MONEY: readonly Asked["what"][] = ["pay", "tip", "buy"];
 /** What the page is told of a question that was pressed, where how it ended isn't known. */
 export const unclear = (what: Asked["what"]) => ({ why: "unclear" as const, ...(MONEY.includes(what) ? { words: UNCLEAR_WORDS } : {}) });
+/** What the page is told where they said yes and it didn't come to that (§SW22). Of money, nothing: only what is certain is said of it. */
+export const endedAs = (what: Asked["what"], ended?: "failed" | "unsure") => (!ended || MONEY.includes(what) ? {} : { why: ended === "failed" ? ("failed" as const) : ("unclear" as const) });
 /**
  * What the page is told of a question that came too soon after its earlier ones (ASK_LIMITS). The person was never
  * asked, so it is certain that nothing was paid. `waitMs`: until it may ask again.
@@ -66,6 +70,14 @@ export const mayBegin = (q: Standing | null, from: unknown, now: number): boolea
 
 /** Its time is up, but it was pressed and its window is still there: how it ends is still to be heard. */
 export const waitsOn = (q: Standing | null): boolean => !!q?.begun && isShown(q);
+
+/** How often a page's signer looks whether the window its question is shown in was closed. */
+export const CLOSED_LOOK_MS = 400;
+/**
+ * The window was closed on its question, and nothing had been pressed that may move money: the person's "not now", said
+ * to the page at once. Never for a panel. Seen closed twice, one look apart: an answer given just before it closed is heard first.
+ */
+export const closedOn = (q: Standing | null, seenBefore: boolean): "no" | "look again" | null => (!q || q.begun || !q.ownWindow || q.shownIn?.closed !== true ? null : seenBefore ? "no" : "look again");
 
 /** What the next question's page is told, by how the earlier one stands in its window. Null: it holds nothing up. */
 export const heldUpWords = (how: HowItStands | null): string | null => (how === "shown" ? OPEN_WORDS : how === "paying" ? PAYING_WORDS : null);

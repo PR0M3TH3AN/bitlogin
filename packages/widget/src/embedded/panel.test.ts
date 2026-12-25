@@ -81,7 +81,7 @@ describe("the sign-in panel (sign-in-window.md §SW19)", () => {
 
   it("says only that it is ready, what size it would like, that it is done, that the account here is gone, that its window opened in its place, and whether something is under way", () => {
     expect(panelMessage({ t: "ready" })).toEqual({ bitlogin: "bitlogin-panel", v: 1, t: "ready" });
-    for (const message of [{ t: "ready" }, { t: "size", size: "menu" }, { t: "size", size: "tall" }, { t: "close", allowed: true }, { t: "close", allowed: false }, { t: "gone", why: "signed-out" }, { t: "gone", why: "locked" }, { t: "no-storage", opened: true }, { t: "busy", busy: true }, { t: "busy", busy: false }] as const) {
+    for (const message of [{ t: "ready" }, { t: "size", size: "menu" }, { t: "size", size: "tall" }, { t: "close", allowed: true }, { t: "close", allowed: false }, { t: "gone", why: "signed-out" }, { t: "gone", why: "locked" }, { t: "no-storage", opened: true }, { t: "busy", busy: true }, { t: "busy", busy: false }, { t: "typed", typed: true }, { t: "typed", typed: false }] as const) {
       expect(readPanelReply(panelMessage(message))).toEqual(message);
     }
     expect(readPanelReply(panelMessage({ t: "size", size: "huge" } as never))).toBeNull();
@@ -94,6 +94,9 @@ describe("the sign-in panel (sign-in-window.md §SW19)", () => {
     // Busy is a plain yes or no, and says nothing of what: anything beside it is not read.
     expect(readPanelReply(panelMessage({ t: "busy", busy: "yes" } as never))).toBeNull();
     expect(readPanelReply({ ...panelMessage({ t: "busy", busy: true }), sats: 500 })).toEqual({ t: "busy", busy: true });
+    // Typed is a plain yes or no too: never what was typed, or where.
+    expect(readPanelReply(panelMessage({ t: "typed", typed: "adam" } as never))).toBeNull();
+    expect(readPanelReply({ ...panelMessage({ t: "typed", typed: true }), text: "ab" })).toEqual({ t: "typed", typed: true });
     // A wished height, in CSS pixels, kept within sense. The client clamps it again to what its screen allows.
     expect(readPanelReply(panelMessage({ t: "size", size: "tall", height: 541.6 }))).toEqual({ t: "size", size: "tall", height: 542 });
     expect(readPanelReply(panelMessage({ t: "size", size: "tall", height: 999999 }))).toEqual({ t: "size", size: "tall", height: 4000 });
