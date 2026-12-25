@@ -16,6 +16,8 @@
 .files-icon.folder::before { content: ""; position: absolute; left: -1.5px; top: -.36rem; width: .7rem; height: .3rem; border: 1.5px solid var(--brass); border-bottom: 0; border-radius: 3px 3px 0 0; }
 .files-icon.file { width: 1.1rem; height: 1.35rem; margin: 0 .2rem; border-radius: 2px 6px 2px 2px; }
 .files-name { min-width: 0; overflow-wrap: anywhere; }
+.files-beside { display: contents; }
+.files-where { display: none; }
 .files-name small { display: block; font-size: .84rem; color: var(--muted); }
 .files-meta { flex: none; font-size: .84rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .files-seal { flex: none; font-size: .74rem; padding: .08rem .45rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); }
@@ -41,6 +43,23 @@
 .files-tag { margin-left: .5rem; font-size: .74rem; padding: .05rem .45rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); font-family: var(--font-body); }
 .files-tag.free { border-color: #16a34a; color: var(--fg); }
 .files-tag.paid { border-color: var(--brass); color: var(--fg); }
+
+/* A narrow page: the name has the line to itself, with "More" at its end, and what the file is stands small under it.
+   A name takes two lines at most, and is whole once "More" is open; where a row has no "More", it is whole from the start. */
+@media (max-width: 480px) {
+  .files-row { flex-wrap: wrap; gap: 0 .7rem; }
+  .files-open, .files-row > .files-name { flex: 1 1 0; }
+  .files-name { overflow-wrap: break-word; }
+  .files-list > li:has(.files-more[aria-expanded="false"]) .files-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .files-name small { display: none; }
+  .files-more { order: 1; }
+  .files-beside { display: block; order: 2; flex: 0 0 100%; font-size: .84rem; color: var(--muted); }
+  .files-open + .files-beside { padding-left: 2.2rem; }
+  .files-seal, .files-seal.private { border: 0; padding: 0; font-size: inherit; color: inherit; }
+  .files-where { display: inline; overflow-wrap: break-word; }
+  .files-seal + .files-meta::before, .files-where::before { content: " · "; }
+  .files-acts { padding-left: .2rem; }
+}
 
 /* While the browser's own copy is shown and relays are being asked: it can be read, and nothing in it can be changed. */
 .files-checking [data-files="browse"] .files-row button,

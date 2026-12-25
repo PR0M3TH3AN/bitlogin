@@ -74,7 +74,7 @@ html.in-menu .files-private { font-size: 1.0625rem; color: var(--muted); }
 html.in-menu .files-private input { width: 1.5rem; height: 1.5rem; accent-color: var(--bb-ice); }
 html.in-menu #files-note { margin: 0 0 .75rem; padding: .7rem 1rem; border-radius: 1.0625rem; background: var(--bb-note); color: var(--bb-note-text); font-size: 1.0625rem; }
 
-html.in-menu .files-list { display: grid; gap: .5rem; margin: .25rem 0 1rem; border: 0; }
+html.in-menu .files-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin: .25rem 0 1rem; border: 0; }
 html.in-menu .files-list > li { border: 1px solid var(--bb-line); border-radius: .9375rem; background: var(--bb-card); }
 html.in-menu .files-row { min-height: 4.75rem; gap: 1rem; padding: .4rem .9375rem .4rem 1.125rem; }
 html.in-menu .files-open { align-self: stretch; gap: 1rem; font-size: 1.3125rem; font-weight: 700; line-height: 1.25; }
@@ -122,4 +122,13 @@ html.in-menu .connect-warning { background: rgb(217 135 95 / .16); border-color:
   html.in-menu #files-path { position: static; }
   html.in-menu #files-tools { grid-column: 1; grid-row: 2; position: static; justify-content: start; }
   html.in-menu .files-bar { position: static; }
+}
+/* As narrow as BitPortal's menu: what a file is stands under its name (files.css), in the menu's sizes. */
+@media (max-width: 480px) {
+  html.in-menu .files-row { gap: 0 1rem; align-content: center; }
+  html.in-menu .files-beside { font-size: 1.0625rem; }
+  html.in-menu .files-open { align-self: center; }
+  html.in-menu .files-open + .files-beside { padding-left: 2.5rem; }
+  html.in-menu :is(.files-seal, .files-seal.private) { padding: 0; font-size: inherit; }
+  html.in-menu .files-acts { padding: .3rem 1.125rem .9rem; }
 }
