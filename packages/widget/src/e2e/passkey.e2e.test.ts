@@ -248,7 +248,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
       const page = await browser.newPage();
       // Just the Files card from the real panel and its built module. No account or external server.
       const html = await readFile(join(DIST, "connect/index.html"), "utf8");
-      const card = html.match(/<section id="files"[\s\S]*?<\/section>/u)![0];
+      // To its own end, at the depth it began: there are sections inside it.
+      const start = html.indexOf('  <section id="files"');
+      const card = html.slice(start, html.indexOf("\n  </section>", start) + "\n  </section>".length);
       await page.route("**/*", (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
