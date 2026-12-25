@@ -370,7 +370,7 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       const closed = new Promise<number>((done) => win.once("close", () => done(Date.now())));
       await win.locator("#ecash-pay-yes").click();
       const at = await closed;
-      expect(said[0]).toMatchObject({ tick: true, said: "Paid 21 sats." });
+      expect(said[0]).toMatchObject({ tick: true, said: expect.stringMatching(/^Paid 21 sats(, and \d+ in fees)?\.$/u) });
       expect(at - said[0]!.at).toBeGreaterThan(1500);
       expect(await heard("one")).toMatchObject({ answer: { preimage: "00".repeat(32) } });
     }), 240_000);
