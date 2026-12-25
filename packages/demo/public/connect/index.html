@@ -309,6 +309,23 @@
     <div class="cta-row approval-actions"><button id="wallet-no" class="btn secondary" type="button">Don't share a wallet</button></div>
   </section>
 
+  <section id="prove" class="connect-card" aria-labelledby="prove-title" hidden>
+    <h1 id="prove-title">Is it you?</h1>
+    <p id="prove-why">Raising this limit takes your password or passkey, so nobody who finds this open can do it.</p>
+    <form id="prove-form" class="ecash-form" autocomplete="on">
+      <label for="prove-name">Login name</label>
+      <input id="prove-name" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+      <label for="prove-password">Password</label>
+      <input id="prove-password" name="password" type="password" autocomplete="current-password" required />
+      <button class="btn primary" type="submit">Raise the limit</button>
+    </form>
+    <p id="prove-error" class="connect-warning" role="alert" hidden></p>
+    <div class="cta-row">
+      <button id="prove-passkey" class="btn secondary" type="button">Use your passkey</button>
+      <button id="prove-no" class="connect-link" type="button">Leave the limit as it is</button>
+    </div>
+  </section>
+
   <section id="ecash" class="connect-card ecash" hidden>
     <p class="exp-note"><span class="exp-tag">Experimental</span> The wallet is new and has not been through much. Keep only small amounts in it.</p>
     <!-- A site asked to be paid: whose invoice this is. Shown only then. -->
@@ -346,6 +363,13 @@
         <button id="ecash-go-fund" class="btn primary" type="button">Add sats</button>
         <button id="ecash-go-pay" class="btn secondary" type="button">Pay an invoice</button>
         <button id="ecash-go-receive" class="btn secondary" type="button">Receive a token</button>
+      </div>
+      <div id="ecash-lock" class="ecash-lock" hidden>
+        <p>Anyone who opens this browser can spend these. Lock BitLogin with a PIN or your fingerprint?</p>
+        <div class="ecash-actions">
+          <button id="ecash-lock-yes" class="btn secondary" type="button">Turn on the lock</button>
+          <button id="ecash-lock-no" class="connect-link" type="button">Not now</button>
+        </div>
       </div>
       <h2 class="ecash-sub">Where it is kept</h2>
       <ul id="ecash-mints" class="ecash-mints"></ul>

@@ -38,9 +38,11 @@ let wallet = null;
  *            still to be paid, the wallet opens on "Add sats" with what is missing filled in, and goes back by itself
  *            once it has arrived
  *   closed   () => void: a request is put away with nothing said, since whether it was paid isn't known
+ *   prove    () => Promise<boolean>: the person says who they are, before the limit is raised
+ *   setUpLock  () => void, or null: the screen where BitLogin's lock is turned on
  *   done     ({ invoice, preimage? } | null) for a request; () for the wallet opened on its own, when Back is pressed at home
  */
-export async function openEcash({ worker, name = "", resize, request, buying, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work }) {
+export async function openEcash({ worker, prove = async () => false, setUpLock = null, name = "", resize, request, buying, done, closed = () => {}, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work }) {
   if (request) request = { ...request };
   /** A local copy of BitLogin may ask a lightning address on this machine. The real address never does. */
   const local = /^(?:localhost|127(?:\.[0-9]{1,3}){3}|10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})$/u.test(location.hostname);
@@ -182,6 +184,45 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
     document.querySelector('label[for="ecash-fund-mint"]').hidden = mints.length < 2;
     seedWords();
   };
+  /**
+   * The lock, offered once on a device without one, the first time the wallet holds more than this. After "Not now" it is where it always was, on the account page.
+   */
+  const LOCK_OFFERED = "bitlogin:lock-offered:v1";
+  let lockOff = null;
+  const offerLock = () => {
+    const box = $("ecash-lock");
+    const wanted = !!setUpLock && !request && !checking && !trouble && wallet.balance() > 5000;
+    let asked = true;
+    try {
+      asked = localStorage.getItem(LOCK_OFFERED) !== null;
+    } catch {
+      /* nowhere to remember a "Not now": then it isn't asked */
+    }
+    if (!wanted || asked) return void (box.hidden = true);
+    if (lockOff === null) {
+      box.hidden = true;
+      lockOff = false;
+      void worker
+        .lockStatus()
+        .then((lock) => {
+          lockOff = lock.on === false;
+          if (lockOff && current === "home" && !finished) offerLock();
+        })
+        .catch(() => {});
+      return;
+    }
+    box.hidden = !lockOff;
+    $("ecash-lock-no").onclick = () => {
+      try {
+        localStorage.setItem(LOCK_OFFERED, "1");
+      } catch {
+        /* asked again next time */
+      }
+      box.hidden = true;
+    };
+    // Not yet an answer: turned on, the lock itself says so, and gone back from there it is offered again.
+    $("ecash-lock-yes").onclick = () => setUpLock();
+  };
   const home = () => {
     const state = wallet.state();
     if (state.mints.length === 0 && !checking) return show("setup");
@@ -190,6 +231,7 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
     $("ecash-waiting").hidden = waits === 0;
     $("ecash-waiting").textContent = waits === 0 ? "" : `${sats(waits)} of these ${waits === 1 ? "waits" : "wait"} on an earlier payment. ${waits === 1 ? "It comes free, or counts" : "They come free, or count"} as spent, once the mint knows how it ended.`;
     holdWhileChecking();
+    offerLock();
     // A line of its own: beside the next one it read as if the payment were what is kept.
     $("ecash-arrived").hidden = !arrivedLine;
     $("ecash-arrived").textContent = arrivedLine;
@@ -930,7 +972,16 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
     if (checking || limiting) return;
     busy(e.target, true);
     try {
-      const kept = await worker.pay.setLimit(Number($("ecash-limit").value));
+      const to = Number($("ecash-limit").value);
+      const kept = await worker.pay.setLimit(to).catch(async (err) => {
+        if (err?.name !== "ProofNeededError") throw err;
+        return (await prove()) ? worker.pay.setLimit(to) : null;
+      });
+      if (!kept) {
+        $("ecash-limit").value = String(limit());
+        $("ecash-limit-note").textContent = `Nothing changed. A site can ask you for ${limit() === 0 ? "any amount" : `at most ${sats(limit())}`} at once with no receipt.`;
+        return busy(e.target, false);
+      }
       limitSats = kept.limitSats;
       $("ecash-limit-note").textContent = `Saved${kept.unsaved ? " in this browser. Your relays didn't take it yet: it is sent again next time" : ""}. ${limit() === 0 ? "A site can ask you for any amount at once with no receipt. You still see it and press before anything is paid." : `A site can ask you for at most ${sats(limit())} at once with no receipt.`}`;
     } catch {

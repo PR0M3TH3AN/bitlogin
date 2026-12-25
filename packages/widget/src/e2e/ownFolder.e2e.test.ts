@@ -236,6 +236,39 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
     }
   }, 300_000);
 
+  it("somebody who has just signed in again saves at once: a save asks for no password", async () => {
+    const signedInAndSaved = async (first: boolean) => {
+      const context = await signedIn();
+      try {
+        if (first) {
+          const files = await context.newPage();
+          await files.goto(`${origin}/connect/#files`, { waitUntil: "domcontentloaded" });
+          await files.locator('#files [data-files="servers"]').waitFor({ state: "visible", timeout: 60_000 });
+          await files.locator("#files:not(.files-checking)").waitFor({ timeout: 60_000 });
+          await files.locator("#files-server").fill(blossom.url);
+          await files.locator('#files-server-form button[type="submit"]').click();
+          await files.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor({ timeout: 30_000 });
+          await files.close();
+        }
+        const page = await forge(context);
+        await ask(page, { t: "want", family: FAMILY });
+        await ask(page, { t: "want", more: ["own-files"] });
+        // The yes is the account's: the second time the card has nothing to ask about the folder.
+        await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible()).toBe(first));
+        await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
+        const saved = await page.evaluate(() => (window as any).save({}, 3000));
+        expect(saved).toMatchObject({ t: "own-saved", listed: true, size: 3000 });
+        // Only the sign-in's own window was opened, and it is closed: nobody was asked who they are.
+        expect(await page.evaluate(() => (window as any).windows)).toBe(1);
+        expect(context.pages()).toEqual([page]);
+      } finally {
+        await context.close();
+      }
+    };
+    await signedInAndSaved(true);
+    await signedInAndSaved(false);
+  }, 300_000);
+
   it("somebody with no file server reads that BitRelay keeps their files, and it is on their list after Allow", async () => {
     const newcomer = { loginName: `newcomer-${Date.now()}`, password: "a long stand-in password for this test 8" };
     await registerAccount({ ...newcomer, vaultRelayUrls: relays.map((r) => r.url) });

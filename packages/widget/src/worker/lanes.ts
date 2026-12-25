@@ -29,10 +29,11 @@ export const LANE: Record<string, string> = {
 /**
  * Asked outside the queue (2026-12-08): they only read relays, and nothing after them waits. A sign-out used to wait
  * for them, about 3 s on slow relays (each relay question has a 4 s limit), with the press showing nothing.
+ * `signOutTold` waits for a note already on its way after a sign-out: the next sign-in doesn't.
  * `loadProfile` keeps what it read only if the session is still the one that asked, and queues its one write (its
  * case in the worker).
  */
-export const READS_OUTSIDE_QUEUE = new Set(["loadProfile", "profileContent", "ecashMints"]);
+export const READS_OUTSIDE_QUEUE = new Set(["loadProfile", "profileContent", "ecashMints", "signOutTold"]);
 
 /**
  * The line to the person's agents (agentsLine.ts): it waits on relays and computers, holds its own order, and is closed

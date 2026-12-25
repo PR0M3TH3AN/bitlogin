@@ -319,7 +319,7 @@ button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px;
   color: var(--bl-muted);
 }
 .option-group-label + .option-row { border-top: none; }
-.notice .link-inline {
+.notice .link-inline, .small .link-inline {
   width: auto;
   margin: 0;
   padding: 0;

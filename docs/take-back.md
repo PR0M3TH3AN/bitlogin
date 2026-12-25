@@ -428,3 +428,30 @@ Answered 2026-12-09 (the orchestrator, for the owner):
   application it signs in at into the person's encrypted record, as a later PR after it: written on change only (an
   application not yet in the record), so returning to an application writes nothing. Built (TB11.2, 3).
 - **Order:** TB11.1 and D-T3 first, then the typed address, then the list.
+
+# TB12. Signing out of BitLogin, and the sites signed in here (2026-12-25)
+
+"Sign out" means out. What ends with it, in the browser it is pressed in:
+
+- **A world on BitLogin's own sign-in** (docs/no-allow.md): at once, as before.
+- **A site kept by an Allow, in the same storage:** at once, with no relay. The worker deletes the grants of the account
+  that signs out before it says the account changed, so a world that takes up again what it has finds none. Pressed at the
+  lock, every account kept here goes, and their sites with them. "Remove from this device" ends that account's sites too.
+- **Everything else** can't be reached from that page: a site whose grant is in storage the browser keeps apart, BitLogin's
+  other address, an application with the widget in its own page.
+
+**The question.** The page gives the widget the sites allowed from it as this account (`signOutSites`, from the list of
+allowed sites). The worker says which of them it keeps no grant for (`signOutAsk`). With none left there is no question.
+Otherwise they are named, and the person signs out of them too, on every device (the take-back record), or leaves them.
+
+- **Nobody waits for relays.** The record is read while the question is on screen. At the yes the session ends here at
+  once; a signer of its own, with a copy of the key in memory only, adds the sites to the record and sends it, then is
+  wiped. `signOutTold` says how it went. A browser closed before that hasn't told them.
+- **The record is never signed unread:** what other devices took back must stay in it. With no relay answering, nothing is
+  sent, and the page says that the sites weren't told, with a link to each.
+- **Nor signed old:** read more than 20 seconds before the yes, it is read again first, in the background as well. What
+  another device took back while the question stood open stays in it.
+
+**What it doesn't know:** a list that was cleared, or one kept by another page of BitLogin's: a panel in a world lists what
+was allowed in that panel. A site signed out of in the site itself is still on the list. A site allowed for one visit isn't
+asked about: it ends with its page. At the lock nothing is asked, as the account can't be read.

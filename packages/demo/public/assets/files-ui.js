@@ -36,7 +36,7 @@ let lastSteps = null;
  *   largest  every file in one list, the largest first: where a full storage sent the person here to make room
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {
+export async function openFiles({ worker, resize, request, done, prove = async () => false, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {
   // Only a standalone Files view gets a menu. A picker's open button would send the file.
   if (request || framedBySite) {
     menu?.draw(null);
@@ -573,7 +573,20 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   };
   $("files-pay-form").onsubmit = async (e) => {
     e.preventDefault();
-    await doing("Saving.", () => files.setAutoPay(Math.max(0, Math.floor(Number($("files-autopay").value) || 0))));
+    const most = Math.max(0, Math.floor(Number($("files-autopay").value) || 0));
+    const save = () =>
+      files.setAutoPay(most).then(
+        () => true,
+        (err) => {
+          if (err?.name === "ProofNeededError") return false;
+          throw err;
+        }
+      );
+    // Raised only by the person whose account it is. Left as it was where they don't say so.
+    if ((await doing("Saving.", save)) === false) {
+      if (await prove()) await doing("Saving.", save);
+      else $("files-autopay").value = String(files.state().settings.autoPaySats);
+    }
   };
   $("files-go-servers").onclick = () => void toServers();
   $("files-back").onclick = () => {

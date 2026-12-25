@@ -72,6 +72,8 @@ type Screen =
   | "recover-new-credentials"
   | "dashboard"
   | "accounts"
+  | "sign-out-sites"
+  | "signed-out"
   | "change-password"
   | "export"
   | "health"
@@ -84,10 +86,26 @@ type Screen =
   | "lock-settings"
   | "phone";
 
+/** A site as the sign-out names it: its address, or a family, and what it is called. */
+export interface SignOutSite {
+  site: string;
+  name: string;
+  /** Where to open it, to sign out there. */
+  href: string;
+}
+
 interface ConfirmSlot {
   index: number;
   value: string;
 }
+
+const countWord = (n: number): string => ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][n] ?? String(n);
+/** "Forge and Satisfied", or the first three and how many more. */
+const namesOf = (sites: readonly { name: string }[]): string => {
+  const names = sites.map((site) => site.name);
+  const said = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} others`] : names;
+  return said.length < 2 ? (said[0] ?? "") : `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
+};
 
 /** A press on "I can read them" counts only this long after the file was saved. */
 const PHRASE_FILE_READ_MS = 1000;
@@ -130,12 +148,25 @@ export class BitLoginAuthElement extends HTMLElement {
 
   private screen: Screen = "welcome";
   private busy = false;
-  /** Log out was pressed, and the worker hasn't answered yet. */
+  /** Sign out was pressed, and the worker hasn't answered yet. */
   private signingOut = false;
+  /**
+   * The sites the page knows were allowed from this browser as this account, given by BitLogin's own pages. Signing out
+   * ends what this storage keeps; what it can't reach is asked about first. Absent on any other page.
+   */
+  signOutSites: { list(pubkey: string): SignOutSite[]; told(sites: string[], pubkey: string): void } | null = null;
+  /** The sites being asked about, or told, and since when the question is on screen. */
+  private leftSites: SignOutSite[] = [];
+  private leftSaidAt = 0;
+  private leftTold: "waiting" | "told" | "not-told" = "waiting";
+  /** The host waits for this before it lets the panel go: the person has read how it went. */
+  private leftRead: (() => void) | null = null;
   /** Signing out waits for a payment under way in this browser, in any of BitLogin's pages (paymentGate.ts). */
   private finishingPayment = false;
   /** Another account was chosen while a payment is going: it is finished first. */
   private switchWaits = false;
+  /** The page asked for the lock's screen before the kept sign-in was taken up. */
+  private lockWanted = false;
   /** "Lock now" pressed during a payment: asked whether to wait for it, then waiting. */
   private lockAsks: "" | "asked" | "waiting" = "";
   private presses: HeldPress | null = null;
@@ -601,6 +632,13 @@ export class BitLoginAuthElement extends HTMLElement {
     this.goto("create-name");
   }
 
+  /** The screen where the lock is turned on, for a page that offers it: at once, or when the kept sign-in is taken up. */
+  showLock(): void {
+    this.lockNote = "";
+    if (this.session && !this.altSigner) this.goto("lock-settings");
+    else this.lockWanted = true;
+  }
+
   private signingOutWords(): string {
     return this.finishingPayment ? "Finishing your payment, then signing you out." : "Signing out…";
   }
@@ -638,10 +676,42 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.render();
       }
     }
+    if (await this.askAboutSites()) return;
+    return this.signOutNow([]);
+  }
+
+  /** Whether sites are left that this sign-out can't reach: then they are named, and what to do is asked. */
+  private async askAboutSites(): Promise<boolean> {
+    const me = this.session?.publicKey ?? "";
+    const known = me ? (this.signOutSites?.list(me) ?? []) : [];
+    if (known.length === 0) return false;
+    this.signingOut = true;
+    this.render();
+    // Unread, all of them are named: better one too many than one unsaid.
+    const left = await this.worker.signOutAsk(known.map((site) => site.site)).then((r) => r.left, () => known.map((site) => site.site));
+    this.signingOut = false;
+    // Signed out, or somebody else, meanwhile: nothing is left to ask.
+    if (this.session?.publicKey !== me) return true;
+    this.leftSites = known.filter((site) => left.includes(site.site));
+    if (this.leftSites.length === 0) return false;
+    this.goto("sign-out-sites");
+    this.leftSaidAt = performance.now();
+    return true;
+  }
+
+  /** The answer to the sites that are left. Not the second of a double press on "Sign out". */
+  private async signOutAnswered(also: boolean): Promise<void> {
+    if (this.screen !== "sign-out-sites" || this.signingOut || performance.now() - this.leftSaidAt < PHRASE_FILE_READ_MS) return;
+    return this.signOutNow(also ? this.leftSites.map((site) => site.site) : []);
+  }
+
+  private async signOutNow(tell: string[]): Promise<void> {
+    if (this.signingOut) return;
+    const me = this.session?.publicKey ?? "";
     this.signingOut = true;
     this.render();
     try {
-      await afterPayments(() => this.worker.logout(), {
+      await afterPayments(() => this.worker.logout(tell), {
         waiting: () => {
           this.finishingPayment = true;
           this.render();
@@ -664,9 +734,32 @@ export class BitLoginAuthElement extends HTMLElement {
     clearActiveSession(this);
     this.releaseSigner();
     tellBrowser(null);
-    this.dispatchEvent(new CustomEvent("bitlogin-logout"));
-    this.goto("welcome");
+    if (tell.length === 0) {
+      this.dispatchEvent(new CustomEvent("bitlogin-logout"));
+      this.goto("welcome");
+      void this.refreshAccounts();
+      return;
+    }
+    // Signed out here already. The others hear it from relays, which nobody waited for.
+    const read = new Promise<void>((done) => (this.leftRead = done));
+    this.leftTold = "waiting";
+    const sent = this.worker.signOutTold().then((r) => r.ok, () => false);
+    this.dispatchEvent(new CustomEvent("bitlogin-logout", { detail: { read, sent } }));
+    this.goto("signed-out");
     void this.refreshAccounts();
+    const told = await sent;
+    if (told) this.signOutSites?.told(tell, me);
+    this.leftTold = told ? "told" : "not-told";
+    if (this.screen === "signed-out") this.render();
+  }
+
+  /** Read: on to the first screen, and the host may let the panel go. */
+  private signedOutRead(): void {
+    if (this.leftTold === "waiting") return;
+    this.leftSites = [];
+    this.goto("welcome");
+    this.leftRead?.();
+    this.leftRead = null;
   }
 
   /** The accounts kept on this device, read again from the worker; the view is drawn again where it shows them. */
@@ -1233,6 +1326,10 @@ export class BitLoginAuthElement extends HTMLElement {
 
   private goto(screen: Screen): void {
     if (this.clearedPending && screen !== "welcome") return this.applyCleared();
+    if (screen === "dashboard" && this.lockWanted && this.session && !this.altSigner) {
+      this.lockWanted = false;
+      screen = "lock-settings";
+    }
     // A pending wallet request hijacks the two navigation moments that decide
     // its fate: landing on the dashboard after the sign-in it was waiting for
     // (resume), and backing all the way out to welcome (decline).
@@ -1642,6 +1739,16 @@ export class BitLoginAuthElement extends HTMLElement {
         return this.bitrelay?.close();
       case "logout":
         return this.logout();
+      case "sign-out-all":
+        return this.signOutAnswered(true);
+      case "sign-out-here":
+        return this.signOutAnswered(false);
+      case "sign-out-cancel":
+        // Back to where it was pressed: a new account's words that aren't saved yet come first.
+        this.leaveSaidAt = null;
+        return this.goto(this.recoveryPhrase ? "confirm-phrase" : "dashboard");
+      case "signed-out-read":
+        return this.signedOutRead();
       case "goto-accounts":
         void this.refreshAccounts();
         this.goto("accounts");
@@ -4033,7 +4140,45 @@ export class BitLoginAuthElement extends HTMLElement {
           <div class="divider"></div>
           ${accountActions}
           ${method === "bitlogin" ? this.renderLockButtons() : ""}
-          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Log out"}</button>
+          ${method === "bitlogin" ? `<p class="small">Only changing accounts? <button class="link-inline" type="button" data-action="goto-accounts">Switch account</button> keeps both here.</p>` : ""}
+          <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Sign out"}</button>
+        `;
+      }
+
+      case "sign-out-sites": {
+        const n = this.leftSites.length;
+        const busy = this.signingOut ? "disabled" : "";
+        return `
+          <h2>${n === 1 ? "One site here may still be signed in as you" : `${countWord(n)} sites here may still be signed in as you`}</h2>
+          <p class="sub">${escapeHtml(namesOf(this.leftSites))}. There may be others you opened here.</p>
+          ${this.renderError()}
+          <button class="primary" type="button" data-action="sign-out-all" ${busy}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : n === 1 ? "Sign out of it too" : "Sign out of these too"}</button>
+          <p class="small">Also on your other devices: there you press Allow once more.</p>
+          <button class="secondary" type="button" data-action="sign-out-here" ${busy}>${n === 1 ? "Leave it signed in" : "Leave them signed in"}</button>
+          <p class="small">Only on your own computer.</p>
+          <button class="link" type="button" data-action="sign-out-cancel" ${busy}>Cancel</button>
+        `;
+      }
+
+      case "signed-out": {
+        const names = escapeHtml(namesOf(this.leftSites));
+        const one = this.leftSites.length === 1;
+        if (this.leftTold === "waiting")
+          return `
+          <h2>You're signed out of BitLogin here</h2>
+          <p class="sub" role="status"><span class="spinner"></span>Wait a moment. ${names} ${one ? "is" : "are"} being told.</p>
+        `;
+        if (this.leftTold === "told")
+          return `
+          <h2>You're out</h2>
+          <p class="sub" role="status">Close the ${one ? "tab" : "tabs"} of ${names}, then you can go.</p>
+          <button class="secondary" type="button" data-action="signed-out-read">Done</button>
+        `;
+        return `
+          <h2>${names} may still be signed in</h2>
+          <p class="sub" role="alert">You're signed out of BitLogin here. The others couldn't be told. Open each one and sign out there.</p>
+          ${this.leftSites.map((site) => `<p class="small"><a href="${escapeHtml(site.href)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(site.name)}</a></p>`).join("")}
+          <button class="secondary" type="button" data-action="signed-out-read">Done</button>
         `;
       }
 
@@ -4045,7 +4190,7 @@ export class BitLoginAuthElement extends HTMLElement {
           ${this.renderSwitchWaits()}
           <div class="account-list">${this.renderAccountRows(false)}</div>
           <button class="secondary" type="button" data-action="account-add" ${this.switchWaits ? "disabled" : ""}>Add another account</button>
-          <p class="small">To remove the account that is signed in, log out of it.</p>
+          <p class="small">To remove the account that is signed in, sign out of it.</p>
         `;
 
       case "unlock":

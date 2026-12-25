@@ -488,6 +488,85 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 300_000);
 
+  it("a limit raised in the wallet, with the password asked for, on the way to more sats: back at the purchase, and it is bought", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      const who = { ...lastMade };
+      await fundWallet(context, mint);
+      /** Asked from a new world, in BitLogin's own window. */
+      const asks = async (d: string, priceSats: number) => {
+        const listing = shop.listing({ d, priceSats, title: "A lamp" });
+        await publish(listing.event);
+        const at = await freshWorld();
+        const world = await context.newPage();
+        await world.goto(`${at}/`);
+        await world.waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+        await world.evaluate((l) => (window as any).ask("s1", { t: "buy", listing: l }), listing.coordinate);
+        const opened = context.waitForEvent("page");
+        await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
+        const answers = () => world.evaluate(() => (window as any).heard.filter((m: any) => m.id === "s1" && m.t !== "asking"));
+        return { listing, view: await opened, answers };
+      };
+      const press = async (view: Page, id: string) => {
+        await view.locator(id).waitFor({ state: "visible", timeout: 60_000 });
+        await view.waitForTimeout(1200);
+        await view.locator(id).click();
+      };
+      // An earlier payment that hasn't ended holds some of the 2,000.
+      mint.nextMelt = "cut";
+      const first = await asks("a-lamp-on-its-way", 500);
+      await press(first.view, "#shop-yes");
+      await first.view.locator("#shop-done").filter({ hasText: "Your mint didn't say whether this was paid." }).waitFor({ timeout: 120_000 });
+      await press(first.view, "#shop-close");
+
+      // So a thing for 1,800 can't be paid yet, though 2,000 are there: the purchase opens the whole wallet.
+      const second = await asks("a-lamp-for-more", 1800);
+      const view = second.view;
+      const open = view.locator("#shop-wallet");
+      await open.filter({ hasText: "Open my wallet" }).waitFor({ state: "visible", timeout: 60_000 });
+      await press(view, "#shop-wallet");
+      await view.locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
+      expect(await view.locator("#ecash-back").textContent()).toBe("Back to what you're buying");
+      // The limit is raised there, and the person says who they are.
+      await view.locator("#ecash-limit-form button:enabled").waitFor({ timeout: 30_000 });
+      await view.locator("#ecash-limit").selectOption("10000");
+      await view.locator('#ecash-limit-form button[type="submit"]').click();
+      await view.locator("#prove").waitFor({ state: "visible", timeout: 30_000 });
+      await view.locator("#prove-name").fill(who.name);
+      await view.locator("#prove-password").fill(who.password);
+      await view.locator('#prove-form button[type="submit"]').click();
+      await view.locator("#ecash-limit-note").filter({ hasText: "at most 10,000 sats" }).waitFor({ timeout: 60_000 });
+      expect(await second.answers(), "the world still waits").toEqual([]);
+      // More sats, and back.
+      await view.locator("#ecash-go-fund").click();
+      await view.locator("#ecash-fund-amount").fill("1500");
+      await view.locator('#ecash-fund-form button[type="submit"]').click();
+      await view.locator("#ecash-qr svg").waitFor();
+      mint.payAllFunding();
+      await view.locator("#ecash-note").filter({ hasText: "Added 1,500 sats" }).waitFor({ timeout: 60_000 });
+      expect(await view.locator("#ecash-back").textContent()).toBe("Back to what you're buying");
+      await view.locator("#ecash-back").click();
+      await view.locator("#shop-yes").filter({ hasText: "Pay 1,800 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+      expect(await second.answers()).toEqual([]);
+      expect(mint.paid, "nothing is paid without the press").toEqual([]);
+      await press(view, "#shop-yes");
+      await expect.poll(async () => (await second.answers()).at(-1), { timeout: 90_000 }).toMatchObject({ t: "bought", receipt: { pubkey: shop.pubkey } });
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === second.listing.coordinate);
+      expect(orders.map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort()).toEqual(orders[0]!.legs.map((leg) => leg.paymentRequest).sort());
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   it("once the site has stopped waiting, Pay goes away by itself; and back from \"Add sats\" too late, the sats are here and nothing is asked of the shop", async () => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });

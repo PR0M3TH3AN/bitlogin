@@ -265,6 +265,10 @@ export interface TakeBackPayload {
   /** With `site`: turn VR way off there, and leave the sign-in standing. */
   vr?: boolean;
 }
+/** Signing out of BitLogin here. `tell`: sites this storage doesn't reach, ended on every device by the account's note. */
+export interface LogoutPayload {
+  tell?: string[];
+}
 export interface TakeBackResult {
   /** Enough relays accepted the record for it to be found. False: nothing was taken back. */
   ok: boolean;
@@ -881,6 +885,11 @@ export type WorkerActionMap = {
   /** An item BitLogin built, signed at the person's press on BitLogin's page and published to their relays. */
   itemSave: [{ event: { kind: number; tags: string[][]; content: string; created_at: number } }, { event: NostrEvent; accepted: number }];
   takeBack: [TakeBackPayload, TakeBackResult];
+  proveSelf: [LoginPayload, Record<string, never>];
+  /** Of the sites this page knows were allowed here: those a sign-out here doesn't reach. */
+  signOutAsk: [{ sites: string[] }, { left: string[] }];
+  /** After a sign-out with `tell`: whether enough relays took the note. */
+  signOutTold: [Record<string, never>, TakeBackResult];
   signerCheck: [SignerSitePayload, SignerCheckResult];
   accountsList: [Record<string, never>, { accounts: KeptAccountInfo[] }];
   accountsSwitch: [AccountPayload, RestoreSessionResult];
@@ -995,7 +1004,7 @@ export type WorkerActionMap = {
   ecashFunding: [FundingChange, { funding: EcashFunding[] }];
   /** The mints people recommend (NIP-87), the user's own follows first. */
   ecashMints: [Record<string, never>, { mints: RankedMint[] }];
-  logout: [Record<string, never>, Record<string, never>];
+  logout: [LogoutPayload, Record<string, never>];
   vaultStatus: [Record<string, never>, VaultStatusResult];
   vaultList: [Record<string, never>, VaultListResult];
   vaultSaveNwc: [VaultSaveNwcPayload, VaultConnectionSummary];

@@ -349,7 +349,8 @@ most; the one least lately used goes first.
 - **Switch** between kept accounts with one press: no password, no relay.
   A host page hears `bitlogin-logout` and then `bitlogin-login`.
 - **Come back** to a kept account from the welcome screen ("Continue as").
-- **Log out** forgets the signed-in account on that device and leaves the
+- **Sign out** forgets the signed-in account on that device, with the sites
+  kept there as that account (docs/take-back.md TB12), and leaves the
   others. "Remove from this device" does the same for one that is not
   signed in.
 - **In the sign-in window** (`/connect/`): "Use a different account" opens

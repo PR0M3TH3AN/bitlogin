@@ -15,6 +15,14 @@ describe("a headset's browser", () => {
     expect(approvalWindowFeatures("Mozilla/5.0 Chrome/134.0")).toBe("popup,width=480,height=760");
   });
 
+  it("tells BitBrowser in a headset from BitBrowser on a computer by Wolvic's name beside it", () => {
+    expect(inHeadsetBrowser("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Mobile VR BitBrowser/1.5-2026-12-24-inroom Wolvic/1.5-2026-12-24-inroom")).toBe(true);
+    // A headset that asked for the desktop site.
+    expect(inHeadsetBrowser("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 BitBrowser/1.5-2026-12-24-inroom Wolvic/1.5-2026-12-24-inroom")).toBe(true);
+    for (const computer of ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64"])
+      expect(inHeadsetBrowser(`Mozilla/5.0 (${computer}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/162.0.0.0 Safari/537.36 BitBrowser/2.0-2027-03-01`)).toBe(false);
+  });
+
   it("is not a desk's or a phone's", () => {
     expect(inHeadsetBrowser("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")).toBe(false);
     expect(inHeadsetBrowser("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")).toBe(false);

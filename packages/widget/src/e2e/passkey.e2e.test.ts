@@ -1482,6 +1482,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           expect(await panel.locator("#ecash-limit option").allTextContents()).toEqual(["1,000 sats", "10,000 sats", "100,000 sats", "No limit"]);
           await panel.locator("#ecash-limit").selectOption("10000");
           await panel.locator('#ecash-limit-form button[type="submit"]').click();
+          // Raised only by the person whose account it is (docs/paying.md PY5): their passkey, here.
+          await panel.locator("#prove-passkey").click({ timeout: 30_000 });
           await panel.locator("#ecash-limit-note").filter({ hasText: "at most 10,000 sats" }).waitFor({ timeout: 30_000 });
           expect(relays.every((relay) => relay.storedEventKinds().includes(30078))).toBe(true);
           // More sats, for what is bought next.

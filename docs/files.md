@@ -143,7 +143,8 @@ saved, and, for a public file, where no relay has answered since.
   words are shown.
 - **A server that charges (BUD-07)** is paid from the ecash wallet
   (`docs/ecash.md`) with its Lightning invoice: without asking up to the
-  sats the person set for one file, and otherwise only on a yes. Paying
+  sats the person set for one file, and otherwise only on a yes. Raising
+  that number asks for the password or passkey (`docs/paying.md` PY5). Paying
   with a Cashu token (`X-Cashu`) is not built. A server whose price the
   browser can't read (it must expose the header) can't be used.
 

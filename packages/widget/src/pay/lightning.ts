@@ -36,6 +36,8 @@ export const cleanSats = (input: unknown): number => (typeof input === "number" 
 export const PAY_LIMIT = { default: 1000, steps: [1000, 10_000, 100_000, 0] } as const;
 /** A limit as it may be kept: one of the steps, or the default. */
 export const cleanPayLimit = (input: unknown): number => ((PAY_LIMIT.steps as readonly unknown[]).includes(input) ? (input as number) : PAY_LIMIT.default);
+/** Whether one limit lets more through than another: "no limit" is above every number. */
+export const raisesPayLimit = (from: number, to: number): boolean => from !== 0 && (to === 0 || to > from);
 /** Whether a payment of this many sats, with no receipt, is over the limit. */
 export const overPayLimit = (sats: number, limit: number): boolean => limit !== 0 && sats > limit;
 

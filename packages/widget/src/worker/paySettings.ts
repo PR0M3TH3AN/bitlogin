@@ -10,7 +10,7 @@
 import type { NostrSigner } from "@bitlogin/core/account";
 import { countAcknowledgements, verifyNostrEvent, type NostrEvent, type NostrFilter, type RelayPublishOutcome } from "@bitlogin/core/nostr";
 import type { KeyValueStore } from "@bitlogin/core/storage";
-import { cleanPayLimit, PAY_LIMIT } from "../pay/lightning.js";
+import { cleanPayLimit, PAY_LIMIT, raisesPayLimit } from "../pay/lightning.js";
 import { cleanCoordinate } from "../pay/listing.js";
 import { cleanPaidPart, cleanPaidParts, cleanTriedPart, cleanTriedParts, type PaidPart, type TriedPart } from "../pay/paidPart.js";
 import { cleanOrigin } from "../embedded/policy.js";
@@ -183,6 +183,13 @@ export async function loadPaySettings(deps: Deps): Promise<PaySettings> {
     }
   }
   return { limitSats: local?.limitSats ?? PAY_LIMIT.default, orders: local?.orders ?? [], unsaved: !!local && !local.saved };
+}
+
+/** Whether this change lets a site ask for more at once than this browser knows the account to allow. */
+export async function raisesLimit(deps: Pick<Deps, "signer" | "store">, input: unknown): Promise<boolean> {
+  const to = (input as { limitSats?: unknown } | null)?.limitSats;
+  if (typeof to !== "number") return false;
+  return raisesPayLimit((await readLocal(deps))?.limitSats ?? PAY_LIMIT.default, to);
 }
 
 /**

@@ -50,6 +50,10 @@ import {
   scopeOf,
   nameOfAddress,
   loadAllowed,
+  saveAllowed,
+  describeAllowed,
+  passkeyCredential,
+  passkeySupported,
   standingFor,
   recordAllowed,
   SIGN_LIMITS,
@@ -1470,6 +1474,73 @@ const ownPayment = () => {
   const mine = showing;
   return { me: payer(), active: () => mine === showing, settling, hold: holdPayment, paying: (on) => (on ? moneyGoes(what) : moneyOver(what)) };
 };
+/** Ends a proof that is being asked for, with nothing raised. */
+let endProof = null;
+/**
+ * Before a limit is raised, the person says who they are: the password, or the passkey, of the account signed in here
+ * (docs/paying.md). `from` is the screen that asked, which comes back after it. True once the worker took it.
+ * In a headset no password is typed: the limit is the account's, so it is raised on a phone or computer.
+ */
+const proveOn = (from) => () =>
+  new Promise((done) => {
+    const mine = showing;
+    const say = (text) => {
+      $("prove-error").textContent = text;
+      $("prove-error").hidden = !text;
+    };
+    const busy = (on) => {
+      for (const el of $("prove").querySelectorAll("button, input")) el.disabled = on;
+    };
+    let asked = true;
+    const over = (yes) => {
+      if (!asked) return;
+      asked = false;
+      endProof = null;
+      $("prove-password").value = "";
+      busy(false);
+      // Put away or left meanwhile: nothing comes back by itself.
+      if (mine === showing && !$("prove").hidden) $(from).hidden = false;
+      $("prove").hidden = true;
+      done(yes);
+    };
+    const check = async (credential) => {
+      if (!credential) return void (busy(false), say("The passkey prompt was closed, or this passkey can't be used here."));
+      try {
+        await (await theWorker()).proveSelf(credential);
+        over(true);
+      } catch (err) {
+        busy(false);
+        say(err?.name === "AccountNotFoundError" ? "That login name and password don't open an account. Check both." : err?.message || "That didn't work. Try again.");
+      }
+    };
+    endProof?.();
+    // The panel put away, or another screen shown: what was typed goes with it, and nothing is raised.
+    endProof = () => over(false);
+    say("");
+    busy(false);
+    $("prove-form").hidden = inHeadset;
+    $("prove-passkey").hidden = inHeadset || !passkeySupported();
+    $("prove-why").textContent = inHeadset
+      ? "Raise this limit on your phone or computer. It counts here too."
+      : "Raising this limit takes your password or passkey, so nobody who finds this open can do it.";
+    $("prove-form").onsubmit = (e) => {
+      e.preventDefault();
+      const credential = { loginName: $("prove-name").value, password: $("prove-password").value };
+      say("");
+      busy(true);
+      void check(credential);
+    };
+    $("prove-passkey").onclick = () => {
+      say("");
+      // The prompt, or BitLogin's passkey window, opens inside this press.
+      const asked = passkeyCredential();
+      busy(true);
+      void asked.then(check);
+    };
+    $("prove-no").onclick = () => over(false);
+    $(from).hidden = true;
+    $("prove").hidden = false;
+  });
 const showLibrary = async () => {
   $("account").hidden = true;
   const { openLibrary } = await shopCode("Purchases", OWN_PAGES.library.opening);
@@ -1516,9 +1587,14 @@ const showFiles = async () => {
     });
     filesMenu = menu;
   }
-  await openFiles({ worker: session, menu: filesMenu, largest: atOwnAddress && location.hash === "#files-largest", resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client), pays: settling, inMenu });
+  await openFiles({ worker: session, prove: proveOn("files"), menu: filesMenu, largest: atOwnAddress && location.hash === "#files-largest", resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client), pays: settling, inMenu });
 };
-/** The wallet opened on its own, from the account page. */
+/** The account page, on the screen where the lock is turned on. Not offered in a headset: its PIN would be typed there. */
+const showLock = () => {
+  $("ecash").hidden = true;
+  showAccount();
+  $("account-slot").firstChild?.showLock?.();
+};
 /**
  * The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats, and
  * `buying` what that is.
@@ -1526,7 +1602,7 @@ const showFiles = async () => {
 const showEcash = async (back, buying) => {
   $("account").hidden = true;
   const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
-  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: (result) => (back ? back(result?.added === true) : showAccount()) });
+  await openEcash({ ...ownPayment(), buying, prove: proveOn("ecash"), setUpLock: buying || inHeadset ? null : showLock, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: (result) => (back ? back(result?.added === true) : showAccount()) });
 };
 
 const askWallet = () => {
@@ -2072,7 +2148,8 @@ const showAccount = () => {
   closeEditor?.();
   closeEditor = null;
   void drawSessionsRelay();
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests"]) $(id).hidden = true;
+  endProof?.();
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove"]) $(id).hidden = true;
   void offerAcross();
   void offerBring();
   // One widget at a time.
@@ -2082,7 +2159,22 @@ const showAccount = () => {
     // In the panel, and at the page's own address, the private key is shown only to someone who has just proved who
     // they are (§SW19.7; the orchestrator, on the owner's word, 2026-12-08: the two can't differ).
     if (inPanel || atOwnAddress) widget.setAttribute("fresh-secrets", "");
-    widget.addEventListener("bitlogin-logout", (e) => {
+    // What a sign-out here can't reach is asked about by name, from this browser's own list of sites allowed. A device
+    // signed in from here is another device, and a visit ends with its page: neither is "here".
+    widget.signOutSites = {
+      list: (pubkey) => {
+        const now = Date.now() / 1000;
+        return loadAllowed(now)
+          .filter((entry) => entry.pubkey === pubkey && entry.remembered && !entry.device && !describeAllowed(entry, now).ended)
+          .map((entry) => {
+            const domain = familyDomain(entry.site);
+            const href = domain ? (entry.members?.[0] ?? `https://${domain}`) : entry.site;
+            return { site: entry.site, name: domain || nameOfAddress(entry.site) || new URL(entry.site).host, href };
+          });
+      },
+      told: (sites, pubkey) => void saveAllowed(loadAllowed(Date.now() / 1000).filter((entry) => entry.device || entry.pubkey !== pubkey || !sites.includes(entry.site)))
+    };
+    widget.addEventListener("bitlogin-logout", async (e) => {
       who = null;
       lookAtWords.away();
       $("sessions-relay").hidden = true;
@@ -2094,6 +2186,9 @@ const showAccount = () => {
       // openings is told, so it lets the frame go too (§SW19.8). Shown or hidden; nothing about the account goes.
       if (inPanel) {
         letWorkerGo();
+        // Other sites are being told, and the person reads how it went: the frame is kept until then.
+        if (e.detail?.sent) await Promise.race([e.detail.read, e.detail.sent.then(whenPutAway)]);
+        if (who) return;
         toClient({ t: "gone", why: e.detail?.locked ? "locked" : "signed-out" });
       }
     });
@@ -2436,7 +2531,8 @@ const openOwnPage = async (mode, again = false) => {
   if (why === "timeout" && page.opening) return;
   clearTimeout(slow);
   if (lock?.locked) {
-    for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
+    endProof?.();
+    for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account"]) $(id).hidden = true;
     toClient({ t: "size", size: "tall" });
     return unlock(
       lock,
@@ -2533,7 +2629,8 @@ const windowFor = (mode, world) => {
  * only once the window is open, so that a client closing the panel on it never takes the button away first.
  */
 const noStorage = (mode, world) => {
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account"]) $(id).hidden = true;
+  endProof?.();
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account"]) $(id).hidden = true;
   status("");
   $("no-storage-blocked").hidden = true;
   $("no-storage-refused").hidden = true;
@@ -2613,11 +2710,16 @@ const shown = () => {
 /** The account this panel's worker has taken up, so a showing again needn't take it up anew. */
 let restoredFor = "";
 const letWorkerGo = () => endWorker(worker);
+/** Once the panel is put away: what was still on it has been read, or nobody is reading it. */
+let putAwayNow = null;
+const whenPutAway = () => new Promise((done) => (document.documentElement.dataset.panelHidden === "1" ? done() : (putAwayNow = done)));
 // This page closed or left while a payment is under way: its site is told what is true, not left to take silence for "no".
 addEventListener("pagehide", () => found && insteadOfNo.has(found) && putAside());
 const hide = () => {
   clearBacklogReview();
   document.documentElement.dataset.panelHidden = "1";
+  putAwayNow?.();
+  putAwayNow = null;
   codeTurn++;
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;
@@ -2625,7 +2727,8 @@ const hide = () => {
   putAside();
   finished = true;
   found = null;
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "account", "no-storage"]) $(id).hidden = true;
+  endProof?.();
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "no-storage"]) $(id).hidden = true;
   status("");
   clearTimeout(release);
   release = setTimeout(letWorkerGo, HIDDEN_RELEASE_MS);
