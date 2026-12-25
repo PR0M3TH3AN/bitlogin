@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Restoring compares the mints in your wallet first
+
+- Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice
+  (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in

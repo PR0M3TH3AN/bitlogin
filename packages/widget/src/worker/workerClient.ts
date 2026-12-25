@@ -951,6 +951,9 @@ export class WorkerClient {
   ecashLoad() {
     return this.call("ecashLoad", {});
   }
+  ecashNoteLists(seen: { mint: string; ids: string[] }[]) {
+    return this.call("ecashNoteLists", { seen });
+  }
   ecashKeepTrial(trial: WorkerActionMap["ecashKeepTrial"][0]["trial"]) {
     return this.call("ecashKeepTrial", { trial });
   }

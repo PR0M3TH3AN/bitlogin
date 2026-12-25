@@ -274,6 +274,8 @@ export interface HeadlessSigner {
      */
     seed: SeedWorker;
     /** Keep a mint keyset's trial with the wallet record, for every device. */
+    /** Write down which keysets the wallet's mints list, for a later restore. */
+    noteLists(seen: { mint: string; ids: string[] }[]): Promise<EcashState>;
     keepTrial(trial: { mint: string; keysetId: string; outcome: "passed" | "failed" }): Promise<EcashState>;
   };
   /**
@@ -796,6 +798,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
           await requirePubkey();
           return (await client.ecashLaneGet(keysetId)).state;
         },
+        async shared(keysetId) {
+          await requirePubkey();
+          return (await client.ecashLaneGet(keysetId)).shared;
+        },
         async draw(keysetId, lane) {
           await requirePubkey();
           return (await client.ecashDraw(keysetId, lane)).state;
@@ -824,6 +830,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
           await requirePubkey();
           await client.ecashRepin(keysetId, keyset);
         }
+      },
+      async noteLists(seen) {
+        await requirePubkey();
+        return client.ecashNoteLists(seen);
       },
       async keepTrial(trial) {
         await requirePubkey();
