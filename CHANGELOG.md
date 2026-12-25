@@ -8,7 +8,8 @@ would plausibly want. Newest first.
 
 ## Unreleased · Restoring compares the mints in your wallet first
 
-- Restoring compares the mints in your wallet first (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
+- Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice
+  (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
 
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
