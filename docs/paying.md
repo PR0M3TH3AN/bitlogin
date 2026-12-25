@@ -546,7 +546,7 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
 ## PY18. Too few sats: "Add sats" knows what is missing (2026-12-24)
 
 - **Where the wallet holds too little, the question says how much is missing** and offers "Add sats" in place of Pay. The
-  site isn't answered meanwhile.
+  site isn't answered meanwhile, and waits as long as for any question: about five minutes.
 - **The wallet opens on "Add sats" with that sum filled in:** the parts still to be paid, the most their routing can cost,
   and what the mint takes for itself (NUT-02), less what that mint holds free. It is worked out there from the mint's own
   answer, and again for another mint where one is chosen. The person may change it. What is left over stays theirs.
@@ -558,6 +558,10 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
   Where the price or the fees went up, or the seller changed the price, the question says both sums; otherwise nothing.
 - **Once the sats have arrived, the purchase comes back by itself,** read afresh: the plan, the mint's quotes and what is
   held. Nothing is paid without the press on Pay. The wallet's way back says "Back to what you're buying".
+- **Pay is offered only while the site waits.** A payment may begin until four and a half minutes after the site asked.
+  The site's frame tells BitLogin's window that moment (`payBy`). From then on Pay goes away, with no press: "The site has
+  stopped waiting, so nothing was paid just now. Go back to it and press Buy again." Back from the wallet too late, the
+  words are "Your sats are here. …", and the seller is asked for nothing.
 - **Only the mint that pays is counted.** Every part is paid from one mint, so sats at another can't be used for it.
 - Something bought elsewhere is found through its service with no name. Purchases reads it from the seller's own signed
   listing, withdrawn or not, and keeps it with the receipt.

@@ -1291,6 +1291,7 @@ const askBuy = async () => {
     settling,
     hold: holdPayment,
     begin: () => question.begin(),
+    payBy: question.payBy,
     // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
@@ -1457,7 +1458,7 @@ const showFiles = async () => {
 const showEcash = async (back, buying) => {
   $("account").hidden = true;
   const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
-  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
+  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: (result) => (back ? back(result?.added === true) : showAccount()) });
 };
 
 const askWallet = () => {
