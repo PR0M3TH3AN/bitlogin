@@ -57,7 +57,10 @@ class BitRelay {
     this.counted++;
     return { account: { enrolled: this.enrolled }, live: { bytes: this.bytes, limitBytes: this.enrolled ? this.limit : PUBLIC }, daily: { events: this.events, limit: this.daily } };
   }
+  /** What the relay itself says no with, whoever asks. */
+  itself = "";
   private take(e: NostrEvent, signedIn: boolean): [boolean, string] {
+    if (this.itself) return [false, this.itself];
     const old = this.held.get(d(e));
     if (old?.id === e.id) return [true, "duplicate: already have this event"];
     if (old && old.created_at > e.created_at) return [true, "duplicate: a newer version is already stored"];
@@ -246,6 +249,18 @@ describe("a world's saves, where the public room on BitRelay is used up", () => 
     relay.events = 1000;
     expect(await w.send(save(key, "b"))).toEqual({ ok: false, why: "limited", said: expect.stringMatching(/^rate-limited: 1,000 new records today/u) });
     expect(relay.held.size).toBe(0);
+  });
+
+  it("a relay that is full itself is never told as the person's own room", async () => {
+    const key = generatePrivateKey();
+    const w = await frame(key);
+    for (const [itself, why] of [
+      ["restricted: the relay is full for today; try again tomorrow", "limited"],
+      ["restricted: the relay is full; we're adding room", "offline"]
+    ] as const) {
+      relay.itself = itself;
+      expect(await w.send(save(key, why))).toEqual({ ok: false, why, said: itself });
+    }
   });
 
   it("stops at four fifths of the day's records, and says so without sending", async () => {

@@ -158,12 +158,14 @@ export class WorldSends {
     const words = plain(said.message);
     // Still not signed in there: the world hears no more than that it wasn't sent.
     if (words.startsWith("auth-required:")) return offline;
-    if (/^restricted:.*\bfull\b/iu.test(words)) {
+    // Only the person's own room is "full": the relay itself can be too, and making room wouldn't help there.
+    if (/^restricted: your .*\bfull\b/iu.test(words)) {
       this.count = null;
       had.full = true;
       return { ok: false, said: words, why: "full" };
     }
-    if (/^rate-limited:.*\btoday\b/iu.test(words)) return { ok: false, said: words, why: "limited" };
+    if (/^(?:rate-limited|restricted):.*\btoday\b/iu.test(words)) return { ok: false, said: words, why: "limited" };
+    if (/^restricted: the relay is full\b/iu.test(words)) return { ok: false, said: words, why: "offline" };
     return { ok: false, said: words };
   }
 

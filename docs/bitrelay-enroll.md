@@ -71,9 +71,9 @@ BitLogin a record that was signed for it, and BitLogin's worker sends it to BitR
 
   | `why` | |
   |---|---|
-  | `offline` | BitRelay didn't answer, its count couldn't be read, or the person doesn't use it |
-  | `full` | no room for a record that adds to what is stored; one that replaces another and doesn't grow still goes |
-  | `limited` | no more of the day's records for worlds, or this record was asked for more than three times |
+  | `offline` | BitRelay didn't answer or has no space left itself, its count couldn't be read, or the person doesn't use it |
+  | `full` | no room of the person's own for a record that adds to what is stored; one that replaces another and doesn't grow still goes |
+  | `limited` | no more of the day's records for worlds, or for BitRelay itself today, or this record was asked for more than three times |
   | `unclaimed` | the person hasn't claimed a larger room |
   | `not-ours` | not a record BitLogin signed for this page lately, nor a save of this world's that still stands |
 
