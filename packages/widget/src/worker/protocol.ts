@@ -1,4 +1,5 @@
 /** Request/response envelope for the main-thread <-> crypto-worker RPC channel. */
+import type { RelaySent } from "./worldSends.js";
 import type { NostrEvent, NostrTag } from "@bitlogin/core/nostr";
 import type { RebroadcastResult, RecoveryExportFile, ReplicaHealthResult } from "@bitlogin/core/account";
 import type { AppPermissions } from "../embedded/permissions.js";
@@ -311,6 +312,11 @@ export interface WorldSavePayload {
 export interface WorldFindPayload {
   slot: string;
 }
+export interface RelayPublishPayload {
+  /** A record this session signed for its site, as the page handed it back. Checked whole by the worker. */
+  event: unknown;
+}
+
 export interface WorldOpenPayload {
   event: unknown;
 }
@@ -865,6 +871,7 @@ export type WorkerActionMap = {
   worldSave: [WorldSavePayload, NostrEvent];
   worldFind: [WorldFindPayload, { d: string }];
   worldOpen: [WorldOpenPayload, WorldOpenResult];
+  relayPublish: [RelayPublishPayload, RelaySent];
   worldFollow: [WorldFollowPayload, NostrEvent];
   worldBagAdd: [WorldBagAddPayload, WorldBagAddResult];
   worldScore: [WorldScorePayload, NostrEvent];

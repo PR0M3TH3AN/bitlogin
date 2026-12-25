@@ -10,6 +10,7 @@
  * it works unchanged. An application's own permission list (§SW9) will be a
  * later version.
  */
+import type { RelaySent } from "../worker/worldSends.js";
 import { backlogSite, readBacklog, type BacklogRequest, type BacklogResult } from "./backlog.js";
 import { UPLOAD_STANDIN, type FileToSave, type ItemRefusal } from "./itemAsk.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
@@ -313,6 +314,11 @@ export type SignerRequest =
   | { t: "find"; id: string; slot: string }
   /** Open this save, which a relay gave me. Opened only if it is this world's. */
   | { t: "open"; id: string; event: unknown }
+  /**
+   * Send this record, signed for this page in the last ten minutes, to BitRelay, signed in there as the person: only so
+   * does it use the room they claimed (docs/bitrelay-enroll.md). Puts no question. The page is never given the sign-in.
+   */
+  | { t: "relayPublish"; id: string; event: unknown }
   // From an application (§SW9). A world sends none of these.
   /** What the application would like to be approved for. Shown in the window the next time it is opened. */
   | {
@@ -400,6 +406,8 @@ export type SignerReply =
   | {
       t: "state";
       supportsBacklogImport?: true;
+      /** This world's records can be sent to BitRelay as the person: `relayPublish` is a request here. Never a guest's, nor an application's. */
+      supportsRelayPublish?: true;
       id?: string;
       unlocked: boolean;
       pubkey?: string;
@@ -504,6 +512,8 @@ export type SignerReply =
   | { t: "message"; id: string; message: ReadMessage }
   /** Answers `find`: the `d` of this world's save in that slot. */
   | { t: "found"; id: string; d: string }
+  /** Answers `relayPublish`: BitRelay has it (`ok`), its own words (`said`), or why it wasn't sent. */
+  | ({ t: "relayPublished"; id: string } & RelaySent)
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
   | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
@@ -614,7 +624,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "pass" && typeof d.session === "string" && HEX64.test(d.session)) return { t: "pass", id: d.id, session: d.session };
   if (d.t === "save" && cleanSlot(d.slot) && fitsInSave(d.data)) return { t: "save", id: d.id, slot: cleanSlot(d.slot), data: d.data };
   if (d.t === "find" && cleanSlot(d.slot)) return { t: "find", id: d.id, slot: cleanSlot(d.slot) };
-  if (d.t === "open" && d.event && typeof d.event === "object") return { t: "open", id: d.id, event: d.event };
+  if ((d.t === "open" || d.t === "relayPublish") && d.event && typeof d.event === "object") return { t: d.t, id: d.id, event: d.event };
   // A world asking for more, by name. A message that carries a permission set is an application's, below.
   if (d.t === "want" && d.permissions === undefined && Array.isArray(d.more)) return { t: "wantMore", id: d.id, more: cleanMore(d.more) };
   // A world asking for its family, and nothing else with it.

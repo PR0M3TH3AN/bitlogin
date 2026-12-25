@@ -6,6 +6,13 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A world's saves can use the room claimed on BitRelay
+
+- A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
+  as the person, so that it counts towards the room they claimed. The world never gets the sign-in. Offered as
+  `supportsRelayPublish` in `state`; not to a guest or an application's set (docs/bitrelay-enroll.md, "A world's saves").
+- The last 1 MB there, and a fifth of the day's records, stay free for BitLogin's own.
+
 ## Unreleased · "Add sats" knows what a purchase is missing
 
 - A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,

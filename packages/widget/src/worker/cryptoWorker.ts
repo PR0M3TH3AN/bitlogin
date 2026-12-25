@@ -165,6 +165,7 @@ import { LaneQueue } from "./serialQueue.js";
 import { publicFields, editedProfile, type ProfileDraft } from "./profileEdit.js";
 import { RelayKeeper } from "./relayKeeper.js";
 import { BitRelayRoom } from "./bitRelayRoom.js";
+import { bytesOf, neverSent, WorldSends, type RelaySent } from "./worldSends.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
@@ -184,6 +185,7 @@ import type {
   WorldSavePayload,
   WorldFindPayload,
   WorldOpenPayload,
+  RelayPublishPayload,
   WorldFollowPayload,
   WorldBagAddPayload,
   WorldBagAddResult,
@@ -857,6 +859,7 @@ function clearSession(): void {
   agentsLine = null;
   yesesHeld = null;
   bitRelayRoom.clear();
+  worldSends.clear();
   session.signer?.destroy();
   if (session.everydayPrivateKey) session.everydayPrivateKey.fill(0);
   session.signer = null;
@@ -1216,11 +1219,31 @@ const bitRelayRoom = new BitRelayRoom({
   },
   relays: () => readPool([...new Set([BITRELAY_KEEPS, ...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12)),
   send: async (event) => (await readPool([BITRELAY_KEEPS]).publishAll(event, 6000))[0]!.result,
-  // Read by the worker for itself, and told to no page. It creates nothing there. A local copy never asks BitRelay.
-  usage: async () => {
-    if (!isSignInAddress(selfOrigin()) || isLocalAddress(selfOrigin()) || !session.signer) return null;
-    const response = await callBitRelay(session.signer, BITRELAY_PATHS.usage, "GET", null);
-    return response.ok ? response.json() : null;
+  usage: () => bitRelayUsage()
+});
+/** BitRelay's count of what the person has there. Read by the worker for itself, and told to no page. It creates nothing there. A local copy never asks BitRelay. */
+async function bitRelayUsage(): Promise<unknown> {
+  if (!isSignInAddress(selfOrigin()) || isLocalAddress(selfOrigin()) || !session.signer) return null;
+  const response = await callBitRelay(session.signer, BITRELAY_PATHS.usage, "GET", null);
+  return response.ok ? response.json() : null;
+}
+/** A world's records for its visitor, sent to BitRelay signed in as them (worldSends.ts). */
+const worldSends = new WorldSends({
+  url: BITRELAY_KEEPS,
+  signInAs: (pubkey) => bitRelayRoom.signInAs(pubkey),
+  usage: bitRelayUsage,
+  there: async (event) => {
+    const replaces = event.kind === 0 || event.kind === 3 || (event.kind >= 10_000 && event.kind < 20_000);
+    const addressed = event.kind >= 30_000 && event.kind < 40_000;
+    if (!replaces && !addressed) return 0;
+    const d = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+    const pool = readPool([BITRELAY_KEEPS]);
+    try {
+      const said = (await pool.queryQuorum({ kinds: [event.kind], authors: [event.pubkey], ...(addressed ? { "#d": [d] } : {}), limit: 1 })).outcomes[0];
+      return said?.responded ? Math.max(0, ...said.events.map(bytesOf)) : null;
+    } finally {
+      pool.closeAll();
+    }
   }
 });
 const readPool = (urls: string[]): RelayPool => {
@@ -3569,6 +3592,15 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
     }
 
+    // A record this frame signed for its world a moment ago (embedded/signer.ts holds it to that), sent to BitRelay.
+    case "relayPublish": {
+      const { signer } = requireWorld();
+      if (session.guest || session.deviceGrant) throw new Error("refused");
+      const event = (payload as RelayPublishPayload).event;
+      if (!verifyNostrEvent(event) || event.pubkey !== signer.getPublicKey() || neverSent(event.kind)) return { ok: false, why: "not-ours" } satisfies RelaySent;
+      return worldSends.send(event);
+    }
+
     case "worldFind": {
       const { signer, everydayPrivateKey, site } = requireWorld();
       const conversationKey = getConversationKey(everydayPrivateKey, signer.getPublicKey());
@@ -5277,7 +5309,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "allowedStands", "signedOutOf", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
-  "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
+  "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "relayPublish", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
