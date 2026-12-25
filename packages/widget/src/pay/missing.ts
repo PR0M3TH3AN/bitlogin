@@ -82,7 +82,7 @@ export function changedWords(before: CameTo | null | undefined, now: CameTo): st
  * order, by the id kept with the account, or by the seller's service, which names the one with money in it.
  */
 export function lateWords(added: boolean, paid: { before: number; left: number } = { before: 0, left: 0 }): string {
-  if (paid.before > 0 && paid.left === 0) return "You've already paid for this. The site has stopped waiting, so go back to it and press Buy to finish. You won't pay again.";
+  if (paid.before > 0 && paid.left === 0) return "You've already paid for this. The site has stopped waiting, so go back to it and press Buy again. You won't pay twice.";
   if (paid.before > 0) return `${added ? "Your sats are here, and the site has stopped waiting." : "The site has stopped waiting."} What you paid before still counts: go back to it and press Buy to pay the rest.`;
   return added ? "Your sats are here. The site has stopped waiting, so go back to it and press Buy again." : "The site has stopped waiting, so nothing was paid just now. Go back to it and press Buy again.";
 }

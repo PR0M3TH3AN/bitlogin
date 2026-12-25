@@ -556,7 +556,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       legs[0]!.status = "settled";
       await tooLate("part", /^Pay the [\d,]+ sats? that is left$/u, "The site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
       for (const leg of legs) leg.status = "settled";
-      await tooLate("whole", "Finish, nothing more to pay", "You've already paid for this. The site has stopped waiting, so go back to it and press Buy to finish. You won't pay again.");
+      await tooLate("whole", "Finish, nothing more to pay", "You've already paid for this. The site has stopped waiting, so go back to it and press Buy again. You won't pay twice.");
       await ask("finish", lamp.coordinate);
       await panel.locator("#shop-yes", { hasText: "Finish, nothing more to pay" }).waitFor({ state: "visible", timeout: 60_000 });
       await page.waitForTimeout(1200);

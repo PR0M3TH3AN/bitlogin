@@ -118,7 +118,7 @@ describe("back at a purchase whose sum changed", () => {
   });
 
   it("once the site has stopped waiting, and something was paid before: that it counts, and never to buy it again", () => {
-    const whole = "You've already paid for this. The site has stopped waiting, so go back to it and press Buy to finish. You won't pay again.";
+    const whole = "You've already paid for this. The site has stopped waiting, so go back to it and press Buy again. You won't pay twice.";
     expect([lateWords(false, { before: 500, left: 0 }), lateWords(true, { before: 500, left: 0 })]).toEqual([whole, whole]);
     expect(lateWords(false, { before: 100, left: 400 })).toBe("The site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
     expect(lateWords(true, { before: 100, left: 400 })).toBe("Your sats are here, and the site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
