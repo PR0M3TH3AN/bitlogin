@@ -45,6 +45,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { startMockBlossom } from "../drive/mockBlossom.js";
 import { RelayPool } from "../../../core/src/nostr/pool.js";
 import { liveHeaders } from "./liveHeaders.js";
+import { askedToPay } from "./askedToPay.js";
 
 /**
  * "Back into VR" pressed on the headset page, which then closes: the close is what is checked. Playwright can report
@@ -1632,7 +1633,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await panel.locator("#ecash-qr svg").waitFor({ timeout: 30_000 });
             mint.payAllFunding();
             // Back at the same purchase, asked afresh: now it can be paid.
-            await panel.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+            await askedToPay(panel).waitFor({ state: "visible", timeout: 60_000 });
             expect(await panel.locator("#shop-title").textContent()).toBe("Season pass, gold");
             expect(await panel.locator("#shop-yes").textContent()).toBe("Pay 5,000 sats");
             expect(await answeredB3()).toBe(false);
@@ -1652,7 +1653,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await propose({ t: "buy", listing: later.coordinate }, "b4");
             await asking("b4");
             await showFor();
-            await panel.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+            await askedToPay(panel).waitFor({ state: "visible", timeout: 60_000 });
             await page.waitForTimeout(1000);
             await panel.locator("#shop-yes").click();
             await panel.locator("#shop-done").filter({ hasText: "not finished" }).waitFor({ timeout: 60_000 });

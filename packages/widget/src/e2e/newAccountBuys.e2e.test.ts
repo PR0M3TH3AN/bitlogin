@@ -16,6 +16,7 @@ import type { Browser, BrowserContext, FrameLocator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
+import { askedToPay } from "./askedToPay.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
@@ -674,7 +675,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       const asked = new Promise<void>((there) => void context.route(/\/v1\/orders\/[^/]+\/unlock$/u, () => there()));
       await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
       const panel = page.frameLocator("#panel");
-      await panel.locator("#shop-yes").waitFor({ state: "visible" });
+      await askedToPay(panel).waitFor({ state: "visible" });
       // The most it can cost stands beside the price: what the mint keeps ready for each of the two parts.
       expect(await panel.locator("#shop-foot #shop-fees").innerText()).toBe("and at most 7 in fees");
       await page.waitForTimeout(1200);
@@ -740,7 +741,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await expect.poll(() => heard("p1"), { timeout: 30_000 }).toEqual(["asking"]);
       await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
       const panel = page.frameLocator("#panel");
-      await panel.locator("#shop-yes").waitFor({ state: "visible" });
+      await askedToPay(panel).waitFor({ state: "visible" });
       await page.waitForTimeout(1200);
       await panel.locator("#shop-yes").click();
       await panel.locator("#shop-done").filter({ hasText: "of this was paid" }).waitFor({ timeout: 90_000 });
@@ -912,7 +913,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       expect(await row.innerText()).toContain("signed in now");
       await row.click();
     }
-    await view.locator("#shop-yes").waitFor({ state: "visible" });
+    await askedToPay(view).waitFor({ state: "visible" });
     let answer = () => {};
     const gate = new Promise<void>((done) => (answer = done));
     const asked = new Promise<void>((reached) => {
