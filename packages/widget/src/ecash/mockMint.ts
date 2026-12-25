@@ -78,6 +78,8 @@ export interface MockMintOptions {
   refusesAfterSigning?: number;
   /** Refuse every mint call with a code nobody knows, signing nothing. */
   refusesUnsigned?: boolean;
+  /** What it takes for itself on every payment and split, in thousandths of a sat for each proof given (NUT-02). 0 by default. */
+  feePpk?: number;
   /** Drop the connection, answering nothing, on the first `n` checks of proofs' states: a socket lost mid-restore. */
   dropsCheckstate?: number;
 }
@@ -86,7 +88,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
   /** Its keysets, oldest first: the last is the one it signs with. */
   const keysets: { id: string; pub: Record<string, string>; privKeys: Record<string, Uint8Array> }[] = [];
   const newKeyset = () => {
-    const keys = createNewMintKeys(12);
+    const keys = createNewMintKeys(12, undefined, options.feePpk ? { input_fee_ppk: options.feePpk, unit: "sat" } : undefined);
     const pub: Record<string, string> = {};
     for (const [amount, key] of Object.entries(keys.pubKeys)) pub[amount] = hex(key as Uint8Array);
     keysets.push({ id: keys.keysetId, pub, privKeys: keys.privKeys as Record<string, Uint8Array> });
@@ -208,7 +210,8 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     if (method === "GET" && path === "/v1/info") {
       return { name: "mock mint", version: "mock/0", nuts: { 4: { methods: [{ method: "bolt11", unit: "sat" }], disabled: false }, 5: { methods: [{ method: "bolt11", unit: "sat" }], disabled: false }, 7: { supported: true }, 8: { supported: true }, ...(options.noRestore ? {} : { 9: { supported: true }, ...(options.unlistedNut13 ? {} : { 13: { supported: true } }) }), ...(options.noDleq ? {} : { 12: { supported: true } }) } };
     }
-    const listed = (k: (typeof keysets)[number]) => ({ id: k.id, unit: "sat", active: k === active(), input_fee_ppk: 0 });
+    const listed = (k: (typeof keysets)[number]) => ({ id: k.id, unit: "sat", active: k === active(), input_fee_ppk: options.feePpk ?? 0 });
+    const feeOf = (inputs: unknown[]) => Math.ceil((inputs.length * (options.feePpk ?? 0)) / 1000);
     if (method === "GET" && path === "/v1/keysets") return { keysets: keysets.map(listed) };
     if (method === "GET" && path === "/v1/keys") return { keysets: [{ ...listed(active()), keys: active().pub }] };
     const asked = keysets.find((k) => path === `/v1/keys/${k.id}`);
@@ -241,7 +244,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     if (method === "POST" && path === "/v1/swap") {
       const out = body.outputs.reduce((sum: number, o: any) => sum + Number(o.amount), 0);
       const inSum = body.inputs.reduce((sum: number, i: any) => sum + Number(i.amount), 0);
-      if (inSum !== out) throw new Error("inputs do not equal outputs");
+      if (inSum !== out + feeOf(body.inputs)) throw new Error("inputs do not equal outputs");
       const trouble = options.swapTrouble?.(++swaps) ?? "ok";
       if (trouble === "fail-before") throw Object.assign(new Error("internal error"), { status: 500 });
       if (options.spendsThenRefuses) take(body.inputs);
@@ -274,7 +277,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
       mint.nextMelt = "pay";
       if (how === "refuse") throw new Error("Lightning payment failed.");
       const given = body.inputs.reduce((sum: number, i: any) => sum + Number(i.amount), 0);
-      if (given < q.amount + q.fee_reserve) throw new Error("not enough inputs");
+      if (given < q.amount + q.fee_reserve + feeOf(body.inputs)) throw new Error("not enough inputs");
       if (how === "silent" || how === "cut") {
         if (body.inputs.some((i: any) => held(i.secret) || spent.has(i.secret))) throw new Error("Proofs are pending.");
         onTheWay.set(body.quote, body.inputs.map((i: any) => i.secret));
@@ -287,7 +290,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
       mint.paid.push(q.request);
       if (how === "take-then-fail") throw new Error("gateway timeout");
       // Routing cost one sat. The rest of what was given comes back, on the blank outputs.
-      const change = split(given - q.amount - 1).slice(0, (body.outputs ?? []).length);
+      const change = split(given - feeOf(body.inputs) - q.amount - 1).slice(0, (body.outputs ?? []).length);
       return { quote: body.quote, ...q, unit: "sat", expiry: 0, payment_preimage: "00".repeat(32), change: sign((body.outputs ?? []).slice(0, change.length), change) };
     }
     if (method === "POST" && path === "/v1/restore" && !options.noRestore) {

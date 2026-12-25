@@ -350,22 +350,173 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     return page;
   };
 
-  /** A wallet with 2000 pretend sats, made on BitLogin's own page. */
-  const fundWallet = async (context: BrowserContext, mint: MockMint) => {
+  /** A wallet with 2000 pretend sats, or as many as said, made on BitLogin's own page. `another`: at a second mint. */
+  const fundWallet = async (context: BrowserContext, mint: MockMint, sats = 2000, another = false) => {
     const own = await context.newPage();
     await own.goto(`${signIn}/connect/#wallet`);
+    if (another) await own.locator("#ecash-go-mint").click();
     await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
     await own.locator("#ecash-mint").fill(mint.url);
     await own.locator('#ecash-mint-form button[type="submit"]').click();
     await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
     await own.locator("#ecash-go-fund").click();
-    await own.locator("#ecash-fund-amount").fill("2000");
+    if (another) await own.locator("#ecash-fund-mint").selectOption(mint.url);
+    await own.locator("#ecash-fund-amount").fill(String(sats));
     await own.locator('#ecash-fund-form button[type="submit"]').click();
     await own.locator("#ecash-qr svg").waitFor();
     mint.payAllFunding();
-    await own.locator("#ecash-note").filter({ hasText: /^Added 2,?000 sats/u }).waitFor();
+    await own.locator("#ecash-note").filter({ hasText: `Added ${sats.toLocaleString("en")} sats` }).waitFor();
     await own.close();
   };
+
+  it.each(["exactly 1,000 sats", "no wallet yet", "sats at two mints"] as const)("%s, and a thing for 1,000: \"Add sats\" has what is missing filled in, leads back to the purchase, and it is bought", async (holds) => {
+    const mint = await startMockMint();
+    const other = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await made(context);
+      if (holds === "exactly 1,000 sats") await fundWallet(context, mint, 1000);
+      // 1,300 in all, and only the 700 at the mint that pays can be used.
+      if (holds === "sats at two mints") {
+        await fundWallet(context, mint, 700);
+        await fundWallet(context, other, 600, true);
+      }
+      const lamp = shop.listing({ d: "a-lamp-for-all", priceSats: 1000, title: "A lamp" });
+      await publish(lamp.event);
+      const at = await freshWorld();
+      await page.evaluate((to) => (window as any).goTo(to), at);
+      await expect.poll(() => page.frames().some((f) => f.url().startsWith(at)), { timeout: 30_000 }).toBe(true);
+      const inWorld = () => page.frames().find((f) => f.url().startsWith(at))!;
+      await inWorld().waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+      const heard = () => inWorld().evaluate(() => (window as any).heard.filter((m: any) => m.id === "full"));
+      await inWorld().evaluate((l) => (window as any).ask("full", { t: "buy", listing: l }), lamp.coordinate);
+      await expect.poll(async () => (await heard()).length, { timeout: 30_000 }).toBe(1);
+      await page.evaluate((w) => (window as any).showPanel({ world: w }), at);
+      const panel = page.frameLocator("#panel");
+      const wide = holds === "no wallet yet" ? 340 : holds === "sats at two mints" ? 375 : 780;
+      await page.locator("#panel").evaluate((el, w) => ((el as HTMLElement).style.width = `${w}px`), wide);
+      const picture = async (name: string) => SHOTS && (await page.locator("#panel").screenshot({ path: join(SHOTS, `add-missing-${name}-${wide}.png`) }));
+      const words = (id: string) => panel.locator(id).textContent();
+
+      // ---- Too few: it says how many are missing, and offers no Pay.
+      const add = panel.locator("#shop-wallet");
+      await add.waitFor({ state: "visible", timeout: 60_000 });
+      expect(await add.textContent()).toBe("Add sats");
+      expect(await panel.locator("#shop-yes").isVisible()).toBe(false);
+      expect(await words("#shop-short")).toBe(
+        holds === "no wallet yet"
+          ? 'You have no ecash wallet yet. Press "Add sats" to start one. This needs 1,000 sats and a little more for fees, and the exact sum is filled in there. Then you come back here.'
+          : holds === "sats at two mints"
+            ? `312 sats are missing. With fees this needs up to 1,012 sats, and you hold 700 sats at ${new URL(mint.url).host}.`
+          : "12 sats are missing. With fees this needs up to 1,012 sats, and you hold 1,000 sats."
+      );
+      await picture("short");
+      await page.waitForTimeout(1000);
+      await add.click();
+      if (holds === "no wallet yet") {
+        await panel.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+        expect(await words("#ecash-back")).toBe("Back to what you're buying");
+        await panel.locator("#ecash-mint").fill(mint.url);
+        await panel.locator('#ecash-mint-form button[type="submit"]').click();
+      }
+      // ---- The sum is filled in, from the mint's own answer, and said.
+      const missing = holds === "no wallet yet" ? "1012" : holds === "sats at two mints" ? "312" : "12";
+      const amount = panel.locator("#ecash-fund-amount");
+      await expect.poll(() => amount.inputValue(), { timeout: 30_000 }).toBe(missing);
+      expect(await words("#ecash-fund-why")).toBe(
+        `A lamp needs 1,000 and up to 12 for sending. ${holds === "no wallet yet" ? "So 1,012 sats are missing." : holds === "sats at two mints" ? "You hold 700 there, so 312 sats are missing." : "You hold 1,000 there, so 12 sats are missing."} You can change the sum. What is left over stays yours.`
+      );
+      expect(await words("#ecash-back")).toBe("Back to what you're buying");
+      await picture("sum");
+      // Back with nothing added: the purchase again, still short, and nothing was said to the world.
+      await panel.locator("#ecash-back").click();
+      await add.waitFor({ state: "visible", timeout: 60_000 });
+      expect(await heard()).toHaveLength(1);
+      await page.waitForTimeout(1000);
+      await add.click();
+      await expect.poll(() => amount.inputValue(), { timeout: 30_000 }).toBe(missing);
+      if (holds === "sats at two mints") {
+        // Less than what is missing, by the person's own hand: back at the purchase, which says what is missing still.
+        await amount.fill("100");
+        await panel.locator('#ecash-fund-form button[type="submit"]').click();
+        await panel.locator("#ecash-qr svg").waitFor();
+        mint.payAllFunding();
+        await panel.locator("#shop-short", { hasText: `212 sats are missing. With fees this needs up to 1,012 sats, and you hold 800 sats at ${new URL(mint.url).host}.` }).waitFor({ timeout: 60_000 });
+        expect([await add.isVisible(), await add.textContent(), await panel.locator("#shop-yes").isVisible()]).toEqual([true, "Add sats", false]);
+        await picture("still-short");
+        await page.waitForTimeout(1000);
+        await add.click();
+        await expect.poll(() => amount.inputValue(), { timeout: 30_000 }).toBe("212");
+      }
+      await panel.locator('#ecash-fund-form button[type="submit"]').click();
+      await panel.locator("#ecash-qr svg").waitFor();
+      await picture("invoice");
+      // The price runs out while they are away: the same order gets new invoices, and the old ones are never paid.
+      const orders = () => [...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate);
+      const invoices = () => orders().flatMap((o) => o.legs.map((leg) => leg.paymentRequest));
+      const old = invoices();
+      if (holds === "exactly 1,000 sats") shop.expire(orders()[0]!.orderId);
+
+      // ---- Paid: back at the purchase by itself, which still waits for a press.
+      mint.payAllFunding();
+      const pay = panel.locator("#shop-yes");
+      await pay.waitFor({ state: "visible", timeout: 60_000 });
+      expect(await pay.textContent()).toBe("Pay 1,000 sats");
+      expect(await add.isVisible()).toBe(false);
+      expect(mint.paid, "nothing is paid without the press").toHaveLength(0);
+      // The sum is what it was, so nothing is said of it.
+      expect(await panel.locator("#shop-short").isVisible()).toBe(false);
+      await picture("enough");
+      await page.waitForTimeout(1200);
+      await pay.click();
+      await expect.poll(async () => (await heard()).at(-1), { timeout: 90_000 }).toMatchObject({ t: "bought", receipt: { pubkey: shop.pubkey } });
+      expect(mint.paid).toHaveLength(2);
+      // However often the person went for sats and came back, the shop has one order: a seller sees every one quoted.
+      expect(orders().map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort()).toEqual(invoices().sort());
+      if (holds === "exactly 1,000 sats") expect(mint.paid.filter((paid) => old.includes(paid))).toEqual([]);
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+      await other.close();
+    }
+  }, 300_000);
+
+  it("\"Add sats\" on a phone: the invoice opens in a wallet app there; on a computer only the code and the copy are offered", async () => {
+    const mint = await startMockMint();
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      for (const phone of [true, false]) {
+        const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+        await made(context);
+        const own = await context.newPage();
+        await own.goto(`${signIn}/connect/#wallet`);
+        await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+        await own.locator("#ecash-mint").fill(mint.url);
+        await own.locator('#ecash-mint-form button[type="submit"]').click();
+        await own.locator("#ecash-go-fund").click();
+        await own.locator("#ecash-fund-amount").fill("510");
+        await own.locator('#ecash-fund-form button[type="submit"]').click();
+        await own.locator("#ecash-qr svg").waitFor();
+        const open = own.locator("#ecash-invoice-open");
+        expect(await open.isVisible(), phone ? "a phone" : "a computer").toBe(phone);
+        expect(await own.locator("#ecash-invoice-copy").isVisible()).toBe(true);
+        if (phone) {
+          expect(await open.getAttribute("href")).toBe(`lightning:${await own.locator("#ecash-invoice-text").textContent()}`);
+          if (SHOTS) await own.screenshot({ path: join(SHOTS, "add-sats-phone-390.png"), fullPage: true });
+        }
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 300_000);
 
   it("sats added by invoice arrive though the page was closed, or asleep, while it was paid", async () => {
     const mint = await startMockMint();

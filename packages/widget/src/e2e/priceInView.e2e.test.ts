@@ -9,7 +9,7 @@
  *   double click at the shop's own button, pays nothing;
  * - in BitLogin's own window too, light and dark.
  * Four states are drawn by the test, over the real page, for their size alone: every line in the foot at its longest,
- * "Open my wallet" in Pay's place, an account with
+ * "Add sats" in Pay's place, with its longest words, an account with
  * no name at all, and a list of payments that grows while the page is open. newAccountBuys.e2e has the fee line as it really comes.
  * Every measure is soft: one run shows them all, and any of them still fails its case.
  * Stand-in relays, BitUnlock's API stood in with pretend sats, throwaway accounts. Pictures with BITLOGIN_SHOTS.
@@ -453,15 +453,17 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       pressable(full, "everything");
       // With too little in the wallet: the way to it, where Pay stood.
       await frame.evaluate(() => {
-        document.getElementById("shop-short")!.textContent = "This needs up to 1,262,502 sats, and you hold 900 sats. Open your wallet, add sats, then ask again.";
+        // The longest it says (shop-ui.js): sats at two mints, and some of them waiting on an earlier payment.
+        document.getElementById("shop-short")!.textContent = "1,261,502 sats are missing. With fees this needs up to 1,262,502 sats, and you hold 1,250,000 sats at mint.lightning-savings.example. 1,249,000 of them wait on an earlier payment.";
         document.getElementById("shop-yes")!.hidden = true;
+        document.getElementById("shop-wallet")!.textContent = "Add sats";
         document.getElementById("shop-wallet")!.hidden = false;
       });
       const wallet = await seen(frame);
-      await shot(page, "375x650-open-my-wallet");
+      await shot(page, "375x650-add-sats");
       expect.soft({ ...wallet.whole, "shop-yes": true }, JSON.stringify(wallet)).toEqual(ALL);
-      pressable(wallet, "open my wallet");
-      await refuse(page, frame, "after \"open my wallet\"");
+      pressable(wallet, "add sats");
+      await refuse(page, frame, "after \"add sats\"");
 
       // BitLogin's own window, light and dark. The panel in a page is always dark.
       await turn(page);
