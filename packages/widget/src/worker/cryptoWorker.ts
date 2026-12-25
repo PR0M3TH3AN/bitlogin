@@ -1051,11 +1051,33 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
   };
 }
 
+/** Whether a cached session is the very one in hand: the same account, whole, and nothing newer kept. */
+function isInHand(cached: CachedSessionData): boolean {
+  return (
+    session.signer !== null &&
+    !session.signerOnly &&
+    !session.pendingRecovery &&
+    !leaving() &&
+    session.signer.getPublicKey() === getPublicKeyHex(cached.everydayPrivateKey) &&
+    session.activeCredentialEvent?.id === cached.activeCredentialEvent.id &&
+    session.activeRecoveryEvent?.id === cached.activeRecoveryEvent.id &&
+    (cached.vaultEnabled === undefined || session.vaultKnown) &&
+    Boolean(session.connectionVaultRoot) === Boolean(cached.connectionVaultRoot)
+  );
+}
+
 /** Take up the cached session, with the lock key where the lock is on: the active one, or a kept account's. */
 async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   let why = "";
   const cached = await loadCachedSession(store, lockKey, slot, (name) => (why = name));
   if (!cached) return { restored: false, ...(why ? { why } : {}) };
+  // A sign-in quicker than the page's first look (2026-12-25): what is kept is what it has just saved, the session in
+  // hand. Taking that up afresh would close the connections its own questions are waiting on.
+  if (slot === undefined && isInHand(cached)) {
+    wipe(cached.everydayPrivateKey);
+    if (cached.connectionVaultRoot) wipe(cached.connectionVaultRoot);
+    return { restored: true, everydayPublicKey: session.signer!.getPublicKey(), accountId: cached.accountId, everydayKeyDerived: session.everydayKeyDerived };
+  }
   clearSession();
   session.signer = new NostrSigner(cached.everydayPrivateKey);
   session.everydayPrivateKey = cached.everydayPrivateKey;

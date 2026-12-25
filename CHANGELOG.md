@@ -11,6 +11,12 @@ would plausibly want. Newest first.
 - Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice
   (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
 
+## Unreleased · Signing in before the page has finished opening
+
+- A sign-in pressed in a page's very first moment keeps its connections: the profile's name and picture are found, and
+  relays that lack the account's copies are given them, as after any other sign-in.
+- Nothing for a site to change.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
