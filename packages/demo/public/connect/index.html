@@ -562,19 +562,24 @@
 
     <div data-files="servers" hidden>
       <h1>Servers and storage</h1>
+      <p id="files-choose" hidden>Choose where your files are kept.</p>
+      <div id="files-about">
       <p>Your files are kept on file servers you choose (Blossom servers). A private file is sealed before it leaves here, so its server can't read it. A public file can be fetched by anyone who has its link.</p>
       <p class="ecash-plain">A server can remove files, or close. Keep a second server for anything that matters: new files are saved to your first two.</p>
       <p class="ecash-quiet">Many public servers take pictures and video only. A private file is sealed, so a server can't see what kind it is: to keep private files, choose at least one server marked "any file".</p>
+      </div>
+      <div id="files-yours">
       <h2 class="ecash-sub">Your servers, first choice first</h2>
       <ul id="files-mine" class="ecash-mints"></ul>
       <p id="files-mine-empty" class="ecash-quiet" hidden>You haven't chosen one yet.</p>
       <p class="ecash-quiet">Servers don't say how much room you have. What is shown is what you keep on each; a server says so only when it is full.</p>
+      </div>
       <div id="files-suggested-box" hidden>
         <h2 class="ecash-sub">Suggested</h2>
         <p class="ecash-quiet">BitBlocks' own file server, free for BitLogin accounts. Like any server, it keeps your files only as long as it runs.</p>
         <ul id="files-suggested" class="ecash-picks"></ul>
       </div>
-      <h2 class="ecash-sub">Servers people use</h2>
+      <h2 id="files-others" class="ecash-sub">Servers people use</h2>
       <p id="files-picks-note" class="ecash-quiet">Looking on Nostr for the servers people use.</p>
       <ul id="files-picks" class="ecash-picks"></ul>
       <form id="files-server-form" class="ecash-form">

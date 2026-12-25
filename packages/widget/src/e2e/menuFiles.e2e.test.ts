@@ -66,6 +66,14 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await page.setViewportSize(box);
       // Nothing beside or under the surface: it is filled, and only parts of it scroll.
       expect(await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]), `${name} at ${size}`).toEqual([0, 0]);
+      // What scrolls reaches down to the edge, or to the line or the button under it: no empty band.
+      const left = await page.evaluate(() => {
+        const files = document.querySelector("#files");
+        if (!files || (files as HTMLElement).hidden) return 0;
+        const bottoms = [...files.children].filter((e) => !e.matches(".files-rail, .exp-note") && e.getClientRects().length > 0).map((e) => e.getBoundingClientRect().bottom);
+        return Math.round(innerHeight - Math.max(...bottoms));
+      });
+      expect(left, `${name} at ${size}: from the last row to the lower edge`).toBeLessThanOrEqual(1);
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `menu-files-${name}-${box.width}.png`) });
     }
     await page.setViewportSize(SIZES.menu);
@@ -113,6 +121,13 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       expect(page.url()).toBe(address);
       expect(await page.locator("nav.nav").isVisible()).toBe(false);
       await shots(page, "servers-first");
+      // Nobody's servers yet: the suggested one is the first thing to press, in sight without scrolling.
+      await page.locator("#files-choose").waitFor({ state: "visible" });
+      const seen = await page.evaluate(() => {
+        const button = document.querySelector("#files-suggested button")!.getBoundingClientRect();
+        return [button.bottom <= innerHeight, document.querySelector("#files-about")!.getBoundingClientRect().top > button.bottom];
+      });
+      expect(seen).toEqual([true, true]);
 
       await page.locator("#files-server").fill(blossom.url);
       expect(await holds(page)).toBe("words");

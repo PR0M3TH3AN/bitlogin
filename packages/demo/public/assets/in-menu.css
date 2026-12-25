@@ -47,12 +47,13 @@ html.in-menu .btn:disabled { opacity: 1; background: var(--bb-card); border-colo
 html.in-menu .files:not([hidden]) { flex: 1; min-height: 0; display: grid; grid-template-columns: 16.5rem minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto auto; padding: 0;
   background: linear-gradient(to right, var(--bb-rail) 16.5rem, var(--ink) 16.5rem); }
 html.in-menu .files > * { grid-column: 2; min-width: 0; margin-left: 1.25rem; margin-right: 1.25rem; }
-html.in-menu .files-rail { grid-column: 1; grid-row: 1 / 4; margin: 0; padding: .9rem .75rem; overflow: auto; display: flex; flex-direction: column; gap: .5rem; }
+html.in-menu .files-rail { grid-column: 1; grid-row: 1 / 5; margin: 0 0 6.75rem; padding: .9rem .75rem; overflow: auto; display: flex; flex-direction: column; gap: .5rem; }
 html.in-menu .files-rail button { flex: none; min-height: 3.75rem; display: flex; align-items: center; gap: 1rem; padding: .4rem .9rem; border: 1px solid transparent; border-radius: .9375rem; background: none; color: var(--fg); font: 400 1.25rem/1.2 var(--font-body); text-align: left; cursor: pointer; }
 html.in-menu .files-rail button:hover { background: var(--bb-hover); border-color: var(--bb-ice); }
 html.in-menu .files-rail button[aria-current] { background: var(--bb-on); border-color: var(--bb-on-line); color: var(--bb-ice); font-weight: 700; }
 html.in-menu .files-rail .files-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-html.in-menu .files .exp-note { grid-column: 1; grid-row: 4; margin: 0; padding: .75rem 1.1rem 1rem; border: 0; font-size: .875rem; line-height: 1.35; color: var(--muted); }
+/* At the foot of the left column, and no part of the rows beside it: they reach the lower edge. */
+html.in-menu .files .exp-note { grid-column: 1; grid-row: 1 / 5; align-self: end; margin: 0; padding: .75rem 1.1rem 1rem; border: 0; font-size: .875rem; line-height: 1.35; color: var(--muted); }
 html.in-menu .files > [data-files] { grid-row: 1; padding: 1rem 0; overflow: auto; }
 html.in-menu #files-error { grid-row: 2; }
 html.in-menu #files-busy { grid-row: 3; margin-top: 0; margin-bottom: 0; padding: .75rem 0; font-size: 1.1875rem; }
@@ -114,7 +115,7 @@ html.in-menu .connect-warning { background: rgb(217 135 95 / .16); border-color:
 @media (max-width: 760px) {
   html.in-menu .files:not([hidden]) { grid-template-columns: minmax(0, 1fr); background: none; }
   html.in-menu .files > *, html.in-menu .files .exp-note { grid-column: 1; }
-  html.in-menu .files .exp-note { grid-row: 5; }
+  html.in-menu .files .exp-note { grid-row: 5; align-self: auto; }
   html.in-menu .files-rail { display: none; }
   html.in-menu #files-go-servers { display: inline; }
   html.in-menu [data-files="browse"]:not([hidden]) { grid-template-columns: minmax(0, 1fr); }

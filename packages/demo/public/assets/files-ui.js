@@ -441,6 +441,13 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     const known = files.serversRead();
     $("files-mine-empty").textContent = known ? "You haven't chosen one yet." : unreadWords || "Checking with your relays for the servers you chose.";
     $("files-mine-empty").hidden = known && mine.length > 0;
+    // Nobody's servers yet: what there is to press comes first, and what there is to read after it.
+    const none = known && mine.length === 0;
+    $("files-choose").hidden = !none;
+    $("files-yours").hidden = none;
+    $("files-others").textContent = none ? "Other servers" : "Servers people use";
+    if (none) $("files-pay-form").after($("files-about"));
+    else $("files-choose").after($("files-about"));
     $("files-autopay").value = String(files.state().settings.autoPaySats);
     const tag = (state) => {
       const words = { free: "Free, any file", paid: "Charges", closed: "Not open to you", "too-large": "Free, any file", "media-only": "Pictures and video only", unknown: "Didn't say", unreachable: "Didn't answer" }[state] ?? "";
