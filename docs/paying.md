@@ -550,8 +550,11 @@ sum that leaves the wallet now, with the most that routing may add, the item's t
 - **The wallet opens on "Add sats" with that sum filled in:** the parts still to be paid, the most their routing can cost,
   and what the mint takes for itself (NUT-02), less what that mint holds free. It is worked out there from the mint's own
   answer, and again for another mint where one is chosen. The person may change it. What is left over stays theirs.
-- **With no wallet yet** a mint is chosen first. The question can only guess until then: it says "about", and guesses
-  rather too much. A mint that doesn't answer is guessed for in the same way.
+- **With no wallet yet** a mint is chosen first. Until then nobody knows what sending costs, so the question names the price
+  and "a little more for fees", and no sum. The exact one is filled in once the mint is chosen. Where a mint doesn't
+  answer, the wallet guesses rather too much, and says "about".
+- **It stays one order.** The seller sees every order that was ever quoted, so on the way back the service is asked for the
+  same one again. An invoice that ran out meanwhile is replaced on it. Only where that can't be done is a new one made.
 - **Once the sats have arrived, the purchase comes back by itself,** read afresh: the plan, the mint's quotes and what is
   held. Nothing is paid without the press on Pay. The wallet's way back says "Back to what you're buying".
 - **Only the mint that pays is counted.** Every part is paid from one mint, so sats at another can't be used for it.

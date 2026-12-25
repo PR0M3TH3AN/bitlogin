@@ -216,7 +216,7 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
  *   settling    (work) => work: each payment the wallet makes, so that it is seen through after this stops waiting
  *   client      the page showing this panel, by address, where one is: the client that brought the buyer
  */
-export async function openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work, client: shownBy = "" }, lookedAtService = false, fromWallet = false) {
+export async function openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active = () => true, paying = () => {}, hold = async () => true, begin = async () => "stands", settling = (work) => work, client: shownBy = "" }, lookedAtService = false, fromWallet = false, /** { order, key, client }: what this purchase was quoted before the person went to their wallet. */ quotedBefore = null) {
   const views = [...document.querySelectorAll("#shop [data-shop]")];
   let finished = false;
   const show = (name) => {
@@ -423,17 +423,22 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
         begunBefore = false;
       }
       // One begun elsewhere, with money in it, is finished here and never paid for twice.
-      plan ??= await client.resume(listing);
+      plan ??= await client.resume(listing, undefined, undefined, quotedBefore?.order);
+      // Back from the wallet: the order this purchase was quoted before goes on, with new invoices where the old ran
+      // out. A seller sees each order that was ever quoted, so no second one is made. Nothing was paid on it: an order
+      // is kept with the account before that. Where it can't go on, there is a new one.
+      plan ??= quotedBefore ? await client.refresh(listing, quotedBefore.order).catch(() => null) : null;
     } catch (err) {
       if (err?.code !== "withdrawn") throw err;
       // It can't be finished. Said plainly, with what went: nothing here pretends otherwise.
       if (open) await worker.pay.dropOrder(open.order).catch(() => null);
       return stop(`${open?.title || listing.title} was withdrawn by its seller, and can't be finished. Anything you paid toward it went to the seller or to ${host(listing.service.endpoint)}, and can't be taken back from here: ask the seller.`);
     }
-    const key = open?.key ?? lib.newOrderKey();
+    const same = !open && !!plan && plan.order === quotedBefore?.order;
+    const key = open?.key ?? (same ? quotedBefore.key : lib.newOrderKey());
     // Who the client is, for a listing that shares its price with one: the page showing this panel, by the key its
     // own /.well-known/nswp.json names. Never a world's word. Decided before the first quote, and kept with the order.
-    const clientKey = !listing.shared ? "" : open ? open.client : shownBy ? (await lib.readWorld(shownBy, { local })).share : "";
+    const clientKey = !listing.shared ? "" : open ? open.client : same ? quotedBefore.client : shownBy ? (await lib.readWorld(shownBy, { local })).share : "";
     plan ??= await client.quote(listing, key, clientKey);
     // The plan is held to what the seller wrote: an ordinary listing has no shares in it, and a shared one is divided
     // here by the rule and must match. Anything else is refused before a word of it is shown.
@@ -535,15 +540,15 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const onlyWaits = short && quotes.size > 0 && have >= owed + fees;
     // What is missing, in numbers, and first: in a small frame the longest words don't all fit. "Add sats" opens with it filled in, worked out again there from the mint's own answer.
     const parts = due.map((leg) => ({ invoice: leg.invoice, sats: leg.sats }));
-    const missing = !short || onlyWaits ? null : quotes.size ? { sure: true, sats: owed + fees - (have - waits) } : await lib.whatIsMissing(wallet, parts);
-    if (!active()) return;
+    const missing = !short || onlyWaits ? null : quotes.size ? owed + fees - (have - waits) : null;
     $("shop-short").textContent = !short
       ? ""
       : onlyWaits
         ? `This needs up to ${sats(owed + fees)}. Of the ${have.toLocaleString()} you hold${elsewhere ? " there" : ""}, ${waits.toLocaleString()} wait on an earlier payment. Ask again once that is settled.`
-        : !missing.sure
-          ? `You have no ecash wallet yet. Press "Add sats" to start one, and add about ${sats(missing.sats)}. Then you come back here.`
-          : `${missing.sats === 1 ? "1 sat is" : `${missing.sats.toLocaleString()} sats are`} missing. With fees this needs up to ${sats(owed + fees)}, and you hold ${sats(have)}${elsewhere ? ` at ${host(mint)}` : ""}.${waits ? ` ${waits.toLocaleString()} of them wait on an earlier payment.` : ""}`;
+        : missing === null
+          ? // No mint, so what sending costs isn't known: no sum is guessed here that the next page then changes.
+            `You have no ecash wallet yet. Press "Add sats" to start one. This needs ${sats(owed)} and a little more for fees, and the exact sum is filled in there. Then you come back here.`
+          : `${missing === 1 ? "1 sat is" : `${missing.toLocaleString()} sats are`} missing. With fees this needs up to ${sats(owed + fees)}, and you hold ${sats(have)}${elsewhere ? ` at ${host(mint)}` : ""}.${waits ? ` ${waits.toLocaleString()} of them wait on an earlier payment.` : ""}`;
     // Paid in full, and begun elsewhere: how long ago isn't known here. Words for a press only, so the listing's is enough.
     const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;
@@ -568,7 +573,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // plan and what they hold are read again.
       finished = true;
       $("shop").hidden = true;
-      openWallet(() => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, lookedAtService, true), { title: listing.title, ...(onlyWaits ? {} : { parts }) });
+      openWallet(() => void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, settling, client: shownBy }, lookedAtService, true, { order: plan.order, key, client: clientKey }), { title: listing.title, ...(onlyWaits ? {} : { parts }) });
     };
     const say = (text) => {
       $("shop-short").textContent = text;

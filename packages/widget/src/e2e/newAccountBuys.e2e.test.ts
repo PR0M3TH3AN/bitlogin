@@ -408,7 +408,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       expect(await panel.locator("#shop-yes").isVisible()).toBe(false);
       expect(await words("#shop-short")).toBe(
         holds === "no wallet yet"
-          ? 'You have no ecash wallet yet. Press "Add sats" to start one, and add about 1,040 sats. Then you come back here.'
+          ? 'You have no ecash wallet yet. Press "Add sats" to start one. This needs 1,000 sats and a little more for fees, and the exact sum is filled in there. Then you come back here.'
           : holds === "sats at two mints"
             ? `312 sats are missing. With fees this needs up to 1,012 sats, and you hold 700 sats at ${new URL(mint.url).host}.`
           : "12 sats are missing. With fees this needs up to 1,012 sats, and you hold 1,000 sats."
@@ -467,11 +467,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await pay.click();
       await expect.poll(async () => (await heard()).at(-1), { timeout: 90_000 }).toMatchObject({ t: "bought", receipt: { pubkey: shop.pubkey } });
       expect(mint.paid).toHaveLength(2);
-      // The price is asked for each time the purchase opens, as before "Add sats": once at first, once for each way back.
-      // One order is paid and finished, and the last. Nothing was ever paid on the others.
-      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate);
-      expect(orders.map((o) => o.state)).toEqual([...Array(holds === "sats at two mints" ? 3 : 2).fill("quoted"), "fulfilled"]);
-      expect(orders.slice(0, -1).flatMap((o) => o.legs).filter((leg) => leg.status === "settled" || mint.paid.includes(leg.paymentRequest))).toEqual([]);
+      // However often the person went for sats and came back, the shop has one order: a seller sees every one quoted.
+      expect([...shop.orders.values()].filter((o) => o.productCoordinate === lamp.coordinate).map((o) => o.state)).toEqual(["fulfilled"]);
     } finally {
       selling = unlock;
       await browser.close();

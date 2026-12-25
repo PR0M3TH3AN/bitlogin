@@ -424,6 +424,34 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(noted).toHaveLength(2);
   });
 
+  it("goes on with the order it was quoted, back from the wallet, and makes no second one the seller would see", async () => {
+    const services = [localService(service.named)!];
+    const buyer = new NostrSigner(generatePrivateKey());
+    const made = service.listing({ d: "add-sats", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(buyer));
+    const orders = () => [...service.orders.values()].filter((o) => o.productCoordinate === listing.coordinate);
+    const plan = await client.quote(listing);
+    // Nothing paid on it: anybody else's is left alone, this purchase's own goes on.
+    expect(await client.resume(listing)).toBeNull();
+    expect(await client.resume(listing, undefined, undefined, "order_of-somebody-else")).toBeNull();
+    const back = await client.resume(listing, undefined, undefined, plan.order);
+    expect([back?.order, back?.legs]).toEqual([plan.order, plan.legs]);
+    // Its invoices ran out while the person was away: the same order, with new ones, and only those can be paid.
+    service.expire(plan.order);
+    const later = await client.resume(listing, undefined, undefined, plan.order);
+    expect(later?.order).toBe(plan.order);
+    expect(later!.legs.some((leg) => plan.legs.some((old) => old.invoice === leg.invoice))).toBe(false);
+    expect(later!.legs.every((leg) => leg.status === "pending")).toBe(true);
+    expect(orders()).toHaveLength(1);
+    // One with money in it comes first, whatever this page was quoted.
+    const other = await client.quote(listing);
+    paid.add(plan.legs[0]!.invoice);
+    paid.add(later!.legs[0]!.invoice);
+    await client.refresh(listing, plan.order);
+    expect((await client.resume(listing, undefined, undefined, other.order))?.order).toBe(plan.order);
+  });
+
   it("takes up a purchase that stopped half way, and never pays a part twice", async () => {
     const services = [localService(service.named)!];
     const buyer = new NostrSigner(generatePrivateKey());
