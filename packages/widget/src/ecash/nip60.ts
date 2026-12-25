@@ -116,6 +116,20 @@ export interface EcashCounter {
 }
 const COUNTER_ROW = "bitlogin-counter";
 const PIN_ROW = "bitlogin-keys";
+const PART_ROW = "bitlogin-asked";
+const LISTS_ROW = "bitlogin-lists";
+/** The keysets a mint was seen to list. */
+export interface EcashLists {
+  mint: string;
+  ids: string[];
+}
+/** One with this many written down may list more: it counts as not wholly seen. */
+export const LISTED_KEPT = 40;
+/** What was seen of these mints, as one: each id once, the earliest first. */
+export function withLists(mints: readonly string[], ...lists: (readonly EcashLists[] | undefined)[]): EcashLists[] {
+  const rows = lists.flatMap((l) => l ?? []);
+  return mints.filter((mint) => rows.some((row) => row.mint === mint)).map((mint) => ({ mint, ids: [...new Set(rows.filter((row) => row.mint === mint).flatMap((row) => row.ids))].slice(0, LISTED_KEPT) }));
+}
 /** A keyset's pin, as the wallet record carries it: the keys' hash, and when it was made (0 for one with no date). */
 export interface EcashPin {
   keysetId: string;
@@ -162,7 +176,13 @@ export interface EcashWallet {
    * made to match a short keyset id are refused there too. The newer stays: the owner may re-pin, at a press.
    */
   pins?: EcashPin[];
+  /** Keysets a mint was asked about for this seed, with nothing added by it yet: other devices take them up too. */
+  parts?: string[];
+  /** The keysets each of its mints was seen to list, so one that doesn't answer is still compared at a restore. */
+  lists?: EcashLists[];
 }
+/** Lists of keysets asked about as one, the earliest named first. */
+export const withParts = (...lists: (readonly string[] | undefined)[]): string[] => [...new Set(lists.flatMap((l) => l ?? []))].slice(0, 200);
 
 export function writeWallet(wallet: EcashWallet): string {
   return JSON.stringify([
@@ -170,7 +190,9 @@ export function writeWallet(wallet: EcashWallet): string {
     ...wallet.mints.map((mint) => ["mint", mint]),
     ...(wallet.trials ?? []).map((t) => [TRIAL_ROW, t.mint, t.keysetId, t.outcome, String(t.at)]),
     ...(wallet.counters ?? []).map((c) => [COUNTER_ROW, c.keysetId, String(c.lane), String(c.next)]),
-    ...(wallet.pins ?? []).map((p) => [PIN_ROW, p.keysetId, p.hash, ...(p.at ? [String(p.at)] : [])])
+    ...(wallet.pins ?? []).map((p) => [PIN_ROW, p.keysetId, p.hash, ...(p.at ? [String(p.at)] : [])]),
+    ...(wallet.parts ?? []).map((id) => [PART_ROW, id]),
+    ...(wallet.lists ?? []).map((l) => [LISTS_ROW, l.mint, ...l.ids])
   ]);
 }
 
@@ -202,9 +224,13 @@ export function readWallet(text: string): EcashWallet | null {
   let trials: EcashTrial[] = [];
   let counters: EcashCounter[] = [];
   let pins: EcashPin[] = [];
+  let parts: string[] = [];
+  const lists: EcashLists[] = [];
   for (const row of rows) {
     if (row[0] === PIN_ROW && typeof row[1] === "string" && KEYSET.test(row[1]) && typeof row[2] === "string" && /^[0-9a-f]{64}$/u.test(row[2])) pins = withPins(pins, [{ keysetId: row[1], hash: row[2], ...(Number.isSafeInteger(Number(row[3])) && Number(row[3]) > 0 ? { at: Number(row[3]) } : {}) }]);
     if (!Array.isArray(row) || typeof row[0] !== "string") continue;
+    if (row[0] === LISTS_ROW && cleanMint(row[1])) lists.push({ mint: cleanMint(row[1]), ids: row.slice(2).filter((id): id is string => typeof id === "string" && KEYSET.test(id)) });
+    if (row[0] === PART_ROW && typeof row[1] === "string" && KEYSET.test(row[1])) parts = withParts(parts, [row[1]]);
     if (row[0] === "privkey" && typeof row[1] === "string" && HEX64.test(row[1])) privkey ||= row[1];
     if (row[0] === "mint" && cleanMint(row[1]) && !mints.includes(cleanMint(row[1])) && mints.length < ECASH_LIMITS.mints) mints.push(cleanMint(row[1]));
     if (row[0] === COUNTER_ROW) {
@@ -220,7 +246,7 @@ export function readWallet(text: string): EcashWallet | null {
       }
     }
   }
-  return privkey ? { privkey, mints, ...(trials.length ? { trials } : {}), ...(counters.length ? { counters } : {}), ...(pins.length ? { pins } : {}) } : null;
+  return privkey ? { privkey, mints, ...(trials.length ? { trials } : {}), ...(counters.length ? { counters } : {}), ...(pins.length ? { pins } : {}), ...(parts.length ? { parts } : {}), ...(lists.length ? { lists: withLists(mints, lists) } : {}) } : null;
 }
 
 // ---- A token record (kind 7375): proofs at one mint, and the records it replaced.

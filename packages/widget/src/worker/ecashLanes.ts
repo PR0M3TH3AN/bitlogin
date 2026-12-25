@@ -11,7 +11,7 @@
  */
 import type { NostrSigner } from "@bitlogin/core/account";
 import type { KeyValueStore } from "@bitlogin/core/storage";
-import { cleanState, laneEnd, laneStart, TRIAL_FROM, TRIAL_TO, validLane, type LaneState } from "../ecash/seedLanes.js";
+import { cleanState, laneEnd, laneStart, PART_TAKEN, PARTS_UNREAD, seedPart, TRIAL_FROM, TRIAL_TO, validLane, type LaneState } from "../ecash/seedLanes.js";
 import { labelSalt } from "@bitlogin/core/crypto";
 import { checkKeys, seededBlinded, seededOutputs, seededUnblind, type BlindedAt, type KeysetGiven, type ReservedOutput, type SeededOutput } from "./ecashSeed.js";
 import type { Proof } from "@cashu/cashu-ts";
@@ -74,6 +74,60 @@ export async function readLane(deps: LaneDeps, keysetId: unknown): Promise<LaneS
 const needLock = (deps: SeedDeps): void => {
   if (!deps.lock) throw Object.assign(new Error(NO_LOCK), { code: "no-seed-here" });
 };
+/**
+ * A keyset the seed is used for is written down here first, under one lock for the account. One that isn't told apart
+ * from another this account knows is refused ("part-taken"). Known: those pinned, those with a counter, and those kept
+ * here. The wallet record carries all three between devices. Where what is kept can't be read, nothing is made either
+ * ("parts-unread"): never taken as none.
+ */
+const partsKey = (me: string) => `bitlogin:ecash-seed-parts:v1:${me}`;
+const unread = () => Object.assign(new Error("BitLogin couldn't read which mints your key was used with, so it isn't used now."), { code: PARTS_UNREAD });
+/** Kept and sealed, or not there: one that is there and doesn't open is not "nothing". */
+async function opens(deps: LaneDeps, key: string): Promise<void> {
+  if ((await deps.store.get(key)) && (await readSealed(deps, key)) === null) throw unread();
+}
+export async function readParts(deps: LaneDeps): Promise<string[]> {
+  const key = partsKey(deps.signer.getPublicKey());
+  await opens(deps, key);
+  const raw = await readSealed(deps, key);
+  if (raw !== null && !Array.isArray(raw)) throw unread();
+  return ((raw ?? []) as unknown[]).filter((id): id is string => typeof id === "string" && KEYSET.test(id));
+}
+async function knownParts(deps: LaneDeps): Promise<{ kept: string[]; known: string[] }> {
+  const me = deps.signer.getPublicKey();
+  await opens(deps, pinsKey(me));
+  await opens(deps, countersKey(me));
+  const kept = await readParts(deps);
+  return { kept, known: [...kept, ...Object.keys(await readPins(deps)), ...Object.keys(await readCounters(deps))] };
+}
+const sharedWith = (known: readonly string[], keysetId: string): boolean => known.some((id) => id !== keysetId && seedPart(id) === seedPart(keysetId));
+const partsLock = (me: string) => `bitlogin:ecash-seed-parts:${me}`;
+async function takePart(deps: SeedDeps, keysetId: string): Promise<void> {
+  if (seedPart(keysetId) === null) return;
+  const me = deps.signer.getPublicKey();
+  await locked(deps, partsLock(me), async () => {
+    const { kept, known } = await knownParts(deps);
+    if (sharedWith(known, keysetId)) throw Object.assign(new Error("Your key isn't used for this mint's keyset."), { code: PART_TAKEN });
+    if (!kept.includes(keysetId)) await writeSealed(deps, partsKey(me), [...kept, keysetId]);
+  });
+}
+/** Take up the keysets another device asked a mint about, from the wallet record. */
+export async function adoptParts(deps: LaneDeps, record: readonly string[]): Promise<void> {
+  const me = deps.signer.getPublicKey();
+  const lock = workerLock();
+  const change = async () => {
+    const kept = await readParts(deps);
+    const all = [...new Set([...kept, ...record.filter((id) => KEYSET.test(id))])];
+    if (all.length > kept.length) await writeSealed(deps, partsKey(me), all);
+  };
+  return lock ? lock(partsLock(me), change) : change();
+}
+/** Whether the seed is kept from a keyset because of another one (`takePart`): asked, and nothing is taken. */
+export async function seedShared(deps: SeedDeps, keysetId: unknown): Promise<boolean> {
+  const id = checkKeyset(keysetId);
+  return seedPart(id) !== null && sharedWith((await knownParts(deps)).known, id);
+}
+
 /** This browser's lane for a keyset, as the page asks it: only where the seed may be used. */
 export async function seedLane(deps: SeedDeps, keysetId: unknown): Promise<LaneState | null> {
   needLock(deps);
@@ -82,6 +136,11 @@ export async function seedLane(deps: SeedDeps, keysetId: unknown): Promise<LaneS
 /** Blinded messages at any counters: only where the seed may be used. */
 export async function seedBlinded(deps: SeedDeps, keysetId: unknown, from: unknown, count: unknown): Promise<BlindedAt[]> {
   needLock(deps);
+  const id = checkKeyset(keysetId);
+  // Counters this browser's lane has already gone past are its own from before: a top-up left half done is finished.
+  const lane = await readLane(deps, id);
+  const before = !!lane && Number.isSafeInteger(from) && Number.isSafeInteger(count) && (from as number) >= laneStart(lane.lane) && (from as number) + (count as number) <= lane.next;
+  if (!before) await takePart(deps, id);
   const seed = deps.seed();
   try {
     return seededBlinded(seed, keysetId, from, count);
@@ -236,9 +295,10 @@ async function noteCounter(deps: LaneDeps, keysetId: string, state: LaneState): 
  * Take this lane for a keyset, where this browser has none yet: the lane the page found the mint shows as empty. A
  * lane already kept stays, whatever is asked (another tab may have drawn it a moment before): what is kept is returned.
  */
-export function drawLane(deps: SeedDeps, keysetId: unknown, lane: unknown): Promise<LaneState> {
+export async function drawLane(deps: SeedDeps, keysetId: unknown, lane: unknown): Promise<LaneState> {
   const id = checkKeyset(keysetId);
-  if (!validLane(lane)) return Promise.reject(new Error("That is not a lane."));
+  if (!validLane(lane)) throw new Error("That is not a lane.");
+  await takePart(deps, id);
   return locked(deps, laneLock(id), async () => {
     const kept = await readLane(deps, id);
     if (kept) return kept;
@@ -259,6 +319,8 @@ export async function reserveOutputs(deps: SeedDeps, keysetId: unknown, amounts:
   const id = checkKeyset(keysetId);
   // The keys checked against the id and the pin before any output is made (the fourth review's 2): the mint is never
   // asked to sign for keys the worker would then refuse to finish with.
+  checkKeys(id, keyset as KeysetGiven);
+  await takePart(deps, id);
   await pinKeyset(deps, id, keyset as KeysetGiven);
   return locked(deps, laneLock(id), async () => {
     const state = await readLane(deps, id);
@@ -298,6 +360,8 @@ export function forwardLane(deps: SeedDeps, keysetId: unknown, next: unknown): P
 export async function trialOutput(deps: SeedDeps, keysetId: unknown, keyset: unknown): Promise<ReservedOutput> {
   needLock(deps);
   const id = checkKeyset(keysetId);
+  checkKeys(id, keyset as KeysetGiven);
+  await takePart(deps, id);
   await pinKeyset(deps, id, keyset as KeysetGiven);
   return locked(deps, `bitlogin:ecash-trial:${id}`, async () => {
     const key = trialKeyFor(deps.signer.getPublicKey(), id);

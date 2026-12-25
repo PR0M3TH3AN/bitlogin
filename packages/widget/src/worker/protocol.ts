@@ -1,5 +1,9 @@
 /** Request/response envelope for the main-thread <-> crypto-worker RPC channel. */
+import type { FileAsk } from "../drive/fileDoor.js";
+import type { OwnPut, OwnRoom, OwnSaved, OwnStep, OwnVersion, OwnWhy } from "../drive/ownFiles.js";
+import type { OwnToday } from "../drive/ownPace.js";
 import type { RelaySent } from "./worldSends.js";
+import type { UnsavedWords } from "./sessionCache.js";
 import type { NostrEvent, NostrTag } from "@bitlogin/core/nostr";
 import type { RebroadcastResult, RecoveryExportFile, ReplicaHealthResult } from "@bitlogin/core/account";
 import type { AppPermissions } from "../embedded/permissions.js";
@@ -61,6 +65,8 @@ export interface RegisterPayload {
    * headset sealed to this phone, which this browser kept sealed for the sign-up. Nothing of the phone's is touched.
    */
   fromPaired?: boolean;
+  /** The login name and password come from a passkey: said again where the step with the 12 words is shown later. */
+  passkey?: boolean;
 }
 export interface RegisterResult {
   recoveryPhrase: string;
@@ -541,6 +547,8 @@ export interface RestoreSessionResult {
   everydayPublicKey?: string;
   accountId?: string;
   everydayKeyDerived?: boolean;
+  /** Made in this browser, and its 12 words not said to be saved yet: that step comes before anything else. */
+  wordsUnsaved?: true;
   /** Not restored because a cached session couldn't be read: the error's name, and nothing else (2026-12-03). */
   why?: string;
 }
@@ -652,7 +660,21 @@ export interface Nip46NostrconnectAwaitResult {
 /** Why nothing was done for a world's comment. "unread": what it needs couldn't be read now, which is never a no. */
 export type AgentsRefusal = SendRefusal | "not-allowed" | "slow";
 
+/** Why nothing was done with a site's own worlds. No word: a plain no. */
+export interface OwnRefused {
+  refused: OwnWhy | "not-allowed" | null;
+  files?: string[];
+  limit?: number;
+  after?: number;
+  room?: OwnRoom;
+  said?: string;
+}
+
 export type WorkerNotification =
+  /** How far the save asked for as `put` has got. Says nothing else. */
+  | { notify: "own-step"; put: string; step: OwnStep }
+  /** One request to a file server, for the signer frame to carry (drive/fileDoor.ts). Answered with FILE_CARRIED. */
+  | { notify: "file-ask"; id: string; ask: FileAsk }
   /** What a world was told of the person's agents, or of a comment it sent, has changed. Says nothing else. */
   | { notify: "agents-changed" }
   | { notify: "nip46-auth-url"; url: string }
@@ -747,6 +769,10 @@ export type WorkerActionMap = {
   publicRelaysSave: [{ id: string }, PublicRelays];
   getSessionStatus: [Record<string, never>, SessionStatusResult];
   restoreSession: [Record<string, never>, RestoreSessionResult];
+  /** The 12 words of the account signed in here, made in this browser and not said to be saved yet; or none. */
+  wordsWaiting: [Record<string, never>, { words: UnsavedWords | null }];
+  /** The person has them: they are kept here no longer. */
+  wordsSaved: [Record<string, never>, Record<string, never>];
   handoffBegin: [Record<string, never>, HandoffBeginResult];
   handoffExport: [HandoffExportPayload, HandoffSealed];
   /** Asked of relays before a site is handed again what was allowed earlier. False where that couldn't be learned. */
@@ -759,7 +785,7 @@ export type WorkerActionMap = {
   pairPoll: [Record<string, never>, { status: "waiting" | "found" | "paired" | "ended" | "expired"; number?: number; everydayPublicKey?: string; site?: string; profile?: Profile; remember?: boolean; family?: string }];
   pairCancel: [Record<string, never>, Record<string, never>];
   /** Way 1: BitLogin's own /headset/ page offers the code for the world's signer, and keeps the answer sealed for it. */
-  headsetBegin: [{ site: string; device: string; to?: string; create?: boolean; wants?: unknown; /** The whole account: this page's own key, from handoffBegin (docs/phone-shows-the-code.md W2). */ account?: string; /** The text of the phone's QR, as the browser's scan gave it (Q2). */ scanned?: string }, { code: string; expires: number }];
+  headsetBegin: [{ site: string; device: string; to?: string; create?: boolean; wants?: unknown; /** The whole account: this page's own key, from handoffBegin (docs/phone-shows-the-code.md W2). */ account?: string; /** The text of the phone's QR, as the browser's scan gave it (Q2). */ scanned?: string; /** The world asks for a folder of its own. */ own?: boolean }, { code: string; expires: number }];
   headsetPoll: [Record<string, never>, { status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }];
   /** The whole account from a phone, opened by this page's own worker (W5). */
   accountAccept: [{ sealed: { senderPublicKey: string; payload: string } }, { session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string; accountId?: string; everydayKeyDerived?: boolean }];
@@ -891,9 +917,18 @@ export type WorkerActionMap = {
   agentsComments: [{ ids: string[] }, { comments: CommentState[] } | { refused: AgentsRefusal }];
   /** Whether that yes stands. `fresh`: relays are asked now. */
   agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  /** A site's own worlds in the person's files (docs/own-files.md): the same, for a yes of its own. */
+  ownAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  /** `put`: a name for this call, given back with each step. */
+  ownPut: [OwnPut & { put: string }, OwnSaved | OwnRefused];
+  ownWorlds: [Record<string, never>, { worlds: { key: string; name: string; versions: number; size: number; at: number }[] } | OwnRefused];
+  ownVersions: [{ key: string }, { name: string; versions: OwnVersion[]; newest?: string; room?: OwnRoom; today?: OwnToday } | OwnRefused];
+  ownGet: [{ file: string }, { name: string; type: string; bytes: Uint8Array } | OwnRefused];
+  ownName: [{ file: string; name: string }, { done: true } | OwnRefused];
+  ownRemove: [{ file: string }, { done: true } | OwnRefused];
   /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
-  siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }];
-  siteYesSet: [{ site: string; on: boolean }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true }];
+  siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; /** The same for a folder of its own in their files. */ files: { site: string; on: boolean; at: number }[] }];
+  siteYesSet: [{ site: string; on: boolean; /** What for. Left out: comments to their agents. */ what?: "agents" | "files"; /** The person read that BitRelay goes on their empty list of file servers with this. */ bitrelay?: boolean }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true; /** Why a folder wasn't allowed: they have no file server and weren't told of BitRelay, or their list couldn't be read. */ servers?: "none" | "unread" }];
   sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
   sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];
   driveLoad: [Record<string, never>, DriveState];
@@ -904,7 +939,8 @@ export type WorkerActionMap = {
   blossomAuth: [{ verb: "upload" | "delete" | "get"; server: string; sha256: string }, { token: string }];
   /** The account's own server list (BUD-03), and the servers people use, the user's follows first. */
   /** `ranked`: also the servers people use, for the screen where one is chosen. Without it, the account's own list alone. */
-  blossomServers: [{ ranked?: boolean }, { mine: string[]; ranked: RankedServer[] }];
+  /** `sure`, only where asked `surely`: they have servers, or it was read well enough to know they have none. */
+  blossomServers: [{ ranked?: boolean; /** Read so that an empty list can be believed (`sureServerList`). */ surely?: boolean }, { mine: string[]; ranked: RankedServer[]; sure: boolean }];
   blossomSetServers: [{ servers: string[] }, { mine: string[] }];
   /** Whom a tip is for: the name and lightning address in that account's own signed profile. */
   payProfile: [{ pubkey: string }, { name: string; /** From their signed profile, where it names one. Shown as an image only. */ picture?: string; address: string; answered: boolean }];
@@ -919,7 +955,7 @@ export type WorkerActionMap = {
   /** The newest of this account's own lists for a world on relays, and whether any relay answered. */
   guestListFind: [{ subject: string; scope: "user-allow" | "user-deny" }, { event: NostrEvent | null; answered: boolean }];
   /** Sign this account's list for a world, built in the worker from the world, the list's scope and the people. */
-  guestListSign: [{ subject: string; scope: "user-allow" | "user-deny"; people: string[]; /** When the list it replaces was signed, so the new one is dated after it. */ replaces?: number }, { event: NostrEvent }];
+  guestListSign: [{ subject: string; scope: "user-allow" | "user-deny"; people: string[]; /** The list the change was made to; null where there was none. */ replaces: { id: string; created_at: number } | null }, { event: NostrEvent }];
   receiptsLoad: [Record<string, never>, ReceiptsState];
   receiptsKeep: [{ receipts: KeptReceipt[] }, ReceiptsState];
   ecashLoad: [Record<string, never>, EcashState];
@@ -934,7 +970,7 @@ export type WorkerActionMap = {
    * The wallet's seed (docs/ecash-seed-counter.md, rule 7). The worker keeps the seed and the counters: an output's
    * secret is handed over only for counters it reserves itself, for one operation (the review's finding 3).
    */
-  ecashLaneGet: [{ keysetId: string }, { state: LaneState | null }];
+  ecashLaneGet: [{ keysetId: string }, { state: LaneState | null; shared: boolean }];
   /** Take a lane the mint shows as empty, where this browser has none; the lane kept is returned. */
   ecashDraw: [{ keysetId: string; lane: number }, { state: LaneState }];
   /** Outputs for one operation, at counters reserved from this browser's lane and written down first. */
@@ -949,6 +985,8 @@ export type WorkerActionMap = {
   ecashTrialOutput: [{ keysetId: string; keyset: KeysetGiven }, { output: SeededOutput }];
   ecashRepin: [{ keysetId: string; keyset: KeysetGiven }, { hash: string; at: number }];
   /** Keep a mint keyset's trial with the wallet record (docs/ecash-seed-counter.md, rule 4). */
+  /** The keysets its mints were seen to list, written down for a later restore. */
+  ecashNoteLists: [{ seen: { mint: string; ids: string[] }[] }, EcashState];
   ecashKeepTrial: [{ trial: { mint: string; keysetId: string; outcome: "passed" | "failed" } }, EcashState];
   ecashRoll: [EcashRoll, EcashState];
   /** What a payment is about to ask a mint to make, written down first (ecashBegun.ts). */

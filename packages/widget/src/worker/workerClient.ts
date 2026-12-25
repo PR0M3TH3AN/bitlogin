@@ -1,4 +1,6 @@
 /** Main-thread proxy for the crypto Web Worker. Every method returns a Promise resolving to public data only. */
+import type { FileAnswer } from "../drive/fileDoor.js";
+import type { OwnPut, OwnStep } from "../drive/ownFiles.js";
 import { grantedStorageHandle, storageAccessOffered, type StorageHandle } from "../storageAccess.js";
 import type { WorldMore } from "../embedded/follows.js";
 import type { AppPermissions } from "../embedded/permissions.js";
@@ -73,6 +75,8 @@ const CALL_TIMEOUT_MS = 60_000;
  */
 const NIP46_CALL_TIMEOUT_MS = 260_000;
 const NIP46_AWAIT_TIMEOUT_MS = 320_000;
+/** A world saved or opened: a file sent or fetched on a slow line, and relays asked before and after. */
+const OWN_CALL_TIMEOUT_MS = 600_000;
 
 /**
  * Reads that open a screen. The same one asked again while it is still running gets the same answer: each is a whole
@@ -97,7 +101,7 @@ export interface Channel {
 
 /** The frame that asks a worker on BitLogin's own storage to let its session go and close (cryptoWorker.ts). */
 export { CLOSE_WORKER } from "./workerPort.js";
-import { CLOSE_WORKER } from "./workerPort.js";
+import { CLOSE_WORKER, FILE_CARRIED } from "./workerPort.js";
 import { KEEPER_FILE, KEEPER_GONE, KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
 import { isSignInAddress } from "../embedded/permissions.js";
 import { PAGE_STORE, servePageStore, storeByPage } from "../storage/pageStore.js";
@@ -286,6 +290,10 @@ export class WorkerClient {
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
   onAgentsChanged: (() => void) | null = null;
+  /** The signer frame's door to file servers, for a site's own folder. Nobody else sets one, and then nothing is sent. */
+  onFileAsk: ((ask: unknown) => Promise<FileAnswer | null>) | null = null;
+  /** Saves of a site's own worlds under way, and who is told how far each has got. */
+  private readonly ownSteps = new Map<string, (step: OwnStep) => void>();
   /** Locked in another frame, through the lock-keeper: locked here too. */
   onLocked: (() => void) | null = null;
 
@@ -358,6 +366,17 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "agents-changed") {
         this.onAgentsChanged?.();
+        return;
+      }
+      if (maybeNotification.notify === "file-ask") {
+        const { id, ask } = maybeNotification as { id?: unknown; ask?: unknown };
+        const answered = (answer: FileAnswer | null) => channel.post({ t: FILE_CARRIED, id, answer });
+        void (this.onFileAsk?.(ask) ?? Promise.resolve(null)).then(answered, () => answered(null));
+        return;
+      }
+      if (maybeNotification.notify === "own-step") {
+        const { put, step } = maybeNotification as { put?: unknown; step?: unknown };
+        if (typeof put === "string" && (step === "sending" || step === "checking" || step === "listing")) this.ownSteps.get(put)?.(step);
         return;
       }
       if (maybeNotification.notify === "ecash-sealed") {
@@ -536,6 +555,12 @@ export class WorkerClient {
   getSessionStatus() {
     return this.call("getSessionStatus", {});
   }
+  wordsWaiting() {
+    return this.call("wordsWaiting", {});
+  }
+  wordsSaved() {
+    return this.call("wordsSaved", {});
+  }
   restoreSession() {
     return this.call("restoreSession", {});
   }
@@ -647,8 +672,35 @@ export class WorkerClient {
   siteYesList(kept?: boolean) {
     return this.call("siteYesList", kept ? { kept: true } : {});
   }
-  siteYesSet(site: string, on: boolean) {
-    return this.call("siteYesSet", { site, on });
+  ownAllowed(fresh?: boolean) {
+    return this.call("ownAllowed", fresh ? { fresh } : {});
+  }
+  async ownPut(ask: OwnPut, step: (at: OwnStep) => void) {
+    const put = crypto.randomUUID();
+    this.ownSteps.set(put, step);
+    try {
+      return await this.call("ownPut", { ...ask, put }, OWN_CALL_TIMEOUT_MS);
+    } finally {
+      this.ownSteps.delete(put);
+    }
+  }
+  ownWorlds() {
+    return this.call("ownWorlds", {});
+  }
+  ownVersions(key: string) {
+    return this.call("ownVersions", { key });
+  }
+  ownGet(file: string) {
+    return this.call("ownGet", { file }, OWN_CALL_TIMEOUT_MS);
+  }
+  ownName(file: string, name: string) {
+    return this.call("ownName", { file, name });
+  }
+  ownRemove(file: string) {
+    return this.call("ownRemove", { file });
+  }
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay = false) {
+    return this.call("siteYesSet", { site, on, ...(what ? { what } : {}), ...(bitrelay ? { bitrelay } : {}) });
   }
   sessionsRelayLoad() {
     return this.call("sessionsRelayLoad", {});
@@ -725,8 +777,8 @@ export class WorkerClient {
   pairCancel() {
     return this.call("pairCancel", {});
   }
-  headsetBegin(site: string, device: string, to: string | undefined, create?: boolean, wants?: unknown, account?: string, scanned?: string) {
-    return this.call("headsetBegin", { site, device, ...(to ? { to } : {}), ...(create ? { create: true } : {}), ...(wants !== undefined && wants !== null ? { wants } : {}), ...(account ? { account } : {}), ...(scanned !== undefined ? { scanned } : {}) });
+  headsetBegin(site: string, device: string, to: string | undefined, create?: boolean, wants?: unknown, account?: string, scanned?: string, own?: boolean) {
+    return this.call("headsetBegin", { site, device, ...(to ? { to } : {}), ...(create ? { create: true } : {}), ...(wants !== undefined && wants !== null ? { wants } : {}), ...(account ? { account } : {}), ...(scanned !== undefined ? { scanned } : {}), ...(own ? { own: true } : {}) });
   }
   accountAccept(sealed: { senderPublicKey: string; payload: string }) {
     return this.call("accountAccept", { sealed });
@@ -852,8 +904,8 @@ export class WorkerClient {
   blossomAuth(payload: WorkerActionMap["blossomAuth"][0]) {
     return this.call("blossomAuth", payload);
   }
-  blossomServers(ranked = false) {
-    return this.call("blossomServers", ranked ? { ranked: true } : {});
+  blossomServers(ranked = false, surely = false) {
+    return this.call("blossomServers", { ...(ranked ? { ranked } : {}), ...(surely ? { surely } : {}) });
   }
   ecashBegun(change: WorkerActionMap["ecashBegun"][0]) {
     return this.call("ecashBegun", change);
@@ -950,6 +1002,9 @@ export class WorkerClient {
   }
   ecashLoad() {
     return this.call("ecashLoad", {});
+  }
+  ecashNoteLists(seen: { mint: string; ids: string[] }[]) {
+    return this.call("ecashNoteLists", { seen });
   }
   ecashKeepTrial(trial: WorkerActionMap["ecashKeepTrial"][0]["trial"]) {
     return this.call("ecashKeepTrial", { trial });

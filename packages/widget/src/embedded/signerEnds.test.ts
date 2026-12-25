@@ -10,7 +10,7 @@ const PERSON = "a".repeat(64);
 const GUEST = "b".repeat(64);
 const DAY = 24 * 3600;
 
-type Kept = { pubkey: string; until: number; guest?: true; visitor?: true };
+type Kept = { pubkey: string; until: number; guest?: true; visitor?: true; vr?: true };
 /** What this browser keeps, and what the frame asked of its worker. */
 let kept: { site: Kept | null; guest: boolean; person: string | null };
 let forgotten: string[];
@@ -163,6 +163,32 @@ describe("what a frame holds reaching its end", () => {
     await start();
     expect(await ask({ t: "lock" })).toMatchObject({ unlocked: false });
     expect(forgotten).toEqual([SITE]);
+  });
+});
+
+describe("a third purchase within a minute", () => {
+  const listing = `30078:${"c".repeat(64)}:lamp`;
+  const slow = { t: "refused", why: "slow", words: "This was asked too often just now. Nothing was paid. Try again in a minute." };
+  it("is put to nobody, says so, and is asked again a minute later", async () => {
+    kept.site = signedIn();
+    await start();
+    await ask({ t: "state" });
+    for (let i = 0; i < 2; i++) expect(await ask({ t: "buy", listing })).toMatchObject({ t: "asking" });
+    expect(await ask({ t: "buy", listing })).toMatchObject(slow);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await ask({ t: "buy", listing })).toMatchObject({ t: "asking" });
+  });
+  it("in VR too, where the kit draws the question", async () => {
+    kept.site = { ...signedIn(), vr: true };
+    await start();
+    expect(await ask({ t: "state" })).toHaveProperty("vr");
+    // The first two are looked at, which takes longer than the flush; the third is answered at once.
+    const before = heard.length;
+    for (let i = 0; i < 2; i++) await ask({ t: "pay", invoice: "lnbc1nothing" }).catch(() => null);
+    expect(await ask({ t: "pay", invoice: "lnbc1nothing" })).toMatchObject(slow);
+    // Waited for, so that nothing of them is said after the test, to a page that is gone.
+    while (heard.length < before + 3) await new Promise((next) => setImmediate(next));
+    expect(heard.slice(before).filter((m) => m.why === "slow")).toHaveLength(1);
   });
 });
 

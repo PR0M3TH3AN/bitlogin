@@ -18,6 +18,23 @@ import type { NostrEvent } from "@bitlogin/core/nostr";
 const SESSION_KEY = "bitlogin:session:v1";
 const SESSION_DEVICE_KEY = "bitlogin:session-device-key:v1";
 
+/** What the step that shows a new account's 12 words needs, should its page be closed before they are saved. */
+export interface UnsavedWords {
+  phrase: string;
+  /** What the person signs in with, for the file they save. */
+  loginName?: string;
+  /** The account is a passkey's: its file names the passkey, not a login name. */
+  passkey?: true;
+  /** The key was brought in, so the words alone don't rebuild it. */
+  imported?: true;
+}
+export function readUnsavedWords(input: unknown): UnsavedWords | null {
+  const w = input as Partial<UnsavedWords> | null | undefined;
+  if (!w || typeof w !== "object" || typeof w.phrase !== "string" || !/^[a-z]{3,8}(?: [a-z]{3,8}){11}$/u.test(w.phrase)) return null;
+  const name = typeof w.loginName === "string" && w.loginName.length <= 64 ? w.loginName : "";
+  return { phrase: w.phrase, ...(name ? { loginName: name } : {}), ...(w.passkey === true ? { passkey: true } : {}), ...(w.imported === true ? { imported: true } : {}) };
+}
+
 export interface CachedSessionData {
   everydayPrivateKey: Uint8Array;
   accountId: string;
@@ -35,6 +52,10 @@ export interface CachedSessionData {
   /** The capsule's hint that the recovery phrase alone rebuilds this identity
    *  (spec §12.1). Absent in cache entries written before the field existed. */
   everydayKeyDerived?: boolean;
+  /** When this account was made in this browser, in unix seconds. Absent for one signed in to or brought in. */
+  madeAt?: number;
+  /** The recovery phrase of an account made here, until the person has said they saved it. */
+  unsavedWords?: UnsavedWords;
 }
 
 interface PlainSession {
@@ -46,6 +67,10 @@ interface PlainSession {
   connectionVaultRootHex?: string;
   vaultEnabled?: boolean;
   everydayKeyDerived?: boolean;
+  /** When this account was made in this browser, in unix seconds. Absent for one signed in to or brought in. */
+  madeAt?: number;
+  /** The recovery phrase of an account made here, until the person has said they saved it. */
+  unsavedWords?: UnsavedWords;
 }
 
 interface EncryptedSession {
@@ -136,7 +161,9 @@ export async function saveCachedSession(store: SessionStore, data: CachedSession
         }
       : {}),
     ...(data.vaultEnabled !== undefined ? { vaultEnabled: data.vaultEnabled } : {}),
-    ...(data.everydayKeyDerived !== undefined ? { everydayKeyDerived: data.everydayKeyDerived } : {})
+    ...(data.everydayKeyDerived !== undefined ? { everydayKeyDerived: data.everydayKeyDerived } : {}),
+    ...(data.madeAt ? { madeAt: data.madeAt } : {}),
+    ...(data.unsavedWords ? { unsavedWords: data.unsavedWords } : {})
   };
   // Best-effort: a full disk or a browser blocking IndexedDB (some private-
   // browsing modes) shouldn't break the login/register/rotate call that
@@ -236,7 +263,9 @@ export async function loadCachedSession(store: SessionStore, lockKey?: Uint8Arra
           }
         : {}),
       ...(typeof parsed.vaultEnabled === "boolean" ? { vaultEnabled: parsed.vaultEnabled } : {}),
-      ...(typeof parsed.everydayKeyDerived === "boolean" ? { everydayKeyDerived: parsed.everydayKeyDerived } : {})
+      ...(typeof parsed.everydayKeyDerived === "boolean" ? { everydayKeyDerived: parsed.everydayKeyDerived } : {}),
+      ...(typeof parsed.madeAt === "number" ? { madeAt: parsed.madeAt } : {}),
+      ...(readUnsavedWords(parsed.unsavedWords) ? { unsavedWords: readUnsavedWords(parsed.unsavedWords)! } : {})
     };
   } catch (error) {
     // Corrupt or unrecognized cache entry -- treat as "no session," not an error.

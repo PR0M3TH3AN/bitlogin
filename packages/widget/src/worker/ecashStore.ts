@@ -15,6 +15,7 @@ import type { NostrSigner } from "@bitlogin/core/account";
 import { countAcknowledgements, verifyNostrEvent, type NostrEvent, type NostrFilter, type RelayPublishOutcome } from "@bitlogin/core/nostr";
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import {
+  type EcashLists,
   cleanMint,
   cleanProofs,
   ECASH_LIMITS,
@@ -28,7 +29,7 @@ import {
   writeToken,
   writeWallet,
   withCounters,
-  withPins,
+  withLists, withParts, withPins,
   withTrial,
   withTrials,
   type EcashCounter,
@@ -37,7 +38,7 @@ import {
   type EcashToken,
   type EcashWallet
 } from "../ecash/nip60.js";
-import { adoptPins, readCounters, readPins, workerLock } from "./ecashLanes.js";
+import { adoptParts, adoptPins, readCounters, readParts, readPins, workerLock } from "./ecashLanes.js";
 
 /**
  * Every read-and-write of this browser's copy of the wallet, one at a time across tabs (the third review): between a
@@ -74,6 +75,8 @@ export interface EcashState {
   trials?: EcashTrial[];
   /** How far each lane of each keyset has gone, as the wallet record says: what restore follows (rule 3). */
   counters?: EcashCounter[];
+  /** The keysets its mints were seen to list: what Restore compares, also where a mint doesn't answer. */
+  lists?: EcashLists[];
   /** Kept after this browser's BitLogin data was cleared: sealed to the account, on its relays; the tab is signed out. */
   signedOut?: true;
   /** Whose wallet this is, by public key. */
@@ -191,13 +194,16 @@ const state = (copy: LocalCopy, offline: boolean, of: string): EcashState => ({
   offline,
   unsaved: copy.tokens.some((token) => isLocal(token.event)) || !!copy.walletUnsent,
   ...(copy.wallet?.trials?.length ? { trials: copy.wallet.trials } : {}),
-  ...(copy.wallet?.counters?.length ? { counters: copy.wallet.counters } : {})
+  ...(copy.wallet?.counters?.length ? { counters: copy.wallet.counters } : {}),
+  ...(copy.wallet?.lists?.length ? { lists: copy.wallet.lists } : {})
 });
 
 /** This browser's pins of keysets' keys (ecashLanes.ts), as wallet-record rows. */
 async function pinsHere(deps: { signer: NostrSigner; store: KeyValueStore }): Promise<{ keysetId: string; hash: string; at?: number }[]> {
   return Object.entries(await readPins(deps).catch(() => ({}) as Awaited<ReturnType<typeof readPins>>)).map(([keysetId, pin]) => ({ keysetId, hash: pin.hash, ...(pin.at ? { at: pin.at } : {}) }));
 }
+/** The keysets a mint was asked about here. One that can't be read is not sent, and is said where the seed is used. */
+const partsHere = (deps: { signer: NostrSigner; store: KeyValueStore }): Promise<string[]> => readParts(deps).catch(() => []);
 /** This browser's counters, from the worker's lanes (ecashLanes.ts), as wallet-record rows. */
 async function laneCounters(deps: { signer: NostrSigner; store: KeyValueStore }): Promise<EcashCounter[]> {
   const kept = await readCounters(deps).catch(() => ({}) as Record<string, Record<string, number>>);
@@ -210,15 +216,19 @@ function covers(a: EcashWallet | null, b: EcashWallet | null): boolean {
   if (a.mints.join("\n") !== b.mints.join("\n")) return false;
   if (!(b.trials ?? []).every((t) => (a.trials ?? []).some((u) => u.mint === t.mint && u.keysetId === t.keysetId && u.at >= t.at))) return false;
   if (!(b.pins ?? []).every((p) => (a.pins ?? []).some((q) => q.keysetId === p.keysetId && (q.at ?? 0) >= (p.at ?? 0)))) return false;
+  if (!(b.parts ?? []).every((id) => (a.parts ?? []).includes(id))) return false;
+  if (!(b.lists ?? []).every((l) => (a.lists ?? []).some((m) => m.mint === l.mint && l.ids.every((id) => m.ids.includes(id))))) return false;
   return (b.counters ?? []).every((c) => (a.counters ?? []).some((d) => d.keysetId === c.keysetId && d.lane === c.lane && d.next >= c.next));
 }
 /** A wallet record with the trials and counters of others joined in: the newer trial, the higher counter. */
-function joined(base: EcashWallet, others: (EcashWallet | null | undefined)[], lanes: readonly EcashCounter[] = [], pinned: readonly { keysetId: string; hash: string; at?: number }[] = []): EcashWallet {
+function joined(base: EcashWallet, others: (EcashWallet | null | undefined)[], lanes: readonly EcashCounter[] = [], pinned: readonly { keysetId: string; hash: string; at?: number }[] = [], asked: readonly string[] = []): EcashWallet {
   const trials = withTrials(base.trials, ...others.map((o) => o?.trials));
   const counters = withCounters(base.counters, ...others.map((o) => o?.counters), lanes);
   const pins = withPins(pinned, base.pins, ...others.map((o) => o?.pins));
-  const { trials: _t, counters: _c, pins: _p, ...rest } = base;
-  return { ...rest, ...(trials.length ? { trials } : {}), ...(counters.length ? { counters } : {}), ...(pins.length ? { pins } : {}) };
+  const parts = withParts(base.parts, ...others.map((o) => o?.parts), asked);
+  const lists = withLists(base.mints, base.lists, ...others.map((o) => o?.lists));
+  const { trials: _t, counters: _c, pins: _p, parts: _a, lists: _l, ...rest } = base;
+  return { ...rest, ...(trials.length ? { trials } : {}), ...(counters.length ? { counters } : {}), ...(pins.length ? { pins } : {}), ...(parts.length ? { parts } : {}), ...(lists.length ? { lists } : {}) };
 }
 /**
  * Send the wallet record again where this browser's lanes have gone further than it says. Joined onto the newest
@@ -231,7 +241,7 @@ async function sendCounters(deps: { signer: NostrSigner; store: KeyValueStore; r
   const me = signer.getPublicKey();
   const lanes = await laneCounters(deps);
   const before = await readLocal(store, signer);
-  if (!before.wallet || covers(before.wallet, joined(before.wallet, [], lanes, await pinsHere(deps)))) return null;
+  if (!before.wallet || covers(before.wallet, joined(before.wallet, [], lanes, await pinsHere(deps), await partsHere(deps)))) return null;
   const found = await relays.queryQuorum({ kinds: [WALLET_KIND], authors: [me], limit: 2 }, 4000).catch(() => null);
   const newest = (found?.outcomes ?? [])
     .flatMap((o) => o.events)
@@ -244,12 +254,13 @@ async function sendCounters(deps: { signer: NostrSigner; store: KeyValueStore; r
     onRelay = null;
   }
   const pinned = await pinsHere(deps);
+  const asked = await partsHere(deps);
   // Read and written as one, under the lock: another tab's write between them is not undone.
   const written = await withLocal(signer, async () => {
     const local = await readLocal(store, signer);
     if (!local.wallet) return null;
     const relayNewer = !!onRelay && !!newest && newest.created_at >= (local.walletAt ?? 0);
-    const wallet = joined(relayNewer ? onRelay! : local.wallet, [local.wallet, onRelay], lanes, pinned);
+    const wallet = joined(relayNewer ? onRelay! : local.wallet, [local.wallet, onRelay], lanes, pinned, asked);
     const at = datedAfter(now, Math.max(local.walletAt ?? 0, newest?.created_at ?? 0));
     await writeLocal(store, signer, { ...local, wallet, walletAt: at, walletUnsent: true });
     return { wallet, at };
@@ -316,7 +327,8 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
   const base = localNewer ? local.wallet : (onRelay ?? local.wallet);
   // Keysets' keys pinned on another device are taken up here, where none is pinned yet: never replacing one.
   if (onRelay?.pins?.length) await adoptPins(deps, onRelay.pins).catch(() => {});
-  const wallet = base ? joined(base, [onRelay, local.wallet], await laneCounters(deps), await pinsHere(deps)) : null;
+  if (onRelay?.parts?.length) await adoptParts(deps, onRelay.parts).catch(() => {});
+  const wallet = base ? joined(base, [onRelay, local.wallet], await laneCounters(deps), await pinsHere(deps), await partsHere(deps)) : null;
   // What is read costs a signature check and a decryption for each record, and a relay that doesn't honour deletions
   // keeps every record the wallet ever wrote, and every deletion: the opening then grew with every payment (the
   // timing review of 2026-12-03, docs/reviews/buy-timing-2026-12-03). So only what can matter is checked: a deletion
@@ -447,12 +459,13 @@ export async function setEcashMints(deps: { signer: NostrSigner; store: KeyValue
   if (clean.length === 0 || clean.length > ECASH_LIMITS.mints) throw new Error("Name between one and five mints, each an https address.");
   const lanes = await laneCounters(deps);
   const pinned = await pinsHere(deps);
+  const asked = await partsHere(deps);
   // Read and written as one, under the lock; no relay is waited on while it is held.
   const { wallet, at } = await withLocal(signer, async () => {
     const local = await readLocal(store, signer);
     // The mints change; the trials made of them stay, for whichever of them are still named.
     const trials = (local.wallet?.trials ?? []).filter((t) => clean.includes(t.mint));
-    const wallet = joined({ privkey: local.wallet?.privkey ?? deps.newKey(), mints: clean, ...(trials.length ? { trials } : {}) }, [{ privkey: "", mints: [], ...(local.wallet?.counters ? { counters: local.wallet.counters } : {}), ...(local.wallet?.pins ? { pins: local.wallet.pins } : {}) }], lanes, pinned);
+    const wallet = joined({ privkey: local.wallet?.privkey ?? deps.newKey(), mints: clean, ...(trials.length ? { trials } : {}) }, [{ privkey: "", mints: [], ...(local.wallet?.counters ? { counters: local.wallet.counters } : {}), ...(local.wallet?.pins ? { pins: local.wallet.pins } : {}), ...(local.wallet?.parts ? { parts: local.wallet.parts } : {}), ...(local.wallet?.lists ? { lists: local.wallet.lists } : {}) }], lanes, pinned, asked);
     const at = datedAfter(deps.now ?? Date.now() / 1000, local.walletAt);
     await writeLocal(store, signer, { ...local, wallet, walletAt: at, walletUnsent: true });
     return { wallet, at };
@@ -460,6 +473,25 @@ export async function setEcashMints(deps: { signer: NostrSigner; store: KeyValue
   const took = await publishWallet(deps, wallet, at);
   if (!took) throw new Error("The wallet was saved in this browser, but no relay took it. Try again when you are online.");
   return state(await markSent(deps, at), false, deps.signer.getPublicKey());
+}
+
+/**
+ * Write down the keysets these mints were seen to list, for the mints this wallet names. In this browser at once;
+ * the wallet record is sent with them at the next opening. Its date isn't changed: this list of mints may be an older one.
+ */
+export async function noteEcashLists(deps: { signer: NostrSigner; store: KeyValueStore }, seen: unknown): Promise<EcashState> {
+  const { signer, store } = deps;
+  const rows = (Array.isArray(seen) ? seen : []).slice(0, ECASH_LIMITS.mints).flatMap((row: Partial<EcashLists> | null) => {
+    const mint = cleanMint(row?.mint);
+    return mint && Array.isArray(row?.ids) ? [{ mint, ids: row.ids.filter((id) => typeof id === "string" && /^0[01](?:[0-9a-f]{14}|[0-9a-f]{64})$/u.test(id)) }] : [];
+  });
+  return withLocal(signer, async () => {
+    const local = await readLocal(store, signer);
+    if (!local.wallet) return state(local, false, signer.getPublicKey());
+    const wallet = joined(local.wallet, [{ privkey: "", mints: [], lists: rows }]);
+    if (!covers(local.wallet, wallet)) await writeLocal(store, signer, { ...local, wallet });
+    return state({ ...local, wallet }, false, signer.getPublicKey());
+  });
 }
 
 export interface EcashRoll {
@@ -586,13 +618,14 @@ export async function keepEcashTrial(deps: { signer: NostrSigner; store: KeyValu
   const outcome = t.outcome;
   const lanes = await laneCounters(deps);
   const pinned = await pinsHere(deps);
+  const asked = await partsHere(deps);
   // Kept here first, marked as not yet on a relay, under the lock (the fourth review's 3): where no relay takes it, it
   // is sent again at the next opening.
   const { wallet, at } = await withLocal(signer, async () => {
     const local = await readLocal(store, signer);
     if (!local.wallet || !local.wallet.mints.includes(mint)) throw new Error("That mint is not in this wallet.");
     const at = datedAfter(deps.now ?? Date.now() / 1000, local.walletAt);
-    const wallet = joined({ ...local.wallet, trials: withTrial(local.wallet.trials, { mint, keysetId, outcome, at }) }, [], lanes, pinned);
+    const wallet = joined({ ...local.wallet, trials: withTrial(local.wallet.trials, { mint, keysetId, outcome, at }) }, [], lanes, pinned, asked);
     await writeLocal(store, signer, { ...local, wallet, walletAt: at, walletUnsent: true });
     return { wallet, at };
   });

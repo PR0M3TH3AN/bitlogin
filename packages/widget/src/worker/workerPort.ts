@@ -38,12 +38,23 @@ export function whenPageStore(on: (port: MessagePort) => void): void {
   onPageStore = on;
 }
 
-/** The frame page handing over a port, the keeper's or its store's: taken, and not passed on as a request. */
+/** The page's answer to a file request it carried (drive/fileDoor.ts). */
+export const FILE_CARRIED = "bitlogin:file-carried";
+let onCarried: ((id: unknown, answer: unknown) => void) | null = null;
+export function whenCarried(on: (id: unknown, answer: unknown) => void): void {
+  onCarried = on;
+}
+
+/** The frame page handing over a port, the keeper's or its store's, or an answer it carried: taken, and not passed on as a request. */
 const portIn = (event: MessageEvent): boolean => {
   const data = event.data as { t?: unknown } | null;
   if (!data || typeof data !== "object") return false;
   if (data.t === PAGE_STORE) {
     if (event.ports[0]) onPageStore?.(event.ports[0]);
+    return true;
+  }
+  if (data.t === FILE_CARRIED) {
+    onCarried?.((data as { id?: unknown }).id, (data as { answer?: unknown }).answer);
     return true;
   }
   if (data.t === KEEPER_GONE) {

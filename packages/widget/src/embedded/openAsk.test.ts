@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksOf, BEGIN_WITHIN_MS, firstOf, heldUpWords, holdsUp, mayBegin, unclear, waitsOn, type Standing } from "./openAsk.js";
+import { asksOf, BEGIN_WITHIN_MS, firstOf, heldUpWords, holdsUp, mayBegin, payBy, unclear, waitsOn, type Standing } from "./openAsk.js";
 import { handoffMessage, PROTOCOL_VERSION, readHandoffMessage, readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 
 const signerRequest = (m: object) => ({ nswp: SIGNER_PROTOCOL, v: PROTOCOL_VERSION, ...m });
@@ -22,6 +22,22 @@ describe("one question of a page at a time", () => {
     expect(mayBegin(asked(), open, BEGIN_WITHIN_MS + 1)).toBe(false);
     expect(mayBegin(asked(), { closed: false }, 0)).toBe(false);
     expect(mayBegin(null, open, 0)).toBe(false);
+  });
+  it("its window is told until when a payment may begin, and only for a payment", () => {
+    for (const what of ["pay", "tip", "buy"] as const) {
+      const q = asked({ what, at: 5000 });
+      expect(payBy(q)).toBe(5000 + BEGIN_WITHIN_MS);
+      expect([mayBegin(q, open, payBy(q)!), mayBegin(q, open, payBy(q)! + 1)]).toEqual([true, false]);
+    }
+    expect([payBy(asked({ what: "sign" })), payBy(null)]).toEqual([null, null]);
+  });
+  it("the frame's word of it is a whole number beside its question, or it isn't there", () => {
+    const frame = (more: object) => readHandoffMessage(handoffMessage({ t: "frame", nonce: "a".repeat(32), world: "https://world.example", recipient: "b".repeat(64), begins: true, ...more } as never)) as { ask?: unknown; payBy?: number } | null;
+    const ask = { what: "tip", sats: 5 };
+    const pubkey = "c".repeat(64);
+    expect(frame({ ask, pubkey, payBy: 7000 })).toMatchObject({ ask, payBy: 7000 });
+    for (const payBy of ["7000", 1.5, -1, Infinity, undefined]) expect(frame({ ask, pubkey, payBy })).not.toHaveProperty("payBy");
+    expect(frame({ payBy: 7000 })).not.toHaveProperty("payBy");
   });
   it("once pressed it is waited for, as long as its window is there", () => {
     expect(waitsOn(asked())).toBe(false);

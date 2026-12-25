@@ -10,7 +10,7 @@
  * origin is delivered to nothing else, so a site posing as the signer hears
  * nothing; and with no signer found, there is nothing to allow.
  */
-import { BEGIN_WAIT_MS } from "./openAsk.js";
+import { BEGIN_WAIT_MS, BEGIN_WITHIN_MS } from "./openAsk.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { handoffMessage, readHandoffMessage, type Asked, type HowItStands } from "./policy.js";
@@ -23,6 +23,7 @@ import { worldSetNow, type FrameSaid } from "./worldSet.js";
 
 export { describePermissions, knownAppName, nameOfAddress, type AppPermissions, type PermissionWords };
 export { AGENT_COMMENT_SITES, AGENTS_WORDS, mayCommentToAgents } from "./agents.js";
+export { FOLDER_SERVER_LINE, FOLDER_UNREAD, FOLDER_WORDS, mayHaveOwnFolder } from "./ownFolder.js";
 export { declineFamily, standingFor, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";
@@ -107,6 +108,11 @@ export interface FoundSigner {
    * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
    */
   answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  /**
+   * Until when `begin` can still answer "stands", by `Date.now()`: after it the page has stopped waiting, and no payment
+   * may be offered. Never where the signer is one from before `begin`.
+   */
+  readonly payBy: number;
   /** How this question stands here, told to its signer when it asks. A panel is kept after its question was put away. */
   onHowItStands(say: () => HowItStands): void;
   /**
@@ -150,6 +156,8 @@ export interface FoundSigner {
   findAgain(timeoutMs?: number): Promise<"same" | "new" | "none">;
   /** The signer is signed in as its family's guest account, not yet secured. */
   readonly guest: boolean;
+  /** It asks for a folder of its own in the person's files (ownFolder.ts), and knows of no yes to that yet. */
+  readonly own: boolean;
   /** This address has BitLogin inside VR, by the family's grant: said on the Allow screen for an application's set. */
   readonly vr: boolean;
   /**
@@ -360,6 +368,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         onHowItStands(say) {
           howItStands = say;
         },
+        payBy: !msg.begins ? Infinity : Math.min(msg.payBy ?? Infinity, Date.now() + BEGIN_WITHIN_MS),
         async begin() {
           // A signer from before this was asked: as it always was.
           if (!msg.begins) return "stands";
@@ -391,6 +400,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         },
         get guest() {
           return chosen.guest === true;
+        },
+        get own() {
+          return !wants && chosen.own === true;
         },
         get vr() {
           return chosen.vr === true;

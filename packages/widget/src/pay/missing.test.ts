@@ -8,7 +8,7 @@ import { ecashFunding } from "../worker/ecashFunding.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { createEcashWallet, type EcashStore } from "../ecash/wallet.js";
 import { startMockMint, type MockMint, type MockMintOptions } from "../ecash/mockMint.js";
-import { changedWords, goesOn, guessCosts, whatIsMissing } from "./missing.js";
+import { changedWords, goesOn, guessCosts, lateWords, whatIsMissing } from "./missing.js";
 
 const mints: MockMint[] = [];
 afterEach(async () => {
@@ -110,6 +110,19 @@ describe("back at a purchase whose sum changed", () => {
     expect(goesOn(before, 1000)).toBe(before);
     for (const now of [999, 1001]) expect(goesOn(before, now)).toBeNull();
     expect(goesOn(null, 1000)).toBeNull();
+  });
+
+  it("once the site has stopped waiting: what to do, and that the sats are here only where some came", () => {
+    expect(lateWords(true)).toBe("Your sats are here. The site has stopped waiting, so go back to it and press Buy again.");
+    expect(lateWords(false)).toBe("The site has stopped waiting, so nothing was paid just now. Go back to it and press Buy again.");
+  });
+
+  it("once the site has stopped waiting, and something was paid before: that it counts, and never to buy it again", () => {
+    const whole = "You've already paid for this. The site has stopped waiting, so go back to it and press Buy again. You won't pay twice.";
+    expect([lateWords(false, { before: 500, left: 0 }), lateWords(true, { before: 500, left: 0 })]).toEqual([whole, whole]);
+    expect(lateWords(false, { before: 100, left: 400 })).toBe("The site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
+    expect(lateWords(true, { before: 100, left: 400 })).toBe("Your sats are here, and the site has stopped waiting. What you paid before still counts: go back to it and press Buy to pay the rest.");
+    expect(lateWords(false, { before: 0, left: 500 })).toBe(lateWords(false));
   });
 
   it("says both sums, and says nothing where there is nothing to say", () => {

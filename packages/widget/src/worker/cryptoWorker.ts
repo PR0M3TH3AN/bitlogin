@@ -28,7 +28,7 @@ import { readCopiesMark, topUpCopies } from "./quietCopies.js";
 import { sweepCounts, takeKeptCount, type CountAnswer, type CountLimits, type CountLocks } from "./keptCounts.js";
 import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
-import type { CachedSessionData } from "./sessionCache.js";
+import type { CachedSessionData, UnsavedWords } from "./sessionCache.js";
 import type { SignerGrant } from "./signerGrant.js";
 import {
   countAcknowledgements,
@@ -92,7 +92,8 @@ import { buildMessageRelayAuth, buildMessageRelays, cleanMessageRelay, MESSAGE_A
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, WORLD_MORE, type WorldMore } from "../embedded/follows.js";
 import { AGENTS_LOOK_LIMITS, AGENTS_SEND_LIMITS, AGENT_COMMENT_SITES, COMMENT_ID, COMPUTERS_D, COMPUTERS_KIND, HANDLE, mayCommentToAgents, readComputers, type Computer } from "../embedded/agents.js";
 import { AgentsLine } from "./agentsLine.js";
-import { mergeSiteYeses, openSiteYeses, readSiteYeses, SITE_YES_D, SITE_YES_KIND, siteAllowed, siteYesRecord, YES_FRESH_SEC, YES_STANDS_SEC, type SiteYeses } from "./siteYes.js";
+import { mayHoldYes, mergeSiteYeses, NO_YESES, openSiteYeses, readSiteYeses, SITE_YES_D, SITE_YES_KIND, siteAllowed, siteYesRecord, YES_FRESH_SEC, YES_STANDS_SEC, type SiteYeses, type Yeses, type YesFor } from "./siteYes.js";
+import { mayHaveOwnFolder, OWN_FOLDER_SITES } from "../embedded/ownFolder.js";
 import { familyOf } from "../embedded/publicSuffix.js";
 import { addNoAsk, loadNoAsk, noAskFor, removeNoAsk } from "./noAsk.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
@@ -106,11 +107,17 @@ import { quickRelays } from "./quickRelays.js";
 import { isListSubject, listD, ownerListTemplate, resolveOwnerList, type ListScope } from "../embedded/guests.js";
 import { lightningAddressOfProfile } from "../pay/lightning.js";
 import { cleanCoordinate, sellerOf, UNLOCK_SERVICES } from "../pay/listing.js";
-import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave } from "./driveStore.js";
+import { createOwnFiles, OwnRefusal, type OwnFiles, type OwnPut } from "../drive/ownFiles.js";
+import type { OwnRefused } from "./protocol.js";
+import { createOwnPace } from "../drive/ownPace.js";
+import { FILE_ID, WORLD_KEY } from "../drive/ownVersions.js";
+import { cleanType } from "../drive/tree.js";
+import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave, type DriveState } from "./driveStore.js";
+import { SUGGESTED_SERVER } from "../drive/tree.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
-import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
+import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
-import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
+import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeWindowGuestKey } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
@@ -169,7 +176,9 @@ import { bytesOf, neverSent, WorldSends, type RelaySent } from "./worldSends.js"
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
-import { beforeClose, fromPage, shared as onOwnStorage, toPage, whenPageStore } from "./workerPort.js";
+import { carryFilesBy } from "../drive/blossom.js";
+import { createFileCarrier } from "../drive/fileDoor.js";
+import { beforeClose, fromPage, shared as onOwnStorage, toPage, whenCarried, whenPageStore } from "./workerPort.js";
 import { UPLOAD_STANDIN } from "../embedded/itemAsk.js";
 import { BITRELAY, BITRELAY_PATHS, claimBodyOk, memoryKey, parseMemory, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "../bitrelayEnroll.js";
 
@@ -244,6 +253,8 @@ interface SessionState {
   /** The capsule's hint that the recovery phrase alone rebuilds this identity
    *  (spec §12.1). False for imported, rotated, pre-v0.7 and unknown. */
   everydayKeyDerived: boolean;
+  /** When this account was made in this browser, in unix seconds; 0 for any other. */
+  madeAt: number;
   /** Connection Vault root (§CV5.2), or null when the account predates the
    *  vault OR the restored cache predates the field — vaultKnown tells the
    *  two apart. The SUDO key is deliberately NOT session state: personal-tier
@@ -310,6 +321,7 @@ const session: SessionState = {
   activeRecoveryEvent: null,
   pendingRecovery: null,
   everydayKeyDerived: false,
+  madeAt: 0,
   connectionVaultRoot: null,
   vaultKnown: false,
   vault: null,
@@ -683,7 +695,7 @@ async function sessionsSettingFor(signer: NostrSigner, fresh: boolean): Promise<
 // ---- A comment straight to the person's agents (embedded/agents.ts, agentsLine.ts, siteYes.ts)
 
 /** The yeses kept with the account, as last read, and when relays last said them. */
-let yesesHeld: { of: string; yeses: SiteYeses; readAt: number; computers: boolean } | null = null;
+let yesesHeld: { of: string; yeses: Yeses; readAt: number; computers: boolean } | null = null;
 let agentsLine: { of: string; line: AgentsLine } | null = null;
 const YESES_KEPT = "bitlogin:site-yes:v1:";
 /** A site not allowed yet asks again this soon: the person may have just said yes on their phone. */
@@ -691,7 +703,7 @@ const YES_AGAIN_SEC = 5;
 
 const yesRelays = (): string[] => [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12);
 
-async function keptYeses(signer: NostrSigner): Promise<{ yeses: SiteYeses; readAt: number; /** Whether this browser last saw a computer for agents on their list. */ computers: boolean } | null> {
+async function keptYeses(signer: NostrSigner): Promise<{ yeses: Yeses; readAt: number; /** Whether this browser last saw a computer for agents on their list. */ computers: boolean } | null> {
   const me = signer.getPublicKey();
   if (yesesHeld?.of === me) return yesesHeld;
   try {
@@ -703,17 +715,17 @@ async function keptYeses(signer: NostrSigner): Promise<{ yeses: SiteYeses; readA
     return null;
   }
 }
-async function keepYeses(signer: NostrSigner, yeses: SiteYeses, readAt: number, seen?: boolean): Promise<void> {
+async function keepYeses(signer: NostrSigner, yeses: Yeses, readAt: number, seen?: boolean): Promise<void> {
   const me = signer.getPublicKey();
   const computers = seen ?? (await keptYeses(signer))?.computers ?? false;
   // Signed out or changed over while the store answered: nothing of theirs is held again.
   if (session.signer !== signer) return;
   yesesHeld = { of: me, yeses, readAt, computers };
-  await store.set(YESES_KEPT + me, signer.nip44Encrypt(me, JSON.stringify({ v: 1, agents: yeses, readAt, computers }))).catch(() => {});
+  await store.set(YESES_KEPT + me, signer.nip44Encrypt(me, JSON.stringify({ v: 1, ...yeses, readAt, computers }))).catch(() => {});
 }
 
 /** The yeses as the relays have them now, joined with what is held here. Null where none could be read. */
-async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: SiteYeses; at: number; rest: Record<string, unknown>; newest: NostrEvent | null; without: string[] } | null> {
+async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Promise<{ yeses: Yeses; at: number; rest: Record<string, unknown>; newest: NostrEvent | null; without: string[] } | null> {
   const me = signer.getPublicKey();
   const pool = readPool(urls);
   try {
@@ -725,7 +737,7 @@ async function readYeses(signer: NostrSigner, urls: string[] = yesRelays()): Pro
     const newest = read === "none" ? null : newestOwnRecord(events, me, SITE_YES_D, Date.now() / 1000);
     // Relays that answered and have an older word, or none.
     const without = newest ? found.outcomes.filter((o) => o.responded && !o.events.some((e) => e.id === newest.id)).map((o) => o.relayUrl) : [];
-    const had = (await keptYeses(signer))?.yeses ?? {};
+    const had = (await keptYeses(signer))?.yeses ?? NO_YESES;
     const yeses = read === "none" ? had : mergeSiteYeses(had, read.yeses);
     if (session.signer !== signer) return null;
     await keepYeses(signer, yeses, Date.now() / 1000);
@@ -745,17 +757,18 @@ function requireAgentsSite(): { signer: NostrSigner; site: string } {
 }
 
 /** Whether that site may, by the account's own record. Null where it couldn't be read, and nothing read lately says so. */
-async function agentsAllowed(signer: NostrSigner, site: string, fresh = false): Promise<boolean | null> {
+async function yesStands(signer: NostrSigner, what: YesFor, site: string, fresh = false, freshSec = YES_FRESH_SEC): Promise<boolean | null> {
   const now = Date.now() / 1000;
   // A site, its family or everything taken back since ends the yes with it (docs/take-back.md).
   const back = await seenTakenBack(signer.getPublicKey(), null, now);
-  const stands = (yeses: SiteYeses): boolean => siteAllowed(yeses, site) && !(back && (isTakenBack(back, site, yeses[site]!.at) || (!!familyOf(site) && isTakenBack(back, familyOf(site)!, yeses[site]!.at))));
+  const stands = (yeses: Yeses): boolean => siteAllowed(yeses, what, site) && !(back && (isTakenBack(back, site, yeses[what][site]!.at) || (!!familyOf(site) && isTakenBack(back, familyOf(site)!, yeses[what][site]!.at))));
   const kept = await keptYeses(signer);
-  if (kept && !fresh && now - kept.readAt < (stands(kept.yeses) ? YES_FRESH_SEC : YES_AGAIN_SEC)) return stands(kept.yeses);
+  if (kept && !fresh && now - kept.readAt < (stands(kept.yeses) ? freshSec : YES_AGAIN_SEC)) return stands(kept.yeses);
   const read = await readYeses(signer);
   if (read) return stands(read.yeses);
   return kept && now - kept.readAt < YES_STANDS_SEC ? stands(kept.yeses) : null;
 }
+const agentsAllowed = (signer: NostrSigner, site: string, fresh = false): Promise<boolean | null> => yesStands(signer, "agents", site, fresh);
 
 /** The person's computers, as BitPortal keeps them, from BitRelay and the person's own relays. */
 async function agentComputers(signer: NostrSigner): Promise<Computer[] | null> {
@@ -801,6 +814,187 @@ function lineToAgents(signer: NostrSigner): AgentsLine {
   });
   agentsLine = { of: me, line };
   return line;
+}
+
+// ---- Files and folders: the relays they are on, and the person's own file servers (driveStore.ts)
+
+/** The relays the folders are on: where the person writes, and BitLogin's. `lists`: where a server list may be, too. */
+async function drivePool(signer: NostrSigner, lists: boolean): Promise<ReturnType<typeof storePool>> {
+  const me = signer.getPublicKey();
+  const finderUrls = [...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
+  let mine: string[] = session.relays;
+  if (mine.length === 0 && finderUrls.length) {
+    const finder = readPool(finderUrls);
+    try {
+      mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+      // Kept for this session, as loadProfile keeps it: the next read needn't look it up again.
+      if (mine.length && session.signer === signer) session.relays = mine;
+    } catch {
+      mine = [];
+    } finally {
+      finder.closeAll();
+    }
+  }
+  return storePool([...new Set([...mine, ...vaultRelayUrls, ...(lists ? discoveryRelayUrls : [])])].slice(0, 16));
+}
+async function ownServerList(pool: ReturnType<typeof storePool>, me: string): Promise<string[]> {
+  return (await readServerList(pool, me)).mine;
+}
+type Found = Awaited<ReturnType<RelayPool["queryQuorum"]>>;
+type Ask = Parameters<RelayPool["queryQuorum"]>[0];
+/** Every relay asked, also one passed over for having been silent a moment ago: "Try again" then tries again. */
+async function askEvery(pool: RelayPool, filter: Ask, timeoutMs: number): Promise<Found["outcomes"]> {
+  const { outcomes } = await pool.queryQuorum(filter, timeoutMs);
+  return Promise.all(
+    outcomes.map(async (o) => {
+      if (o.responded || !/^(?:timeout: an extra|Not waited for)/u.test(o.error ?? "")) return o;
+      const alone = readPool([o.relayUrl]);
+      return alone.queryQuorum(filter, timeoutMs).then((r) => r.outcomes[0] ?? o, () => o).finally(() => alone.closeAll());
+    })
+  );
+}
+const serverListIn = (outcomes: Found["outcomes"], me: string) => {
+  // Silence is not "no servers": a list written from it would replace the real one.
+  if (!outcomes.some((o) => o.responded)) throw new Error("No relay answered for your server list.");
+  const newest = outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+  return { mine: newest ? serversIn(newest) : [], at: newest?.created_at ?? 0 };
+};
+async function readServerList(pool: RelayPool, me: string): Promise<{ mine: string[]; at: number }> {
+  return serverListIn((await pool.queryQuorum({ kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes, me);
+}
+/** An account made here this lately has no list elsewhere. What was written from here since is still looked for. */
+const JUST_MADE_SEC = 1800;
+const JUST_MADE_LOOK_MS = 1500;
+/**
+ * The person's list of file servers, and whether an empty one is `sure`: their own relays are known and every one of
+ * them answered, BitRelay too, and more than half of all that were asked. A list only a silent relay has isn't replaced.
+ */
+async function sureServerList(signer: NostrSigner): Promise<{ mine: string[]; at: number; sure: boolean; pool: RelayPool }> {
+  const me = signer.getPublicKey();
+  const justMade = session.signer === signer && session.madeAt > 0 && Math.abs(Date.now() / 1000 - session.madeAt) < JUST_MADE_SEC;
+  let own = [...session.relays];
+  let known = own.length > 0 || justMade;
+  if (!known) {
+    const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+    try {
+      const said = await askEvery(finder, { kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000);
+      own = writeRelaysFrom(said.flatMap((o) => o.events), me);
+      if (own.length && session.signer === signer) session.relays = own;
+      known = own.length > 0 || said.filter((o) => o.responded).length * 2 > said.length;
+    } finally {
+      finder.closeAll();
+    }
+  }
+  const pool = storePool([...new Set([...own, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 16));
+  try {
+    const said = await askEvery(pool, { kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, justMade ? JUST_MADE_LOOK_MS : 4000);
+    const answered = new Set(said.filter((o) => o.responded).map((o) => o.relayUrl));
+    const must = [...own, ...(pool.relayUrls.includes(BITRELAY_KEEPS) ? [BITRELAY_KEEPS] : [])];
+    const read = justMade && answered.size === 0 ? { mine: [], at: 0 } : serverListIn(said, me);
+    return { ...read, sure: read.mine.length > 0 || justMade || (known && must.every((url) => answered.has(url)) && answered.size * 2 > said.length), pool };
+  } catch (err) {
+    pool.closeAll();
+    throw err;
+  }
+}
+/** The standard, public list (BUD-03): it is how other apps find a person's files when a link breaks. */
+async function writeServerList(pool: ReturnType<typeof storePool>, signer: NostrSigner, servers: string[], after = 0): Promise<boolean> {
+  const event = signer.signEvent({ kind: SERVER_LIST_KIND, created_at: Math.max(Math.floor(Date.now() / 1000), after + 1), tags: servers.map((server) => ["server", server]), content: "" });
+  return countAcknowledgements(await pool.publishAll(event, 6000)) >= Math.min(2, pool.relayUrls.length);
+}
+/** A folder is allowed only where files have a place to go: null, or why not. BitRelay is put on an empty list only where the person read that it is. */
+async function serversForFolder(signer: NostrSigner, bitrelay: boolean): Promise<"none" | "unread" | "unsaved" | null> {
+  const read = await sureServerList(signer).catch(() => null);
+  if (!read) return "unread";
+  try {
+    if (read.mine.length) return null;
+    if (!read.sure) return "unread";
+    if (!bitrelay) return "none";
+    return (await writeServerList(read.pool, signer, [SUGGESTED_SERVER], read.at)) ? null : "unsaved";
+  } finally {
+    read.pool.closeAll();
+  }
+}
+
+// ---- A site's own worlds in the person's files (docs/own-files.md, drive/ownFiles.ts)
+
+const OWN_DAY = "bitlogin:own-day:v1:";
+/** Reading, naming and taking off the list: generous, as a world is opened from many files at once. */
+const OWN_LOOKS: CountLimits = { burst: 120, perMs: 60_000, hourly: 2000 };
+const OWN_CHANGES: CountLimits = { burst: 20, perMs: 60_000, hourly: 300 };
+/** This worker reaches no file server, and none is opened to it: the signer frame carries each request (drive/fileDoor.ts). */
+const OWN_CARRY_MS = 540_000;
+/** The yes a save goes by was read at most this long ago: a page that sends several at once asks the relays once. */
+const OWN_YES_SEC = 10;
+const OWN_LIST_MS = 60_000;
+const carrier = createFileCarrier((id, ask) => toPage({ notify: "file-ask", id, ask } satisfies WorkerNotification), OWN_CARRY_MS, async (server) => {
+  // Asked again before each request, so a save under way stops too once a take-back is known here.
+  const held = ownHeld;
+  if (!held || !(await held.servers()).includes(server)) return false;
+  const { signer, site } = requireOwnSite();
+  return ownHeld === held && held.of === signer.getPublicKey() && (await yesStands(signer, "files", site)) === true && session.signer === signer;
+});
+carryFilesBy(carrier.fetch);
+whenCarried(carrier.heard);
+/** `servers`: the person's own list, read a minute ago at most. A server that only a file names isn't one. */
+let ownHeld: { of: string; site: string; files: OwnFiles; servers: () => Promise<string[]> } | null = null;
+
+/** The site this signer serves, for a person: never a guest, nor a headset's own key, which isn't the person's. */
+function requireOwnSite(): { signer: NostrSigner; site: string } {
+  const { signer } = requireUnlocked();
+  if (!session.signerOnly || !session.site || session.guest || session.deviceGrant || !mayHaveOwnFolder(session.site)) throw new Error("refused");
+  return { signer, site: session.site };
+}
+function ownFilesOf(signer: NostrSigner, site: string): OwnFiles {
+  const me = signer.getPublicKey();
+  if (ownHeld?.of === me && ownHeld.site === site) return ownHeld.files;
+  // A save takes a while. Signed out or changed over meanwhile, nothing more is read, signed or kept for it.
+  const still = (): void => {
+    if (session.signer !== signer) throw new Error("Signed out.");
+  };
+  const withPool = async <T>(lists: boolean, work: (pool: ReturnType<typeof storePool>) => Promise<T>): Promise<T> => {
+    still();
+    const pool = await drivePool(signer, lists);
+    try {
+      still();
+      return await work(pool);
+    } finally {
+      pool.closeAll();
+    }
+  };
+  let listed: { at: number; servers: string[] } | null = null;
+  const servers = () =>
+    withPool(true, async (relays) => {
+      const chosen = await ownServerList(relays, me);
+      listed = { at: Date.now(), servers: chosen };
+      return chosen;
+    });
+  const allowed = async (): Promise<string[]> => {
+    const chosen = listed && Date.now() - listed.at < OWN_LIST_MS ? listed.servers : await servers();
+    return chosen;
+  };
+  const files = createOwnFiles(
+    {
+      load: () => withPool(false, (relays) => loadDrive({ signer, store, relays })),
+      save: (changes) => withPool(false, (relays) => saveDrive({ signer, store, relays }, changes)),
+      servers,
+      auth: async (verb, server, sha256) => (still(), blossomAuth(signer, { verb, server, sha256 })),
+      pubkey: me,
+      pace: createOwnPace({ store, key: `${OWN_DAY}${me}:${site}`, now: () => Date.now(), locks: countLocks() })
+    },
+    site
+  );
+  ownHeld = { of: me, site, files, servers: allowed };
+  return files;
+}
+
+/** A refusal is an answer. Anything else that goes wrong is no answer about the file: it couldn't be read now. */
+async function ownAnswer<T>(work: Promise<T>): Promise<T | OwnRefused> {
+  try {
+    return await work;
+  } catch (err) {
+    return err instanceof OwnRefusal ? { ...err.more, refused: err.why } : { refused: "unread" };
+  }
 }
 
 async function takeWorldCount(what: string, site: string, limits: CountLimits, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
@@ -851,12 +1045,31 @@ const maySignText = (signer: NostrSigner, site: string | null, note: { kind: num
     }
   });
 
+/** The newest of this account's own lists for a world, as relays hold it, and whether any of them answered. */
+async function standingList(me: string, scope: ListScope, subject: string): Promise<{ event: NostrEvent | null; answered: boolean }> {
+  // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
+  // written on it. Every relay that connects within the limit is waited for.
+  const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
+  try {
+    const found = await pool.queryQuorum({ kinds: [30078], authors: [me], "#d": [listD(scope, subject)], limit: 4 }, 5000);
+    const events = found.outcomes.flatMap((o) => o.events);
+    // The one that stands, by the readers' own rule. One that doesn't read is no list to change.
+    const d = listD(scope, subject);
+    const standing = resolveOwnerList(events, { scope, subject, root: [me] });
+    const mine = events.filter((e) => e.pubkey === me && e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === d) && e.created_at <= Date.now() / 1000 + 600).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+    return { event: standing.ok ? (mine[0] ?? null) : null, answered: found.respondedCount > 0 };
+  } finally {
+    pool.closeAll();
+  }
+}
+
 function clearSession(): void {
   sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
   relayKeeper.closeAll();
   agentsLine?.line.close();
   agentsLine = null;
+  ownHeld = null;
   yesesHeld = null;
   bitRelayRoom.clear();
   worldSends.clear();
@@ -879,6 +1092,7 @@ function clearSession(): void {
   session.site = null;
   session.profile = null;
   session.remember = false;
+  session.madeAt = 0;
   session.grantAt = null;
   session.relays = [];
   session.family = null;
@@ -940,7 +1154,7 @@ function adoptVaultMaterial(root: Uint8Array | undefined, sudoKey?: Uint8Array):
 // Best-effort and silent on any missing field -- every call site here runs
 // right after setting all five, so this only ever no-ops if IndexedDB itself
 // is unavailable (saveCachedSession's own concern, not this one's).
-async function persistSession(): Promise<void> {
+async function persistSession(words?: UnsavedWords | null): Promise<void> {
   // The store was closed under this worker and isn't read yet, or the session was let go by clearing
   // (afterClosedUnder): what was cleared is not written back.
   if (closedPending || leaving()) return;
@@ -962,6 +1176,9 @@ async function persistSession(): Promise<void> {
     // in to again the ordinary way.
     await forgetEveryKeptAccount();
   }
+  const me = getPublicKeyHex(session.everydayPrivateKey);
+  // Words not saved yet stay with the account through whatever else is written of it: null takes them off.
+  const waiting = words === undefined ? await wordsKeptFor(me, session.recoveryPublicKey) : words;
   const data = {
     everydayPrivateKey: session.everydayPrivateKey,
     accountId: session.accountId,
@@ -970,19 +1187,31 @@ async function persistSession(): Promise<void> {
     activeRecoveryEvent: session.activeRecoveryEvent,
     ...(session.connectionVaultRoot ? { connectionVaultRoot: session.connectionVaultRoot } : {}),
     ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
-    everydayKeyDerived: session.everydayKeyDerived
+    everydayKeyDerived: session.everydayKeyDerived,
+    ...(session.madeAt ? { madeAt: session.madeAt } : {}),
+    ...(waiting ? { unsavedWords: waiting } : {})
   };
   const sealWith = lock && lockKey ? lockKey : null;
   await saveCachedSession(store, data, sealWith);
   // And in a slot of its own, so that signing in as another account does not sign this one out of the device
   // (docs/account-switching.md). The list of them holds nothing secret.
-  const me = getPublicKeyHex(session.everydayPrivateKey);
   await saveCachedSession(store, data, sealWith, keptSlot(me));
   const kept = keepKept(await loadKept(store), me, Date.now() / 1000);
   for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
   await saveKept(store, kept.list);
-  await persistPublicSession();
+  await persistPublicSession(!!waiting);
 }
+
+/** The 12 words still waiting for this account here, if they are of the recovery it has now. */
+async function wordsKeptFor(pubkey: string, recoveryPublicKey: string): Promise<UnsavedWords | null> {
+  const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
+  if (!kept) return null;
+  wipe(kept.everydayPrivateKey);
+  if (kept.connectionVaultRoot) wipe(kept.connectionVaultRoot);
+  return kept.recoveryPublicKey === recoveryPublicKey ? (kept.unsavedWords ?? null) : null;
+}
+/** Those of the account signed in here. Read before the lock's key changes: they are sealed under it. */
+const wordsHere = async (): Promise<UnsavedWords | null> => (session.everydayPrivateKey && session.recoveryPublicKey ? wordsKeptFor(getPublicKeyHex(session.everydayPrivateKey), session.recoveryPublicKey) : null);
 
 /** Every kept account but the list itself is a slot: remove them all, and the list. */
 async function forgetEveryKeptAccount(): Promise<void> {
@@ -1051,11 +1280,39 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
   };
 }
 
+/** Whether a cached session is the very one in hand: the same account, whole, and nothing newer kept. */
+function isInHand(cached: CachedSessionData): boolean {
+  return (
+    session.signer !== null &&
+    !session.signerOnly &&
+    !session.pendingRecovery &&
+    !leaving() &&
+    session.signer.getPublicKey() === getPublicKeyHex(cached.everydayPrivateKey) &&
+    session.activeCredentialEvent?.id === cached.activeCredentialEvent.id &&
+    session.activeRecoveryEvent?.id === cached.activeRecoveryEvent.id &&
+    (cached.vaultEnabled === undefined || session.vaultKnown) &&
+    Boolean(session.connectionVaultRoot) === Boolean(cached.connectionVaultRoot)
+  );
+}
+
 /** Take up the cached session, with the lock key where the lock is on: the active one, or a kept account's. */
 async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   let why = "";
   const cached = await loadCachedSession(store, lockKey, slot, (name) => (why = name));
   if (!cached) return { restored: false, ...(why ? { why } : {}) };
+  // A sign-in quicker than the page's first look (2026-12-25): what is kept is what it has just saved, the session in
+  // hand. Taking that up afresh would close the connections its own questions are waiting on.
+  if (slot === undefined && isInHand(cached)) {
+    wipe(cached.everydayPrivateKey);
+    if (cached.connectionVaultRoot) wipe(cached.connectionVaultRoot);
+    return {
+      restored: true,
+      everydayPublicKey: session.signer!.getPublicKey(),
+      ...(cached.unsavedWords ? { wordsUnsaved: true as const } : {}),
+      accountId: cached.accountId,
+      everydayKeyDerived: session.everydayKeyDerived
+    };
+  }
   clearSession();
   session.signer = new NostrSigner(cached.everydayPrivateKey);
   session.everydayPrivateKey = cached.everydayPrivateKey;
@@ -1064,6 +1321,7 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   session.activeCredentialEvent = cached.activeCredentialEvent;
   session.activeRecoveryEvent = cached.activeRecoveryEvent;
   session.everydayKeyDerived = cached.everydayKeyDerived ?? false;
+  session.madeAt = cached.madeAt ?? 0;
   session.connectionVaultRoot = cached.connectionVaultRoot ?? null;
   // vaultKnown only when the cache recorded a definitive answer; an old
   // cache entry leaves it false so requireVault says "sign in again"
@@ -1074,12 +1332,13 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   // next lightweight read sees the identity, no re-login required.
   // Opening a kept slot only prepares a switch. Its caller verifies the account and persists the active
   // session before announcing the change. Otherwise another tab can wake up and restore the previous slot.
-  if (slot === undefined) await persistPublicSession();
+  if (slot === undefined) await persistPublicSession(!!cached.unsavedWords);
   // An app this browser hasn't put in the person's record yet (TB11.2): once, in the background.
   void rememberSignedIn();
   return {
     restored: true,
     everydayPublicKey: session.signer.getPublicKey(),
+    ...(cached.unsavedWords ? { wordsUnsaved: true as const } : {}),
     accountId: cached.accountId,
     everydayKeyDerived: session.everydayKeyDerived
   };
@@ -1089,11 +1348,11 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
 // encrypted record so a read-only page can show "signed in as …" without
 // loading this worker. Public data only -- never key material. Kept in lockstep
 // with persistSession()/logout so it can't outlive the real session.
-async function persistPublicSession(): Promise<void> {
+async function persistPublicSession(wordsUnsaved: boolean): Promise<void> {
   if (!session.signer || closedPending || leaving()) return;
   const pubkey = session.signer.getPublicKey();
   const was = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey ?? "";
-  await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey) });
+  await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey), ...(wordsUnsaved ? { wordsUnsaved: true as const } : {}) });
   if (was !== pubkey) tellAccountChanged();
 }
 
@@ -1123,6 +1382,18 @@ function tellAccountChanged(): void {
     channel.close();
   } catch {
     /* no channel here: frames take it up at their next load */
+  }
+}
+
+/** A folder's yes taken back: the site's open frames that share this storage send nothing from now (ownFrame.ts `shut`). */
+function tellFolderTakenBack(site: string): void {
+  try {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(SIGNER_CHANNEL);
+    channel.postMessage({ site, folder: false });
+    channel.close();
+  } catch {
+    /* no channel here: a frame reads the record again before each save */
   }
 }
 
@@ -1700,11 +1971,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "lockEnable": {
       requireUnlocked();
       if ((await readLock(store)) && !lockKey) throw new Error("Unlock first.");
+      const words = await wordsHere();
       const fresh = await setLockPin(store, (payload as LockPinPayload).pin, lockKey ?? undefined);
       await resealKeptAccounts(lockKey, fresh);
       if (lockKey) wipe(lockKey);
       lockKey = fresh;
-      await persistSession();
+      await persistSession(words);
       keeperHold(fresh);
       return lockStatus();
     }
@@ -1732,11 +2004,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "lockDisable": {
       requireUnlocked();
       if ((await readLock(store)) && !lockKey) throw new Error("Unlock first.");
+      const words = await wordsHere();
       await resealKeptAccounts(lockKey, null);
       await removeLock(store);
       if (lockKey) wipe(lockKey);
       lockKey = null;
-      await persistSession();
+      await persistSession(words);
       keeperClear("off");
       return lockStatus();
     }
@@ -2149,7 +2422,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // account on this device (docs/account-switching.md), never in their place.
       if ((await cachedSessionState(store)) !== "none") {
         const pubkey = getPublicKeyHex(everyday);
-        const data = {
+        const data: CachedSessionData = {
           everydayPrivateKey: everyday,
           accountId: p.accountId,
           recoveryPublicKey: p.recoveryPublicKey,
@@ -2159,6 +2432,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           ...(typeof p.vaultEnabled === "boolean" ? { vaultEnabled: p.vaultEnabled } : {}),
           everydayKeyDerived: p.everydayKeyDerived === true
         };
+        const words = await wordsKeptFor(pubkey, p.recoveryPublicKey);
+        if (words) data.unsavedWords = words;
         try {
           await saveCachedSession(store, data, null, keptSlot(pubkey));
           const kept = keepKept(await loadKept(store), pubkey, Date.now() / 1000);
@@ -2343,7 +2618,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.everydayKeyDerived = active.everydayKeyDerived === true;
         session.signerOnly = false;
         const me = getPublicKeyHex(active.everydayPrivateKey);
-        await persistSession();
+        await persistSession(active.unsavedWords);
         if (!listed.some((entry) => entry.pubkey === me)) accounts++;
       }
       if (lockKey) keeperHold(lockKey);
@@ -2552,7 +2827,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // keeps what the phone sends sealed, as it came: only that signer can open it. No session is needed or touched.
     // Not on the list a handed-over session may ask: no signer frame offers a code.
     case "headsetBegin": {
-      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; account?: unknown; scanned?: unknown };
+      const p = payload as { site?: unknown; device?: unknown; to?: unknown; create?: unknown; wants?: unknown; own?: unknown; account?: unknown; scanned?: unknown };
       if (p.create === true && !vrWayHere) throw new Error("That isn't offered yet.");
       // The phone showed the code, and this page read it (docs/phone-shows-the-code.md Q2): only BitLogin's own page,
       // at one of its sign-in addresses, answers a QR. What isn't Q1's address is said plainly and not acted on.
@@ -2585,7 +2860,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // A creating offer carries the set too (docs/pair-a-headset.md P1, 2026-12-11): allowed on the phone, once the account is made.
       const asked = p.wants === undefined ? null : readPermissions(p.wants);
       const wants = asked && mayHold(site, asked) ? asked : undefined;
-      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(account ? { account } : {}), ...(qr ? { qr } : {}) });
+      pageOffer = await startHeadsetPairing({ relayUrls: vaultRelayUrls, site, device: typeof p.device === "string" ? p.device.slice(0, 48) : "a device", ...(typeof p.to === "string" ? { to: p.to } : {}), ...(p.create === true ? { create: true } : {}), ...(wants && typeof p.to === "string" ? { wants } : {}), ...(p.own === true && mayHaveOwnFolder(site) ? { own: true } : {}), ...(account ? { account } : {}), ...(qr ? { qr } : {}) });
       return { code: pageOffer.code, expires: pageOffer.expires };
     }
     case "headsetPoll": {
@@ -3238,9 +3513,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           return { session: "here", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
         }
         try {
+          const words = await wordsKeptFor(pubkey, got.recoveryPublicKey);
           await saveCachedSession(
             store,
             {
+              ...(words ? { unsavedWords: words } : {}),
               everydayPrivateKey: got.everydayPrivateKey,
               accountId: got.accountId,
               recoveryPublicKey: got.recoveryPublicKey,
@@ -3870,22 +4147,61 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const ids = (payload as { ids?: unknown }).ids;
       return { comments: await line.comments(site, Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && COMMENT_ID.test(id)) : []) };
     }
+    // ---- A site's own worlds in the person's files (docs/own-files.md). For one exact address, at a yes kept with the
+    // account. The site names a world and hands over bytes, and is given back only files it made itself.
+    case "ownAllowed": {
+      const { signer, site } = requireOwnSite();
+      return { allowed: await yesStands(signer, "files", site, (payload as { fresh?: unknown }).fresh === true) };
+    }
+    case "ownPut":
+    case "ownWorlds":
+    case "ownVersions":
+    case "ownGet":
+    case "ownName":
+    case "ownRemove": {
+      const { signer, site } = requireOwnSite();
+      // A save sends something out: the record is read again for it, so a take-back on another device counts from the next one.
+      const allowed = await yesStands(signer, "files", site, false, action === "ownPut" ? OWN_YES_SEC : undefined);
+      if (session.signer !== signer) throw new Error("refused");
+      if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
+      const p = payload as { put?: unknown; key?: unknown; name?: unknown; bytes?: unknown; type?: unknown; uses?: unknown; base?: unknown; open?: unknown; checkpoint?: unknown; file?: unknown };
+      const ids = (value: unknown): string[] | null => (value === undefined ? [] : Array.isArray(value) && value.length <= 100 && value.every((id) => typeof id === "string" && FILE_ID.test(id)) ? (value as string[]) : null);
+      const no = { refused: null };
+      if (action === "ownPut") {
+        const [uses, open] = [ids(p.uses), ids(p.open)];
+        if (typeof p.put !== "string" || typeof p.key !== "string" || typeof p.name !== "string" || !(p.bytes instanceof Uint8Array) || !uses || !open) return no;
+        if ((p.base !== undefined && typeof p.base !== "string") || (p.checkpoint !== undefined && typeof p.checkpoint !== "string")) return no;
+        const put = p.put;
+        const ask: OwnPut = { key: p.key, name: p.name, bytes: p.bytes, type: cleanType(p.type), uses, open, ...(p.base !== undefined ? { base: p.base } : {}), ...(p.checkpoint !== undefined ? { checkpoint: p.checkpoint } : {}) };
+        return ownAnswer(ownFilesOf(signer, site).put(ask, (step) => toPage({ notify: "own-step", put, step } satisfies WorkerNotification)));
+      }
+      const changes = action === "ownName" || action === "ownRemove";
+      if (!(await takeWorldCount(changes ? "own-change" : "own-look", site, changes ? OWN_CHANGES : OWN_LOOKS, changes))) return { refused: "slow", after: 60 };
+      const files = ownFilesOf(signer, site);
+      if (action === "ownWorlds") return ownAnswer(files.worlds().then((worlds) => ({ worlds })));
+      if (action === "ownVersions") return typeof p.key === "string" && WORLD_KEY.test(p.key) ? ownAnswer(files.versions(p.key)) : no;
+      if (typeof p.file !== "string" || !FILE_ID.test(p.file)) return no;
+      if (action === "ownGet") return ownAnswer(files.get(p.file));
+      if (action === "ownRemove") return ownAnswer(files.remove(p.file).then(() => ({ done: true })));
+      return typeof p.name === "string" ? ownAnswer(files.name(p.file, p.name).then(() => ({ done: true }))) : no;
+    }
     // BitLogin's own page, with the whole session: what was said of each site that can hold that yes, and saying it.
     case "siteYesList": {
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const told = (yeses: SiteYeses) => AGENT_COMMENT_SITES.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 }));
+      const list = (yeses: SiteYeses, sites: readonly string[]) => sites.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 }));
+      const told = (yeses: Yeses) => ({ sites: list(yeses.agents, AGENT_COMMENT_SITES), files: list(yeses.files, OWN_FOLDER_SITES) });
       if ((payload as { kept?: unknown }).kept === true) {
         // What this browser knows from before, at once and with no relay asked.
         const known = await keptYeses(signer);
-        return { read: false, computers: known?.computers ? true : null, sites: told(known?.yeses ?? {}) };
+        return { read: false, computers: known?.computers ? true : null, ...told(known?.yeses ?? NO_YESES) };
       }
       const [read, listed] = await Promise.all([readYeses(signer), agentComputers(signer)]);
       if (session.signer !== signer) throw new Error("refused");
       const computers = listed && listed.length > 0;
       const kept = await keptYeses(signer);
-      const yeses = read?.yeses ?? kept?.yeses ?? {};
+      const yeses = read?.yeses ?? kept?.yeses ?? NO_YESES;
       if (computers !== null && computers !== (kept?.computers ?? false)) await keepYeses(signer, yeses, kept?.readAt ?? 0, computers);
       if (read?.newest && read.without.length) {
         // The newest word, as it was signed, to those that missed it: a yes taken back at one relay ends at the others.
@@ -3893,22 +4209,25 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const pool = readPool(read.without);
         void pool.publishAll(read.newest, 6000).catch(() => []).finally(() => pool.closeAll());
       }
-      return { read: read !== null, computers, sites: told(yeses) };
+      return { read: read !== null, computers, ...told(yeses) };
     }
     case "siteYesSet": {
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const p = payload as { site?: unknown; on?: unknown };
-      if (typeof p.site !== "string" || !mayCommentToAgents(p.site) || typeof p.on !== "boolean") throw new Error("refused");
+      const p = payload as { site?: unknown; on?: unknown; what?: unknown; bitrelay?: unknown };
+      const what: YesFor | null = p.what === undefined || p.what === "agents" ? "agents" : p.what === "files" ? "files" : null;
+      if (!what || !mayHoldYes(what, p.site) || typeof p.on !== "boolean") throw new Error("refused");
       // The person's own write relays too: a headset reads there, and at BitLogin's.
       const urls = [...new Set([...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 16);
       const read = await readYeses(signer, urls);
       // Unread, another site's word could be written over: nothing is changed.
       if (!read) return { ok: false, accepted: 0, of: urls.length };
+      const servers = what === "files" && p.on ? await serversForFolder(signer, p.bitrelay === true) : null;
+      if (servers) return { ok: false, accepted: 0, of: urls.length, ...(servers === "unsaved" ? {} : { servers }) };
       const now = Math.floor(Date.now() / 1000);
-      const at = Math.max(now, (Object.hasOwn(read.yeses, p.site) ? read.yeses[p.site]!.at : 0) + 1);
-      const next = { ...read.yeses, [p.site]: { on: p.on, at } };
+      const at = Math.max(now, (Object.hasOwn(read.yeses[what], p.site) ? read.yeses[what][p.site]!.at : 0) + 1);
+      const next: Yeses = { ...read.yeses, [what]: { ...read.yeses[what], [p.site]: { on: p.on, at } } };
       const pool = readPool(urls);
       try {
         const outcomes = await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1), read.rest), 6000);
@@ -3920,11 +4239,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const silent = outcomes.filter((o) => /^(?:timeout|Not waited for)/u.test(o.result.message)).map((o) => o.relayUrl);
         if (!ok && silent.length) {
           const again = await readYeses(signer, silent);
-          const found = again && Object.hasOwn(again.yeses, p.site) ? again.yeses[p.site]! : null;
+          const found = again && Object.hasOwn(again.yeses[what], p.site) ? again.yeses[what][p.site]! : null;
           ok = found?.at === at && found.on === p.on;
           unsure = !ok;
         }
         if (ok) await keepYeses(signer, next, Date.now() / 1000);
+        if (what === "files" && !p.on && (ok || unsure)) tellFolderTakenBack(p.site);
         return { ok, accepted, of: urls.length, ...(unsure ? { unsure: true as const } : {}) };
       } finally {
         pool.closeAll();
@@ -4171,14 +4491,6 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const result = p.importKey
         ? await importAccount({ nsecOrHex: p.importKey, loginName: p.loginName, password: p.password, vaultRelayUrls })
         : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : paired ? { recoveryPhrase: paired } : {}) });
-      if (paired) await forgetPairedPhrase(store);
-      if (fromGuest) {
-        // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
-        // and every world of the family takes the account up, the same key, no longer a guest.
-        const now = Date.now() / 1000;
-        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
-        await forgetGuest(store, fromGuest);
-      }
       clearSession();
       session.signer = new NostrSigner(result.everydayPrivateKey);
       session.everydayPrivateKey = result.everydayPrivateKey;
@@ -4188,7 +4500,20 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.activeRecoveryEvent = result.recoveryEvent;
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
-      await persistSession();
+      // A new key: not one brought in, nor a guest's.
+      if (!p.importKey && !guest && !paired) session.madeAt = Math.floor(Date.now() / 1000);
+      // Kept with the sign-in, sealed as it is, from the moment there is one: a page closed before the words were saved
+      // shows them again (wordsWaiting), and they go once the person says so (wordsSaved).
+      await persistSession({ phrase: result.recoveryPhrase, ...(p.passkey === true ? { passkey: true } : { loginName: p.loginName }), ...(result.imported ? { imported: true } : {}) });
+      // Only now: until the words are kept with the account, the guest's own record is the one place they are.
+      if (paired) await forgetPairedPhrase(store);
+      if (fromGuest) {
+        // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
+        // and every world of the family takes the account up, the same key, no longer a guest.
+        const now = Date.now() / 1000;
+        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
+        await forgetGuest(store, fromGuest);
+      }
       await markSignedIn();
       return {
         recoveryPhrase: result.recoveryPhrase,
@@ -4298,7 +4623,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // The recovery phrase's signing key must not linger beyond the operations that need it (§7.1, §11.10).
       session.pendingRecovery.recoveryPrivateKey.fill(0);
       session.pendingRecovery = null;
-      await persistSession();
+      // Just typed by the person: they have them.
+      await persistSession(null);
       return {
         locatorPublicKey: result.locatorPublicKey,
         credentialEventId: result.credentialEvent.id,
@@ -4554,10 +4880,23 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // normal welcome screen, exactly like it always has.
     case "restoreSession": {
       // Sealed under the lock, and not unlocked: not "no session". The caller asks for the PIN or the device.
-      if (!lockKey && (await cachedSessionState(store)) === "locked") return { restored: false, locked: true };
+      if (!lockKey && (await cachedSessionState(store)) === "locked") {
+        const waits = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.wordsUnsaved;
+        return { restored: false, locked: true, ...(waits ? { wordsUnsaved: true as const } : {}) };
+      }
       const restored = await restoreFromCache();
       if (restored.restored) void topUpQuietly().catch(() => undefined);
       return restored;
+    }
+
+    case "wordsWaiting": {
+      requireUnlocked();
+      return { words: await wordsHere() };
+    }
+    case "wordsSaved": {
+      requireUnlocked();
+      await persistSession(null);
+      return {};
     }
 
     // Log out: this account is forgotten on this device. Other accounts kept here stay, and so does the lock
@@ -4627,6 +4966,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const pubkey = String((payload as AccountPayload).pubkey ?? "");
       const active = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
       if (pubkey === active) throw new Error("Log out to remove the account that is signed in.");
+      const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
+      const unsaved = !!kept?.unsavedWords;
+      if (kept) wipe(kept.everydayPrivateKey);
+      if (kept?.connectionVaultRoot) wipe(kept.connectionVaultRoot);
+      if (unsaved) throw new Error("Its 12 words aren't saved yet. Switch to it to see them, then you can remove it.");
       await clearSessionSlot(store, keptSlot(pubkey));
       await saveKept(store, forgetKept(await loadKept(store), pubkey));
       return {};
@@ -4689,43 +5033,26 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "blossomSetServers": {
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
-      const finderUrls = [...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
-      let mine: string[] = session.relays;
-      if (mine.length === 0 && finderUrls.length) {
-        const finder = readPool(finderUrls);
-        try {
-          mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
-          // Kept for this session, as loadProfile keeps it: the next read needn't look it up again.
-          if (mine.length) session.relays = mine;
-        } catch {
-          mine = [];
-        } finally {
-          finder.closeAll();
-        }
-      }
-      const pool = storePool([...new Set([...mine, ...vaultRelayUrls, ...(action.startsWith("blossom") ? discoveryRelayUrls : [])])].slice(0, 16));
+      const pool = await drivePool(signer, action.startsWith("blossom"));
       try {
         const deps = { signer, store, relays: pool };
         if (action === "driveLoad") return await loadDrive(deps);
         if (action === "driveSave") return await saveDrive(deps, payload as DriveSave);
-        const ownList = async (): Promise<string[]> => {
-          const found = await pool.queryQuorum({ kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, 4000);
-          // Silence is not "no servers": a list written from it would replace the real one.
-          if (found.respondedCount === 0) throw new Error("No relay answered for your server list.");
-          const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
-          return newest ? serversIn(newest) : [];
+        const ownList = async () => {
+          if ((payload as { surely?: unknown }).surely !== true) return { mine: await ownServerList(pool, me), sure: false };
+          const read = await sureServerList(signer);
+          read.pool.closeAll();
+          return { mine: read.mine, sure: read.sure };
         };
         if (action === "blossomSetServers") {
           const servers = [...new Set(((payload as { servers?: unknown }).servers as unknown[] | undefined ?? []).map(cleanServer).filter(Boolean))].slice(0, DRIVE_LIMITS.servers);
           if (servers.length === 0) throw new Error("Name at least one file server, by its https address.");
-          // The standard, public list (BUD-03): it is how other apps find a person's files when a link breaks.
-          const event = signer.signEvent({ kind: SERVER_LIST_KIND, created_at: Math.floor(Date.now() / 1000), tags: servers.map((server) => ["server", server]), content: "" });
-          if (countAcknowledgements(await pool.publishAll(event, 6000)) < Math.min(2, pool.relayUrls.length)) throw new Error("No relay took your server list. Try again when you are online.");
+          if (!(await writeServerList(pool, signer, servers))) throw new Error("No relay took your server list. Try again when you are online.");
           return { mine: servers };
         }
         // The servers people use are for the screen where a server is chosen, and only asked for there. They are only
         // shown, never written from, so they are asked quickly: not waiting on the slowest relay.
-        if ((payload as { ranked?: unknown }).ranked !== true) return { mine: await ownList(), ranked: [] };
+        if ((payload as { ranked?: unknown }).ranked !== true) return await ownList().then(({ mine, sure }) => ({ mine, sure, ranked: [] }));
         const shown = quick(pool.relayUrls);
         const [own, lists, follows] = await Promise.all([
           ownList(),
@@ -4735,7 +5062,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const followList = follows.outcomes.flatMap((o) => o.events).filter((event) => event.pubkey === me && event.kind === FOLLOWS_KIND && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
         const followed = new Set((followList?.tags ?? []).filter((tag) => tag[0] === "p" && typeof tag[1] === "string").map((tag) => tag[1]!));
         const byId = new Map(lists.outcomes.flatMap((o) => o.events).filter((event) => event.pubkey !== me && verifyNostrEvent(event)).map((event) => [event.id, event]));
-        return { mine: own, ranked: rankServers([...byId.values()], followed) };
+        return { mine: own.mine, sure: own.sure, ranked: rankServers([...byId.values()], followed) };
       } finally {
         pool.closeAll();
       }
@@ -4822,34 +5149,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       requireSignInAddress();
       const p = payload as { subject?: unknown; scope?: unknown };
       if (!isListSubject(p.subject) || (p.scope !== "user-allow" && p.scope !== "user-deny")) throw new Error("That is not a world's list.");
-      const me = signer.getPublicKey();
-      // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
-      // written on it. Every relay that connects within the limit is waited for.
-      const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
-      try {
-        const found = await pool.queryQuorum({ kinds: [30078], authors: [me], "#d": [listD(p.scope, p.subject)], limit: 4 }, 5000);
-        const events = found.outcomes.flatMap((o) => o.events);
-        // The one that stands, by the readers' own rule. One that doesn't read is no list to change.
-        const d = listD(p.scope as ListScope, p.subject as string);
-        const standing = resolveOwnerList(events, { scope: p.scope as ListScope, subject: p.subject as string, root: [me] });
-        const mine = events.filter((e) => e.pubkey === me && e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === d) && e.created_at <= Date.now() / 1000 + 600).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
-        return { event: standing.ok ? (mine[0] ?? null) : null, answered: found.respondedCount > 0 };
-      } finally {
-        pool.closeAll();
-      }
+      return standingList(signer.getPublicKey(), p.scope, p.subject);
     }
 
-    // Sign this account's list for a world: built here from the world, which list, and who is on it. Nothing else.
+    // Sign this account's list for a world: built here from the world, which list, and who is on it. Nothing else. The
+    // page says which list the change was made to (null: none). It is looked up again now: the question may have stood
+    // open while another device changed it, and signing over that would undo it.
     case "guestListSign": {
       const { signer } = requireUnlocked();
       requireSignInAddress();
       const p = payload as { subject?: unknown; scope?: unknown; people?: unknown; replaces?: unknown };
-      const notBefore = typeof p.replaces === "number" && Number.isSafeInteger(p.replaces) && p.replaces <= Date.now() / 1000 + 600 ? p.replaces : undefined;
-      const template = p.scope === "user-allow" || p.scope === "user-deny" ? ownerListTemplate({ scope: p.scope, subject: String(p.subject), people: Array.isArray(p.people) ? (p.people as string[]) : [], createdAt: Math.floor(Date.now() / 1000), ...(notBefore !== undefined ? { notBefore } : {}) }) : null;
-      if (!template || !isListSubject(p.subject)) throw new Error("That is not a list this account can keep.");
+      const base = p.replaces as { id?: unknown; created_at?: unknown } | null | undefined;
+      if (base === undefined || (base !== null && (typeof base !== "object" || typeof base.id !== "string" || !Number.isSafeInteger(base.created_at)))) throw new Error("That doesn't say which list it changes.");
+      if (!isListSubject(p.subject) || (p.scope !== "user-allow" && p.scope !== "user-deny")) throw new Error("That is not a list this account can keep.");
+      const { event: newest } = await standingList(signer.getPublicKey(), p.scope, p.subject);
+      if (session.signer !== signer) throw new Error("Another account is signed in now.");
+      const dated = base ? (base.created_at as number) : 0;
+      if (newest && newest.id !== base?.id && newest.created_at >= dated)
+        throw Object.assign(new Error("This list was just changed on another device, so nothing was saved. Open it again to see the change."), { name: "ListChangedError" });
+      const notBefore = base && dated <= Date.now() / 1000 + 600 ? dated : undefined;
+      const template = ownerListTemplate({ scope: p.scope, subject: p.subject, people: Array.isArray(p.people) ? (p.people as string[]) : [], createdAt: Math.floor(Date.now() / 1000), ...(notBefore !== undefined ? { notBefore } : {}) });
+      if (!template) throw new Error("That is not a list this account can keep.");
       return { event: signer.signEvent(template) };
     }
-
     // The receipts kept with the account: in this browser first, then on its relays, each sealed to its own key.
     case "paySettingsLoad":
     case "paySettingsSave":
@@ -5052,7 +5374,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const p = payload as { keysetId?: unknown; lane?: unknown; amounts?: unknown; next?: unknown; keyset?: unknown };
       // The owner's press (the fourth review's 2): the keys checked against the id, then pinned in place of the pin.
       if (action === "ecashRepin") return await repinKeyset(deps, p.keysetId, p.keyset);
-      if (action === "ecashLaneGet") return { state: await seedLane(deps, p.keysetId) };
+      if (action === "ecashLaneGet") return { state: await seedLane(deps, p.keysetId), shared: await seedShared(deps, p.keysetId).catch(() => false) };
       if (action === "ecashDraw") return { state: await drawLane(deps, p.keysetId, p.lane) };
       if (action === "ecashReserve") return await reserveOutputs(deps, p.keysetId, p.amounts, p.keyset);
       if (action === "ecashForward") return { state: await forwardLane(deps, p.keysetId, p.next) };
@@ -5102,6 +5424,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ecashLoad":
     case "ecashSetMints":
     case "ecashKeepTrial":
+    case "ecashNoteLists":
     case "ecashRoll": {
       // Signed out here by clearing, with sats already in hand from a mint: those are kept, and only those.
       if ((!session.signer || leaving()) && keepOnly && action === "ecashRoll") return keepAfterClearing(payload);
@@ -5134,6 +5457,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const deps = { signer, store, relays: pool };
         if (action === "ecashLoad") return await loadEcash(deps);
         if (action === "ecashSetMints") return await setEcashMints({ ...deps, newKey: () => bytesToHex(generatePrivateKey()) }, (payload as { mints?: unknown }).mints);
+        if (action === "ecashNoteLists") return await noteEcashLists(deps, (payload as { seen?: unknown }).seen);
         if (action === "ecashKeepTrial") return await keepEcashTrial(deps, (payload as { trial?: unknown }).trial);
         // The page is told once the new proofs are sealed here, for that call alone: "Added" is true from then on.
         // VR way: a line of history made in a world's frame names that world, as the browser named it; any other says
@@ -5302,7 +5626,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 }
 
 const KNOWN_ACTIONS = new Set<string>([
-  "configure", "register", "previewImportKey", "login", "recover", "previewPhraseRebuild",
+  "configure", "register", "wordsWaiting", "wordsSaved", "previewImportKey", "login", "recover", "previewPhraseRebuild",
   "rebuildFromPhrase", "completeRecovery",
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
@@ -5311,9 +5635,10 @@ const KNOWN_ACTIONS = new Set<string>([
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
   "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "relayPublish", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet",
+  "ownAllowed", "ownPut", "ownWorlds", "ownVersions", "ownGet", "ownName", "ownRemove",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial", "ecashNoteLists",
   "ecashPeek", "ecashBegun", "ecashFunding", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",

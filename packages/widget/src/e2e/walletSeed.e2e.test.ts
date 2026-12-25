@@ -30,6 +30,22 @@ try {
 }
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/** A pretend mint at a second address of its own. */
+async function sameMintAt(mint: MockMint): Promise<{ url: string; close: () => void }> {
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (part) => (body += part));
+    req.on("end", async () => {
+      const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,POST,OPTIONS", connection: "close" };
+      if (req.method === "OPTIONS") return void res.writeHead(204, cors).end();
+      const got = await fetch(mint.url + req.url, { method: req.method!, headers: { "content-type": "application/json" }, ...(body ? { body } : {}) });
+      res.writeHead(got.status, { ...cors, "content-type": "application/json" }).end(await got.text());
+    });
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, close: () => void server.close() };
+}
+
 function serveDist(relays: string): Promise<{ server: Server; origin: string }> {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -76,6 +92,8 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
   let signIn: { server: Server; origin: string };
   let shell: { server: Server; origin: string };
   let refusing: MockMint;
+  const twins: MockMint[] = [];
+  let elsewhere: { url: string; close: () => void } | null = null;
   let signingAgain: MockMint;
   let unproven: MockMint;
 
@@ -86,6 +104,7 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
     refusing = await startMockMint();
     signingAgain = await startMockMint({ signsAgain: true });
     unproven = await startMockMint({ noDleq: true });
+    twins.push(await startMockMint({ olderIds: true }));
   }, 60_000);
   afterAll(async () => {
     signIn?.server.close();
@@ -93,6 +112,8 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
     await refusing?.close();
     await signingAgain?.close();
     await unproven?.close();
+    await Promise.all(twins.map((twin) => twin.close()));
+    elsewhere?.close();
     await Promise.all(relays.map((r) => r.close()));
   });
 
@@ -362,6 +383,49 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
         await tabs[1]!.frame().locator("#ecash-restore-yes").click();
         await tabs[1]!.frame().locator("#ecash-note").filter({ hasText: /^Nothing more was found at your mints\./u }).waitFor({ timeout: 120_000 });
         expect((await tabs[1]!.frame().locator("#ecash-total").textContent())?.trim()).toBe("24");
+
+        // ---- The same mint at a second address isn't added beside itself.
+        const last = tabs[1]!;
+        const addMint = async (url: string) => {
+          await pressableIn(last.page);
+          await last.frame().locator("#ecash-go-mint").click();
+          await last.frame().locator("#ecash-mint").fill(url);
+          await last.frame().locator('#ecash-mint-form button[type="submit"]').click();
+        };
+        const says = (id: string) => last.frame().locator(id);
+        elsewhere = await sameMintAt(refusing);
+        await addMint(elsewhere.url);
+        const here = new URL(refusing.url).host;
+        await says("#ecash-error").filter({ hasText: `This mint uses the same keys as ${here}, which is in your wallet already. BitLogin can't tell them apart, so it wasn't added.` }).waitFor({ timeout: 60_000 });
+        if (SHOTS) await last.page.locator("#panel").screenshot({ path: join(SHOTS, "same-keys.png") });
+
+        // ---- Two mints that can't be told apart: Restore names both, one press removes one, and the other is asked at once.
+        const id = twins[0]!.keysetIds()[0]!;
+        const step = 2n ** 31n - 1n;
+        const n = BigInt(`0x${id}`);
+        twins.push(await startMockMint({ olderIds: true, alsoLists: [(n + step < 1n << 56n ? n + step : n - step).toString(16).padStart(16, "0")] }));
+        await last.frame().locator("#ecash-mint").fill(twins[0]!.url);
+        await last.frame().locator('#ecash-mint-form button[type="submit"]').click();
+        await last.frame().locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
+        await addMint(twins[1]!.url);
+        await last.frame().locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
+        await pressableIn(last.page);
+        await says("#ecash-go-restore").click();
+        await says("#ecash-restore-yes").click();
+        await says("#ecash-restore-apart").waitFor({ state: "visible", timeout: 120_000 });
+        const hosts = twins.map((twin) => new URL(twin.url).host);
+        expect((await says("#ecash-restore-alike").textContent())?.trim()).toBe(`BitLogin can't tell ${hosts.join(" and ")} apart, so it didn't ask them for everything. Remove the one you don't trust.`);
+        expect(await says("#ecash-restore-mints .mint").allTextContents()).toEqual(hosts);
+        expect(await says("#ecash-restore-mints .seed").allTextContents()).toEqual(["Holds nothing.", "Holds nothing."]);
+        if (SHOTS) await last.page.locator("#panel").screenshot({ path: join(SHOTS, "cant-tell-apart.png") });
+        const asked = () => twins[0]!.requests.filter((r) => r.includes("/v1/restore")).length;
+        expect(asked()).toBe(0);
+        await sleep(1000);
+        await says("#ecash-restore-mints button").nth(1).click();
+        await last.frame().locator("#ecash-note").filter({ hasText: /^Nothing more was found at your mints\./u }).waitFor({ timeout: 120_000 });
+        expect(asked()).toBeGreaterThan(0);
+        expect(await last.frame().locator("#ecash-mints .mint").allTextContents()).not.toContain(hosts[1]);
+        expect((await says("#ecash-total").textContent())?.trim()).toBe("24");
       } finally {
         await browser.close();
       }

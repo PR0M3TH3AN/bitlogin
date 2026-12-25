@@ -16,6 +16,7 @@
 .files-icon.folder::before { content: ""; position: absolute; left: -1.5px; top: -.36rem; width: .7rem; height: .3rem; border: 1.5px solid var(--brass); border-bottom: 0; border-radius: 3px 3px 0 0; }
 .files-icon.file { width: 1.1rem; height: 1.35rem; margin: 0 .2rem; border-radius: 2px 6px 2px 2px; }
 .files-name { min-width: 0; overflow-wrap: anywhere; }
+.files-name small { display: block; font-size: .84rem; color: var(--muted); }
 .files-meta { flex: none; font-size: .84rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .files-seal { flex: none; font-size: .74rem; padding: .08rem .45rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); }
 .files-seal.private { border-color: var(--seal); color: var(--fg); }
@@ -43,5 +44,6 @@
 
 /* While the browser's own copy is shown and relays are being asked: it can be read, and nothing in it can be changed. */
 .files-checking [data-files="browse"] .files-row button,
+.files-checking #files-removed button,
 .files-checking #files-tools button,
 .files-checking #files-tools input { pointer-events: none; opacity: .5; }

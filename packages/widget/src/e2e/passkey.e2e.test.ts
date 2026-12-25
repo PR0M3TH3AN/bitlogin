@@ -1724,8 +1724,39 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await panel.locator("#guests-yes").click();
           const secondList = (await waitFor("g2")).event as NostrEvent;
           expect(listOf(secondList)).toEqual([alice.getPublicKey(), bo].sort());
-          // Relays now hold the newer list. A world handing over the older one is told so, and nothing changes.
+          // A change to the first list stands open while the second reaches relays, as from another device: looked at
+          // again at the press, which is said, and nothing is signed.
+          await propose({ t: "guests", world: home, list: firstList, change: "unallow", key: alice.getPublicKey() }, "g2b");
+          await asking("g2b");
+          await showFor();
+          await panel.locator("#guests-title").filter({ hasText: "Take Alice off the list for home?" }).waitFor({ timeout: 60_000 });
+          expect(await panel.locator("#guests-checking").isVisible()).toBe(false);
           await publish([secondList]);
+          await page.waitForTimeout(1000);
+          for (const relay of relays) relay.eoseDelayMs = 800;
+          try {
+            await panel.locator("#guests-yes").click();
+            await panel.locator("#guests-checking").filter({ hasText: "Checking the newest list." }).waitFor({ state: "visible", timeout: 5_000 });
+            await panel.locator("#guests-error").filter({ hasText: "This list was just changed on another device, so nothing was saved. Open it again to see the change." }).waitFor({ timeout: 30_000 });
+          } finally {
+            for (const relay of relays) relay.eoseDelayMs = 0;
+          }
+          expect(await panel.locator("#guests-checking").isVisible()).toBe(false);
+          expect(await panel.locator("#guests-yes").isVisible()).toBe(false);
+          if (process.env.BITLOGIN_SHOTS) {
+            // As wide as the panel is on a phone.
+            const wide = await page.locator("#panel").evaluate((frame: HTMLElement) => {
+              const was = frame.style.width;
+              frame.style.width = "355px";
+              return was;
+            });
+            await page.waitForTimeout(300);
+            await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/guests-changed-355.png` });
+            await page.locator("#panel").evaluate((frame: HTMLElement, was) => void (frame.style.width = was), wide);
+          }
+          await panel.locator("#guests-no").click();
+          expect((await waitFor("g2b")).t).toBe("refused");
+          // Relays now hold the newer list. A world handing over the older one is told so, and nothing changes.
           await propose({ t: "guests", world: home, list: firstList, change: "block", key: bo }, "g3");
           await asking("g3");
           await showFor();
@@ -2168,14 +2199,14 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const guest = made.pubkey as string;
 
         // BitPortal's own page, with no shell: the room is the top page, with its own signer frame and the panel side by
-        // side. Its signer is the same guest; the panel, mounted by it on "secure", opens on "Secure this account".
+        // side. Its signer is the same guest; the panel, mounted by it on "secure", opens on "Make this your account".
         const room = await context.newPage();
         await room.goto(`https://${PORTAL_HOST}/#secure-own`);
         await room.waitForFunction(() => (window as any).heard?.some((m: any) => m.data?.t === "ready"), null, { timeout: 30_000 });
         expect(await room.evaluate((family) => (window as any).ask({ t: "want", family, guest: true }), FAMILY)).toMatchObject({ unlocked: true, guest: true, pubkey: guest });
         const roomWidget = room.frameLocator("#panel").locator("#account-slot bitlogin-auth");
         await roomWidget.locator('form[data-form="create-name"]').waitFor({ timeout: 60_000 });
-        expect(await roomWidget.locator("h1, h2").first().textContent()).toContain("Secure this account");
+        expect(await roomWidget.locator("h1, h2").first().textContent()).toContain("Make this your account");
         await room.close();
         // And asked by the room itself, the panel finds the room's own signer beside it (two deep from the panel, as
         // framesOfClient looks): it goes on to sign in, never "BitLogin's signer wasn't found".
@@ -2193,9 +2224,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const f = portal.frames().find((x) => x.url().includes("/connect/panel/"));
           throw new Error(`no guest line. Panel: ${f ? (await f.evaluate(() => document.body.innerText.replace(/\s+/gu, " ").slice(0, 500)).catch((e) => String(e))) : "no frame"} | said: ${JSON.stringify(await portal.evaluate(() => (window as any).said.map((m: any) => m.t)))} | ${(err as Error).message.slice(0, 50)}`);
         });
-        expect(await panel.locator("#guest-said").textContent()).toBe("You're a guest on this device.");
-        expect(await panel.locator("#guest-keep").textContent()).toBe("This account lives in this browser only. Clearing this site's data loses it.");
-        expect(await panel.locator("#guest-secure").textContent()).toBe("Secure this account");
+        expect(await panel.locator("#guest-said").textContent()).toBe("You're a guest, and this browser may forget you. Make this your account to keep your name and your things.");
+        expect(await panel.locator("#guest-secure").textContent()).toBe("Make this your account");
 
         // In Brave, which forgets a framed site's storage when it closes: said so, always, to a guest.
         await context.addInitScript(() => {
@@ -2206,7 +2236,6 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           const f = portal.frames().find((x) => x.url().includes("/connect/panel/"));
           throw new Error(`no guest line after reload. Panel: ${f ? (await f.evaluate(() => document.body.innerText.replace(/\s+/gu, " ").slice(0, 500) + " | brave:" + typeof (navigator as any).brave).catch((e) => String(e))) : "no frame"} | ${(err as Error).message.slice(0, 50)}`);
         });
-        expect(await panel.locator("#guest-keep").textContent()).toBe("This browser forgets guests when it closes. Secure this account to keep it.");
 
         // Secured: a login name, a generated password, the phrase written down. The same key: every world keeps who
         // they are, and is told it is no longer a guest.
@@ -2214,7 +2243,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await panel.locator("#guest-secure").click();
         let widget = panel.locator("#account-slot bitlogin-auth");
         await widget.locator('form[data-form="create-name"]').waitFor({ timeout: 30_000 });
-        expect(await widget.locator("h1, h2").first().textContent()).toContain("Secure this account");
+        expect(await widget.locator("h1, h2").first().textContent()).toContain("Make this your account");
 
         // Or opened by the client on it, from a press there: the panel's "secure" mode. A new tab, so nothing the
         // panel resumes from its last showing puts it there: only the mode.
@@ -2223,7 +2252,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await securing.goto(`https://${PORTAL_HOST}/#secure`);
         widget = securing.frameLocator("#panel").locator("#account-slot bitlogin-auth");
         await widget.locator('form[data-form="create-name"]').waitFor({ timeout: 60_000 });
-        expect(await widget.locator("h1, h2").first().textContent()).toContain("Secure this account");
+        expect(await widget.locator("h1, h2").first().textContent()).toContain("Make this your account");
         // A press in the panel's first moments after it is shown is ignored (§SW19.8).
         await shownLongEnough(securing);
         await startPasswordSignUp(widget, `guest-${Date.now().toString(36)}`);

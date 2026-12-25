@@ -79,6 +79,8 @@ describe("a device's answer to the QR (Q3)", () => {
     expect(readQrAnswer(event(), plain({ to: R }), s, NOW)).toMatchObject({ key: H, site: "https://world.example", device: "Meta Quest Browser", to: R, qr: true });
     expect(readQrAnswer(event(), plain({ to: R, account: P, page: "https://bitlogin.network" }), s, NOW)).toMatchObject({ to: R, account: P, page: "https://bitlogin.network" });
     expect(readQrAnswer(event(), plain({ site: "https://bitlogin.network", account: P, page: "https://bitlogin.network" }), s, NOW)).toMatchObject({ account: P, page: "https://bitlogin.network" });
+    expect(readQrAnswer(event(), plain({ to: R, site: "https://forge.bitblocks.network", own: true }), s, NOW)?.own).toBe(true);
+    expect(readQrAnswer(event(), plain({ to: R, own: true }), s, NOW)?.own).toBeUndefined();
   });
 
   it("is not read without this QR's secret, out of date, or naming no one to seal to", () => {

@@ -27,6 +27,8 @@ import { cleanMore, type WorldMore } from "./follows.js";
 import { AGENTS_LIMITS, COMMENT_ID, HANDLE as AGENT_HANDLE, mayCommentToAgents, type SessionsForWorld } from "./agents.js";
 import type { CommentState } from "../worker/agentsLine.js";
 import type { AgentsRefusal } from "../worker/protocol.js";
+import { mayHaveOwnFolder } from "./ownFolder.js";
+import { OWN_FILES, readOwnRequest, type OwnReply, type OwnRequest } from "./ownFrame.js";
 import { itemCoordinate, type BagRefusal } from "./bag.js";
 import { readFamily } from "./family.js";
 export { WORLD_MORE } from "./follows.js";
@@ -222,6 +224,8 @@ function prepare(input: unknown, site: string, nowSeconds: number, kindAllowed: 
 export interface SignGate {
   /** Whether another signature may be made for this site now. Counts it if so. `now` is in milliseconds. */
   take(now: number): boolean;
+  /** How long until `take` says yes again, in milliseconds. 0: it would now. Counts nothing. */
+  wait(now: number): number;
   /** When the counted signatures were made, to keep across a page load. */
   times(): number[];
 }
@@ -235,6 +239,11 @@ export function createSignGate(limits: { burst: number; perMs: number; hourly: n
   let times: number[] = already.filter((t) => typeof t === "number" && Number.isFinite(t));
   return {
     times: () => [...times],
+    wait(now) {
+      // The one that has to be `ms` old first, for fewer than `most` to be left within that time.
+      const until = (most: number, ms: number) => (times.filter((t) => now - t < ms).sort((a, b) => b - a)[most - 1] ?? -Infinity) + ms - now;
+      return Math.max(0, until(limits.hourly, 3_600_000), until(limits.burst, limits.perMs));
+    },
     take(now) {
       times = times.filter((t) => now - t < 3_600_000);
       if (times.length >= limits.hourly) return false;
@@ -334,7 +343,8 @@ export type SignerRequest =
     }
   // From a world that would be let do more than a note and a reaction (NSWP-10, "Asking for more"; follows.ts).
   /** By name, from a short closed list. It approves nothing: the window shows it, in BitLogin's words. */
-  | { t: "wantMore"; id: string; more: WorldMore[] }
+  | { t: "wantMore"; id: string; more: WorldMore[]; /** And a folder of its own in the person's files (ownFrame.ts). */ own?: true }
+  | OwnRequest
   /**
    * A world asking, before its first sign-in, to be offered its whole family (docs/site-family.md SF4a): every site
    * under its domain. Written as BitLogin writes a family, or "" where it isn't one. It approves nothing: the signer
@@ -422,9 +432,9 @@ export type SignerReply =
       stays?: boolean;
       permissions?: AppPermissions;
       /** What a world was let do beyond a note and a reaction, by name. */
-      more?: WorldMore[];
+      more?: (WorldMore | typeof OWN_FILES)[];
       /** What a world can ask this signer to be let do, by name, said locked or unlocked: so it asks for nothing there is no question for. */
-      offers?: WorldMore[];
+      offers?: (WorldMore | typeof OWN_FILES)[];
       /** This world can send comments to the person's agents, once they said yes (embedded/agents.ts): `agents` is a request here. */
       agents?: true;
       /** Way 2: this headset holds a key of its own; its passes come with the account's grant (`device` in `signed`). */
@@ -498,6 +508,8 @@ export type SignerReply =
   | { t: "sessionsSealed"; id: string; message: SessionsMessage; seals: [NostrEvent, NostrEvent] }
   /** Answers `sessionsOpen`: a message of the threads. Anything else is refused, with `why: "not-sessions"` where it was a wrap but not theirs. */
   | { t: "sessionsMessage"; id: string; message: SessionsMessage }
+  /** About a site's own worlds in the person's files (ownFrame.ts). */
+  | OwnReply
   /** Answers `agents`: the person's computers and the sessions on them that take a comment. */
   | ({ t: "agents"; id: string } & SessionsForWorld)
   /** Answers `agentsAllow`: this world may, by the person's own yes. */
@@ -516,7 +528,7 @@ export type SignerReply =
   | ({ t: "relayPublished"; id: string } & RelaySent)
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** ("slow", to one of those: this site asked too often, so the person was never asked, and nothing was paid.) To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
   | { t: "standing"; id: string; open: boolean }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
@@ -626,7 +638,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "find" && cleanSlot(d.slot)) return { t: "find", id: d.id, slot: cleanSlot(d.slot) };
   if ((d.t === "open" || d.t === "relayPublish") && d.event && typeof d.event === "object") return { t: d.t, id: d.id, event: d.event };
   // A world asking for more, by name. A message that carries a permission set is an application's, below.
-  if (d.t === "want" && d.permissions === undefined && Array.isArray(d.more)) return { t: "wantMore", id: d.id, more: cleanMore(d.more) };
+  if (d.t === "want" && d.permissions === undefined && Array.isArray(d.more)) return { t: "wantMore", id: d.id, more: cleanMore(d.more), ...(d.more.includes(OWN_FILES) ? { own: true as const } : {}) };
   // A world asking for its family, and nothing else with it.
   if (d.t === "want" && d.permissions === undefined && d.more === undefined && d.family !== undefined) return { t: "wantFamily", id: d.id, family: readFamily(d.family), ...(d.guest === true ? { guest: true as const } : {}) };
   if (d.t === "bagAdd") return itemCoordinate(d.item) ? { t: "bagAdd", id: d.id, item: itemCoordinate(d.item), ...(d.bag && typeof d.bag === "object" ? { bag: d.bag } : {}) } : null;
@@ -644,6 +656,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "unwrap" && d.event && typeof d.event === "object") return { t: "unwrap", id: d.id, event: d.event };
   if (d.t === "messagesAuth" && typeof d.relay === "string" && d.relay.length <= 200 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
     return { t: "messagesAuth", id: d.id, relay: d.relay, challenge: d.challenge };
+  if (typeof d.t === "string" && d.t.startsWith("own-")) return readOwnRequest(d as Record<string, unknown>, d.id);
   if (d.t === "agents" || d.t === "agentsAllow") return { t: d.t, id: d.id };
   // Read whole by the worker, strictly: here only that there is one, and how many points it had.
   if (d.t === "agentsSend" && typeof d.to === "string" && AGENT_HANDLE.test(d.to) && d.comment && typeof d.comment === "object" && (d.points === undefined || (typeof d.points === "number" && Number.isInteger(d.points) && d.points > 0)))
@@ -674,7 +687,7 @@ export type HandoffMessage =
   | { t: "hello"; nonce: string }
   /** Signer to window: which site embeds it (as the browser says), a throwaway key to seal the hand-off to, and
    *  what that site said it wants, if it is an application (§SW9). */
-  | { t: "frame"; nonce: string; world: string; recipient: string; /** It answers `begin`. */ begins?: true; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Somebody is signed in here now, or signed out here by their own press: never signed in again without the whole question. */ full?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
+  | { t: "frame"; nonce: string; world: string; recipient: string; /** It answers `begin`. */ begins?: true; /** With an `ask` for money: until when a payment for it may begin, by this computer's clock. */ payBy?: number; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Somebody is signed in here now, or signed out here by their own press: never signed in again without the whole question. */ full?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** The site asked for a folder of its own in their files, and has none yet. */ own?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
   | { t: "answer"; nonce: string; world: string; /** The person's own no, with nothing paid for it. */ declined?: true; review?: string; backlog?: BacklogResult; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** Money went and there is no receipt yet: the order, and how much was paid. */ unconfirmed?: { order: string; paidSats: number }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
   /** Window to signer, at the press and before any money goes: does the question still stand? And its answer (openAsk.ts). */
@@ -712,6 +725,8 @@ export type Asked =
   | { what: "follow"; add?: string; remove?: string }
   /** Whether this one world may send comments to the person's agents: the yes is kept with the account, by BitLogin's page. */
   | { what: "agents" }
+  /** Whether this one site may keep its worlds in a folder of its own in their files (ownFrame.ts): kept the same way. */
+  | { what: "files" }
   /**
    * A look: the note BitLogin built from the parts, signed by BitLogin's page exactly as shown. Where the world gave
    * the model's bytes, `files` are saved first, at the same press, and the note names where (itemAsk.ts).
@@ -845,6 +860,7 @@ function readAsked(input: unknown, world: string): Asked | null {
     const files = readFilesFor(event.tags, (a as { files?: unknown }).files);
     return files ? { what: "item", event, files } : null;
   }
+  if (a.what === "files") return mayHaveOwnFolder(world) ? { what: "files" } : null;
   if (a.what === "agents") return mayCommentToAgents(world) ? { what: "agents" } : null;
   if (a.what === "follow") {
     const f = a as { add?: unknown; remove?: unknown };
@@ -882,7 +898,7 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     const ask = readAsked(d.ask, cleanOrigin(d.world));
     if ((d.ask as {what?:unknown})?.what === "backlog" &&
         (ask?.what !== "backlog" || ask.request.owner !== d.pubkey || !wants || d.guest === true)) return null;
-    return { t: "frame", nonce: d.nonce, world: cleanOrigin(d.world), recipient: d.recipient, ...(d.begins === true ? { begins: true as const } : {}), ...(d.guest === true ? { guest: true as const } : {}), ...(d.full === true ? { full: true as const } : {}), ...(d.vr === true ? { vr: true as const } : {}), ...(wants ? { wants } : {}), ...(d.turnedDown === true ? { turnedDown: true } : {}), ...(!wants && cleanMore(d.more).length ? { more: cleanMore(d.more) } : {}), ...(!wants && cleanMore(d.has).length ? { has: cleanMore(d.has) } : {}), ...(d.family === true ? { family: true as const } : {}), ...(ask && hex(d.pubkey) && !(wants && ask.what === "wallet") ? { ask, pubkey: d.pubkey } : {}) };
+    return { t: "frame", nonce: d.nonce, world: cleanOrigin(d.world), recipient: d.recipient, ...(d.begins === true ? { begins: true as const } : {}), ...(d.guest === true ? { guest: true as const } : {}), ...(d.full === true ? { full: true as const } : {}), ...(d.vr === true ? { vr: true as const } : {}), ...(wants ? { wants } : {}), ...(d.turnedDown === true ? { turnedDown: true } : {}), ...(!wants && cleanMore(d.more).length ? { more: cleanMore(d.more) } : {}), ...(!wants && cleanMore(d.has).length ? { has: cleanMore(d.has) } : {}), ...(d.family === true ? { family: true as const } : {}), ...(d.own === true && mayHaveOwnFolder(cleanOrigin(d.world)) ? { own: true as const } : {}), ...(ask && hex(d.pubkey) && !(wants && ask.what === "wallet") ? { ask, pubkey: d.pubkey, ...(typeof d.payBy === "number" && Number.isSafeInteger(d.payBy) && d.payBy > 0 ? { payBy: d.payBy } : {}) } : {}) };
   }
   if (d.t === "answer" && cleanOrigin(d.world)) {
     const wallet = d.wallet === undefined ? "" : cleanWalletUri(d.wallet);

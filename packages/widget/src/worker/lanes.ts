@@ -10,7 +10,7 @@
  * switching accounts wait for every line, and hold every line until they are done.
  */
 export const LANE: Record<string, string> = {
-  ecashLoad: "ecash", ecashSetMints: "ecash", ecashRoll: "ecash", ecashKeepTrial: "ecash",
+  ecashLoad: "ecash", ecashSetMints: "ecash", ecashRoll: "ecash", ecashKeepTrial: "ecash", ecashNoteLists: "ecash",
   // Written before a mint is asked, in this browser alone: never behind a read of relays.
   ecashBegun: "ecashBegun", ecashFunding: "ecashBegun",
   // The seed's outputs and this browser's lanes (docs/ecash-seed-counter.md): no relay, no wait behind a wallet read.
@@ -44,13 +44,19 @@ export const AGENTS_OUTSIDE_QUEUE = new Set(["agentsSessions", "agentsComment", 
 export const SENDS_OUTSIDE_QUEUE = new Set(["relayPublish"]);
 
 /**
+ * A site's own worlds in the person's files (drive/ownFiles.ts): a save waits on relays and a file server for minutes,
+ * and holds its own order. Nothing is signed for it once the session is gone, and a sign-out never waits for it.
+ */
+export const OWN_OUTSIDE_QUEUE = new Set(["ownAllowed", "ownPut", "ownWorlds", "ownVersions", "ownGet", "ownName", "ownRemove"]);
+
+/**
  * Run outside the queue. NIP-46 calls touch none of the account/vault state the queue exists to order, and a signer
  * waiting minutes for a human's approval must not block every other worker call behind it (getSessionStatus, vault
  * requests, even logout). The peeks read the browser's own sealed copy and change nothing, and they are what is on
  * screen while the queue is busy asking relays (docs/panel-speed-2026-11-23.md).
  */
 export function outsideQueue(action: string): boolean {
-  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || SENDS_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
+  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || OWN_OUTSIDE_QUEUE.has(action) || SENDS_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
 }
 
 /** The action's line, or null to run alone. */

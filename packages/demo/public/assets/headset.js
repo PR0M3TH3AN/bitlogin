@@ -225,7 +225,7 @@ const makeOffer = async (set) => {
     // headset signed in to the whole account, sealed to this page's own worker's key (docs/phone-shows-the-code.md).
     // Never with Create: that secures a guest, and the account is made on the phone.
     const accountKey = creating ? undefined : await worker.beginHandoff();
-    return worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined, accountKey);
+    return worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, creating, set ?? undefined, accountKey, undefined, found.own);
 };
 
 /** The code and its QR, on the page. */
@@ -501,7 +501,7 @@ $("scan-button").addEventListener("click", async () => {
         // Settled just before the answer (184, 186): the world's signer's key now, and its application's set.
         const set = await within(found.worldSet(), MAKE_CODE_MS).catch(() => null);
         // One scan does both: the world's grant, and BitLogin on this headset as the whole account (W1).
-        return worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text);
+        return worker.headsetBegin(found.site, deviceLabel(navigator.userAgent), found.recipient, false, set ?? undefined, accountKey, text, found.own);
       })(),
       MAKE_CODE_MS
     );

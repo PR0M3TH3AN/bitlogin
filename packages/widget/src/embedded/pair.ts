@@ -3,6 +3,7 @@
  * headset shows, its hash (what the offer carries, so no relay sees a code), the offer read back, the label a headset
  * is named by, and the three numbers the phone offers to match.
  */
+import { mayHaveOwnFolder } from "./ownFolder.js";
 import { labelSalt } from "@bitlogin/core/crypto";
 import { cleanOrigin } from "./policy.js";
 import { QR_TTL_SEC } from "./pairQr.js";
@@ -176,6 +177,8 @@ export interface PairOffer {
    * a set this site may hold.
    */
   wants?: AppPermissions;
+  /** The world asks for a folder of its own in the person's files (ownFolder.ts): only a site that may have one. */
+  own?: true;
   /** The set names kinds a named address keeps, and both BitLogin and the site are local copies: the phone says so. */
   local?: true;
 }
@@ -200,10 +203,11 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
   let salt = "";
   let hint = "";
   let wants: AppPermissions | undefined;
+  let own = false;
   let account: string | undefined;
   let page: string | undefined;
   try {
-    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown; wants?: unknown; account?: unknown; page?: unknown };
+    const content = JSON.parse(String(e.content ?? "")) as { device?: unknown; to?: unknown; create?: unknown; salt?: unknown; hint?: unknown; wants?: unknown; own?: unknown; account?: unknown; page?: unknown };
     // Read as said: whether the page is one of BitLogin's is the phone's check, refused there in words (W2).
     if (typeof content.account === "string" && HEX64.test(content.account) && typeof content.page === "string" && cleanOrigin(content.page) === content.page) {
       account = content.account;
@@ -217,13 +221,14 @@ export function readOffer(event: unknown, nowSeconds: number): PairOffer | null 
     if (typeof content.to === "string" && HEX64.test(content.to)) to = content.to;
     const set = content.wants === undefined ? null : readPermissions(content.wants);
     if (set && mayHold(site, set)) wants = set;
+    own = content.own === true && mayHaveOwnFolder(site);
   } catch {
     /* "a device" */
   }
   // An offer with no salt or hint is of the kind before 2026-11-30, which named its code by a hash that could be
   // searched: it is no offer.
   if (!salt || !hint) return null;
-  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}), ...(account && page && !create ? { account, page } : {}), ...(wants && to ? { wants } : {}), ...(wants && to && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {}) };
+  return { id: e.id, key: e.pubkey, hash, salt, hint, at: typeof e.created_at === "number" ? e.created_at : 0, site, device, expires, ...(to ? { to } : {}), ...(create && to ? { create: true as const } : {}), ...(account && page && !create ? { account, page } : {}), ...(wants && to ? { wants } : {}), ...(own && to ? { own: true as const } : {}), ...(wants && to && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {}) };
 }
 
 /**
@@ -237,7 +242,7 @@ export function readQrAnswer(event: unknown, plain: string, secret: string, nowS
   if (!e || e.kind !== PAIR_KIND || typeof e.id !== "string" || typeof e.pubkey !== "string" || !HEX64.test(e.pubkey)) return null;
   const expires = Number(tag(e.tags, "expiration"));
   if (!Number.isSafeInteger(expires) || expires <= nowSeconds || expires > nowSeconds + QR_TTL_SEC + 30) return null;
-  let content: { s?: unknown; site?: unknown; device?: unknown; to?: unknown; wants?: unknown; account?: unknown; page?: unknown };
+  let content: { s?: unknown; site?: unknown; device?: unknown; to?: unknown; wants?: unknown; own?: unknown; account?: unknown; page?: unknown };
   try {
     content = JSON.parse(plain) as typeof content;
   } catch {
@@ -270,6 +275,7 @@ export function readQrAnswer(event: unknown, plain: string, secret: string, nowS
     ...(to ? { to } : {}),
     ...(account && page ? { account, page } : {}),
     ...(wants ? { wants } : {}),
+    ...(to && content.own === true && mayHaveOwnFolder(site) ? { own: true as const } : {}),
     ...(wants && heldAsLocal(site) && [...wants.sign, ...wants.read].some((kind) => RESERVED_KINDS.includes(kind)) ? { local: true as const } : {})
   };
 }

@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { AGENTS_WORDS, describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { AGENTS_WORDS, FOLDER_SERVER_LINE, FOLDER_UNREAD, FOLDER_WORDS, describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -190,12 +190,20 @@ const draw = () => {
 draw();
 
 /**
- * Worlds that can send comments to the person's own agents (embedded/agents.ts): the yes kept with the account, given
- * or taken back here for every device, so a headset that was signed in before needs no sign-in again.
+ * What a world may do for good: send comments to the person's own agents (embedded/agents.ts), or keep its worlds in a
+ * folder of its own in their files (embedded/ownFolder.ts). The yes is kept with the account, given or taken back here
+ * for every device, so a headset that was signed in before needs no sign-in again.
  */
-const sayAgents = (text) => {
-  $("agents-said").textContent = text;
-  $("agents-said").hidden = !text;
+const YESES = {
+  // Only for someone with a computer for agents, or who said something on this before: to anyone else it means nothing.
+  agents: { words: AGENTS_WORDS, sites: (list) => list.sites, means: (list) => list.computers === true },
+  // Only for someone who allowed the site itself, or its family, from this browser, or who said something on this before.
+  folder: { words: FOLDER_WORDS, sites: (list) => list.files, means: (list) => loadAllowed().some((a) => a.pubkey === me?.pubkey && list.files.some((f) => a.site === f.site || inFamily(f.site, a.site))), what: "files" }
+};
+const sayYes = (id, text) => {
+  $(`${id}-said`).textContent = text;
+  $(`${id}-said`).hidden = !text;
+  $("folder-files").hidden = id !== "folder" || text !== FOLDER_UNREAD;
 };
 const withAccount = async (work) => {
   let session = null;
@@ -214,38 +222,45 @@ const withAccount = async (work) => {
     session?.destroy();
   }
 };
-const drawAgents = async (known) => {
-  if (!me) return;
-  const list = known ?? (await withAccount((session) => session.siteYesList()));
-  // Only for someone with a computer for agents, or who said something on this before: to anyone else it means nothing.
-  if (!list?.sites.length || (!list.computers && !list.sites.some((s) => s.at > 0))) return;
-  $("agents-title").textContent = AGENTS_WORDS.line;
-  $("agents-small").textContent = AGENTS_WORDS.small;
-  $("agents").hidden = false;
-  if (!list.read) sayAgents("Your relays can't be read right now, so this may not be the latest.");
-  $("agents-list").replaceChildren(
-    ...list.sites.map(({ site, on, at }) => {
+const drawYes = (id, list) => {
+  const { words, means, what } = YESES[id];
+  const sites = YESES[id].sites(list);
+  if (!sites.length || (!means(list) && !sites.some((s) => s.at > 0))) return;
+  const saying = (text) => sayYes(id, text);
+  $(`${id}-title`).textContent = words.line;
+  $(`${id}-small`).textContent = words.small;
+  $(id).hidden = false;
+  if (!list.read) saying("Your relays can't be read right now, so this may not be the latest.");
+  $(`${id}-list`).replaceChildren(
+    ...sites.map(({ site, on, at }) => {
       const item = el("li");
       item.dataset.site = site;
       item.append(el("p", site, "connect-site"));
       item.append(el("p", on ? `Allowed ${day(at)}, on all your devices.` : "Not allowed.", "connect-small"));
       const press = el("button", on ? "Take it back" : "Allow", "btn secondary");
       press.type = "button";
+      // Whether they read here that BitRelay goes on their empty list of file servers: only then does it.
+      let told = false;
       press.addEventListener("click", async () => {
         press.disabled = true;
-        sayAgents(on ? "Taking it back." : "Keeping this with your account.");
+        saying(on ? "Taking it back." : "Keeping this with your account.");
         const next = await withAccount(async (session) => {
-          const kept = await session.siteYesSet(site, !on);
+          const kept = await session.siteYesSet(site, !on, what, told);
           return { kept, list: kept.ok ? await session.siteYesList().catch(() => null) : null };
         });
         press.disabled = false;
-        if (!next || next.kept.unsure) return sayAgents("Your relays haven't confirmed it, so it may or may not count. Try again.");
-        if (!next.kept.ok) return sayAgents("Your relays didn't take it, so nothing changed. Try again.");
+        if (!next || next.kept.unsure) return saying("Your relays haven't confirmed it, so it may or may not count. Try again.");
+        if (next.kept.servers === "unread") return saying(FOLDER_UNREAD);
+        if (next.kept.servers === "none") {
+          told = true;
+          return saying(`${FOLDER_SERVER_LINE} Press Allow again to go on.`);
+        }
+        if (!next.kept.ok) return saying("Your relays didn't take it, so nothing changed. Try again.");
         // As it was said just now, where the list couldn't be read again.
         const at = Math.floor(Date.now() / 1000);
-        await drawAgents(next.list?.read ? next.list : { read: true, computers: true, sites: list.sites.map((s) => (s.site === site ? { site, on: !on, at } : s)) });
+        drawYes(id, next.list?.read ? next.list : { ...list, read: true, [what === "files" ? "files" : "sites"]: sites.map((s) => (s.site === site ? { site, on: !on, at } : s)) });
         const few = next.kept.accepted < 2 && next.kept.of > 1;
-        sayAgents(
+        saying(
           few
             ? on
               ? "Taken back, but only one of your relays confirmed it. A device that can't reach that one may go on for now. Open this page again later, and BitLogin passes it on."
@@ -262,7 +277,12 @@ const drawAgents = async (known) => {
     })
   );
 };
-void drawAgents();
+const drawYeses = async () => {
+  if (!me) return;
+  const list = await withAccount((session) => session.siteYesList());
+  if (list) for (const id of Object.keys(YESES)) drawYes(id, list);
+};
+void drawYeses();
 
 /**
  * Worlds told "Don't ask again in this world" (docs/no-allow.md NA2): kept in BitLogin's own storage, read through its

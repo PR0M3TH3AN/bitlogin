@@ -7,6 +7,8 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { AGENTS_KIND, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
 import { SITE_YES_D, SITE_YES_KIND, siteYesRecord } from "./siteYes.js";
 import { sealHandoff } from "./handoff.js";
+import { carryFileAsk } from "../drive/fileDoor.js";
+import { startMockBlossom } from "../drive/mockBlossom.js";
 
 /**
  * BitLogin's own worker, whole, with relays on this machine: BitRelay as it is (private messages only to their signed-in
@@ -36,6 +38,8 @@ class Relay {
   refused = 0;
   /** What it does with a yes for a site: takes it, turns it down, takes it without a word, or loses it without one. */
   yeses: "takes" | "refuses" | "says nothing" | "loses" = "takes";
+  /** Whether it answers when it is asked for a list of file servers. */
+  lists: "answers" | "silent" | "silent, of relays too" = "answers";
   constructor(private readonly server: WebSocketServer, private readonly asks: boolean) {
     server.on("connection", (socket) => {
       const challenge = `c-${Math.trunc(performance.now() * 1000)}`;
@@ -66,6 +70,8 @@ class Relay {
         }
         if (type === "CLOSE") return void mine.delete(a);
         const filter = b as NostrFilter;
+        if (this.lists !== "answers" && filter.kinds?.includes(10063)) return;
+        if (this.lists === "silent, of relays too" && filter.kinds?.includes(10002)) return;
         if (this.asks && filter.kinds?.includes(1059) && !((filter["#p"] as string[] | undefined) ?? []).every((p) => p === as)) {
           this.refused++;
           say("CLOSED", a, "auth-required: sign in to read your messages");
@@ -93,6 +99,7 @@ class Relay {
   clear() {
     this.events.length = this.signedInAs.length = this.signedInOn.length = this.listeners.length = this.refused = 0;
     this.yeses = "takes";
+    this.lists = "answers";
     this.authorsOnly = false;
   }
   stop = () => new Promise((done) => (this.server.clients.forEach((c) => c.terminate()), this.server.close(done)));
@@ -104,6 +111,10 @@ let other: Relay;
 let more: Relay[] = [];
 const outside: string[] = [];
 const RealSocket = globalThis.WebSocket;
+const realNow = Date.now.bind(Date);
+const realFetch = globalThis.fetch.bind(globalThis);
+/** What the worker itself asked over http. The live site's headers would let none of it through to a file server. */
+const fetched: string[] = [];
 
 beforeAll(async () => {
   [bitrelay, other, ...more] = (await Promise.all([Relay.start(true), Relay.start(false), Relay.start(false), Relay.start(false)])) as [Relay, Relay, ...Relay[]];
@@ -111,7 +122,7 @@ beforeAll(async () => {
 afterAll(async () => void (await Promise.all([bitrelay, other, ...more].map((r) => r.stop()))));
 beforeEach(() => {
   vi.unstubAllGlobals();
-  outside.length = 0;
+  outside.length = fetched.length = 0;
   bitrelay.clear();
   other.clear();
   for (const r of more) r.clear();
@@ -152,10 +163,16 @@ async function worker(relays: { url: string }[] = [other], keeps = false) {
       }
     }
   );
+  vi.stubGlobal("fetch", async (input: unknown) => {
+    fetched.push(String(input));
+    throw new TypeError("Failed to fetch");
+  });
   vi.stubGlobal("self", {
     location,
     addEventListener: (what: string, on: (e: unknown) => void) => void (what === "message" && (hear = on)),
-    postMessage: (m: { id?: string; notify?: string }) => {
+    postMessage: (m: { id?: string; notify?: string; ask?: unknown }) => {
+      // As the signer frame does: it carries the request, and hands back what came.
+      if (m.notify === "file-ask") return void carryFileAsk(m.ask, realFetch, true).then((answer) => hear!({ data: { t: "bitlogin:file-carried", id: m.id, answer } }));
       if (m.notify) told.push(m.notify);
       if (m.id) waiting.get(m.id)?.(m as never);
     }
@@ -174,8 +191,8 @@ async function worker(relays: { url: string }[] = [other], keeps = false) {
 }
 
 /** A world's signer: BitLogin's worker, holding what a hand-off for that site carried. */
-async function signerAt(site: string, account: Uint8Array, also: { vr?: true; remember?: true; family?: string } = {}, relays?: { url: string }[]) {
-  const w = await worker(relays, also.vr);
+async function signerAt(site: string, account: Uint8Array, also: { vr?: true; remember?: true; family?: string } = {}, relays?: { url: string }[], keeps = also.vr === true) {
+  const w = await worker(relays, keeps);
   const begun = (await w.ask("handoffBegin")).result as { recipientPublicKey: string };
   expect(await w.ask("handoffAccept", sealHandoff(account, begun.recipientPublicKey, generatePrivateKey(), undefined, { site, ...also }))).toMatchObject({ ok: true });
   return w;
@@ -210,7 +227,7 @@ function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BI
 }
 const allow = (account: Uint8Array, on = true, at = now() - 10) => {
   const me = new NostrSigner(account);
-  other.put(siteYesRecord(me, { [FORGE]: { on, at } }, at));
+  other.put(siteYesRecord(me, { agents: { [FORGE]: { on, at } }, files: {} }, at));
 };
 type Listed = { computers: { name: string; sessions: { id: string; name: string }[] }[]; refused?: string };
 
@@ -323,12 +340,108 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     for (const e of kept) expect(e.pubkey).toBe(me), expect(JSON.stringify(e)).not.toContain("forge");
   }, 60_000);
 
-  const signedUp = async () => {
+  const signedUp = async (/** Brought in with their own key, as somebody who was on Nostr before. */ key?: Uint8Array) => {
     const w = await worker([other, ...more]);
-    const made = await w.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7" });
+    const made = await w.ask("register", { loginName: `agents-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7", ...(key ? { importKey: bytesToHex(key) } : {}) });
     expect(made.error ?? "").toBe("");
     return w;
   };
+  it("the yes for a folder of its own in their files is another one: each is given and taken back by itself, on every device", async () => {
+    const w = await signedUp();
+    const list = async () => (await w.ask("siteYesList")).result;
+    expect(await list()).toMatchObject({ sites: [{ site: FORGE, on: false }], files: [{ site: FORGE, on: false }] });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", bitrelay: true })).result).toMatchObject({ ok: true });
+    expect(await list()).toMatchObject({ sites: [{ on: false, at: 0 }], files: [{ on: true }] });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: false, what: "files" })).result).toMatchObject({ ok: true });
+    expect(await list()).toMatchObject({ sites: [{ on: true }], files: [{ on: false }] });
+    for (const no of [{ site: "https://portal.bitblocks.network", on: true, what: "files" }, { site: FORGE, on: true, what: "wallet" }]) expect(await w.ask("siteYesSet", no)).toMatchObject({ ok: false });
+  }, 60_000);
+
+  const lists = () => [other, ...more].flatMap((r) => r.events).filter((e) => e.kind === 10063);
+  const allowFor = (w: Awaited<ReturnType<typeof signedUp>>) => async (bitrelay?: boolean) => (await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", ...(bitrelay ? { bitrelay } : {}) })).result;
+  const onNow = async (w: Awaited<ReturnType<typeof signedUp>>) => ((await w.ask("siteYesList")).result as { files: { on: boolean }[] }).files[0]!.on;
+  const UNREAD = { ok: false, accepted: 0, of: 3, servers: "unread" };
+  const sure = async (w: Awaited<ReturnType<typeof signedUp>>) => (await w.ask("blossomServers", { surely: true })).result;
+  it("a folder is allowed only where files have a place: BitRelay goes on an empty list once the person read that, and nowhere else", async () => {
+    const w = await signedUp(generatePrivateKey());
+    const allow = allowFor(w);
+    // Not read that yet: nothing is written, and nothing is allowed.
+    expect(await allow()).toEqual({ ok: false, accepted: 0, of: 3, servers: "none" });
+    expect(await sure(w)).toMatchObject({ mine: [], sure: true });
+    // Half and more of the relays don't answer: their list may be there, so it isn't taken for empty.
+    for (const r of more) r.lists = "silent";
+    expect(await sure(w)).toMatchObject({ mine: [], sure: false });
+    expect(await allow(true)).toEqual(UNREAD);
+    // Which relays are theirs couldn't be read: that isn't the same as none.
+    for (const r of [other, ...more]) r.lists = "answers";
+    for (const r of more) r.lists = "silent, of relays too";
+    expect(await allow(true)).toEqual(UNREAD);
+    expect(await onNow(w)).toBe(false);
+    expect(lists()).toEqual([]);
+    // One of the others alone is silent, and none of theirs: that is no reason to wait.
+    more[0]!.lists = "answers";
+    expect(await allow(true)).toMatchObject({ ok: true });
+    expect(await onNow(w)).toBe(true);
+    expect(lists().length).toBeGreaterThan(0);
+    for (const list of lists()) expect(list.tags).toEqual([["server", "https://blossom.bitblocks.network"]]);
+  }, 90_000);
+
+  it("one of the person's own relays that is silent may hold their list: nothing is added until it answers", async () => {
+    const key = generatePrivateKey();
+    other.put(new NostrSigner(key).signEvent({ kind: 10002, created_at: now() - 100, tags: [["r", BITRELAY]], content: "" }));
+    const w = await signedUp(key);
+    const allow = allowFor(w);
+    bitrelay.lists = "silent";
+    expect(await allow(true)).toMatchObject({ ok: false, accepted: 0, servers: "unread" });
+    expect(lists()).toEqual([]);
+    bitrelay.lists = "answers";
+    expect(await allow(true)).toMatchObject({ ok: true });
+  }, 90_000);
+
+  it("a relay of theirs that never answers doesn't shut them out: they choose a place themselves, and then Allow goes on", async () => {
+    const key = generatePrivateKey();
+    other.put(new NostrSigner(key).signEvent({ kind: 10002, created_at: now() - 100, tags: [["r", BITRELAY]], content: "" }));
+    const w = await signedUp(key);
+    const allow = allowFor(w);
+    bitrelay.lists = "silent";
+    expect(await allow(true)).toMatchObject({ ok: false, servers: "unread" });
+    // As Files does it: what it read of the list, and the one they pressed.
+    expect((await w.ask("blossomServers")).result).toMatchObject({ mine: [] });
+    expect((await w.ask("blossomSetServers", { servers: ["https://files.example.org"] })).error ?? "").toBe("");
+    expect(await allow()).toMatchObject({ ok: true });
+    expect(await onNow(w)).toBe(true);
+    expect(new Set(lists().map((e) => e.tags[0]![1]))).toEqual(new Set(["https://files.example.org"]));
+  }, 90_000);
+
+  it("an account made here a moment ago waits for no relay's word that it has no list, and what it chose since still counts", async () => {
+    const w = await signedUp();
+    for (const r of more) r.lists = "silent, of relays too";
+    expect(await sure(w)).toMatchObject({ mine: [], sure: true });
+    const files = await signedUp();
+    for (const r of more) r.lists = "answers";
+    expect((await files.ask("blossomSetServers", { servers: ["https://files.example.org"] })).error ?? "").toBe("");
+    expect(await allowFor(files)(true)).toMatchObject({ ok: true });
+    expect(new Set(lists().map((e) => e.tags[0]![1]))).toEqual(new Set(["https://files.example.org"]));
+  }, 90_000);
+
+  it("a list of their own is left as it is, even where BitRelay was offered and a relay is silent", async () => {
+    const w = await signedUp();
+    expect((await w.ask("blossomSetServers", { servers: ["https://files.example.org"] })).error ?? "").toBe("");
+    const before = lists().map((e) => e.id);
+    more[1]!.lists = "silent";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", bitrelay: true })).result).toMatchObject({ ok: true });
+    expect(lists().map((e) => e.id)).toEqual(before);
+  }, 60_000);
+
+  it("a yes for the folder alone lets no comment through", async () => {
+    const account = generatePrivateKey();
+    const me = new NostrSigner(account);
+    other.put(siteYesRecord(me, { agents: {}, files: { [FORGE]: { on: true, at: now() - 10 } } }, now() - 10));
+    const forge = await signerAt(FORGE, account);
+    expect((await forge.ask("agentsAllowed")).result).toEqual({ allowed: false });
+  }, 30_000);
+
   const yesAt = (r: Relay) => r.events.filter((e) => tag(e, "d") === SITE_YES_D).length;
 
   it("counts, and is said to, where exactly one relay took it; and the others get that same word at the next look", async () => {
@@ -393,3 +506,158 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     expect((await nearby.ask("siteYesList")).result).toMatchObject({ computers: true });
   }, 90_000);
 });
+
+describe("the Forge's own worlds in the person's files, through BitLogin's own worker", () => {
+  const WORLD = "ab".repeat(12);
+  const bytes = (words: string) => new TextEncoder().encode(words);
+  /** The newest copy alone, as a relay keeps a record of this kind. */
+  const allowFolder = (account: Uint8Array, on = true, at = now() - 10) => {
+    const before = other.events.findIndex((e) => tag(e, "d") === SITE_YES_D);
+    if (before >= 0) other.events.splice(before, 1);
+    other.put(siteYesRecord(new NostrSigner(account), { agents: {}, files: { [FORGE]: { on, at } } }, at));
+  };
+  const put = (words: string, more: object = {}) => ({ put: "one", key: WORLD, name: "Palm Bay", bytes: bytes(words), type: "application/x-forge", uses: [], ...more });
+  const CALLS: [string, object][] = [["ownPut", put("x")], ["ownWorlds", {}], ["ownVersions", { key: WORLD }], ["ownGet", { file: "0".repeat(16) }], ["ownName", { file: "0".repeat(16), name: "a" }], ["ownRemove", { file: "0".repeat(16) }]];
+  let server: Awaited<ReturnType<typeof startMockBlossom>>;
+  beforeEach(async () => void (server = await startMockBlossom()));
+  afterEach(() => server.close());
+  const person = () => {
+    const account = generatePrivateKey();
+    other.put(new NostrSigner(account).signEvent({ kind: 10063, created_at: now() - 100, tags: [["server", server.url]], content: "" }));
+    return account;
+  };
+
+  const forgeOf = (account: Uint8Array) => signerAt(FORGE, account, {}, undefined, true);
+
+  it("are saved, listed, opened, named and taken off, and nothing of where they are is told", async () => {
+    const account = person();
+    allowFolder(account);
+    const w = await forgeOf(account);
+    expect((await w.ask("ownAllowed")).result).toEqual({ allowed: true });
+    const first = (await w.ask("ownPut", put("the first"))).result as { file: string };
+    expect(first).toMatchObject({ listed: true, size: 9, today: { used: 1, of: 60 } });
+    expect(w.told.filter((t) => t === "own-step")).toHaveLength(3);
+    const second = (await w.ask("ownPut", put("the second", { base: first.file, uses: [first.file] }))).result as { file: string };
+    expect((await w.ask("ownPut", put("from an old one", { base: first.file }))).result).toMatchObject({ refused: "newer", files: [second.file] });
+    expect((await w.ask("ownWorlds")).result).toMatchObject({ worlds: [{ key: WORLD, name: "Palm Bay", versions: 2 }] });
+    const listed = await w.ask("ownVersions", { key: WORLD });
+    expect(listed.result).toMatchObject({ newest: second.file, versions: [{ file: second.file, uses: [first.file] }, { file: first.file }], today: { used: 2 } });
+    expect(new TextDecoder().decode(((await w.ask("ownGet", { file: first.file })).result as { bytes: Uint8Array }).bytes)).toBe("the first");
+    expect((await w.ask("ownName", { file: first.file, name: "Before the storm" })).result).toEqual({ done: true });
+    expect((await w.ask("ownVersions", { key: WORLD })).result).toMatchObject({ versions: [{}, { file: first.file, checkpoint: "Before the storm" }] });
+    expect((await w.ask("ownRemove", { file: second.file })).result).toEqual({ done: true });
+    expect((await w.ask("ownVersions", { key: WORLD })).result).toMatchObject({ newest: first.file, versions: [{ file: first.file }] });
+    // Neither the sealed file's hash, nor its key, nor the folder.
+    const told = JSON.stringify([listed, first, second]);
+    for (const hash of server.blobs.keys()) expect(told).not.toContain(hash);
+    // What the server holds is sealed, and so is every record of it.
+    for (const blob of server.blobs.values()) expect(blob.bytes.toString("latin1")).not.toContain("the first");
+    expect(JSON.stringify(other.events)).not.toMatch(/forge|Palm Bay|storm/u);
+    // The worker asked no file server itself.
+    expect(fetched).toEqual([]);
+    await w.ask("logout");
+  }, 60_000);
+
+  it("a take-back on another device stops the next save, and one under way before its next request", async () => {
+    const account = person();
+    allowFolder(account, true, now() - 60);
+    const w = await forgeOf(account);
+    expect((await w.ask("ownPut", put("one"))).result).toMatchObject({ listed: true });
+    // The yes was read a moment ago; the next save is under way when the word is heard here.
+    const held = server.blobs.size;
+    allowFolder(account, false, now());
+    const real = server.requests.length;
+    const [saving, heard] = [w.ask("ownPut", put("two", { put: "two" })), w.ask("ownAllowed", { fresh: true })];
+    expect((await heard).result).toEqual({ allowed: false });
+    expect((await saving).result).toHaveProperty("refused");
+    expect(server.blobs.size).toBe(held);
+    // And with no word heard but a little time gone, a save reads the record itself.
+    const date = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 11_000);
+    allowFolder(account, true, now() + 1);
+    expect((await w.ask("ownAllowed", { fresh: true })).result).toEqual({ allowed: true });
+    allowFolder(account, false, now() + 2);
+    date.mockImplementation(() => realNow() + 22_000);
+    const before = server.requests.length;
+    expect(before).toBeGreaterThanOrEqual(real);
+    expect((await w.ask("ownPut", put("three", { put: "three" }))).result).toEqual({ refused: "not-allowed" });
+    expect(server.requests.length).toBe(before);
+  }, 60_000);
+
+  it("go to the servers on the person's own list alone: one they took off it is asked for nothing, not for an older version either", async () => {
+    const account = person();
+    allowFolder(account);
+    const w = await forgeOf(account);
+    const first = (await w.ask("ownPut", put("kept on the first"))).result as { file: string };
+    const next = await startMockBlossom();
+    try {
+      other.put(new NostrSigner(account).signEvent({ kind: 10063, created_at: now() - 50, tags: [["server", next.url]], content: "" }));
+      vi.spyOn(Date, "now").mockImplementation(() => realNow() + 61_000);
+      const before = server.requests.length;
+      expect((await w.ask("ownGet", { file: first.file })).result).toEqual({ refused: "unreachable" });
+      expect((await w.ask("ownPut", put("kept on the next", { base: first.file }))).result).toMatchObject({ listed: true });
+      expect((await w.ask("ownRemove", { file: first.file })).result).toEqual({ done: true });
+      expect([server.requests.length, next.blobs.size]).toEqual([before, 1]);
+    } finally {
+      await next.close();
+    }
+  }, 60_000);
+
+  it("wait for the yes, read one given meanwhile, and stop at one taken back", async () => {
+    const account = person();
+    const w = await forgeOf(account);
+    for (const [action, payload] of CALLS) expect((await w.ask(action, payload)).result, action).toEqual({ refused: "not-allowed" });
+    // A yes to comments is no yes to files.
+    allow(account);
+    expect((await w.ask("ownAllowed", { fresh: true })).result).toEqual({ allowed: false });
+    allowFolder(account, true, now() - 5);
+    expect((await w.ask("ownAllowed", { fresh: true })).result).toEqual({ allowed: true });
+    expect((await w.ask("ownPut", put("one"))).result).toMatchObject({ listed: true });
+    allowFolder(account, false, now());
+    expect((await w.ask("ownAllowed", { fresh: true })).result).toEqual({ allowed: false });
+    const held = server.blobs.size;
+    for (const [action, payload] of CALLS) expect((await w.ask(action, payload)).result, action).toEqual({ refused: "not-allowed" });
+    expect(server.blobs.size).toBe(held);
+  }, 60_000);
+
+  it("are nobody else's: no other address, no guest, no session of BitLogin's own page", async () => {
+    const account = person();
+    allowFolder(account);
+    for (const site of ["https://portal.bitblocks.network", "https://forge.bitblocks.network.example.org"]) {
+      const w = await signerAt(site, account, { family: "https://*.bitblocks.network" }).catch(() => signerAt(site, account));
+      for (const [action, payload] of [...CALLS, ["ownAllowed", {}] as [string, object]]) expect(await w.ask(action, payload), `${site} ${action}`).toMatchObject({ ok: false });
+    }
+    const own = await signedUpPage();
+    for (const [action, payload] of CALLS) expect(await own.ask(action, payload), action).toMatchObject({ ok: false });
+    expect(server.requests).toEqual([]);
+  }, 60_000);
+
+  it("take nothing that isn't of the shape", async () => {
+    const account = person();
+    allowFolder(account);
+    const w = await forgeOf(account);
+    for (const wrong of [{ bytes: "words" }, { key: "x" }, { uses: ["../a"] }, { uses: "all" }, { base: 5 }, { checkpoint: {} }, { name: "" }, { open: [1] }]) expect((await w.ask("ownPut", put("x", wrong))).result, JSON.stringify(wrong)).toEqual({ refused: null });
+    expect((await w.ask("ownGet", { file: "root" })).result).toEqual({ refused: null });
+    expect(server.blobs.size).toBe(0);
+  }, 60_000);
+
+  it("are saved no further once the person signs out, and signing out doesn't wait for them", async () => {
+    const account = person();
+    allowFolder(account);
+    const w = await forgeOf(account);
+    await w.ask("ownAllowed");
+    const saving = w.ask("ownPut", put("never listed"));
+    // Its bytes are there, and nothing names them yet.
+    await vi.waitFor(() => expect(server.blobs.size).toBe(1), { timeout: 8000, interval: 1 });
+    await w.ask("logout");
+    expect((await saving).result).not.toMatchObject({ listed: true });
+    expect(other.events.filter((e) => e.kind === 30078 && tag(e, "d") !== SITE_YES_D)).toEqual([]);
+    expect(await w.ask("ownWorlds")).toMatchObject({ ok: false });
+  }, 60_000);
+});
+
+async function signedUpPage() {
+  const w = await worker([other, ...more]);
+  const made = await w.ask("register", { loginName: `own-${crypto.randomUUID().slice(0, 8)}`, password: "a long stand-in password for this test 7" });
+  expect(made.error ?? "").toBe("");
+  return w;
+}

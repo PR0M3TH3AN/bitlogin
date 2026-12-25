@@ -18,6 +18,7 @@
  * Deploy `cryptoWorker.js` and the shared chunks alongside the headless build,
  * exactly as for `bitlogin.js` — the worker is where the keys live.
  */
+import type { OwnWorker } from "./embedded/ownFrame.js";
 import type { RelaySent } from "./worker/worldSends.js";
 import { afterPayments } from "./paymentGate.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
@@ -36,6 +37,7 @@ import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
 import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignedWhat, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import type { SessionsForWorld } from "./embedded/agents.js";
+import type { FileAnswer } from "./drive/fileDoor.js";
 import type { CommentState } from "./worker/agentsLine.js";
 import type { AgentsRefusal } from "./worker/protocol.js";
 import type { WorldMore } from "./embedded/follows.js";
@@ -88,14 +90,24 @@ export interface HeadlessSigner {
   onTakenBack(listener: () => void): void;
   /** What the world was told of the person's agents has changed (embedded/agents.ts). */
   onAgentsChanged(listener: () => void): void;
+  /** The signer frame alone: it carries the worker's requests to the person's file servers (drive/fileDoor.ts). */
+  carryFiles(door: (ask: unknown) => Promise<FileAnswer | null>): void;
   agentsSessions(): Promise<SessionsForWorld | { refused: AgentsRefusal }>;
   agentsComment(ask: { to: string; comment: unknown; points?: number }): Promise<CommentState | { refused: AgentsRefusal }>;
   agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
   /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
   agentsAllowed(fresh?: boolean): Promise<boolean | null>;
+  /** The site's own worlds in the person's files (embedded/ownFrame.ts). */
+  ownAllowed: OwnWorker["ownAllowed"];
+  ownPut: OwnWorker["ownPut"];
+  ownWorlds: OwnWorker["ownWorlds"];
+  ownVersions: OwnWorker["ownVersions"];
+  ownGet: OwnWorker["ownGet"];
+  ownName: OwnWorker["ownName"];
+  ownRemove: OwnWorker["ownRemove"];
   /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
-  siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }>;
-  siteYesSet(site: string, on: boolean): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true }>;
+  siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; files: { site: string; on: boolean; at: number }[] }>;
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay?: boolean): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true; servers?: "none" | "unread" }>;
   /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
   watchTakenBack(on: boolean): Promise<void>;
   /**
@@ -161,7 +173,7 @@ export interface HeadlessSigner {
    * On success this signer holds the session. A wrong try is counted; one
    * too many removes the lock and what was cached.
    */
-  lockOpen(with_: { pin?: string; prfOutput?: string }): Promise<{ ok: boolean; left: number; removed: boolean }>;
+  lockOpen(with_: { pin?: string; prfOutput?: string }): Promise<{ ok: boolean; left: number; removed: boolean; wordsUnsaved?: true }>;
   /**
    * At the sign-in address, before a hand-off: fetch this account's own
    * signed profile (kind 0) and check it. What is found is sealed into the
@@ -184,7 +196,7 @@ export interface HeadlessSigner {
     save(changes: DriveSave): Promise<DriveState>;
     auth(verb: "upload" | "delete" | "get", server: string, sha256: string): Promise<string>;
     /** The account's own server list; with `ranked`, also the servers people use (asked only where one is chosen). */
-    servers(ranked?: boolean): Promise<{ mine: string[]; ranked: RankedServer[] }>;
+    servers(ranked?: boolean, surely?: boolean): Promise<{ mine: string[]; ranked: RankedServer[]; sure: boolean }>;
     /** The browser's own copy of the folders, asking no relay: to show at once, marked as being checked. */
     peek(): Promise<DriveState>;
     /** Whose Drive it is. */
@@ -227,7 +239,8 @@ export interface HeadlessSigner {
    */
   guests: {
     find(subject: string, scope: "user-allow" | "user-deny"): Promise<{ event: NostrEvent | null; answered: boolean }>;
-    sign(subject: string, scope: "user-allow" | "user-deny", people: string[], replaces?: number): Promise<NostrEvent>;
+    /** `replaces` is the list the change was made to, or null. Fails as `ListChangedError` where relays hold a newer one. */
+    sign(subject: string, scope: "user-allow" | "user-deny", people: string[], replaces: { id: string; created_at: number } | null): Promise<NostrEvent>;
   };
   pay: {
     profile(pubkey: string): Promise<{ name: string; address: string; answered: boolean }>;
@@ -274,6 +287,8 @@ export interface HeadlessSigner {
      */
     seed: SeedWorker;
     /** Keep a mint keyset's trial with the wallet record, for every device. */
+    /** Write down which keysets the wallet's mints list, for a later restore. */
+    noteLists(seen: { mint: string; ids: string[] }[]): Promise<EcashState>;
     keepTrial(trial: { mint: string; keysetId: string; outcome: "passed" | "failed" }): Promise<EcashState>;
   };
   /**
@@ -445,7 +460,7 @@ export interface HeadlessSigner {
    * Way 1, on BitLogin's own /headset/ page: offer a code for the world's signer (`to`, its one-time hand-off key, from
    * its "frame"), and ask how it stands. What a phone sends is handed back sealed, for that signer: never opened here.
    */
-  headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string, /** The phone's QR, as the browser's scan read it: answered instead of a code offered (Q2, Q3). */ scanned?: string): Promise<{ code: string; expires: number }>;
+  headsetBegin(site: string, device: string, to: string | undefined, /** The headset's guest is to be secured on the phone. */ create?: boolean, /** What the world's application asks for, for the phone to show and allow (2026-12-07). */ wants?: unknown, /** The whole account too, sealed to this page's own key from `beginHandoff` (docs/phone-shows-the-code.md W2). */ account?: string, /** The phone's QR, as the browser's scan read it: answered instead of a code offered (Q2, Q3). */ scanned?: string, /** The world asks for a folder of its own in the person's files: said on the phone, in the same Allow. */ own?: boolean): Promise<{ code: string; expires: number }>;
   headsetPoll(): Promise<{ status: "waiting" | "found" | "picked" | "paired" | "ended" | "expired"; number?: number; /** Ended by a phone that couldn't finish. */ failed?: boolean; sealed?: { senderPublicKey: string; payload: string }; account?: { senderPublicKey: string; payload: string }; phone?: string }>;
   /** The whole account from a phone, opened by this page's own worker and kept as a password sign-in is (W5). */
   acceptAccount(sealed: { senderPublicKey: string; payload: string }): Promise<{ session: "kept" | "beside" | "here" | "locked"; everydayPublicKey?: string }>;
@@ -516,8 +531,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
   return {
     async restore() {
       const res = await client.restoreSession();
-      pubkey = res.restored && res.everydayPublicKey ? res.everydayPublicKey : null;
-      notRestored = pubkey ? undefined : res.why;
+      // Its 12 words aren't saved yet: the widget shows that step first, and nothing here goes on before it.
+      pubkey = res.restored && res.everydayPublicKey && !res.wordsUnsaved ? res.everydayPublicKey : null;
+      notRestored = pubkey ? undefined : res.wordsUnsaved ? "WordsUnsaved" : res.why;
       return pubkey ? { pubkey } : null;
     },
     whyNotRestored() {
@@ -528,6 +544,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         pubkey = null;
         listener(why);
       };
+    },
+    carryFiles(door) {
+      client.onFileAsk = door;
     },
     onAgentsChanged(listener) {
       client.onAgentsChanged = listener;
@@ -544,13 +563,22 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async agentsAllowed(fresh) {
       return (await client.agentsAllowed(fresh)).allowed;
     },
+    async ownAllowed(fresh) {
+      return (await client.ownAllowed(fresh)).allowed;
+    },
+    ownPut: (ask, step) => client.ownPut(ask, step),
+    ownWorlds: () => client.ownWorlds(),
+    ownVersions: (key) => client.ownVersions(key),
+    ownGet: (file) => client.ownGet(file),
+    ownName: (file, name) => client.ownName(file, name),
+    ownRemove: (file) => client.ownRemove(file),
     async siteYesList(kept) {
       await requirePubkey();
       return client.siteYesList(kept);
     },
-    async siteYesSet(site, on) {
+    async siteYesSet(site, on, what, bitrelay) {
       await requirePubkey();
-      return client.siteYesSet(site, on);
+      return client.siteYesSet(site, on, what, bitrelay);
     },
     onTakenBack(listener) {
       client.onTakenBack = () => {
@@ -623,8 +651,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async lockOpen(with_) {
       const res = await client.lockOpen(with_);
-      pubkey = res.ok && res.everydayPublicKey ? res.everydayPublicKey : null;
-      return { ok: res.ok, left: res.left, removed: res.removed };
+      pubkey = res.ok && res.everydayPublicKey && !res.wordsUnsaved ? res.everydayPublicKey : null;
+      return { ok: res.ok, left: res.left, removed: res.removed, ...(res.wordsUnsaved ? { wordsUnsaved: true as const } : {}) };
     },
     async loadProfile(options = {}) {
       await requirePubkey();
@@ -680,7 +708,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       },
       async sign(subject, scope, people, replaces) {
         await requirePubkey();
-        return (await client.guestListSign({ subject, scope, people, ...(replaces !== undefined ? { replaces } : {}) })).event;
+        return (await client.guestListSign({ subject, scope, people, replaces })).event;
       }
     },
     pay: {
@@ -747,9 +775,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         await requirePubkey();
         return (await client.blossomAuth({ verb, server, sha256 })).token;
       },
-      async servers(ranked) {
+      async servers(ranked, surely) {
         await requirePubkey();
-        return client.blossomServers(ranked === true);
+        return client.blossomServers(ranked === true, surely === true);
       },
       async peek() {
         await requirePubkey();
@@ -796,6 +824,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
           await requirePubkey();
           return (await client.ecashLaneGet(keysetId)).state;
         },
+        async shared(keysetId) {
+          await requirePubkey();
+          return (await client.ecashLaneGet(keysetId)).shared;
+        },
         async draw(keysetId, lane) {
           await requirePubkey();
           return (await client.ecashDraw(keysetId, lane)).state;
@@ -824,6 +856,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
           await requirePubkey();
           await client.ecashRepin(keysetId, keyset);
         }
+      },
+      async noteLists(seen) {
+        await requirePubkey();
+        return client.ecashNoteLists(seen);
       },
       async keepTrial(trial) {
         await requirePubkey();
@@ -1016,8 +1052,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async pairCancel() {
       await client.pairCancel();
     },
-    async headsetBegin(site, device, to, create, wants, account, scanned) {
-      return client.headsetBegin(site, device, to, create, wants, account, scanned);
+    async headsetBegin(site, device, to, create, wants, account, scanned, own) {
+      return client.headsetBegin(site, device, to, create, wants, account, scanned, own);
     },
     async acceptAccount(sealed) {
       return client.accountAccept(sealed);

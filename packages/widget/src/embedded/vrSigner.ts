@@ -18,6 +18,7 @@ import { describeAsked } from "./careful.js";
 import { deletionTargets, keepMoneyFields, VR_OWN_PAGE } from "./vrPost.js";
 import { VR_LISTS, VR_SHOWS_BOUGHT_ELSEWHERE } from "./vrWay.js";
 import { applyChange, isListAsked, keepersOf, readOwnerList, scopeOf, type GuestChange, type ListScope } from "./guests.js";
+import { carryFileAsk, type FileAnswer } from "../drive/fileDoor.js";
 import { createConfirmGate, createVrFetchGuard, refuseOtherWays } from "./vrWay.js";
 import { paymentBegins, SIGN_OUT_SAVE_MS, SIGN_OUT_WAIT_MS } from "../paymentGate.js";
 
@@ -71,7 +72,7 @@ type Confirming =
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
   | { what: "delete"; id: string; ids: string[]; reason: string }
-  | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces?: number; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
+  | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces: { id: string; created_at: number } | null; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
 
 /**
  * The world's own description file (`/.well-known/nswp.json`), read whether VR way is on or not: `site` is the frame's
@@ -82,10 +83,15 @@ export function readWorldFile(site: string): Promise<unknown> {
   return inner ? guard.readWorldFile(inner, site) : Promise.resolve(null);
 }
 
+/** One request to a file server, as BitLogin's worker wrote it, for a site's own folder (drive/fileDoor.ts). */
+export function carryFile(ask: unknown): Promise<FileAnswer | null> {
+  return plainFetch ? carryFileAsk(ask, plainFetch, isLocalAddress(location.origin)) : Promise.resolve(null);
+}
+
 /** The fetch guard, installed once over this frame's own `fetch`: every https request goes through it, VR way or not. */
 const guard = createVrFetchGuard(typeof location === "undefined" ? "" : location.origin);
 let installed = false;
-/** The frame's `fetch` as it was before the guard: kept for the one read below, and for nothing else. */
+/** The frame's `fetch` as it was before the guard: kept for the world's file and for carried files (above), and for nothing else. */
 let plainFetch: typeof fetch | null = null;
 export function installVrGuard(): void {
   if (installed || typeof globalThis.fetch !== "function") return;
@@ -555,7 +561,7 @@ export function createVrHandler(deps: {
       // No list was handed over: starting one is said, so a relay that was down can't wipe a list unseen.
       ...(starting ? [`No ${kind} list for ${place} was found${newest.answered ? "" : ", and no relay answered"}. This starts a new one, naming only ${name}.`] : [])
     ];
-    const c = { what: "list" as const, id: ask.id, world, scope, after, ...(given?.created_at !== undefined ? { replaces: given.created_at } : {}), ask: { world, change, key, list } };
+    const c = { what: "list" as const, id: ask.id, world, scope, after, replaces: given ? { id: String(given.id), created_at: Number(given.created_at) } : null, ask: { world, change, key, list } };
     return deps.say({
       t: "confirm",
       id: ask.id,

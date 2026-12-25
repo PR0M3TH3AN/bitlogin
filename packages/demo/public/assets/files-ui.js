@@ -33,14 +33,18 @@ let lastSteps = null;
  *   request  where a site asked: { site, save: { name, type, bytes, private } } or { site, pick: true }
  *   pays     told of a payment to a file server, until the wallet is done with it
  *   inMenu   inside BitBrowser's menu: folders beside the list, and Back goes one step back
+ *   largest  every file in one list, the largest first: where a full storage sent the person here to make room
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, pays = (work) => work, inMenu = false }) {
+export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {
   // Only a standalone Files view gets a menu. A picker's open button would send the file.
   if (request || framedBySite) {
     menu?.draw(null);
     menu = null;
   }
+  if (request) largest = false;
+  /** So many of the largest are drawn at once: enough to make room with, and quick on a phone. */
+  const LARGEST_MOST = 100;
   const views = [...document.querySelectorAll("#files [data-files]")];
   let files = null;
   let at = "root";
@@ -215,6 +219,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   };
 
   const carry = (what) => {
+    // Put down in a folder: the folders are shown for it.
+    if (what) largest = false;
     carrying = what;
     opened = "";
     draw();
@@ -235,13 +241,24 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     }
     const here = drive.folder(at);
     const picking = !!request?.pick;
+    /** Every file in every folder, with where it is, the largest first. */
+    const all = [];
+    if (largest) {
+      const within = (folder, where) => {
+        for (const file of drive.shown(folder.id)) all.push({ file, where });
+        for (const child of drive.children(folder.id)) within(child, [...where, child.name]);
+      };
+      within(drive.folder("root"), []);
+      all.sort((a, b) => b.file.size - a.file.size || a.file.name.localeCompare(b.file.name));
+    }
     // The path, each step a way back.
     const path = drive.path(at);
     $("files-path").replaceChildren(
       ...path.flatMap((folder, i) => [
         ...(i ? [el("span", { className: "sep", ariaHidden: "true" }, "›")] : []),
-        el("button", { type: "button", ariaCurrent: i === path.length - 1 ? "page" : "false", onclick: () => go(folder.id) }, folder.name)
-      ])
+        el("button", { type: "button", ariaCurrent: !largest && i === path.length - 1 ? "page" : "false", onclick: () => go(folder.id) }, folder.name)
+      ]),
+      ...(largest ? [el("span", { className: "sep", ariaHidden: "true" }, "›"), el("button", { type: "button", ariaCurrent: "page" }, "Largest first")] : [])
     );
     const state = files.state();
     $("files-note").textContent = checking
@@ -253,16 +270,21 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         : "";
     $("files-note").hidden = !$("files-note").textContent;
 
+    if (all.length > LARGEST_MOST && !$("files-note").textContent) {
+      $("files-note").textContent = `The ${LARGEST_MOST} largest of ${all.length} files.`;
+      $("files-note").hidden = false;
+    }
+
     const rows = [];
     const entries = [];
-    for (const folder of drive.children(at)) {
+    for (const folder of largest ? [] : drive.children(at)) {
       const id = `d:${folder.id}`;
-      const count = folder.files.length + drive.children(folder.id).length;
+      const count = drive.shown(folder.id).length + drive.children(folder.id).length;
       const row = el(
         "div",
         { className: "files-row" },
         el("button", { type: "button", className: "files-open", onclick: () => go(folder.id) }, el("span", { className: "files-icon folder", ariaHidden: "true" }), el("span", { className: "files-name" }, folder.name)),
-        el("span", { className: "files-meta" }, count === 1 ? "1 thing" : `${count} things`)
+        el("span", { className: "files-meta" }, (count === 1 ? "1 thing" : `${count} things`) + (drive.ownSize(folder.id) === null ? "" : ` · ${sizeOf(drive.ownSize(folder.id))}`))
       );
       if (!request && !carrying && folder.id !== "root") {
         row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
@@ -271,7 +293,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       rows[rows.length - 1].dataset.folder = folder.name;
       if (menu) entries.push({ title: folder.name, detail: "Folder · " + (count === 1 ? "1 item" : count + " items"), open: () => goFromMenu(folder.id) });
     }
-    for (const file of [...here.files].sort((a, b) => a.name.localeCompare(b.name))) {
+    const listed = largest ? all.slice(0, LARGEST_MOST) : drive.shown(here.id).sort((a, b) => a.name.localeCompare(b.name)).map((file) => ({ file }));
+    for (const { file, where } of listed) {
       const id = `f:${file.id}`;
       const row = el(
         "div",
@@ -280,7 +303,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
           "button",
           { type: "button", className: "files-open", onclick: () => (picking ? void send(file) : ((opened = opened === id ? "" : id), draw())) },
           el("span", { className: "files-icon file", ariaHidden: "true" }),
-          el("span", { className: "files-name" }, file.name)
+          el("span", { className: "files-name" }, file.name, ...(where?.length ? [el("small", {}, where.join(" › "))] : []))
         ),
         el("span", { className: `files-seal ${file.key ? "private" : ""}` }, file.key ? "Private" : "Public"),
         el("span", { className: "files-meta" }, sizeOf(file.size))
@@ -303,7 +326,9 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     }
     $("files-list").replaceChildren(...rows);
     $("files-empty").hidden = rows.length > 0;
-    if (menu) {
+    // A menu beside the page goes through the folders: there is none for this list.
+    if (menu && largest) menu.draw(null);
+    else if (menu) {
       const list = $("files-list");
       const crumb = $("files-path").lastElementChild;
       const pathLabel = $("files-path").textContent;
@@ -336,14 +361,42 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
 
     $("files-carry").hidden = !carrying;
     if (carrying) $("files-carry-what").textContent = `${carrying.how === "copy" ? "Copying" : "Moving"} "${carrying.name}". Go to where it should be, then put it here.`;
-    $("files-tools").hidden = !!carrying || !!request?.pick;
+    $("files-tools").hidden = !!carrying || !!request?.pick || largest;
     $("files-upload").hidden = !!request;
     $("files-private").closest("label").hidden = !!request;
     $("files-save").hidden = !request?.save;
     $("files-pick").hidden = !request?.pick;
 
+    // What is kept and stands on no list: the rows and these together come to what the servers count.
+    const under = (id) => [id, ...drive.children(id).flatMap((child) => under(child.id))];
+    const hidden = (largest ? under("root") : [here.id]).reduce((sum, id) => sum + drive.hiddenSize(id), 0);
+    $("files-hidden").hidden = !hidden || !!request;
+    $("files-hidden").textContent = `Parts of earlier saves, kept while newer ones need them: ${sizeOf(hidden)}.`;
+    const gone = request || carrying || at !== "root" ? [] : drive.removedWorlds();
+    $("files-removed").hidden = gone.length === 0;
+    $("files-removed-list").replaceChildren(...gone.map((world) => {
+      const by = lib.nameOfAddress(world.site) ?? host(world.site);
+      const versions = `${world.versions} ${world.versions === 1 ? "version" : "versions"}`;
+      return el(
+        "li",
+        {},
+        el("div", { className: "files-row" }, el("span", { className: "files-name" }, world.name), el("span", { className: "files-meta" }, `${versions} · ${sizeOf(world.bytes)}`)),
+        el("p", { className: "ecash-quiet" }, `Removed by ${by === "Forge" ? "the Forge" : by}`),
+        el(
+          "div",
+          { className: "files-acts" },
+          el("button", { type: "button", onclick: () => void doing("Bringing it back.", () => files.restoreWorld(world)) }, "Bring back"),
+          el("button", { type: "button", className: "danger", onclick: async () => {
+            if (await ask(`Delete "${world.name}" for good? ${versions}, ${sizeOf(world.bytes)}. This can't be undone.`, undefined, true)) await doing("Deleting.", () => files.deleteRemovedWorld(world));
+          } }, "Delete now")
+        )
+      );
+    }));
+
     const usage = files.usage();
     $("files-usage").textContent = usage.length ? `You keep ${usage.map((u) => `${sizeOf(u.bytes)} in ${u.files} ${u.files === 1 ? "file" : "files"} on ${host(u.server)}`).join(", and ")}.` : "You keep nothing on any server yet.";
+    // A server counts all of an account's files: nobody should think some are lost.
+    $("files-usage-note").hidden = usage.length === 0;
     $("files-go-servers").hidden = !!request;
     drawRail();
     resize("tall");
@@ -353,9 +406,10 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       if (steps.moving()) return;
       if (endAsk && !working) await endAsk(null);
       if (view !== "browse") show("browse");
-      else if (id === at) return void ((opened = ""), draw());
+      else if (id === at) return void ((largest = false), (opened = ""), draw());
       steps.to({ at: id });
     }
+    largest = false;
     at = id;
     opened = "";
     draw();
@@ -364,7 +418,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const drawRail = () => {
     if (!inOwnMenu) return;
     const drive = files.drive();
-    const inside = view === "browse" ? drive.path(at).map((folder) => folder.id) : [];
+    const inside = view === "browse" && !largest ? drive.path(at).map((folder) => folder.id) : [];
     const step = (label, icon, current, run) => {
       const button = el("button", { type: "button", onclick: run }, el("span", { className: `files-icon ${icon}`, ariaHidden: "true" }), el("span", { className: "files-name" }, label));
       if (current) button.setAttribute("aria-current", "page");
