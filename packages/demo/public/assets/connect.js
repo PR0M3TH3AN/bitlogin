@@ -1326,6 +1326,7 @@ const askGuests = async () => {
   const { world, list, change, key } = found.ask;
   const scope = scopeOf(change);
   const error = (text) => {
+    $("guests-checking").hidden = true;
     $("guests-error").textContent = text;
     $("guests-error").hidden = false;
     $("guests-yes").hidden = true;
@@ -1333,6 +1334,7 @@ const askGuests = async () => {
   };
   $("guests-site").textContent = found.site;
   $("guests-error").hidden = true;
+  $("guests-checking").hidden = true;
   $("guests-yes").hidden = false;
   $("guests-yes").disabled = true;
   $("guests-no").textContent = "No";
@@ -1385,6 +1387,8 @@ const askGuests = async () => {
   $("guests-yes").onclick = async () => {
     if (performance.now() - askedNow < TOO_SOON_MS || (starting && !$("guests-new").checked)) return;
     $("guests-yes").disabled = true;
+    // The relays are asked for the list once more before it is signed: a few seconds where they are slow.
+    $("guests-checking").hidden = false;
     try {
       const signed = await session.guests.sign(world, scope, after, list ? { id: list.id, created_at: list.created_at } : null);
       await answered({ listed: signed }, "Done. The world has the new list, and sends it to relays.");
