@@ -384,7 +384,7 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
         await tabs[1]!.frame().locator("#ecash-note").filter({ hasText: /^Nothing more was found at your mints\./u }).waitFor({ timeout: 120_000 });
         expect((await tabs[1]!.frame().locator("#ecash-total").textContent())?.trim()).toBe("24");
 
-        // ---- The same mint at a second address isn't added beside itself; nor in its place while sats are there.
+        // ---- The same mint at a second address isn't added beside itself.
         const last = tabs[1]!;
         const addMint = async (url: string) => {
           await pressableIn(last.page);
@@ -396,12 +396,8 @@ describe.skipIf(!playwright)("the wallet's seed on its screen", () => {
         elsewhere = await sameMintAt(refusing);
         await addMint(elsewhere.url);
         const here = new URL(refusing.url).host;
-        await says("#ecash-error").filter({ hasText: `This mint uses the same keys as ${here}, so BitLogin can't tell them apart. Keep only the one you trust.` }).waitFor({ timeout: 60_000 });
-        expect((await says("#ecash-instead").textContent())?.trim()).toBe(`Remove ${here} and use this one`);
+        await says("#ecash-error").filter({ hasText: `This mint uses the same keys as ${here}, which is in your wallet already. BitLogin can't tell them apart, so it wasn't added.` }).waitFor({ timeout: 60_000 });
         if (SHOTS) await last.page.locator("#panel").screenshot({ path: join(SHOTS, "same-keys.png") });
-        await says("#ecash-instead").click();
-        await says("#ecash-error").filter({ hasText: `${here} still holds` }).waitFor({ timeout: 60_000 });
-        expect(await says("#ecash-instead").isVisible()).toBe(false);
 
         // ---- Two mints that can't be told apart: Restore names both, one press removes one, and the other is asked at once.
         const id = twins[0]!.keysetIds()[0]!;

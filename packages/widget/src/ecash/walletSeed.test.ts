@@ -574,6 +574,51 @@ describe("two mints in one wallet that can't be told apart", { timeout: 120_000 
     expect((await wallet.restore()).found).toBe(0);
   });
 
+  it.each([[0, "before the press"], [1, "while the mints are asked what they list"], [2, "just before any is asked"]] as const)("a mint another device adds meanwhile is asked nothing it wasn't compared for (after %s reads: %s)", async (reads, _when) => {
+    const { real, one, other, before } = await withSats(false);
+    const here = account({ from: one.seed });
+    const wallet = await bothIn(here.store, [real.url]);
+    const there = here.otherDevice().store;
+    await there.load();
+    const load = here.store.load;
+    let read = 0;
+    here.store.load = async () => {
+      if (read++ === reads) {
+        // Its change is the newer one, by the second a record is dated to.
+        await new Promise((over) => setTimeout(over, 2100));
+        await there.setMints([other.url, real.url]);
+        expect((await load()).mints).toEqual([other.url, real.url]);
+      }
+      return load();
+    };
+    const restored = await wallet.restore().catch((err: Error) => err.message);
+    here.store.load = load;
+    if (reads === 0) expect(restored).toMatchObject({ found: 0, mints: [{ mint: other.url, shares: "neither" }, { mint: real.url, shares: "neither" }] });
+    else expect(restored).toBe("A mint was just added to this wallet on another device, so no mint was asked yet. Press Restore again.");
+    expect([wallet.balance(), askedToRestore(real), other.shown]).toEqual([0, before, []]);
+    // The next press has both.
+    expect((await wallet.restore()).mints.map((m) => m.shares)).toEqual(["neither", "neither"]);
+    await wallet.removeMint(other.url);
+    expect((await wallet.restore()).found).toBe(14);
+  });
+
+  it("a silent mint with as many ids written down as are kept may list more: the others wait, and no trial is made beside it", async () => {
+    const { real, one } = await withSats(false);
+    const long = await mintWith();
+    const ids = Array.from({ length: 41 }, (_, i) => `01${i.toString(16).padStart(64, "0")}`);
+    for (const [count, waits] of [[39, undefined], [41, [long.url]]] as const) {
+      const here = account({ from: one.seed });
+      const wallet = await bothIn(here.store, [real.url, long.url]);
+      await here.store.noteLists!([{ mint: long.url, ids: ids.slice(0, count) }]);
+      await long.close();
+      expect((await wallet.restore()).waitsFor).toEqual(waits);
+      if (!waits) continue;
+      expect(wallet.balance()).toBe(0);
+      await add(wallet, real, 2);
+      expect(await wallet.tryMint(real.url)).toMatchObject({ outcome: "not-tried", why: expect.stringContaining("isn't answering") });
+    }
+  });
+
   it("the same keys at both, and one doesn't answer: it is compared by what was written down of it, newer ids too", async () => {
     const { real, one, other, before } = await withSats(false);
     const first = account({ from: one.seed });
@@ -589,19 +634,18 @@ describe("two mints in one wallet that can't be told apart", { timeout: 120_000 
     expect(askedToRestore(real)).toBe(before);
   });
 
-  it("a mint with the same keys as one already there isn't added beside it, and can take its place only once that one is empty", async () => {
+  it("a mint with the same keys as one already there isn't added beside it", async () => {
     const { real, wallet, other } = await withSats(false);
-    const why = { code: "same-keys", mint: real.url, message: `This mint uses the same keys as ${new URL(real.url).host}, so BitLogin can't tell them apart. Keep only the one you trust.` };
+    const why = { code: "same-keys", message: `This mint uses the same keys as ${new URL(real.url).host}, which is in your wallet already. BitLogin can't tell them apart, so it wasn't added.` };
     await expect(wallet.addMint(other.url)).rejects.toMatchObject(why);
-    await expect(wallet.addMint(other.url, real.url)).rejects.toThrow("still holds 17 sats of yours");
     expect(wallet.state().mints).toEqual([real.url]);
     // The mint itself, named again, is no other one.
     expect((await wallet.addMint(real.url)).mints).toEqual([real.url]);
     const empty = createEcashWallet(account().store, LOCKS);
     await empty.open();
     await empty.addMint(other.url);
-    await expect(empty.addMint(real.url)).rejects.toMatchObject({ code: "same-keys", mint: other.url });
-    expect((await empty.addMint(real.url, other.url)).mints).toEqual([real.url]);
+    await expect(empty.addMint(real.url)).rejects.toMatchObject({ code: "same-keys" });
+    expect(empty.state().mints).toEqual([other.url]);
   });
 
   it("what is held at one mint is never booked at another", async () => {

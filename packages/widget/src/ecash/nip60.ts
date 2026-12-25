@@ -123,7 +123,8 @@ export interface EcashLists {
   mint: string;
   ids: string[];
 }
-const LISTED_KEPT = 40;
+/** One with this many written down may list more: it counts as not wholly seen. */
+export const LISTED_KEPT = 40;
 /** What was seen of these mints, as one: each id once, the earliest first. */
 export function withLists(mints: readonly string[], ...lists: (readonly EcashLists[] | undefined)[]): EcashLists[] {
   const rows = lists.flatMap((l) => l ?? []);

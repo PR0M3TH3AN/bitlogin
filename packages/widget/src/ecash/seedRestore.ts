@@ -27,8 +27,8 @@ export interface RestoreDeps {
   seed: SeedWorker;
   /** The highest counter the wallet record names for each lane of a keyset, where it does. Restore needs no relay. */
   highest?: (keysetId: string) => Partial<Record<number, number>>;
-  /** Keysets not to ask this mint about. */
-  leave?: ReadonlySet<string>;
+  /** The only keysets to ask this mint about: any other it lists is left alone. */
+  only?: ReadonlySet<string>;
 }
 
 export interface Restored {
@@ -65,7 +65,7 @@ export async function restoreFromMint(deps: RestoreDeps): Promise<Restored> {
 
   for (const listed of keysets) {
     // Whether it is this mint's own, before the mint is asked anything about it: the worker says.
-    const own = !deps.leave?.has(listed.id) && (await deps.seed.blinded(listed.id, 1, 1).then(() => true, (err: unknown) => (isPartTaken(err) ? false : Promise.reject(err))));
+    const own = (!deps.only || deps.only.has(listed.id)) && (await deps.seed.blinded(listed.id, 1, 1).then(() => true, (err: unknown) => (isPartTaken(err) ? false : Promise.reject(err))));
     if (!own) {
       left.push(listed.id);
       continue;

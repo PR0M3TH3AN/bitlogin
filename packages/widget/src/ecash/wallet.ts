@@ -19,7 +19,7 @@
 import type { PaymentEnd } from "../pay/paidPart.js";
 import { paymentBegins } from "../paymentGate.js";
 import { isNetworkError } from "./seedRestore.js";
-import { cleanInvoice, cleanMint, sumProofs, type EcashProof, type EcashToken } from "./nip60.js";
+import { cleanInvoice, cleanMint, LISTED_KEPT, sumProofs, type EcashProof, type EcashToken } from "./nip60.js";
 import type { EcashRoll, EcashState } from "../worker/ecashStore.js";
 import type { SeedWorker } from "./seededMint.js";
 import type { BegunChange, EcashBegun } from "../worker/ecashBegun.js";
@@ -85,9 +85,7 @@ export class EcashError extends Error {
   constructor(
     /** "refused": the mint was asked, and says itself that it didn't take the payment (`neverTaken`). */
     readonly code: "no-wallet" | "not-enough" | "mint" | "not-paid" | "refused" | "bad-input" | "unsaved" | "signed-out" | "same-keys",
-    message: string,
-    /** "same-keys": the mint of this wallet that lists them already. */
-    readonly mint?: string
+    message: string
   ) {
     super(message);
     this.name = "EcashError";
@@ -234,12 +232,15 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     const there = balanceAt(mint);
     if (there > 0) throw new EcashError("bad-input", `${new URL(mint).host} still holds ${there.toLocaleString("en-US")} ${there === 1 ? "sat" : "sats"} of yours. Pay an invoice with them first, then remove it.`);
   };
-  /** The other mints of this wallet of which nothing is written down, once those that answer have been. */
-  async function unseenBeside(mint: string): Promise<string[]> {
-    const unseen = () => state.mints.filter((m) => m !== mint && !state.lists?.some((l) => l.mint === m));
-    if (!store.noteLists) return [];
-    await noteLists(unseen()).catch(() => {});
-    return unseen();
+  /** Whether all a mint lists may be more than what is written down of it. */
+  const notWhole = (mint: string): boolean => (state.lists?.find((l) => l.mint === mint)?.ids.length ?? LISTED_KEPT) >= LISTED_KEPT;
+  /** The other mints of this wallet that aren't wholly written down: what those that answer list now, and which don't answer. */
+  async function unseenBeside(mint: string): Promise<{ silent: string[]; now: { mint: string; ids: string[] }[] }> {
+    const said = { silent: [] as string[], now: [] as { mint: string; ids: string[] }[] };
+    if (!store.noteLists) return said;
+    for (const other of state.mints.filter((m) => m !== mint && notWhole(m))) await listedAt(other).then((ids) => said.now.push({ mint: other, ids }), () => said.silent.push(other));
+    await noteLists(said.now.map((l) => l.mint)).catch(() => {});
+    return said;
   }
 
   const now = options.now ?? (() => Date.now() / 1000);
@@ -744,8 +745,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     settled: (): number => settledSats,
     balances: (): { mint: string; sats: number }[] => [...new Set([...state.mints, ...state.tokens.map((token) => token.mint)])].map((mint) => ({ mint, sats: balanceAt(mint) })),
 
-    /** Add a mint to the wallet, once it has answered as one. Making the wallet, where there is none. `instead`: in place of this one. */
-    async addMint(input: string, instead?: string): Promise<EcashState> {
+    /** Add a mint to the wallet, once it has answered as one. Making the wallet, where there is none. */
+    async addMint(input: string): Promise<EcashState> {
       const mint = cleanMint(input);
       if (!mint) throw new EcashError("bad-input", "That is not a mint's address. It starts with https://.");
       try {
@@ -754,15 +755,14 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         throw mintError(err);
       }
       if (!state.mints.includes(mint)) {
-        // The same keys as another of its mints, as one mint at two addresses has: only one is kept, and the person says which.
+        // The same keys as another of its mints, as one mint at two addresses has: it isn't added beside it.
         const ids = await listedAt(mint).catch((): string[] => []);
-        for (const other of state.mints.filter((m) => m !== instead)) {
-          const theirs = state.lists?.find((l) => l.mint === other)?.ids ?? (await listedAt(other).catch((): string[] => []));
-          if (theirs.some((id) => ids.includes(id))) throw new EcashError("same-keys", `This mint uses the same keys as ${new URL(other).host}, so BitLogin can't tell them apart. Keep only the one you trust.`, other);
+        for (const other of state.mints) {
+          const theirs = [...(state.lists?.find((l) => l.mint === other)?.ids ?? []), ...(notWhole(other) ? await listedAt(other).catch((): string[] => []) : [])];
+          if (theirs.some((id) => ids.includes(id))) throw new EcashError("same-keys", `This mint uses the same keys as ${new URL(other).host}, which is in your wallet already. BitLogin can't tell them apart, so it wasn't added.`);
         }
       }
-      if (instead && instead !== mint) emptied(instead);
-      state = await store.setMints([...new Set([...state.mints.filter((m) => m !== instead), mint])]);
+      state = await store.setMints([...new Set([...state.mints, mint])]);
       await noteLists([mint]).catch(() => {});
       return state;
     },
@@ -865,7 +865,14 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       const { restoreFromMint } = await import("./seedRestore.js");
       const { isPartTaken, PARTS_UNREAD, RESTORE_UNREAD, RESTORE_WAITS } = await import("./seedLanes.js");
       const mints: { mint: string; sats: number; trouble?: string; skipped?: number; shares?: "neither" | "other" }[] = [];
+      // The newest record first: a mint another device added is compared too.
+      state = await store.load();
       // The mints compared before any is asked (`whoseKeysets`). One that doesn't answer now isn't asked in this restore either.
+      const compared = state.mints;
+      /** One that came in meanwhile was compared with none of them: nobody is asked, and the next press takes it in. */
+      const cameIn = (): void => {
+        if (state.mints.some((mint) => !compared.includes(mint))) throw new EcashError("mint", "A mint was just added to this wallet on another device, so no mint was asked yet. Press Restore again.");
+      };
       await noteLists(state.mints).catch(() => {});
       const silent = new Map<string, string>();
       const lists = await Promise.all(state.mints.map(async (mint) => ({ mint, ids: await listedAt(mint).catch((err: unknown) => (silent.set(mint, (err as Error)?.message || "no answer"), [])) })));
@@ -875,11 +882,12 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         const known = await store.load();
         if (known.offline) throw new EcashError("mint", RESTORE_WAITS);
         state = known;
+        cameIn();
       }
       const is = await whose(now);
-      // Silent, and nothing is known of it: the others' keysets wait, unless the person goes on without it. One this
+      // Silent, and not wholly written down: the others' keysets wait, unless the person goes on without it. One this
       // account has tried at that very mint is asked about as before.
-      const unknown = how.without ? [] : [...silent.keys()].filter((mint) => !state.lists?.some((l) => l.mint === mint));
+      const unknown = how.without ? [] : [...silent.keys()].filter((mint) => state.mints.includes(mint) && notWhole(mint));
       const tried = (mint: string, id: string): boolean => (state.trials ?? []).some((t) => t.mint === mint && t.keysetId === id);
       const waits = (mint: string, id: string): boolean => unknown.length > 0 && is(mint, id) === "own" && !tried(mint, id);
       const asks = now.flatMap(({ mint, ids }) => ids.filter((id) => is(mint, id) === "own" && !waits(mint, id)));
@@ -891,9 +899,10 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           throw (err as { code?: string })?.code === PARTS_UNREAD ? new EcashError("mint", RESTORE_UNREAD) : err;
         }
         state = await store.load();
+        cameIn();
       }
       const waiting = now.some(({ mint, ids }) => ids.some((id) => waits(mint, id)));
-      for (const mint of state.mints) {
+      for (const mint of compared.filter((one) => state.mints.includes(one))) {
         if (silent.has(mint)) {
           mints.push({ mint, sats: 0, trouble: silent.get(mint)! });
           continue;
@@ -915,14 +924,14 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
             known.set(k.id, lanes);
           }
           const mine = now.find((l) => l.mint === mint)?.ids ?? [];
-          const leave = new Set(mine.filter((id) => is(mint, id) !== "own" || waits(mint, id)));
-          const restored = await restoreFromMint({ wallet, seed: parts, leave, highest: (id) => known.get(id) ?? {} });
+          const only = new Set(mine.filter((id) => is(mint, id) === "own" && !waits(mint, id)));
+          const restored = await restoreFromMint({ wallet, seed: parts, only, highest: (id) => known.get(id) ?? {} });
           // Held already, here or at another mint: never booked a second time.
           const held = new Set(state.tokens.flatMap((token) => token.proofs.map((p) => p.secret)));
           const fresh = plain(restored.proofs).filter((p) => !held.has(p.secret));
           const heldHere = new Set(proofsAt(mint).map((p) => p.secret));
           const elsewhere = restored.proofs.some((p) => held.has(p.secret) && !heldHere.has(p.secret));
-          const kept = restored.left.filter((id) => !waits(mint, id));
+          const kept = restored.left.filter((id) => mine.includes(id) && !waits(mint, id));
           if (fresh.length) state = await store.roll({ ...account, destroy: [], keep: [{ mint, proofs: fresh }], history: { direction: "in", amount: sumProofs(fresh) } });
           // This browser's own lane in each keyset, past what the mint has signed in it: the worker moves it, under its
           // lock, never back and never to another lane.
@@ -986,6 +995,11 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       if (!state.mints.includes(mint)) throw new EcashError("no-wallet", "That mint is not in this wallet.");
       if (balanceAt(mint) < 1) throw new EcashError("not-enough", "The trial needs 1 sat at this mint. Add some first.");
       const { of } = state;
+      // The newest record: a mint another device added is compared with this one too.
+      const newest = await store.load();
+      if (newest.of !== of) throw new EcashError("signed-out", "Another account is signed in now.");
+      state = newest;
+      if (!state.mints.includes(mint)) throw new EcashError("no-wallet", "That mint is not in this wallet.");
       const { tryMint } = await import("./mintTrial.js");
       let wallet: CashuWallet;
       try {
@@ -997,9 +1011,9 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         if (lacks) return { outcome: "not-tried", why: "This mint doesn't say it can restore what it signed and prove it, so it can't be restored from.", cost: 0 };
         // Your key isn't used for this keyset: said before anything is split for the trial.
         // So is one that can't be compared yet, because another mint of this wallet was never seen and doesn't answer.
-        const unseen = await unseenBeside(mint);
-        if (unseen.length) return { outcome: "not-tried", why: `${new URL(unseen[0]!).host} isn't answering, so BitLogin can't check this mint against it. Try again once it answers.`, cost: 0 };
-        if ((await seed.shared(wallet.keysetId)) || (await whose([{ mint, ids: [wallet.keysetId] }]))(mint, wallet.keysetId) !== "own") return { outcome: "not-tried", why: (await import("./seedLanes.js")).SHARES_PART, cost: 0 };
+        const beside = await unseenBeside(mint);
+        if (beside.silent.length) return { outcome: "not-tried", why: `${new URL(beside.silent[0]!).host} isn't answering, so BitLogin can't check this mint against it. Try again once it answers.`, cost: 0 };
+        if ((await seed.shared(wallet.keysetId)) || (await whose([...beside.now, { mint, ids: [wallet.keysetId] }]))(mint, wallet.keysetId) !== "own") return { outcome: "not-tried", why: (await import("./seedLanes.js")).SHARES_PART, cost: 0 };
         // Charging for a swap would make the trial cost more than a sat: not tried, and nothing split for it.
         if (Number(wallet.getFeesForKeyset(1, wallet.keysetId)) > 0) return { outcome: "not-tried", why: "This mint charges for each swap, so it can't be tried for one sat.", cost: 0 };
         // A 1-sat proof to try with: split one off where none is held, and keep the split at once.

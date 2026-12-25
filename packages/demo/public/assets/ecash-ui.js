@@ -64,7 +64,6 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
   const error = (text) => {
     $("ecash-error").textContent = text || "";
     $("ecash-error").hidden = !text;
-    $("ecash-instead").hidden = true;
   };
   let current = "loading";
   /** The screens that lead back to a purchase in one press. */
@@ -673,22 +672,17 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
   $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish({ declined: true }) : home());
 
   /** Add a mint, once it has answered as one, and go on to what the person came for. */
-  const useMint = async (address, controls, instead) => {
+  const useMint = async (address, controls) => {
     for (const el of controls) el.disabled = true;
     error("");
     try {
-      await wallet.addMint(address, instead);
+      await wallet.addMint(address);
       $("ecash-mint").value = "";
       await carryOn();
       // What the new mint can be (seeded, relay-kept, or never restorable), learned behind the screen as at opening.
       if (!request) void learnSeeded().catch(() => {});
     } catch (err) {
       fail(err);
-      if (err?.code === "same-keys" && err.mint) {
-        $("ecash-instead").textContent = `Remove ${host(err.mint)} and use this one`;
-        $("ecash-instead").onclick = () => void useMint(address, controls, err.mint);
-        $("ecash-instead").hidden = false;
-      }
     } finally {
       for (const el of controls) el.disabled = false;
     }

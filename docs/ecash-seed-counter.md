@@ -145,7 +145,9 @@ told apart, neither is asked until the person removes one, and a mint
 with the same keys as one already there isn't added beside it. What each
 mint lists is written down with the wallet, so a mint that doesn't
 answer is still compared. Where nothing was written down of it, the
-others wait, and the person can go on without it.
+others wait, and the person can go on without it. A mint that another
+device adds during a restore is compared at the next press, and no mint
+is asked before that.
 
 ### 4. A mint is used with the seed only once it is shown to refuse outputs it has signed before
 
