@@ -52,6 +52,10 @@ const SITE = "https://notes.example.org";
 const SET = { name: "Notes", sign: [1, 4, 13, 10000, 30000, 30078], read: [4, 13, 10000, 30000, 30078], appData: ["notes-app/"] };
 const own = (content: string) => ({ kind: 30078, tags: [["d", "notes-app/x"]], content });
 
+/** An invoice to add sats with, as BitLogin writes it down; and what a mint is about to be asked for. */
+const ADDING = JSON.stringify({ mint: "https://mint.example", quote: "q1", amount: 1000, invoice: "lnbc1", at: 5 });
+const STARTED = JSON.stringify({ id: "b1", mint: "https://mint.example", at: 5, outputs: [] });
+
 describe("a sealed text in a note a site has signed", () => {
   beforeEach(() => void vi.unstubAllGlobals());
   afterEach(() => void vi.unstubAllGlobals());
@@ -195,7 +199,7 @@ describe("a sealed text in a note a site has signed", () => {
   it("is never opened where it is one of BitLogin's own records, also in a note signed before this", async () => {
     const app = await workerFor(SITE, { ...SET, read: [...SET.read, 17375], sign: [...SET.sign, 17375] });
     const me = app.me.getPublicKey();
-    const records = [JSON.stringify([["privkey", "a".repeat(64)], ["mint", "https://mint.example"]]), JSON.stringify({ mint: "https://mint.example", unit: "sat", proofs: [] }), JSON.stringify({ v: 1, folder: { files: [] } })];
+    const records = [JSON.stringify([["privkey", "a".repeat(64)], ["mint", "https://mint.example"]]), JSON.stringify({ mint: "https://mint.example", unit: "sat", proofs: [] }), JSON.stringify({ v: 1, folder: { files: [] } }), ADDING, STARTED];
     for (const record of records) {
       for (const sealed of [app.me.nip44Encrypt(me, record), app.me.nip04Encrypt(me, record), app.me.sealFor("https://other.example", me, record)]) {
         for (const note of [own(sealed), { ...own(sealed), tags: [["d", "notes-app/x"], ["p", "c".repeat(64)]] }, { kind: 13, tags: [], content: sealed }, { kind: 10000, tags: [], content: sealed }]) {
@@ -207,6 +211,15 @@ describe("a sealed text in a note a site has signed", () => {
     }
     // The wallet's own kind, for a set that names it, as before.
     expect(await app.open(app.me.signEvent({ kind: 17375, created_at: 5, tags: [], content: app.me.nip44Encrypt(me, records[0]!) }))).toBe(records[0]);
+  });
+
+  it("a record of sats being added opens only in its own kind, for a set that names that kind", async () => {
+    const without = await workerFor(SITE, SET);
+    const at = (me: NostrSigner, kind: number) => me.signEvent({ kind, created_at: 5, tags: kind === 30078 ? [["d", "notes-app/x"]] : [], content: me.nip44Encrypt(me.getPublicKey(), ADDING) });
+    expect(await without.open(at(without.me, 7374))).toBeNull();
+    const naming = await workerFor(SITE, { ...SET, read: [...SET.read, 7374] });
+    expect(await naming.open(at(naming.me, 30078))).toBeNull();
+    expect(await naming.open(at(naming.me, 7374))).toBe(ADDING);
   });
 
   it("isn't put to the person either, on BitLogin's own page", async () => {

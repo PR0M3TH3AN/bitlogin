@@ -672,7 +672,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await own.locator('#ecash-mint-form button[type="submit"]').click();
       await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
       await asksFor(own, 1000);
-      await own.getByText("You can leave this page. The sats arrive when you come back.").waitFor();
+      // Only this browser knows of the invoice: said before they leave.
+      await own.getByText("You can leave this page. Once it's paid, open your BitLogin wallet in this browser again, and the sats arrive. Only this browser can collect them, so don't clear its data before then. In a private window, keep this page open.").waitFor();
       if (SHOTS) await own.screenshot({ path: join(SHOTS, "invoice-leave.png") });
       await own.close();
       mint.payAllFunding();

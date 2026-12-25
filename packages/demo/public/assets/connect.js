@@ -1071,6 +1071,7 @@ const askStanding = (what) => {
  * kind it is and when it was made, and the signer opens it on the yes.
  */
 const UNSEAL_WORDS = {
+  7374: ["Open a record of sats being added?", "Anyone who reads it can collect those sats once they are paid for."],
   7375: ["Open your ecash tokens?", "These are tokens you hold. Anyone who reads them can spend them."],
   7376: ["Open your ecash wallet's history?", "This is what your wallet received and spent, and when."],
   17375: ["Open your ecash wallet?", "This holds your wallet's own key and the mints it uses. Anyone who reads it can take what the wallet receives."]

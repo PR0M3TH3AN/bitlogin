@@ -748,8 +748,8 @@ export type Asked =
    */
   | { what: "unseal"; kind: number; created: number };
 
-/** The NIP-60 records whose opening asks each time, for a BitBlocks app (NA9): ecash proofs, their history, the wallet. */
-export const MONEY_RECORD_KINDS: readonly number[] = [7375, 7376, 17375];
+/** The NIP-60 records whose opening asks each time, for a BitBlocks app (NA9): sats being added, ecash proofs, their history, the wallet. */
+export const MONEY_RECORD_KINDS: readonly number[] = [7374, 7375, 7376, 17375];
 
 /** The longest text a purchase may deliver to a site (a key for a sealed world, say). */
 export const DELIVERY_MOST = 20_000;

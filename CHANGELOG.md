@@ -17,6 +17,12 @@ would plausibly want. Newest first.
 - `/connect/#files-largest` opens Files with every file in one list, the largest first.
 - The messages are in docs/own-files.md. A site not on the list has nothing to change.
 
+## Unreleased · A record of sats being added is opened like the wallet's others
+
+- BitLogin asks each time before a site may open a record of sats being added (kind 7374), as it does for the wallet's other
+  records. An application whose Allow names that kind reads it there, and the Allow now says so in words.
+- "Add sats" says that the sats arrive in the browser the invoice was made in.
+
 ## Unreleased · A question asked too often says so
 
 - A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and

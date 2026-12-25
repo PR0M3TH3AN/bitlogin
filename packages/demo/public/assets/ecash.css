@@ -36,6 +36,10 @@
 
 .ecash-qr { width: min(15rem, 100%); margin: .8rem 0; padding: .5rem; background: #fff; border-radius: 12px; }
 .ecash-qr svg { display: block; width: 100%; height: auto; }
+/* Right below the code, before the buttons that lead away. The code stays whole on a low screen. */
+#ecash-invoice > p:first-child { margin-bottom: .6rem; }
+.ecash-keep { margin: 0; font-size: .9rem; line-height: 1.45; }
+@media (max-height: 700px) { .ecash-qr { width: min(13rem, 100%); margin: .6rem 0; } }
 .ecash-code { font: .78rem/1.45 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; max-height: 4.4em; overflow: hidden; }
 .ecash-waiting { display: flex; align-items: center; gap: .55rem; margin-top: .9rem; color: var(--muted); }
 .ecash-waiting::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: var(--brass); animation: ecash-wait 1.4s ease-in-out infinite; }

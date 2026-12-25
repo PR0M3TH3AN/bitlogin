@@ -376,8 +376,9 @@
         <button class="btn primary" type="submit">Make a Lightning invoice</button>
       </form>
       <div id="ecash-invoice" hidden>
-        <p>Pay this from any Lightning wallet. The sats arrive here as soon as it is paid. You can leave this page. The sats arrive when you come back.</p>
+        <p>Pay this from any Lightning wallet.</p>
         <div id="ecash-qr" class="ecash-qr"></div>
+        <p class="ecash-plain ecash-keep">You can leave this page. Once it's paid, open your BitLogin wallet in this browser again, and the sats arrive. Only this browser can collect them, so don't clear its data before then. In a private window, keep this page open.</p>
         <p id="ecash-invoice-text" class="ecash-code"></p>
         <a id="ecash-invoice-open" class="btn primary" hidden>Open a wallet app</a>
         <button id="ecash-invoice-copy" class="btn secondary" type="button">Copy invoice</button>
