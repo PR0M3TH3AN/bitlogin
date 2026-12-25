@@ -10,7 +10,7 @@
  * switching accounts wait for every line, and hold every line until they are done.
  */
 export const LANE: Record<string, string> = {
-  ecashLoad: "ecash", ecashSetMints: "ecash", ecashRoll: "ecash", ecashKeepTrial: "ecash",
+  ecashLoad: "ecash", ecashSetMints: "ecash", ecashRoll: "ecash", ecashKeepTrial: "ecash", ecashNoteLists: "ecash",
   // Written before a mint is asked, in this browser alone: never behind a read of relays.
   ecashBegun: "ecashBegun", ecashFunding: "ecashBegun",
   // The seed's outputs and this browser's lanes (docs/ecash-seed-counter.md): no relay, no wait behind a wallet read.

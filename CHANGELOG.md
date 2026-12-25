@@ -6,6 +6,10 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Restoring compares the mints in your wallet first
+
+- Restoring compares the mints in your wallet first (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
+
 ## Unreleased · "Add sats" knows what a purchase is missing
 
 - A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,

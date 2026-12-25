@@ -108,9 +108,9 @@ import { lightningAddressOfProfile } from "../pay/lightning.js";
 import { cleanCoordinate, sellerOf, UNLOCK_SERVICES } from "../pay/listing.js";
 import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave } from "./driveStore.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
-import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
+import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
-import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
+import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeWindowGuestKey } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
@@ -5020,7 +5020,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const p = payload as { keysetId?: unknown; lane?: unknown; amounts?: unknown; next?: unknown; keyset?: unknown };
       // The owner's press (the fourth review's 2): the keys checked against the id, then pinned in place of the pin.
       if (action === "ecashRepin") return await repinKeyset(deps, p.keysetId, p.keyset);
-      if (action === "ecashLaneGet") return { state: await seedLane(deps, p.keysetId) };
+      if (action === "ecashLaneGet") return { state: await seedLane(deps, p.keysetId), shared: await seedShared(deps, p.keysetId).catch(() => false) };
       if (action === "ecashDraw") return { state: await drawLane(deps, p.keysetId, p.lane) };
       if (action === "ecashReserve") return await reserveOutputs(deps, p.keysetId, p.amounts, p.keyset);
       if (action === "ecashForward") return { state: await forwardLane(deps, p.keysetId, p.next) };
@@ -5070,6 +5070,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ecashLoad":
     case "ecashSetMints":
     case "ecashKeepTrial":
+    case "ecashNoteLists":
     case "ecashRoll": {
       // Signed out here by clearing, with sats already in hand from a mint: those are kept, and only those.
       if ((!session.signer || leaving()) && keepOnly && action === "ecashRoll") return keepAfterClearing(payload);
@@ -5102,6 +5103,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const deps = { signer, store, relays: pool };
         if (action === "ecashLoad") return await loadEcash(deps);
         if (action === "ecashSetMints") return await setEcashMints({ ...deps, newKey: () => bytesToHex(generatePrivateKey()) }, (payload as { mints?: unknown }).mints);
+        if (action === "ecashNoteLists") return await noteEcashLists(deps, (payload as { seen?: unknown }).seen);
         if (action === "ecashKeepTrial") return await keepEcashTrial(deps, (payload as { trial?: unknown }).trial);
         // The page is told once the new proofs are sealed here, for that call alone: "Added" is true from then on.
         // VR way: a line of history made in a world's frame names that world, as the browser named it; any other says
@@ -5281,7 +5283,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial", "ecashNoteLists",
   "ecashPeek", "ecashBegun", "ecashFunding", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",

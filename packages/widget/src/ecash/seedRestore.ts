@@ -13,7 +13,7 @@
  * is made at one of them.
  */
 import { Amount, CheckStateEnum, type Proof, type Wallet } from "@cashu/cashu-ts";
-import { LANES, laneEnd, laneStart, TRIAL_FROM, TRIAL_TO } from "./seedLanes.js";
+import { isPartTaken, LANES, laneEnd, laneStart, TRIAL_FROM, TRIAL_TO } from "./seedLanes.js";
 import { keysetGiven, type SeedWorker } from "./seededMint.js";
 import type { FoundAt } from "../worker/ecashSeed.js";
 
@@ -27,6 +27,8 @@ export interface RestoreDeps {
   seed: SeedWorker;
   /** The highest counter the wallet record names for each lane of a keyset, where it does. Restore needs no relay. */
   highest?: (keysetId: string) => Partial<Record<number, number>>;
+  /** Keysets not to ask about: they share a part of the seed with another mint's. */
+  leave?: ReadonlySet<string>;
 }
 
 export interface Restored {
@@ -40,6 +42,8 @@ export interface Restored {
   keysets: string[];
   /** Signatures the mint gave no proof for (DLEQ): left, not restored (the third review: one of them no longer stops the rest). */
   skipped: number;
+  /** Keysets left alone, because another keyset has the same part of the seed: nothing was asked about them. */
+  left: string[];
 }
 
 /** What a mint that doesn't prove its signatures is told, and why restore isn't offered there. */
@@ -57,8 +61,15 @@ export async function restoreFromMint(deps: RestoreDeps): Promise<Restored> {
   const next: Record<string, Record<number, number>> = {};
   let asked = 0;
   let skipped = 0;
+  const left: string[] = [];
 
   for (const listed of keysets) {
+    // Whether its part of the seed is its own, before the mint is asked anything about it: the worker says.
+    const own = !deps.leave?.has(listed.id) && (await deps.seed.blinded(listed.id, 1, 1).then(() => true, (err: unknown) => (isPartTaken(err) ? false : Promise.reject(err))));
+    if (!own) {
+      left.push(listed.id);
+      continue;
+    }
     const keyset = await wallet.keyChain.ensureKeysetKeys(listed.id);
     const id = keyset.id;
     const found: FoundAt[] = [];
@@ -111,7 +122,7 @@ export async function restoreFromMint(deps: RestoreDeps): Promise<Restored> {
   // kept-alive connection. Only a network error; a mint's own refusal is its answer.
   const check = () => wallet.checkProofsStates(proofs);
   const states = proofs.length ? await check().catch((err: unknown) => (isNetworkError(err) ? check() : Promise.reject(err))) : [];
-  return { proofs: proofs.filter((_, i) => states[i]?.state !== CheckStateEnum.SPENT), next, asked, keysets: keysets.map((k) => k.id), skipped };
+  return { proofs: proofs.filter((_, i) => states[i]?.state !== CheckStateEnum.SPENT), next, asked, keysets: keysets.map((k) => k.id).filter((id) => !left.includes(id)), skipped, left };
 }
 
 /** A request that never got an answer from the mint: a dropped or reset connection, not a mint's refusal. */

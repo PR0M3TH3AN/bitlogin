@@ -927,7 +927,7 @@ export type WorkerActionMap = {
    * The wallet's seed (docs/ecash-seed-counter.md, rule 7). The worker keeps the seed and the counters: an output's
    * secret is handed over only for counters it reserves itself, for one operation (the review's finding 3).
    */
-  ecashLaneGet: [{ keysetId: string }, { state: LaneState | null }];
+  ecashLaneGet: [{ keysetId: string }, { state: LaneState | null; shared: boolean }];
   /** Take a lane the mint shows as empty, where this browser has none; the lane kept is returned. */
   ecashDraw: [{ keysetId: string; lane: number }, { state: LaneState }];
   /** Outputs for one operation, at counters reserved from this browser's lane and written down first. */
@@ -942,6 +942,8 @@ export type WorkerActionMap = {
   ecashTrialOutput: [{ keysetId: string; keyset: KeysetGiven }, { output: SeededOutput }];
   ecashRepin: [{ keysetId: string; keyset: KeysetGiven }, { hash: string; at: number }];
   /** Keep a mint keyset's trial with the wallet record (docs/ecash-seed-counter.md, rule 4). */
+  /** The older keysets its mints were seen to list, written down for a later restore. */
+  ecashNoteLists: [{ seen: { mint: string; ids: string[] }[] }, EcashState];
   ecashKeepTrial: [{ trial: { mint: string; keysetId: string; outcome: "passed" | "failed" } }, EcashState];
   ecashRoll: [EcashRoll, EcashState];
   /** What a payment is about to ask a mint to make, written down first (ecashBegun.ts). */

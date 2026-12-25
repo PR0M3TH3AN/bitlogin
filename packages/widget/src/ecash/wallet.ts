@@ -43,6 +43,8 @@ export interface EcashStore {
   funding?(change: FundingChange): Promise<EcashFunding[]>;
   /** Where a payment's new proofs are written down before a mint is asked for them. Absent: as before it existed. */
   begun?(change: BegunChange): Promise<EcashBegun[]>;
+  /** Write down which older keysets these mints list, for a later restore. Absent: only what they say then is compared. */
+  noteLists?(seen: { mint: string; ids: string[] }[]): Promise<EcashState>;
   keepTrial?(trial: { mint: string; keysetId: string; outcome: "passed" | "failed" }): Promise<EcashState>;
 }
 
@@ -199,6 +201,29 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
     const used = [...new Set((state.counters ?? []).filter((c) => c.keysetId === wallet.keysetId).map((c) => c.lane))];
     return createSeededMint({ wallet, seed: parts, used });
   }
+
+  /** The keysets in sats a mint lists now. */
+  const listedAt = async (mint: string): Promise<string[]> => (await at(mint)).keyChain.getKeysets().filter((k) => k.unit === "sat").map((k) => k.id);
+  /** What these mints list is written down where it is new, so that one which doesn't answer later is still compared. */
+  async function noteLists(mints: readonly string[]): Promise<void> {
+    if (!store.noteLists) return;
+    const { seedPart } = await import("./seedLanes.js");
+    const { of } = state;
+    const seen: { mint: string; ids: string[] }[] = [];
+    for (const mint of mints) {
+      const ids = await listedAt(mint).catch(() => null);
+      if (!ids) continue;
+      const short = ids.filter((id) => seedPart(id) !== null);
+      const had = state.lists?.find((l) => l.mint === mint);
+      if (!had || short.some((id) => !had.ids.includes(id))) seen.push({ mint, ids: short });
+    }
+    if (seen.length === 0) return;
+    const noted = await store.noteLists(seen);
+    if (noted.of === of && state.of === of) state = { ...state, ...(noted.lists ? { lists: noted.lists } : {}) };
+  }
+  /** Whether a keyset comes to the same part of the seed as one that another of this wallet's mints lists. */
+  const listedElsewhere = async (mint: string, keysetId: string): Promise<boolean> =>
+    (await import("./seedLanes.js")).sharedParts([keysetId, ...(state.lists ?? []).filter((l) => l.mint !== mint).flatMap((l) => l.ids)]).has(keysetId);
 
   const now = options.now ?? (() => Date.now() / 1000);
   const heldName = (id: string) => `bitlogin:ecash-begun:${id}`;
@@ -481,9 +506,10 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         } catch (err) {
           // No lane to be had, or no lock in the worker: nothing was asked of the mint yet, so it is added as before.
           // Or keys that aren't the pinned ones: refused before the mint was asked to sign, so added as before too.
+          // Or a keyset the seed isn't used for (worker/ecashLanes.ts, takePart): refused before anything was made for it.
           const code = (err as { code?: string })?.code;
           if (code === "pin-mismatch") keysChanged.add(funding.mint);
-          if (code !== "no-lane" && code !== "no-seed-here" && code !== "pin-mismatch") throw err;
+          if (code !== "no-lane" && code !== "no-seed-here" && code !== "pin-mismatch" && code !== "part-taken" && code !== "parts-unread") throw err;
         }
       }
       const keep = async (made: Parameters<typeof plain>[0], account: { of?: string }) => {
@@ -709,6 +735,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         throw mintError(err);
       }
       state = await store.setMints([...new Set([...state.mints, mint])]);
+      await noteLists([mint]).catch(() => {});
       return state;
     },
     async removeMint(mint: string): Promise<EcashState> {
@@ -797,14 +824,53 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
      * and this browser's lane moves forward past what was found in it, by the worker, under its lock. Nothing is spent.
      * A mint that can't be reached, or can't restore, is named and left as it is.
      */
-    async restore(): Promise<{ found: number; mints: { mint: string; sats: number; trouble?: string; skipped?: number }[] }> {
+    async restore(how: { without?: boolean } = {}): Promise<{
+      found: number;
+      mints: { mint: string; sats: number; trouble?: string; skipped?: number; shares?: "neither" | "other" }[];
+      /** Mints that didn't answer and whose keysets were never written down: others' older keysets wait for them. */
+      waitsFor?: string[];
+    }> {
       const parts = seedParts();
       if (!parts) throw new EcashError("no-wallet", "This wallet can't use a seed here.");
       // Another account may be signed in before the last mint has answered: what is found is this one's.
       const account = forAccount(state.of);
       const { restoreFromMint } = await import("./seedRestore.js");
-      const mints: { mint: string; sats: number; trouble?: string; skipped?: number }[] = [];
+      const { isPartTaken, PARTS_UNREAD, RESTORE_UNREAD, RESTORE_WAITS, seedPart, sharedParts } = await import("./seedLanes.js");
+      const mints: { mint: string; sats: number; trouble?: string; skipped?: number; shares?: "neither" | "other" }[] = [];
+      // Every mint's keysets side by side before any is asked: where two of them share a part of the seed, only one this
+      // account has used is asked about. Otherwise the first in the list would be, whichever that is.
+      // One that doesn't answer now isn't compared, so it isn't asked in this restore either.
+      await noteLists(state.mints).catch(() => {});
+      const silent = new Map<string, string>();
+      const listed = (await Promise.all(state.mints.map((mint) => listedAt(mint).catch((err: unknown) => (silent.set(mint, (err as Error)?.message || "no answer"), []))))).flat();
+      const short = listed.filter((id) => seedPart(id) !== null);
+      if (short.length) {
+        // The newest record, with what other devices used: read now, and no mint is asked where no relay answers.
+        const known = await store.load();
+        if (known.offline) throw new EcashError("mint", RESTORE_WAITS);
+        state = known;
+      }
+      const used = new Set([...(state.counters ?? []), ...(state.trials ?? [])].map((c) => c.keysetId));
+      const noted = (state.lists ?? []).filter((l) => state.mints.includes(l.mint));
+      const leave = new Set([...sharedParts([...listed, ...used, ...noted.flatMap((l) => l.ids)])].filter((id) => !used.has(id)));
+      // Silent, and nothing is known of it: the others' older keysets wait, unless the person goes on without it. Those
+      // this account has used already are asked about as before.
+      const unknown = how.without ? [] : [...silent.keys()].filter((mint) => !noted.some((l) => l.mint === mint));
+      const waits = new Set(unknown.length ? short.filter((id) => !used.has(id) && !leave.has(id)) : []);
+      if (short.length) {
+        // Taken for them first, and on the record before any mint is asked, so another device knows too.
+        try {
+          for (const id of short.filter((one) => !leave.has(one) && !waits.has(one))) await parts.blinded(id, 1, 1).catch((err: unknown) => (isPartTaken(err) ? [] : Promise.reject(err)));
+        } catch (err) {
+          throw (err as { code?: string })?.code === PARTS_UNREAD ? new EcashError("mint", RESTORE_UNREAD) : err;
+        }
+        state = await store.load();
+      }
       for (const mint of state.mints) {
+        if (silent.has(mint)) {
+          mints.push({ mint, sats: 0, trouble: silent.get(mint)! });
+          continue;
+        }
         try {
           const wallet = await at(mint);
           // How far each lane went, as the wallet record says, and as this browser's own lane says.
@@ -821,7 +887,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
             lanes[mine.lane] = Math.max(lanes[mine.lane] ?? 0, mine.next - 1);
             known.set(k.id, lanes);
           }
-          const restored = await restoreFromMint({ wallet, seed: parts, highest: (id) => known.get(id) ?? {} });
+          const restored = await restoreFromMint({ wallet, seed: parts, leave: new Set([...leave, ...waits]), highest: (id) => known.get(id) ?? {} });
           const held = new Set(proofsAt(mint).map((p) => p.secret));
           const fresh = plain(restored.proofs).filter((p) => !held.has(p.secret));
           if (fresh.length) state = await store.roll({ ...account, destroy: [], keep: [{ mint, proofs: fresh }], history: { direction: "in", amount: sumProofs(fresh) } });
@@ -832,13 +898,15 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
             const past = mine ? lanes[mine.lane] : undefined;
             if (mine && past !== undefined && past > mine.next) await parts.forward(id, past);
           }
-          mints.push({ mint, sats: sumProofs(fresh), ...(restored.skipped ? { skipped: restored.skipped } : {}) });
+          mints.push({ mint, sats: sumProofs(fresh), ...(restored.skipped ? { skipped: restored.skipped } : {}), ...(restored.left.some((id) => !waits.has(id)) ? { shares: restored.left.some((id) => leave.has(id)) ? ("neither" as const) : ("other" as const) } : {}) });
         } catch (err) {
           mints.push({ mint, sats: 0, trouble: (err as Error)?.message || "no answer" });
         }
       }
-      return { found: mints.reduce((n, m) => n + m.sats, 0), mints };
+      return { found: mints.reduce((n, m) => n + m.sats, 0), mints, ...(waits.size ? { waitsFor: unknown } : {}) };
     },
+    /** Write down what this wallet's mints list, once they answer: behind the balance, and only where it is new. */
+    noteMints: (): Promise<void> => noteLists(state.mints),
     /**
      * Whether a mint says it restores what it signed and proves it (NUT-09, NUT-12; NUT-13 is the wallet's own): only such a mint can be
      * tried, or restored from. Asks the mint's info, nothing else.
@@ -852,11 +920,24 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         return false;
       }
     },
+    /** Whether the seed is kept from a mint's current keyset because another mint's has its part: named before sats are added. */
+    async seedSharedAt(mint: string): Promise<boolean> {
+      const parts = seedParts();
+      if (!parts) return false;
+      try {
+        const { keysetId } = await at(mint);
+        return (await parts.shared(keysetId)) || (!passed(mint, keysetId) && (await listedElsewhere(mint, keysetId)));
+      } catch {
+        return false;
+      }
+    },
     /** Whether a mint's current keyset is one the seed is used for (rule 4), as the screen names it. */
     async seededMint(mint: string): Promise<boolean> {
-      if (!seedParts()) return false;
+      const parts = seedParts();
+      if (!parts) return false;
       try {
-        return passed(mint, (await at(mint)).keysetId);
+        const { keysetId } = await at(mint);
+        return passed(mint, keysetId) && !(await parts.shared(keysetId));
       } catch {
         return false;
       }
@@ -881,6 +962,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         const info = (await wallet.mint.getInfo()) as unknown as { nuts?: Record<string, { supported?: boolean; disabled?: boolean } | undefined> };
         const lacks = [9, 12].some((n) => !info.nuts?.[String(n)] || info.nuts[String(n)]!.supported === false || info.nuts[String(n)]!.disabled === true);
         if (lacks) return { outcome: "not-tried", why: "This mint doesn't say it can restore what it signed and prove it, so it can't be restored from.", cost: 0 };
+        // Your key isn't used for this keyset: said before anything is split for the trial.
+        if ((await seed.shared(wallet.keysetId)) || (await listedElsewhere(mint, wallet.keysetId))) return { outcome: "not-tried", why: (await import("./seedLanes.js")).SHARES_PART, cost: 0 };
         // Charging for a swap would make the trial cost more than a sat: not tried, and nothing split for it.
         if (Number(wallet.getFeesForKeyset(1, wallet.keysetId)) > 0) return { outcome: "not-tried", why: "This mint charges for each swap, so it can't be tried for one sat.", cost: 0 };
         // A 1-sat proof to try with: split one off where none is held, and keep the split at once.
@@ -919,6 +1002,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           }
         });
       } catch (err) {
+        // Refused by the worker before the trial's output was made: the mint was asked nothing, the sat is held.
+        if ((err as { code?: string })?.code === "part-taken") return { outcome: "not-tried", why: (await import("./seedLanes.js")).SHARES_PART, cost: 0 };
         // Where it stopped is unknown from here: the mint is asked what is spent, and nothing is dropped on a guess.
         await reconcile();
         if (err instanceof EcashError) throw err;

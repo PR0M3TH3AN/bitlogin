@@ -5,7 +5,7 @@
  */
 import type { NostrSigner } from "@bitlogin/core/account";
 import type { KeyValueStore } from "@bitlogin/core/storage";
-import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, type Lock } from "../worker/ecashLanes.js";
+import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, type Lock } from "../worker/ecashLanes.js";
 import type { SeedWorker } from "./seededMint.js";
 
 /** A stand-in for navigator.locks, which Node hasn't: one lock per name, within this process. */
@@ -22,6 +22,7 @@ export function standInSeedWorker(deps: { signer: NostrSigner; store: KeyValueSt
   const worker = { signer: deps.signer, store: deps.store, seed: () => deps.seed.slice(), lock: deps.lock };
   return {
     lane: (id) => seedLane(worker, id),
+    shared: (id) => seedShared(worker, id),
     draw: (id, lane) => drawLane(worker, id, lane),
     reserve: (id, amounts, keyset) => reserveOutputs(worker, id, amounts, keyset),
     forward: (id, next) => forwardLane(worker, id, next),
