@@ -34,7 +34,7 @@ export interface SeedWorker {
   unblind(keysetId: string, keyset: KeysetGiven, found: FoundAt[]): Promise<Proof[]>;
   /** One output for a trial, at the next trial counter not yet handed out: its blinded message only. */
   trialOutput(keysetId: string, keyset: KeysetGiven): Promise<ReservedOutput>;
-  /** Whether the seed is kept from a keyset because another one has its part. */
+  /** Whether the seed is kept from a keyset (worker/ecashLanes.ts, `takePart`). */
   shared(keysetId: string): Promise<boolean>;
   /** The owner's press: pin the keys the mint gives now for this keyset, where they make its id. */
   repin(keysetId: string, keyset: KeysetGiven): Promise<void>;

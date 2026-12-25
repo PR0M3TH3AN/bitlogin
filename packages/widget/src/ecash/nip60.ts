@@ -118,7 +118,7 @@ const COUNTER_ROW = "bitlogin-counter";
 const PIN_ROW = "bitlogin-keys";
 const PART_ROW = "bitlogin-asked";
 const LISTS_ROW = "bitlogin-lists";
-/** The older keysets (00…) a mint was seen to list: none, where it lists only newer ones. */
+/** The keysets a mint was seen to list. */
 export interface EcashLists {
   mint: string;
   ids: string[];
@@ -177,7 +177,7 @@ export interface EcashWallet {
   pins?: EcashPin[];
   /** Keysets a mint was asked about for this seed, with nothing added by it yet: other devices take them up too. */
   parts?: string[];
-  /** The older keysets each of its mints was seen to list, so one that doesn't answer is still compared at a restore. */
+  /** The keysets each of its mints was seen to list, so one that doesn't answer is still compared at a restore. */
   lists?: EcashLists[];
 }
 /** Lists of keysets asked about as one, the earliest named first. */

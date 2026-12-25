@@ -75,7 +75,7 @@ export interface EcashState {
   trials?: EcashTrial[];
   /** How far each lane of each keyset has gone, as the wallet record says: what restore follows (rule 3). */
   counters?: EcashCounter[];
-  /** The older keysets its mints were seen to list: what Restore compares, also where a mint doesn't answer. */
+  /** The keysets its mints were seen to list: what Restore compares, also where a mint doesn't answer. */
   lists?: EcashLists[];
   /** Kept after this browser's BitLogin data was cleared: sealed to the account, on its relays; the tab is signed out. */
   signedOut?: true;
@@ -476,14 +476,14 @@ export async function setEcashMints(deps: { signer: NostrSigner; store: KeyValue
 }
 
 /**
- * Write down the older keysets these mints were seen to list, for the mints this wallet names. In this browser at once;
+ * Write down the keysets these mints were seen to list, for the mints this wallet names. In this browser at once;
  * the wallet record is sent with them at the next opening. Its date isn't changed: this list of mints may be an older one.
  */
 export async function noteEcashLists(deps: { signer: NostrSigner; store: KeyValueStore }, seen: unknown): Promise<EcashState> {
   const { signer, store } = deps;
   const rows = (Array.isArray(seen) ? seen : []).slice(0, ECASH_LIMITS.mints).flatMap((row: Partial<EcashLists> | null) => {
     const mint = cleanMint(row?.mint);
-    return mint && Array.isArray(row?.ids) ? [{ mint, ids: row.ids.filter((id) => typeof id === "string" && /^00(?:[0-9a-f]{14}|[0-9a-f]{64})$/u.test(id)) }] : [];
+    return mint && Array.isArray(row?.ids) ? [{ mint, ids: row.ids.filter((id) => typeof id === "string" && /^0[01](?:[0-9a-f]{14}|[0-9a-f]{64})$/u.test(id)) }] : [];
   });
   return withLocal(signer, async () => {
     const local = await readLocal(store, signer);

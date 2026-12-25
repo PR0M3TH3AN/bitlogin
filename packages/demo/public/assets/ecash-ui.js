@@ -64,6 +64,7 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
   const error = (text) => {
     $("ecash-error").textContent = text || "";
     $("ecash-error").hidden = !text;
+    $("ecash-instead").hidden = true;
   };
   let current = "loading";
   /** The screens that lead back to a purchase in one press. */
@@ -246,7 +247,7 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
   let seeded = new Set();
   /** Mints that don't say they prove what they sign (NUT-12): never tried, never restored from. */
   let unproven = new Set();
-  /** Mints your key isn't used for, because another mint's keys have its place: said at the mint, and before sats are added there. */
+  /** Mints your key isn't used for: said at the mint, and before sats are added there. */
   let kept = new Set();
   const seedWords = () => {
     const mint = $("ecash-fund-mint").value || wallet.state().mints[0];
@@ -368,21 +369,66 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
     $("ecash-restore-status").hidden = true;
     $("ecash-restore-yes").disabled = false;
     $("ecash-restore-yes").textContent = "Restore";
-    $("ecash-restore-rest").hidden = true;
+    $("ecash-restore-rest").hidden = $("ecash-restore-apart").hidden = true;
     show("restore");
+  };
+  /** Mints that can't be told apart: neither was asked. One goes, and the other is asked at once. */
+  const alike = (mints, without) => {
+    // Two at one host are named by their whole address.
+    const named = (mint) => (mints.filter((m) => host(m) === host(mint)).length > 1 ? mint.replace(/^https?:\/\//u, "") : host(mint));
+    $("ecash-restore-apart").hidden = mints.length === 0;
+    $("ecash-restore-alike").textContent = `BitLogin can't tell ${mints.map(named).join(" and ")} apart, so it didn't ask them for everything. Remove the one you don't trust.`;
+    const shownAt = performance.now();
+    $("ecash-restore-mints").replaceChildren(
+      ...mints.map((mint) => {
+        const row = document.createElement("li");
+        const where = document.createElement("span");
+        where.className = "where";
+        const name = document.createElement("span");
+        name.className = "mint";
+        name.textContent = named(mint);
+        const holds = document.createElement("span");
+        holds.className = "seed";
+        const there = wallet.balance(mint);
+        holds.textContent = there > 0 ? `Holds ${sats(there)}. Pay an invoice with them first, then remove it.` : "Holds nothing.";
+        where.append(name, holds);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "connect-link";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", `Remove ${named(mint)}`);
+        remove.disabled = there > 0;
+        remove.onclick = async () => {
+          if (performance.now() - shownAt < TOO_SOON_MS) return;
+          for (const button of $("ecash-restore-mints").querySelectorAll("button")) button.disabled = true;
+          try {
+            await wallet.removeMint(mint);
+          } catch (err) {
+            alike(mints, without);
+            return fail(err);
+          }
+          void restore(without);
+        };
+        row.append(where, remove);
+        return row;
+      })
+    );
   };
   const restore = async (without) => {
     $("ecash-restore-yes").disabled = true;
-    $("ecash-restore-rest").hidden = true;
+    $("ecash-restore-rest").hidden = $("ecash-restore-apart").hidden = true;
+    error("");
     $("ecash-restore-status").hidden = false;
     $("ecash-restore-status").textContent = "Asking your mints.";
     try {
       const restored = await wallet.restore({ without });
+      const neither = restored.mints.filter((m) => m.shares === "neither").map((m) => m.mint);
+      alike(neither, without);
       if (restored.waitsFor) {
-        // A mint that doesn't answer and was never seen: the older keys of the others wait for it, and the person can go on.
+        // A mint that doesn't answer and was never seen: the others wait for it, and the person can go on.
         const names = restored.waitsFor.map(host);
         const one = names.length === 1;
-        $("ecash-restore-status").textContent = `${restored.found > 0 ? `Restored ${sats(restored.found)}. ` : ""}Some older sats wait until ${names.join(" and ")} ${one ? "answers" : "answer"}.`;
+        $("ecash-restore-status").textContent = `${restored.found > 0 ? `Restored ${sats(restored.found)}. ` : ""}Some sats wait until ${names.join(" and ")} ${one ? "answers" : "answer"}.`;
         $("ecash-restore-risk").textContent = `${names.join(" and ")} ${one ? "isn't" : "aren't"} answering, so BitLogin can't check your other mints against ${one ? "it" : "them"}. If one of them is dishonest, going on now could let it take the sats you have at ${names.join(" or ")}.`;
         $("ecash-restore-without").textContent = one ? "Go on without it" : "Go on without them";
         $("ecash-restore-rest").hidden = false;
@@ -390,12 +436,19 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
         $("ecash-restore-yes").disabled = false;
         return;
       }
+      if (neither.length) {
+        $("ecash-restore-status").textContent = restored.found > 0 ? `Restored ${sats(restored.found)}.` : "";
+        $("ecash-restore-status").hidden = !restored.found;
+        $("ecash-restore-yes").disabled = false;
+        $("ecash-restore-yes").textContent = "Try again";
+        return;
+      }
       home();
       // Each mint that couldn't be restored from, and why: one that didn't answer, or one that doesn't prove what it signs.
       const troubled = restored.mints.filter((m) => m.trouble).map((m) => `${host(m.mint)}: ${/doesn't prove what it signs/u.test(m.trouble) ? "it doesn't prove what it signs, so it isn't restored from" : "it didn't answer"}`);
-      // Mints your key can't tell apart: neither was asked. One whose place another mint's keys have: your key isn't used there.
-      const [neither, other] = ["neither", "other"].map((how) => restored.mints.filter((m) => m.shares === how).map((m) => host(m.mint)));
-      const apart = `${neither.length ? ` Your key can't tell these mints apart, so BitLogin didn't bring back everything there: ${neither.join(", ")}. Remove the one you don't trust, then restore again.` : ""}${other.length ? ` Your key can't bring back sats at ${other.join(", ")}.` : ""}`;
+      // Mints your key isn't used for.
+      const other = restored.mints.filter((m) => m.shares === "other").map((m) => host(m.mint));
+      const apart = other.length ? ` Your key can't bring back sats at ${other.join(", ")}.` : "";
       // Signatures a mint gave no proof for are left, and said: they may be sats this wallet can't bring back.
       const unproved = restored.mints.reduce((n, m) => n + (m.skipped ?? 0), 0);
       $("ecash-note").textContent = `${restored.found > 0 ? `Restored ${sats(restored.found)}.` : "Nothing more was found at your mints."}${troubled.length ? ` Not restored from: ${troubled.join("; ")}.` : ""}${apart}${unproved ? ` ${unproved} ${unproved === 1 ? "signature" : "signatures"} came without the mint's proof, so ${unproved === 1 ? "it was" : "they were"} left.` : ""}`;
@@ -620,17 +673,22 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
   $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish({ declined: true }) : home());
 
   /** Add a mint, once it has answered as one, and go on to what the person came for. */
-  const useMint = async (address, controls) => {
+  const useMint = async (address, controls, instead) => {
     for (const el of controls) el.disabled = true;
     error("");
     try {
-      await wallet.addMint(address);
+      await wallet.addMint(address, instead);
       $("ecash-mint").value = "";
       await carryOn();
       // What the new mint can be (seeded, relay-kept, or never restorable), learned behind the screen as at opening.
       if (!request) void learnSeeded().catch(() => {});
     } catch (err) {
       fail(err);
+      if (err?.code === "same-keys" && err.mint) {
+        $("ecash-instead").textContent = `Remove ${host(err.mint)} and use this one`;
+        $("ecash-instead").onclick = () => void useMint(address, controls, err.mint);
+        $("ecash-instead").hidden = false;
+      }
     } finally {
       for (const el of controls) el.disabled = false;
     }

@@ -949,7 +949,7 @@ export type WorkerActionMap = {
   ecashTrialOutput: [{ keysetId: string; keyset: KeysetGiven }, { output: SeededOutput }];
   ecashRepin: [{ keysetId: string; keyset: KeysetGiven }, { hash: string; at: number }];
   /** Keep a mint keyset's trial with the wallet record (docs/ecash-seed-counter.md, rule 4). */
-  /** The older keysets its mints were seen to list, written down for a later restore. */
+  /** The keysets its mints were seen to list, written down for a later restore. */
   ecashNoteLists: [{ seen: { mint: string; ids: string[] }[] }, EcashState];
   ecashKeepTrial: [{ trial: { mint: string; keysetId: string; outcome: "passed" | "failed" } }, EcashState];
   ecashRoll: [EcashRoll, EcashState];

@@ -274,7 +274,7 @@ export interface HeadlessSigner {
      */
     seed: SeedWorker;
     /** Keep a mint keyset's trial with the wallet record, for every device. */
-    /** Write down which older keysets the wallet's mints list, for a later restore. */
+    /** Write down which keysets the wallet's mints list, for a later restore. */
     noteLists(seen: { mint: string; ids: string[] }[]): Promise<EcashState>;
     keepTrial(trial: { mint: string; keysetId: string; outcome: "passed" | "failed" }): Promise<EcashState>;
   };

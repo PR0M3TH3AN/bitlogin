@@ -75,11 +75,10 @@ const needLock = (deps: SeedDeps): void => {
   if (!deps.lock) throw Object.assign(new Error(NO_LOCK), { code: "no-seed-here" });
 };
 /**
- * One keyset to each part of the seed (seedLanes.ts, `seedPart`). Before anything is made from the seed for a keyset, its
- * part is taken for it here, under one lock for the account. Where a different keyset this account knows has the same
- * part, nothing is made and it is refused ("part-taken"). Known: those pinned, those with a counter, and those kept
- * here, which a mint may only have been asked about. The wallet record carries all three between devices. Where what is
- * kept can't be read, nothing is made either ("parts-unread"): never taken as none.
+ * A keyset the seed is used for is written down here first, under one lock for the account. One that isn't told apart
+ * from another this account knows is refused ("part-taken"). Known: those pinned, those with a counter, and those kept
+ * here. The wallet record carries all three between devices. Where what is kept can't be read, nothing is made either
+ * ("parts-unread"): never taken as none.
  */
 const partsKey = (me: string) => `bitlogin:ecash-seed-parts:v1:${me}`;
 const unread = () => Object.assign(new Error("BitLogin couldn't read which mints your key was used with, so it isn't used now."), { code: PARTS_UNREAD });

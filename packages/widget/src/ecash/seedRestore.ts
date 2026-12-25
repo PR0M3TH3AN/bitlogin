@@ -27,7 +27,7 @@ export interface RestoreDeps {
   seed: SeedWorker;
   /** The highest counter the wallet record names for each lane of a keyset, where it does. Restore needs no relay. */
   highest?: (keysetId: string) => Partial<Record<number, number>>;
-  /** Keysets not to ask about: they share a part of the seed with another mint's. */
+  /** Keysets not to ask this mint about. */
   leave?: ReadonlySet<string>;
 }
 
@@ -42,7 +42,7 @@ export interface Restored {
   keysets: string[];
   /** Signatures the mint gave no proof for (DLEQ): left, not restored (the third review: one of them no longer stops the rest). */
   skipped: number;
-  /** Keysets left alone, because another keyset has the same part of the seed: nothing was asked about them. */
+  /** Keysets left alone, as not this mint's to be asked about: nothing was asked about them. */
   left: string[];
 }
 
@@ -64,7 +64,7 @@ export async function restoreFromMint(deps: RestoreDeps): Promise<Restored> {
   const left: string[] = [];
 
   for (const listed of keysets) {
-    // Whether its part of the seed is its own, before the mint is asked anything about it: the worker says.
+    // Whether it is this mint's own, before the mint is asked anything about it: the worker says.
     const own = !deps.leave?.has(listed.id) && (await deps.seed.blinded(listed.id, 1, 1).then(() => true, (err: unknown) => (isPartTaken(err) ? false : Promise.reject(err))));
     if (!own) {
       left.push(listed.id);
@@ -139,10 +139,11 @@ export const LATELY = 300;
  * answering. Not a restore: only this browser's own lane, from the newest counter back, only until `amount` is found.
  * What is unspent and not `held` is handed back.
  */
-export async function lastFromSeed(deps: { wallet: Wallet; seed: SeedWorker; amount: number; held: (secret: string) => boolean }): Promise<Proof[]> {
+export async function lastFromSeed(deps: { wallet: Wallet; seed: SeedWorker; amount: number; held: (secret: string) => boolean; /** Whether a keyset is this mint's to be asked about (seedLanes.ts, `whoseKeysets`). */ own?: (keysetId: string) => boolean }): Promise<Proof[]> {
   const { wallet, seed } = deps;
   const out: Proof[] = [];
   for (const listed of wallet.keyChain.getKeysets().filter((k) => k.unit === "sat" && k.hasHexId)) {
+    if (deps.own && !deps.own(listed.id)) continue;
     const mine = await seed.lane(listed.id);
     if (!mine) continue;
     const keyset = await wallet.keyChain.ensureKeysetKeys(listed.id);

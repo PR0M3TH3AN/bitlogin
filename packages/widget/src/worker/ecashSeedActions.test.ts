@@ -12,7 +12,7 @@ import { WorkerClient } from "./workerClient.js";
 import { createBlindSignature, createDLEQProof, createNewMintKeys, pointFromHex } from "@cashu/cashu-ts";
 import { adoptParts, adoptPins, drawLane, forwardLane, pinKeyset, readCounters, readLane, readPins, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, type Lock } from "./ecashLanes.js";
 import { ecashSeed, seededBlinded, seededUnblind } from "./ecashSeed.js";
-import { laneStart, seedPart, sharedParts, TRIAL_FROM } from "../ecash/seedLanes.js";
+import { laneStart, seedPart, TRIAL_FROM, whoseKeysets } from "../ecash/seedLanes.js";
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 /** A mint's keyset, made here: its id, its public keys as the mint lists them, and its private keys to sign with. */
@@ -184,8 +184,8 @@ describe("the seed's outputs stay with the worker", () => {
   });
 });
 
-describe("each part of the seed belongs to one keyset", () => {
-  /** A different older id that comes to the same part. */
+describe("a mint is asked only about its own keys", () => {
+  /** Another older id that isn't told apart from it. */
   const alike = (id: string) => {
     const n = BigInt(`0x${id}`);
     const other = n + (2n ** 31n - 1n);
@@ -196,14 +196,33 @@ describe("each part of the seed belongs to one keyset", () => {
   const OTHER = alike(OLD.id);
   const refused = { code: "part-taken" };
 
-  it("only older ids are compared, and only different ones", () => {
-    const newer = [OLD.id, OTHER].map((id) => `01${id.slice(2)}`.padEnd(66, "0"));
-    expect(newer.map(seedPart)).toEqual([null, null]);
-    expect([...sharedParts([OLD.id, OTHER, OLD.id, ...newer, "0000000000000001"])].sort()).toEqual([OLD.id, OTHER].sort());
-    expect(sharedParts([OLD.id, OLD.id]).size).toBe(0);
+  it("whose a keyset is: the one mint's that lists it, or the one it was tried at; two that can't be told apart have neither", () => {
+    const NEWER = `01${OLD.id.slice(2)}`.padEnd(66, "0");
+    expect([seedPart(NEWER), seedPart(OLD.id)]).toEqual([null, seedPart(OTHER)]);
+    const A = "https://a.example";
+    const B = "https://b.example";
+    const of = (a: string[], b: string[], trials: { mint: string; keysetId: string }[] = [], counted: string[] = []) => {
+      const is = whoseKeysets({ lists: [{ mint: A, ids: a }, { mint: B, ids: b }], trials, counted });
+      return [...a.map((id) => is(A, id)), ...b.map((id) => is(B, id))];
+    };
+    expect(of([OLD.id], [NEWER])).toEqual(["own", "own"]);
+    for (const [a, b] of [[OLD.id, OTHER], [OLD.id, OLD.id], [NEWER, NEWER], [NEWER, NEWER.toUpperCase()]] as const) {
+      expect(of([a], [b]), `${a} ${b}`).toEqual(["neither", "neither"]);
+      expect(of([a], [b], [{ mint: A, keysetId: a }])).toEqual(["own", "other"]);
+      expect(of([a], [b], [{ mint: A, keysetId: a }, { mint: B, keysetId: b }])).toEqual(["neither", "neither"]);
+      // Tried at a mint that is in the wallet no more: that says nothing of these two.
+      expect(of([a], [b], [{ mint: "https://gone.example", keysetId: NEWER }])).not.toContain(a === NEWER ? "own" : "other");
+    }
+    // A counter names the id and no mint: it decides between two ids, and not between two mints.
+    expect(of([OLD.id], [OTHER], [], [OTHER])).toEqual(["other", "own"]);
+    expect(of([OLD.id], [OLD.id], [], [OLD.id])).toEqual(["neither", "neither"]);
+    // Used once, and listed by none of them now.
+    expect(of([OLD.id], [], [], [OTHER])).toEqual(["other"]);
+    // Alone again once the other is removed, though that one was tried.
+    expect(whoseKeysets({ lists: [{ mint: A, ids: [NEWER] }], trials: [{ mint: B, keysetId: NEWER }], counted: [NEWER] })(A, NEWER)).toBe("own");
   });
 
-  it("a keyset a mint was only asked about keeps its part, and the other is refused every way in", async () => {
+  it("a keyset a mint was only asked about is kept, and one not told apart from it is refused every way in", async () => {
     const { deps } = worker();
     await seedBlinded(deps, OTHER, 1, 1);
     await expect(seedBlinded(deps, OLD.id, 1, 1)).rejects.toMatchObject(refused);
@@ -218,7 +237,7 @@ describe("each part of the seed belongs to one keyset", () => {
     expect(await seedBlinded(deps, mintKeys(true).id, 1, 2)).toHaveLength(2);
   });
 
-  it("a keyset known from another device's record, or from a counter kept before this rule, keeps its part too", async () => {
+  it("a keyset known from another device's record, or from a counter kept before this rule, is kept too", async () => {
     const record = worker();
     await adoptPins(record.deps, [{ keysetId: OTHER, hash: "ab".repeat(32), at: 5 }]);
     await expect(seedBlinded(record.deps, OLD.id, 1, 1)).rejects.toMatchObject(refused);
@@ -228,7 +247,7 @@ describe("each part of the seed belongs to one keyset", () => {
     await expect(trialOutput(before.deps, OLD.id, OLDER)).rejects.toMatchObject(refused);
   });
 
-  it("two asked at once: one gets the part, and it is kept sealed, for this account alone", async () => {
+  it("two asked at once: one is taken, and it is kept sealed, for this account alone", async () => {
     const { deps } = worker(standInLock());
     const both = await Promise.allSettled([seedBlinded(deps, OLD.id, 1, 1), seedBlinded(deps, OTHER, 1, 1)]);
     expect(both.map((one) => one.status).sort()).toEqual(["fulfilled", "rejected"]);

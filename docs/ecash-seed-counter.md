@@ -136,13 +136,16 @@ Under the lock, nothing was lost.)
 
 ### 3b. Restore compares the mints in your wallet first
 
-Before any mint is asked, Restore reads the newest wallet record and puts
-the mints' keysets side by side. Where no relay answers, it waits and
-says so. A mint the key isn't used for says "Sats at this mint can't be
-brought back with your key alone", and works as a relay-kept one does.
-What each mint lists is written down with the wallet, so a mint that
-doesn't answer is still compared. Where nothing was written down of it,
-the others' older keysets wait, and the person can go on without it.
+A mint is asked only about its own keys. Before any mint is asked,
+Restore reads the newest wallet record and puts the mints' keysets side
+by side. Where no relay answers, it waits and says so. A mint the key
+isn't used for says "Sats at this mint can't be brought back with your
+key alone", and works as a relay-kept one does. Where two mints can't be
+told apart, neither is asked until the person removes one, and a mint
+with the same keys as one already there isn't added beside it. What each
+mint lists is written down with the wallet, so a mint that doesn't
+answer is still compared. Where nothing was written down of it, the
+others wait, and the person can go on without it.
 
 ### 4. A mint is used with the seed only once it is shown to refuse outputs it has signed before
 

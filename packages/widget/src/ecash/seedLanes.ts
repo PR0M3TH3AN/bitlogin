@@ -18,21 +18,43 @@ export const LANE_SIZE = 2 ** 26;
  */
 export const LANE_PROBE = 100;
 
-/**
- * The part of the seed a keyset's counters are made in (worker/ecashLanes.ts, takePart). An older id (00…) is shortened to 31 bits for it, so
- * two different ids can come to the same part; a newer one (01…) goes in whole, and is null here: it has its own.
- */
+/** Where an older keyset's counters are made (worker/ecashLanes.ts, takePart); null for a newer one. */
 export const seedPart = (keysetId: string): string | null => (/^00[0-9a-f]+$/u.test(keysetId) ? String(BigInt(`0x${keysetId}`) % (2n ** 31n - 1n)) : null);
-/** The ids among these that share a part of the seed with another, different one. */
-export function sharedParts(keysetIds: Iterable<string>): Set<string> {
-  const byPart = new Map<string, string[]>();
-  for (const id of new Set(keysetIds)) {
-    const part = seedPart(id);
-    if (part !== null) byPart.set(part, [...(byPart.get(part) ?? []), id]);
-  }
-  return new Set([...byPart.values()].filter((ids) => ids.length > 1).flat());
+/** The same for any keyset, however a mint writes its id. */
+const placeOf = (keysetId: string): string => seedPart(keysetId.toLowerCase()) ?? keysetId.toLowerCase();
+/** Whose a keyset is: this mint's own; another's; or "neither", where nothing kept says which. */
+export type KeysetIs = "own" | "other" | "neither";
+/**
+ * A mint is asked only about its own keys. One that lists a keyset alone has it. Of several, the one a trial was made at,
+ * for only a trial names the mint; a counter names just the id. `lists`: what each of the wallet's mints lists or was
+ * seen to list. `counted`: the ids counters were kept for.
+ */
+export function whoseKeysets(o: { lists: readonly { mint: string; ids: readonly string[] }[]; trials: readonly { mint: string; keysetId: string }[]; counted: readonly string[] }): (mint: string, keysetId: string) => KeysetIs {
+  const lists = o.lists.map((l) => ({ mint: l.mint, ids: new Set(l.ids.map((id) => id.toLowerCase())) }));
+  const mints = new Set(lists.map((l) => l.mint));
+  const trials = o.trials.map((t) => ({ mint: t.mint, id: t.keysetId.toLowerCase() }));
+  const counted = new Set([...trials.map((t) => t.id), ...o.counted.map((id) => id.toLowerCase())]);
+  const claims = new Map<string, { mint: string; id: string }[]>();
+  const claim = (mint: string, id: string): void => {
+    const there = claims.get(placeOf(id)) ?? [];
+    if (!there.some((c) => c.mint === mint && c.id === id)) claims.set(placeOf(id), [...there, { mint, id }]);
+  };
+  for (const l of lists) for (const id of l.ids) claim(l.mint, id);
+  for (const t of trials) if (mints.has(t.mint)) claim(t.mint, t.id);
+  // Used once, and listed by none of these mints.
+  for (const id of counted) if (!lists.some((l) => l.ids.has(id))) if (!(claims.get(placeOf(id)) ?? []).some((c) => c.id === id)) claim("", id);
+  return (mint, keysetId) => {
+    const id = keysetId.toLowerCase();
+    const all = [...(claims.get(placeOf(id)) ?? [])];
+    if (!all.some((c) => c.mint === mint && c.id === id)) all.push({ mint, id });
+    if (all.length === 1) return "own";
+    const tried = all.filter((c) => trials.some((t) => t.mint === c.mint && t.id === c.id));
+    const used = tried.length ? tried : all.filter((c) => counted.has(c.id));
+    if (used.length !== 1) return "neither";
+    return used[0]!.mint === mint && used[0]!.id === id ? "own" : "other";
+  };
 }
-/** The worker's refusal to use the seed for a keyset whose part another one has. */
+/** The worker's refusal of a keyset that isn't told apart from another. */
 export const PART_TAKEN = "part-taken";
 /** The worker's refusal where it can't read which keysets it was used for. */
 export const PARTS_UNREAD = "parts-unread";
@@ -95,7 +117,7 @@ export async function drawLane(signedIn: (lane: number) => Promise<boolean>, ran
 /** What the screen says where the seed isn't used in this browser (rule 3a). */
 export const NO_SEED_HERE = "This browser can't keep two tabs from using the same counters, so the seed isn't used in it. Your sats are kept on relays as before.";
 /** What the screen says beside restore (rule 3), plainly. */
-/** Said of a mint your key isn't used for, because another mint's keyset has its part of the seed. */
+/** Said of a mint your key isn't used for. */
 export const SHARES_PART = "Sats at this mint can't be brought back with your key alone.";
 /** Restore waits: which keysets the seed was used for isn't known, so no mint is asked. */
 export const RESTORE_WAITS = "Your relays didn't answer, so BitLogin can't check which mints your key was used with. No mint was asked. Try again once your relays answer.";
