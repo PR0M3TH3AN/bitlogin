@@ -6,6 +6,7 @@ import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/cor
 import { blossomAuth, loadDrive, saveDrive, type DriveRelays, type DriveSave } from "../worker/driveStore.js";
 import { startMockBlossom, type MockBlossom } from "./mockBlossom.js";
 import { createOwnFiles, OwnRefusal, type OwnDeps, type OwnPut, type OwnStep } from "./ownFiles.js";
+import { createOwnPace } from "./ownPace.js";
 import { createDrive, ROOT, SUGGESTED_SERVER } from "./tree.js";
 
 const SITE = "https://forge.bitblocks.network";
@@ -269,7 +270,7 @@ describe("a save that fails", () => {
 
   it("where the site's pace is used up, nothing is sent", async () => {
     const a = account();
-    a.deps.pace = { take: async () => ({ why: "slow", after: 30 }), today: async () => undefined };
+    a.deps.pace = { take: async () => ({ why: "slow", after: 30 }), back: async () => {}, today: async () => undefined };
     expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "slow", more: { after: 30 } });
     expect(server.uploads).toBe(0);
   });
@@ -415,6 +416,28 @@ describe("a full server", () => {
     expect(await listed(a.forge)).toEqual(ids.slice(2).reverse());
     expect(server.blobs.size).toBe(11);
     await opens(a, ids.slice(2));
+  });
+  it("costs the site nothing of its day, however often it is tried, before the upload or in the middle of it", async () => {
+    const a = account();
+    const box = new Map<string, string>();
+    a.deps.pace = createOwnPace({ store: { get: async (k) => box.get(k), set: async (k, v) => void box.set(k, v) }, key: "k", now: () => a.how.clock * 1000 });
+    const forge = createOwnFiles(a.deps, SITE);
+    const base = (await save(forge, "one")).file;
+    for (const at of ["ask", "send"] as const) {
+      const tried = at === "ask" ? forge : createOwnFiles({ ...a.deps, auth: async (verb, server_, sha256) => {
+        if (verb === "upload" && server.requests.at(-1) === "HEAD /upload") server.room = used();
+        return a.deps.auth(verb, server_, sha256);
+      } }, SITE);
+      for (let n = 0; n < 5; n++) {
+        a.how.clock += 60;
+        server.room = at === "ask" ? used() : null;
+        expect(await refusal(save(tried, "x".repeat(4000), { base }))).toMatchObject({ why: "full" });
+      }
+      expect(await a.deps.pace.today()).toMatchObject({ used: 1 });
+    }
+    server.room = null;
+    a.how.clock += 60;
+    expect(await save(forge, "x".repeat(4000), { base })).toMatchObject({ listed: true, today: { used: 2 } });
   });
   it("never lets go of the versions the site has open, however old they are", async () => {
     const a = account();

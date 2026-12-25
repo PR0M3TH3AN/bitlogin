@@ -23,6 +23,8 @@ export type OwnWait = { why: "slow" | "too-many-today"; after: number };
 export interface OwnPace {
   /** Counts one more file for this server, or says why not now. `says`: what the server said of its own day. */
   take(server: string, says?: { used: number; of: number }): Promise<OwnWait | null>;
+  /** The last one counted for this server didn't go after all: the server took nothing of it, so the day doesn't lose it. */
+  back(server: string): Promise<void>;
   today(): Promise<OwnToday | undefined>;
 }
 interface Day extends OwnToday {
@@ -70,22 +72,31 @@ export function createOwnPace(o: {
     await o.store.set(o.key, JSON.stringify(here)).catch(() => {});
     return null;
   };
+  /** One at a time across the frames of this browser. A turn not given in time is gone on without. */
+  const inTurn = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (!o.locks) return work();
+    let begun = false;
+    let answer!: T;
+    try {
+      await o.locks.request(`bitlogin:count:${o.key}`, { signal: AbortSignal.timeout(TURN_MS) }, async () => {
+        begun = true;
+        answer = await work();
+      });
+      return answer;
+    } catch (err) {
+      if (begun) throw err;
+      return work();
+    }
+  };
   return {
-    async take(server, says) {
-      if (!o.locks) return count(server, says);
-      let begun = false;
-      let answer: OwnWait | null = null;
-      try {
-        await o.locks.request(`bitlogin:count:${o.key}`, { signal: AbortSignal.timeout(TURN_MS) }, async () => {
-          begun = true;
-          answer = await count(server, says);
-        });
-        return answer;
-      } catch (err) {
-        if (begun) throw err;
-        return count(server, says);
-      }
-    },
+    take: (server, says) => inTurn(() => count(server, says)),
+    back: (server) =>
+      inTurn(async () => {
+        const was = await kept();
+        if (was?.server !== server || was.used === 0) return;
+        here = { ...was, used: was.used - 1 };
+        await o.store.set(o.key, JSON.stringify(here)).catch(() => {});
+      }),
     async today() {
       const now = await kept();
       return now ? { used: now.used, of: now.of } : undefined;

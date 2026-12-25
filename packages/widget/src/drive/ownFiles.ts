@@ -215,7 +215,10 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       const wait = mayGo ? await deps.pace?.take(one, says.today) : null;
       if (wait) throw new OwnRefusal(wait.why, { after: wait.after });
       if (says.code === "room-full") {
-        await makeWay(one);
+        await makeWay(one).catch(async (err: unknown) => {
+          await deps.pace?.back(one);
+          throw err;
+        });
       } else if (!mayGo) throw refused(says, check.reason);
       server = one;
       break;
@@ -238,6 +241,8 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
         const back = await downloadBlob(server, blob.sha256, deps.auth);
         if ((await sha256Hex(await openFile(back, key))) !== sha256) throw new BlossomError("mismatch", "");
       } catch (err) {
+        // Full, or still busy with this very file: the server says so before it takes anything.
+        if ((err instanceof OwnRefusal && err.why === "full") || (err instanceof BlossomError && (err.says.code === "room-full" || err.says.code === "busy"))) await deps.pace?.back(server);
         if (err instanceof OwnRefusal) throw err;
         const e = err instanceof BlossomError ? err : null;
         if (e?.code === "network" || !e) throw new OwnRefusal("unreachable");
