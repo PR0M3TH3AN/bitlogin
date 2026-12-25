@@ -28,7 +28,7 @@ import { readCopiesMark, topUpCopies } from "./quietCopies.js";
 import { sweepCounts, takeKeptCount, type CountAnswer, type CountLimits, type CountLocks } from "./keptCounts.js";
 import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
-import type { CachedSessionData } from "./sessionCache.js";
+import type { CachedSessionData, UnsavedWords } from "./sessionCache.js";
 import type { SignerGrant } from "./signerGrant.js";
 import {
   countAcknowledgements,
@@ -115,9 +115,9 @@ import { cleanType } from "../drive/tree.js";
 import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave, type DriveState } from "./driveStore.js";
 import { SUGGESTED_SERVER } from "../drive/tree.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
-import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
+import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
-import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
+import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeWindowGuestKey } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
@@ -1045,6 +1045,24 @@ const maySignText = (signer: NostrSigner, site: string | null, note: { kind: num
     }
   });
 
+/** The newest of this account's own lists for a world, as relays hold it, and whether any of them answered. */
+async function standingList(me: string, scope: ListScope, subject: string): Promise<{ event: NostrEvent | null; answered: boolean }> {
+  // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
+  // written on it. Every relay that connects within the limit is waited for.
+  const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
+  try {
+    const found = await pool.queryQuorum({ kinds: [30078], authors: [me], "#d": [listD(scope, subject)], limit: 4 }, 5000);
+    const events = found.outcomes.flatMap((o) => o.events);
+    // The one that stands, by the readers' own rule. One that doesn't read is no list to change.
+    const d = listD(scope, subject);
+    const standing = resolveOwnerList(events, { scope, subject, root: [me] });
+    const mine = events.filter((e) => e.pubkey === me && e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === d) && e.created_at <= Date.now() / 1000 + 600).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+    return { event: standing.ok ? (mine[0] ?? null) : null, answered: found.respondedCount > 0 };
+  } finally {
+    pool.closeAll();
+  }
+}
+
 function clearSession(): void {
   sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
@@ -1136,7 +1154,7 @@ function adoptVaultMaterial(root: Uint8Array | undefined, sudoKey?: Uint8Array):
 // Best-effort and silent on any missing field -- every call site here runs
 // right after setting all five, so this only ever no-ops if IndexedDB itself
 // is unavailable (saveCachedSession's own concern, not this one's).
-async function persistSession(): Promise<void> {
+async function persistSession(words?: UnsavedWords | null): Promise<void> {
   // The store was closed under this worker and isn't read yet, or the session was let go by clearing
   // (afterClosedUnder): what was cleared is not written back.
   if (closedPending || leaving()) return;
@@ -1158,6 +1176,9 @@ async function persistSession(): Promise<void> {
     // in to again the ordinary way.
     await forgetEveryKeptAccount();
   }
+  const me = getPublicKeyHex(session.everydayPrivateKey);
+  // Words not saved yet stay with the account through whatever else is written of it: null takes them off.
+  const waiting = words === undefined ? await wordsKeptFor(me, session.recoveryPublicKey) : words;
   const data = {
     everydayPrivateKey: session.everydayPrivateKey,
     accountId: session.accountId,
@@ -1167,19 +1188,30 @@ async function persistSession(): Promise<void> {
     ...(session.connectionVaultRoot ? { connectionVaultRoot: session.connectionVaultRoot } : {}),
     ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
     everydayKeyDerived: session.everydayKeyDerived,
-    ...(session.madeAt ? { madeAt: session.madeAt } : {})
+    ...(session.madeAt ? { madeAt: session.madeAt } : {}),
+    ...(waiting ? { unsavedWords: waiting } : {})
   };
   const sealWith = lock && lockKey ? lockKey : null;
   await saveCachedSession(store, data, sealWith);
   // And in a slot of its own, so that signing in as another account does not sign this one out of the device
   // (docs/account-switching.md). The list of them holds nothing secret.
-  const me = getPublicKeyHex(session.everydayPrivateKey);
   await saveCachedSession(store, data, sealWith, keptSlot(me));
   const kept = keepKept(await loadKept(store), me, Date.now() / 1000);
   for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
   await saveKept(store, kept.list);
-  await persistPublicSession();
+  await persistPublicSession(!!waiting);
 }
+
+/** The 12 words still waiting for this account here, if they are of the recovery it has now. */
+async function wordsKeptFor(pubkey: string, recoveryPublicKey: string): Promise<UnsavedWords | null> {
+  const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
+  if (!kept) return null;
+  wipe(kept.everydayPrivateKey);
+  if (kept.connectionVaultRoot) wipe(kept.connectionVaultRoot);
+  return kept.recoveryPublicKey === recoveryPublicKey ? (kept.unsavedWords ?? null) : null;
+}
+/** Those of the account signed in here. Read before the lock's key changes: they are sealed under it. */
+const wordsHere = async (): Promise<UnsavedWords | null> => (session.everydayPrivateKey && session.recoveryPublicKey ? wordsKeptFor(getPublicKeyHex(session.everydayPrivateKey), session.recoveryPublicKey) : null);
 
 /** Every kept account but the list itself is a slot: remove them all, and the list. */
 async function forgetEveryKeptAccount(): Promise<void> {
@@ -1248,11 +1280,39 @@ async function visitorSession(site: string, app: AppPermissions | null = null): 
   };
 }
 
+/** Whether a cached session is the very one in hand: the same account, whole, and nothing newer kept. */
+function isInHand(cached: CachedSessionData): boolean {
+  return (
+    session.signer !== null &&
+    !session.signerOnly &&
+    !session.pendingRecovery &&
+    !leaving() &&
+    session.signer.getPublicKey() === getPublicKeyHex(cached.everydayPrivateKey) &&
+    session.activeCredentialEvent?.id === cached.activeCredentialEvent.id &&
+    session.activeRecoveryEvent?.id === cached.activeRecoveryEvent.id &&
+    (cached.vaultEnabled === undefined || session.vaultKnown) &&
+    Boolean(session.connectionVaultRoot) === Boolean(cached.connectionVaultRoot)
+  );
+}
+
 /** Take up the cached session, with the lock key where the lock is on: the active one, or a kept account's. */
 async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   let why = "";
   const cached = await loadCachedSession(store, lockKey, slot, (name) => (why = name));
   if (!cached) return { restored: false, ...(why ? { why } : {}) };
+  // A sign-in quicker than the page's first look (2026-12-25): what is kept is what it has just saved, the session in
+  // hand. Taking that up afresh would close the connections its own questions are waiting on.
+  if (slot === undefined && isInHand(cached)) {
+    wipe(cached.everydayPrivateKey);
+    if (cached.connectionVaultRoot) wipe(cached.connectionVaultRoot);
+    return {
+      restored: true,
+      everydayPublicKey: session.signer!.getPublicKey(),
+      ...(cached.unsavedWords ? { wordsUnsaved: true as const } : {}),
+      accountId: cached.accountId,
+      everydayKeyDerived: session.everydayKeyDerived
+    };
+  }
   clearSession();
   session.signer = new NostrSigner(cached.everydayPrivateKey);
   session.everydayPrivateKey = cached.everydayPrivateKey;
@@ -1272,12 +1332,13 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   // next lightweight read sees the identity, no re-login required.
   // Opening a kept slot only prepares a switch. Its caller verifies the account and persists the active
   // session before announcing the change. Otherwise another tab can wake up and restore the previous slot.
-  if (slot === undefined) await persistPublicSession();
+  if (slot === undefined) await persistPublicSession(!!cached.unsavedWords);
   // An app this browser hasn't put in the person's record yet (TB11.2): once, in the background.
   void rememberSignedIn();
   return {
     restored: true,
     everydayPublicKey: session.signer.getPublicKey(),
+    ...(cached.unsavedWords ? { wordsUnsaved: true as const } : {}),
     accountId: cached.accountId,
     everydayKeyDerived: session.everydayKeyDerived
   };
@@ -1287,11 +1348,11 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
 // encrypted record so a read-only page can show "signed in as …" without
 // loading this worker. Public data only -- never key material. Kept in lockstep
 // with persistSession()/logout so it can't outlive the real session.
-async function persistPublicSession(): Promise<void> {
+async function persistPublicSession(wordsUnsaved: boolean): Promise<void> {
   if (!session.signer || closedPending || leaving()) return;
   const pubkey = session.signer.getPublicKey();
   const was = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey ?? "";
-  await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey) });
+  await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey), ...(wordsUnsaved ? { wordsUnsaved: true as const } : {}) });
   if (was !== pubkey) tellAccountChanged();
 }
 
@@ -1910,11 +1971,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "lockEnable": {
       requireUnlocked();
       if ((await readLock(store)) && !lockKey) throw new Error("Unlock first.");
+      const words = await wordsHere();
       const fresh = await setLockPin(store, (payload as LockPinPayload).pin, lockKey ?? undefined);
       await resealKeptAccounts(lockKey, fresh);
       if (lockKey) wipe(lockKey);
       lockKey = fresh;
-      await persistSession();
+      await persistSession(words);
       keeperHold(fresh);
       return lockStatus();
     }
@@ -1942,11 +2004,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "lockDisable": {
       requireUnlocked();
       if ((await readLock(store)) && !lockKey) throw new Error("Unlock first.");
+      const words = await wordsHere();
       await resealKeptAccounts(lockKey, null);
       await removeLock(store);
       if (lockKey) wipe(lockKey);
       lockKey = null;
-      await persistSession();
+      await persistSession(words);
       keeperClear("off");
       return lockStatus();
     }
@@ -2359,7 +2422,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // account on this device (docs/account-switching.md), never in their place.
       if ((await cachedSessionState(store)) !== "none") {
         const pubkey = getPublicKeyHex(everyday);
-        const data = {
+        const data: CachedSessionData = {
           everydayPrivateKey: everyday,
           accountId: p.accountId,
           recoveryPublicKey: p.recoveryPublicKey,
@@ -2369,6 +2432,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           ...(typeof p.vaultEnabled === "boolean" ? { vaultEnabled: p.vaultEnabled } : {}),
           everydayKeyDerived: p.everydayKeyDerived === true
         };
+        const words = await wordsKeptFor(pubkey, p.recoveryPublicKey);
+        if (words) data.unsavedWords = words;
         try {
           await saveCachedSession(store, data, null, keptSlot(pubkey));
           const kept = keepKept(await loadKept(store), pubkey, Date.now() / 1000);
@@ -2553,7 +2618,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.everydayKeyDerived = active.everydayKeyDerived === true;
         session.signerOnly = false;
         const me = getPublicKeyHex(active.everydayPrivateKey);
-        await persistSession();
+        await persistSession(active.unsavedWords);
         if (!listed.some((entry) => entry.pubkey === me)) accounts++;
       }
       if (lockKey) keeperHold(lockKey);
@@ -3448,9 +3513,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           return { session: "here", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
         }
         try {
+          const words = await wordsKeptFor(pubkey, got.recoveryPublicKey);
           await saveCachedSession(
             store,
             {
+              ...(words ? { unsavedWords: words } : {}),
               everydayPrivateKey: got.everydayPrivateKey,
               accountId: got.accountId,
               recoveryPublicKey: got.recoveryPublicKey,
@@ -4424,14 +4491,6 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const result = p.importKey
         ? await importAccount({ nsecOrHex: p.importKey, loginName: p.loginName, password: p.password, vaultRelayUrls })
         : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : paired ? { recoveryPhrase: paired } : {}) });
-      if (paired) await forgetPairedPhrase(store);
-      if (fromGuest) {
-        // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
-        // and every world of the family takes the account up, the same key, no longer a guest.
-        const now = Date.now() / 1000;
-        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
-        await forgetGuest(store, fromGuest);
-      }
       clearSession();
       session.signer = new NostrSigner(result.everydayPrivateKey);
       session.everydayPrivateKey = result.everydayPrivateKey;
@@ -4443,7 +4502,18 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
       // A new key: not one brought in, nor a guest's.
       if (!p.importKey && !guest && !paired) session.madeAt = Math.floor(Date.now() / 1000);
-      await persistSession();
+      // Kept with the sign-in, sealed as it is, from the moment there is one: a page closed before the words were saved
+      // shows them again (wordsWaiting), and they go once the person says so (wordsSaved).
+      await persistSession({ phrase: result.recoveryPhrase, ...(p.passkey === true ? { passkey: true } : { loginName: p.loginName }), ...(result.imported ? { imported: true } : {}) });
+      // Only now: until the words are kept with the account, the guest's own record is the one place they are.
+      if (paired) await forgetPairedPhrase(store);
+      if (fromGuest) {
+        // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
+        // and every world of the family takes the account up, the same key, no longer a guest.
+        const now = Date.now() / 1000;
+        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
+        await forgetGuest(store, fromGuest);
+      }
       await markSignedIn();
       return {
         recoveryPhrase: result.recoveryPhrase,
@@ -4553,7 +4623,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // The recovery phrase's signing key must not linger beyond the operations that need it (§7.1, §11.10).
       session.pendingRecovery.recoveryPrivateKey.fill(0);
       session.pendingRecovery = null;
-      await persistSession();
+      // Just typed by the person: they have them.
+      await persistSession(null);
       return {
         locatorPublicKey: result.locatorPublicKey,
         credentialEventId: result.credentialEvent.id,
@@ -4809,10 +4880,23 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // normal welcome screen, exactly like it always has.
     case "restoreSession": {
       // Sealed under the lock, and not unlocked: not "no session". The caller asks for the PIN or the device.
-      if (!lockKey && (await cachedSessionState(store)) === "locked") return { restored: false, locked: true };
+      if (!lockKey && (await cachedSessionState(store)) === "locked") {
+        const waits = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.wordsUnsaved;
+        return { restored: false, locked: true, ...(waits ? { wordsUnsaved: true as const } : {}) };
+      }
       const restored = await restoreFromCache();
       if (restored.restored) void topUpQuietly().catch(() => undefined);
       return restored;
+    }
+
+    case "wordsWaiting": {
+      requireUnlocked();
+      return { words: await wordsHere() };
+    }
+    case "wordsSaved": {
+      requireUnlocked();
+      await persistSession(null);
+      return {};
     }
 
     // Log out: this account is forgotten on this device. Other accounts kept here stay, and so does the lock
@@ -4882,6 +4966,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const pubkey = String((payload as AccountPayload).pubkey ?? "");
       const active = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
       if (pubkey === active) throw new Error("Log out to remove the account that is signed in.");
+      const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
+      const unsaved = !!kept?.unsavedWords;
+      if (kept) wipe(kept.everydayPrivateKey);
+      if (kept?.connectionVaultRoot) wipe(kept.connectionVaultRoot);
+      if (unsaved) throw new Error("Its 12 words aren't saved yet. Switch to it to see them, then you can remove it.");
       await clearSessionSlot(store, keptSlot(pubkey));
       await saveKept(store, forgetKept(await loadKept(store), pubkey));
       return {};
@@ -5060,34 +5149,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       requireSignInAddress();
       const p = payload as { subject?: unknown; scope?: unknown };
       if (!isListSubject(p.subject) || (p.scope !== "user-allow" && p.scope !== "user-deny")) throw new Error("That is not a world's list.");
-      const me = signer.getPublicKey();
-      // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
-      // written on it. Every relay that connects within the limit is waited for.
-      const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
-      try {
-        const found = await pool.queryQuorum({ kinds: [30078], authors: [me], "#d": [listD(p.scope, p.subject)], limit: 4 }, 5000);
-        const events = found.outcomes.flatMap((o) => o.events);
-        // The one that stands, by the readers' own rule. One that doesn't read is no list to change.
-        const d = listD(p.scope as ListScope, p.subject as string);
-        const standing = resolveOwnerList(events, { scope: p.scope as ListScope, subject: p.subject as string, root: [me] });
-        const mine = events.filter((e) => e.pubkey === me && e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === d) && e.created_at <= Date.now() / 1000 + 600).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
-        return { event: standing.ok ? (mine[0] ?? null) : null, answered: found.respondedCount > 0 };
-      } finally {
-        pool.closeAll();
-      }
+      return standingList(signer.getPublicKey(), p.scope, p.subject);
     }
 
-    // Sign this account's list for a world: built here from the world, which list, and who is on it. Nothing else.
+    // Sign this account's list for a world: built here from the world, which list, and who is on it. Nothing else. The
+    // page says which list the change was made to (null: none). It is looked up again now: the question may have stood
+    // open while another device changed it, and signing over that would undo it.
     case "guestListSign": {
       const { signer } = requireUnlocked();
       requireSignInAddress();
       const p = payload as { subject?: unknown; scope?: unknown; people?: unknown; replaces?: unknown };
-      const notBefore = typeof p.replaces === "number" && Number.isSafeInteger(p.replaces) && p.replaces <= Date.now() / 1000 + 600 ? p.replaces : undefined;
-      const template = p.scope === "user-allow" || p.scope === "user-deny" ? ownerListTemplate({ scope: p.scope, subject: String(p.subject), people: Array.isArray(p.people) ? (p.people as string[]) : [], createdAt: Math.floor(Date.now() / 1000), ...(notBefore !== undefined ? { notBefore } : {}) }) : null;
-      if (!template || !isListSubject(p.subject)) throw new Error("That is not a list this account can keep.");
+      const base = p.replaces as { id?: unknown; created_at?: unknown } | null | undefined;
+      if (base === undefined || (base !== null && (typeof base !== "object" || typeof base.id !== "string" || !Number.isSafeInteger(base.created_at)))) throw new Error("That doesn't say which list it changes.");
+      if (!isListSubject(p.subject) || (p.scope !== "user-allow" && p.scope !== "user-deny")) throw new Error("That is not a list this account can keep.");
+      const { event: newest } = await standingList(signer.getPublicKey(), p.scope, p.subject);
+      if (session.signer !== signer) throw new Error("Another account is signed in now.");
+      const dated = base ? (base.created_at as number) : 0;
+      if (newest && newest.id !== base?.id && newest.created_at >= dated)
+        throw Object.assign(new Error("This list was just changed on another device, so nothing was saved. Open it again to see the change."), { name: "ListChangedError" });
+      const notBefore = base && dated <= Date.now() / 1000 + 600 ? dated : undefined;
+      const template = ownerListTemplate({ scope: p.scope, subject: p.subject, people: Array.isArray(p.people) ? (p.people as string[]) : [], createdAt: Math.floor(Date.now() / 1000), ...(notBefore !== undefined ? { notBefore } : {}) });
+      if (!template) throw new Error("That is not a list this account can keep.");
       return { event: signer.signEvent(template) };
     }
-
     // The receipts kept with the account: in this browser first, then on its relays, each sealed to its own key.
     case "paySettingsLoad":
     case "paySettingsSave":
@@ -5290,7 +5374,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const p = payload as { keysetId?: unknown; lane?: unknown; amounts?: unknown; next?: unknown; keyset?: unknown };
       // The owner's press (the fourth review's 2): the keys checked against the id, then pinned in place of the pin.
       if (action === "ecashRepin") return await repinKeyset(deps, p.keysetId, p.keyset);
-      if (action === "ecashLaneGet") return { state: await seedLane(deps, p.keysetId) };
+      if (action === "ecashLaneGet") return { state: await seedLane(deps, p.keysetId), shared: await seedShared(deps, p.keysetId).catch(() => false) };
       if (action === "ecashDraw") return { state: await drawLane(deps, p.keysetId, p.lane) };
       if (action === "ecashReserve") return await reserveOutputs(deps, p.keysetId, p.amounts, p.keyset);
       if (action === "ecashForward") return { state: await forwardLane(deps, p.keysetId, p.next) };
@@ -5340,6 +5424,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ecashLoad":
     case "ecashSetMints":
     case "ecashKeepTrial":
+    case "ecashNoteLists":
     case "ecashRoll": {
       // Signed out here by clearing, with sats already in hand from a mint: those are kept, and only those.
       if ((!session.signer || leaving()) && keepOnly && action === "ecashRoll") return keepAfterClearing(payload);
@@ -5372,6 +5457,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const deps = { signer, store, relays: pool };
         if (action === "ecashLoad") return await loadEcash(deps);
         if (action === "ecashSetMints") return await setEcashMints({ ...deps, newKey: () => bytesToHex(generatePrivateKey()) }, (payload as { mints?: unknown }).mints);
+        if (action === "ecashNoteLists") return await noteEcashLists(deps, (payload as { seen?: unknown }).seen);
         if (action === "ecashKeepTrial") return await keepEcashTrial(deps, (payload as { trial?: unknown }).trial);
         // The page is told once the new proofs are sealed here, for that call alone: "Added" is true from then on.
         // VR way: a line of history made in a world's frame names that world, as the browser named it; any other says
@@ -5540,7 +5626,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 }
 
 const KNOWN_ACTIONS = new Set<string>([
-  "configure", "register", "previewImportKey", "login", "recover", "previewPhraseRebuild",
+  "configure", "register", "wordsWaiting", "wordsSaved", "previewImportKey", "login", "recover", "previewPhraseRebuild",
   "rebuildFromPhrase", "completeRecovery",
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
@@ -5552,7 +5638,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "ownAllowed", "ownPut", "ownWorlds", "ownVersions", "ownGet", "ownName", "ownRemove",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
-  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",
+  "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial", "ecashNoteLists",
   "ecashPeek", "ecashBegun", "ecashFunding", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",
   "driveLoad", "driveSave", "blossomAuth", "bitrelayCall", "bitrelayMemory", "blossomServers", "blossomSetServers",
   "vaultStatus", "vaultList", "vaultSaveNwc", "vaultFindForOrigin", "vaultRevealNwc",

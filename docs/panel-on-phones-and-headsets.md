@@ -72,6 +72,8 @@ browser, and where a browser keeps nothing at all, that browser gets the window.
 **Corrected 2026-12-09, and D3 built:**
 - Safari does not refuse a framed page storage. It gives it storage of its own, apart for each site. Its Storage
   Access API unlocks cookies, and BitLogin keeps nothing in cookies, so the panel doesn't ask for it.
+- What Safari keeps for a framed page goes when the browser is quit, not after seven days
+  (webkit.org/tracking-prevention, read 2026-12-25).
 - Where a browser keeps nothing at all for the frame, the panel says so on one plain screen, and its one button opens
   BitLogin's own window in the same press (`docs/sign-in-window.md` §SW19.3). Then the client is told
   `{ t: "no-storage", opened: true }`, and closes the panel.

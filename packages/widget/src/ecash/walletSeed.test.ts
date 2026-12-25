@@ -3,13 +3,14 @@
  * trial, only at the person's press, and only where the browser can keep two tabs apart. Against the mock mints, with
  * the worker's store over relays held in memory. Pretend sats, on this machine only.
  */
+import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { Wallet } from "@cashu/cashu-ts";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
-import { keepEcashTrial, loadEcash, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
+import { keepEcashTrial, loadEcash, noteEcashLists, rollEcash, setEcashMints, type EcashRelays } from "../worker/ecashStore.js";
 import { ecashSeed } from "../worker/ecashSeed.js";
 import { ecashBegun } from "../worker/ecashBegun.js";
 import { ecashFunding } from "../worker/ecashFunding.js";
@@ -17,6 +18,7 @@ import { readCounters } from "../worker/ecashLanes.js";
 import { createEcashWallet, type EcashStore } from "./wallet.js";
 import { startMockMint, type MockMint, type MockMintOptions } from "./mockMint.js";
 import { restoreFromMint } from "./seedRestore.js";
+import { RESTORE_WAITS, SHARES_PART } from "./seedLanes.js";
 import { standInLock, standInSeedWorker } from "./seedWorkerStandIn.js";
 
 /** The page has navigator.locks (stood in: Node hasn't), as every current browser does. */
@@ -52,6 +54,7 @@ function account(opts: { seed?: boolean; from?: Uint8Array } = {}) {
     roll: (roll) => rollEcash(deps, roll),
     funding: (change) => ecashFunding(deps, change),
     begun: (change) => ecashBegun(deps, change),
+    noteLists: (seen) => noteEcashLists(deps, seen),
     ...(opts.seed === false
       ? {}
       : {
@@ -63,7 +66,30 @@ function account(opts: { seed?: boolean; from?: Uint8Array } = {}) {
   const lanesUsed = async () => Object.keys(await readCounters(deps)).length;
   /** The same browser's storage and relays, in a browser with no navigator.locks: its worker has none either. */
   const withoutLocks = () => storeWith(null);
-  return { store: storeWith(lock), seed, lanesUsed, withoutLocks };
+  /** Another device of this account: a store of its own, the same relays, which can go silent for it. */
+  const otherDevice = () => {
+    let silent = false;
+    const heard = { ...relays, queryQuorum: async (...args: Parameters<EcashRelays["queryQuorum"]>) => (silent ? { outcomes: [], respondedCount: 0 } : relays.queryQuorum(...args)) } as EcashRelays;
+    const there = { ...deps, store: new InMemoryKeyValueStore(), relays: heard };
+    const store: EcashStore = {
+      load: () => loadEcash(there),
+      setMints: (m) => setEcashMints(there, m),
+      roll: (roll) => rollEcash(there, roll),
+      noteLists: (seen) => noteEcashLists(there, seen),
+      seed: standInSeedWorker({ signer, store: there.store, seed, lock: standInLock() }),
+      keepTrial: (t) => keepEcashTrial(there, t)
+    };
+    return { store, silence: () => void (silent = true) };
+  };
+  /** The wallet record saved again by a BitLogin from before these rows: it writes only the rows it knows, dated later. */
+  const olderSave = () => {
+    const last = [...events.values()].filter((e) => e.kind === 17375).sort((a, b) => b.created_at - a.created_at)[0]!;
+    const rows = (JSON.parse(signer.nip44Decrypt(signer.getPublicKey(), last.content)) as string[][]).filter((row) => row[0] !== "bitlogin-asked" && row[0] !== "bitlogin-lists");
+    const event = signer.signEvent({ kind: 17375, created_at: last.created_at + 1, tags: last.tags, content: signer.nip44Encrypt(signer.getPublicKey(), JSON.stringify(rows)) });
+    for (const e of [...events.values()]) if (e.kind === 17375) events.delete(e.id);
+    events.set(event.id, event);
+  };
+  return { store: storeWith(lock), seed, lanesUsed, withoutLocks, otherDevice, olderSave };
 }
 
 async function mintWith(options: MockMintOptions = {}) {
@@ -295,5 +321,340 @@ describe("the wallet adds by the seed only at a mint that passed the trial", { t
     expect(await wallet.tryMint(mint.url)).toMatchObject({ outcome: "not-tried", cost: 0 });
     expect(await wallet.seededMint(mint.url)).toBe(false);
     expect(wallet.balance()).toBe(2);
+  });
+});
+
+describe("two mints in one wallet that can't be told apart", { timeout: 120_000 }, () => {
+  const alike = (id: string) => {
+    const n = BigInt(`0x${id}`);
+    const other = n + 2n ** 31n - 1n;
+    return (other < 1n << 56n ? other : n - (2n ** 31n - 1n)).toString(16).padStart(16, "0");
+  };
+  const askedToRestore = (mint: MockMint) => mint.requests.filter((r) => r.includes("/v1/restore")).length;
+
+  it("one of them isn't tried, and its sats are added as before", async () => {
+    const mint = await mintWith({ olderIds: true });
+    const { store, lanesUsed } = account();
+    const wallet = createEcashWallet(store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(mint.url);
+    await add(wallet, mint, 5);
+    await store.seed!.blinded(alike(mint.keysetIds()[0]!), 1, 1);
+    expect(await wallet.tryMint(mint.url)).toEqual({ outcome: "not-tried", why: SHARES_PART, cost: 0 });
+    expect([wallet.balance(), askedToRestore(mint), await wallet.seedSharedAt(mint.url), await wallet.seededMint(mint.url)]).toEqual([5, 0, true, false]);
+    // Passed on another device before: this one still doesn't use the seed for it, and the sats arrive.
+    await store.keepTrial!({ mint: mint.url, keysetId: mint.keysetIds()[0]!, outcome: "passed" });
+    await wallet.open();
+    await add(wallet, mint, 6);
+    expect([wallet.balance(), askedToRestore(mint), await lanesUsed()]).toEqual([11, 0, 0]);
+  });
+
+  it("neither is asked at a restore where this account has used neither; the one it has used is", async () => {
+    const real = await mintWith({ olderIds: true });
+    const id = real.keysetIds()[0]!;
+    const other = await mintWith({ olderIds: true, alsoLists: [alike(id)] });
+    const first = account();
+    const wallet = createEcashWallet(first.store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(real.url);
+    await add(wallet, real, 4);
+    expect(await wallet.tryMint(real.url)).toEqual({ outcome: "passed", cost: 0 });
+    await add(wallet, real, 13);
+
+    // From the key alone, the other mint first in the list.
+    const fresh = createEcashWallet(account({ from: first.seed }).store, LOCKS);
+    await fresh.open();
+    await fresh.addMint(other.url);
+    await fresh.addMint(real.url);
+    const before = askedToRestore(real);
+    const restored = await fresh.restore();
+    expect(restored).toEqual({ found: 0, mints: [{ mint: other.url, sats: 0, shares: "neither" }, { mint: real.url, sats: 0, shares: "neither" }] });
+    expect(askedToRestore(real)).toBe(before);
+    // The other mint's own keyset is still asked about.
+    expect(askedToRestore(other)).toBeGreaterThan(0);
+
+    // Where the record says which was used, that one is asked, and only the other is left.
+    await wallet.addMint(other.url);
+    const known = await wallet.restore();
+    expect(known.mints.map((m) => [m.mint, m.shares, m.trouble])).toEqual([[real.url, undefined, undefined], [other.url, "other", undefined]]);
+    expect(askedToRestore(real)).toBeGreaterThan(before);
+  });
+
+  it("used second, it keeps what is held, and sats are added and spent there as before", async () => {
+    const second = await mintWith({ olderIds: true });
+    const { store } = account();
+    const wallet = createEcashWallet(store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(second.url);
+    await add(wallet, second, 20);
+    await store.seed!.blinded(alike(second.keysetIds()[0]!), 1, 1);
+    await add(wallet, second, 12);
+    expect(await wallet.restore()).toEqual({ found: 0, mints: [{ mint: second.url, sats: 0, shares: "other" }] });
+    expect([wallet.balance(), askedToRestore(second)]).toEqual([32, 0]);
+    const paying = await wallet.quote(second.invoice(10));
+    const { paid, fee } = await wallet.pay(paying);
+    expect([paid, second.paid.length]).toEqual([10, 1]);
+    // What the mint kept for sending it, and nothing else.
+    expect(fee).toBeLessThanOrEqual(paying.feeReserve);
+    expect(wallet.balance()).toBe(32 - 10 - fee);
+    await wallet.open();
+    expect(wallet.balance()).toBe(32 - 10 - fee);
+  });
+
+  it("the account's other device knows it too, and Restore waits where no relay answers", async () => {
+    const mint = await mintWith({ olderIds: true });
+    const one = account();
+    const wallet = createEcashWallet(one.store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(mint.url);
+    await one.store.seed!.blinded(alike(mint.keysetIds()[0]!), 1, 1);
+    await wallet.open();
+    const two = one.otherDevice();
+    const there = createEcashWallet(two.store, LOCKS);
+    await there.open();
+    expect(await there.seedSharedAt(mint.url)).toBe(true);
+    expect((await there.restore()).mints).toEqual([{ mint: mint.url, sats: 0, shares: "other" }]);
+    two.silence();
+    await expect(there.restore()).rejects.toThrow(RESTORE_WAITS);
+    expect(askedToRestore(mint)).toBe(0);
+  });
+
+  /** Two mints that can't be told apart, both in a wallet that has used neither, and one gone silent. */
+  const oneSilent = async (options: { known: boolean; olderSave?: boolean }) => {
+    const gone = await mintWith({ olderIds: true });
+    const id = gone.keysetIds()[0]!;
+    const there = await mintWith({ olderIds: true, alsoLists: [alike(id)] });
+    const one = account();
+    const wallet = createEcashWallet(options.known ? one.store : { ...one.store, noteLists: undefined }, LOCKS);
+    await wallet.open();
+    await wallet.addMint(there.url);
+    await wallet.addMint(gone.url);
+    await wallet.open();
+    await gone.close();
+    mints = mints.filter((m) => m !== gone);
+    if (options.olderSave) one.olderSave();
+    const two = one.otherDevice();
+    const fresh = createEcashWallet(two.store, LOCKS);
+    await fresh.open();
+    return { one, wallet, gone, there, fresh, store: two.store, shared: alike(id) };
+  };
+
+  it("a mint that doesn't answer is compared by what was written down of it, on another device too", async () => {
+    const { gone, there, fresh, store, shared } = await oneSilent({ known: true });
+    expect(fresh.state().lists?.find((l) => l.mint === gone.url)?.ids).toEqual(gone.keysetIds());
+    const restored = await fresh.restore();
+    expect(restored.waitsFor).toBeUndefined();
+    expect(restored.mints).toEqual([{ mint: there.url, sats: 0, shares: "neither" }, { mint: gone.url, sats: 0, trouble: expect.any(String) }]);
+    // Nothing was made for that one, and the mint's other keyset was asked about.
+    expect(await store.seed!.shared(gone.keysetIds()[0]!)).toBe(false);
+    expect(await store.seed!.shared(shared)).toBe(false);
+    expect(askedToRestore(there)).toBeGreaterThan(0);
+  });
+
+  it("where nothing was written down of it, the others wait, and going on without it is the person's choice", async () => {
+    const { gone, there, fresh } = await oneSilent({ known: false });
+    const waiting = await fresh.restore();
+    expect([waiting.waitsFor, waiting.found, askedToRestore(there)]).toEqual([[gone.url], 0, 0]);
+    expect(waiting.mints[0]).toEqual({ mint: there.url, sats: 0 });
+  });
+
+  it("an older BitLogin saves the record without these rows: a new device waits, and the first one writes them back", async () => {
+    const { one, wallet, gone, there, fresh } = await oneSilent({ known: true, olderSave: true });
+    expect(fresh.state().lists).toBeUndefined();
+    expect((await fresh.restore()).waitsFor).toEqual([gone.url]);
+    expect(askedToRestore(there)).toBe(0);
+    // The browser that knew them still does, and its next opening puts them back on the record.
+    await wallet.open();
+    expect(wallet.state().lists?.find((l) => l.mint === gone.url)?.ids).toEqual(gone.keysetIds());
+    const third = createEcashWallet(one.otherDevice().store, LOCKS);
+    await third.open();
+    expect(third.state().lists?.find((l) => l.mint === gone.url)?.ids).toEqual(gone.keysetIds());
+    expect((await third.restore()).waitsFor).toBeUndefined();
+  });
+
+  it("after an older BitLogin's save, a new device still knows which of the two was used", async () => {
+    const used = await mintWith({ olderIds: true });
+    const other = await mintWith({ olderIds: true, alsoLists: [alike(used.keysetIds()[0]!)] });
+    const one = account();
+    const wallet = createEcashWallet(one.store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(used.url);
+    await add(wallet, used, 4);
+    expect((await wallet.tryMint(used.url)).outcome).toBe("passed");
+    await add(wallet, used, 21);
+    await wallet.addMint(other.url);
+    one.olderSave();
+    const two = one.otherDevice();
+    const fresh = createEcashWallet(two.store, LOCKS);
+    await fresh.open();
+    const restored = await fresh.restore();
+    expect(restored.mints.find((m) => m.mint === other.url)?.shares).toBe("other");
+    expect(restored.mints.find((m) => m.mint === used.url)?.shares).toBeUndefined();
+    expect([await two.store.seed!.shared(alike(used.keysetIds()[0]!)), await two.store.seed!.shared(used.keysetIds()[0]!)]).toEqual([true, false]);
+  });
+
+  it("isn't tried where another of the wallet's mints can't be told apart from it, though neither was used", async () => {
+    const mint = await mintWith({ olderIds: true });
+    const other = await mintWith({ olderIds: true, alsoLists: [alike(mint.keysetIds()[0]!)] });
+    const wallet = createEcashWallet(account().store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(mint.url);
+    await wallet.addMint(other.url);
+    await add(wallet, mint, 5);
+    expect(await wallet.tryMint(mint.url)).toEqual({ outcome: "not-tried", why: SHARES_PART, cost: 0 });
+    expect([wallet.balance(), await wallet.seedSharedAt(mint.url), await wallet.seedSharedAt(other.url)]).toEqual([5, true, false]);
+  });
+
+  /** One mint at a second address, which writes down the proofs shown there. */
+  const behind = async (real: MockMint) => {
+    const shown: string[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (part) => (body += part));
+      req.on("end", async () => {
+        if (body) for (const proof of (JSON.parse(body) as { inputs?: { secret: string }[] }).inputs ?? []) shown.push(proof.secret);
+        const got = await fetch(real.url + req.url, { method: req.method!, headers: { "content-type": "application/json" }, ...(body ? { body } : {}) });
+        res.writeHead(got.status, { "content-type": "application/json", "access-control-allow-origin": "*" });
+        res.end(await got.text());
+      });
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const mint = { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, shown, close: async () => void server.close() };
+    mints.push(mint as unknown as MockMint);
+    return mint;
+  };
+  /** An account with 17 sats at a mint it has tried, 13 of which its key alone brings back, and the trial's one. */
+  const withSats = async (olderIds: boolean) => {
+    const real = await mintWith({ olderIds });
+    const one = account();
+    const wallet = createEcashWallet(one.store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(real.url);
+    await add(wallet, real, 4);
+    expect((await wallet.tryMint(real.url)).outcome).toBe("passed");
+    await add(wallet, real, 13);
+    return { real, one, wallet, other: await behind(real), before: askedToRestore(real) };
+  };
+  /** Both in the wallet, as one made before a second was refused has them. */
+  const bothIn = async (store: EcashStore, urls: string[]) => {
+    await store.load();
+    await store.setMints(urls);
+    const wallet = createEcashWallet(store, LOCKS);
+    await wallet.open();
+    return wallet;
+  };
+
+  it.each([[true, "first"], [true, "second"], [false, "first"], [false, "second"]] as const)("the same keys at both (older ids: %s), the other one named %s: neither is asked, and once it is removed everything comes back", async (olderIds, place) => {
+    const { real, one, other, before } = await withSats(olderIds);
+    const fresh = await bothIn(account({ from: one.seed }).store, place === "first" ? [other.url, real.url] : [real.url, other.url]);
+    const restored = await fresh.restore();
+    expect(restored.mints.map((m) => [m.sats, m.shares])).toEqual([[0, "neither"], [0, "neither"]]);
+    expect([fresh.balance(), askedToRestore(real), other.shown]).toEqual([0, before, []]);
+    expect([await fresh.seedSharedAt(real.url), await fresh.seedSharedAt(other.url)]).toEqual([true, true]);
+    await fresh.removeMint(other.url);
+    expect((await fresh.restore()).mints).toEqual([{ mint: real.url, sats: 14 }]);
+    expect([fresh.balance(real.url), other.shown]).toEqual([14, []]);
+  });
+
+  it.each([true, false])("the same keys at both (older ids: %s): the one tried is known on another device too, and the other is neither tried nor asked", async (olderIds) => {
+    const { real, one, wallet, other } = await withSats(olderIds);
+    await bothIn(one.store, [other.url, real.url]);
+    await wallet.open();
+    const there = createEcashWallet(one.otherDevice().store, LOCKS);
+    await there.open();
+    const restored = await there.restore();
+    expect(restored.mints.map((m) => [m.mint, m.sats, m.shares])).toEqual([[other.url, 0, "other"], [real.url, 0, undefined]]);
+    expect([there.balance(other.url), there.balance(real.url), other.shown]).toEqual([0, 17, []]);
+    // Sats still go in at the other, as at any mint your key isn't used for.
+    const funding = await wallet.fund(other.url, 5);
+    real.payFunding(funding.quote);
+    expect(await wallet.claim(funding)).toBe(true);
+    expect(await wallet.tryMint(other.url)).toEqual({ outcome: "not-tried", why: SHARES_PART, cost: 0 });
+    expect([await wallet.seededMint(real.url), await wallet.seededMint(other.url), wallet.balance(other.url)]).toEqual([true, false, 5]);
+    expect((await wallet.restore()).found).toBe(0);
+  });
+
+  it.each([[0, "before the press"], [1, "while the mints are asked what they list"], [2, "just before any is asked"]] as const)("a mint another device adds meanwhile is asked nothing it wasn't compared for (after %s reads: %s)", async (reads, _when) => {
+    const { real, one, other, before } = await withSats(false);
+    const here = account({ from: one.seed });
+    const wallet = await bothIn(here.store, [real.url]);
+    const there = here.otherDevice().store;
+    await there.load();
+    const load = here.store.load;
+    let read = 0;
+    here.store.load = async () => {
+      if (read++ === reads) {
+        // Its change is the newer one, by the second a record is dated to.
+        await new Promise((over) => setTimeout(over, 2100));
+        await there.setMints([other.url, real.url]);
+        expect((await load()).mints).toEqual([other.url, real.url]);
+      }
+      return load();
+    };
+    const restored = await wallet.restore().catch((err: Error) => err.message);
+    here.store.load = load;
+    if (reads === 0) expect(restored).toMatchObject({ found: 0, mints: [{ mint: other.url, shares: "neither" }, { mint: real.url, shares: "neither" }] });
+    else expect(restored).toBe("A mint was just added to this wallet on another device, so no mint was asked yet. Press Restore again.");
+    expect([wallet.balance(), askedToRestore(real), other.shown]).toEqual([0, before, []]);
+    // The next press has both.
+    expect((await wallet.restore()).mints.map((m) => m.shares)).toEqual(["neither", "neither"]);
+    await wallet.removeMint(other.url);
+    expect((await wallet.restore()).found).toBe(14);
+  });
+
+  it("a silent mint with as many ids written down as are kept may list more: the others wait, and no trial is made beside it", async () => {
+    const { real, one } = await withSats(false);
+    const long = await mintWith();
+    const ids = Array.from({ length: 41 }, (_, i) => `01${i.toString(16).padStart(64, "0")}`);
+    for (const [count, waits] of [[39, undefined], [41, [long.url]]] as const) {
+      const here = account({ from: one.seed });
+      const wallet = await bothIn(here.store, [real.url, long.url]);
+      await here.store.noteLists!([{ mint: long.url, ids: ids.slice(0, count) }]);
+      await long.close();
+      expect((await wallet.restore()).waitsFor).toEqual(waits);
+      if (!waits) continue;
+      expect(wallet.balance()).toBe(0);
+      await add(wallet, real, 2);
+      expect(await wallet.tryMint(real.url)).toMatchObject({ outcome: "not-tried", why: expect.stringContaining("isn't answering") });
+    }
+  });
+
+  it("the same keys at both, and one doesn't answer: it is compared by what was written down of it, newer ids too", async () => {
+    const { real, one, other, before } = await withSats(false);
+    const first = account({ from: one.seed });
+    await bothIn(first.store, [real.url, other.url]).then((w) => w.noteMints());
+    await other.close();
+    const again = createEcashWallet(first.store, LOCKS);
+    await again.open();
+    const restored = await again.restore({ without: true });
+    expect(restored.mints).toEqual([{ mint: real.url, sats: 0, shares: "neither" }, { mint: other.url, sats: 0, trouble: expect.any(String) }]);
+    // Never seen, and silent: newer ids wait as older ones do.
+    const unseen = await bothIn({ ...account({ from: one.seed }).store, noteLists: undefined }, [real.url, other.url]);
+    expect((await unseen.restore()).waitsFor).toEqual([other.url]);
+    expect(askedToRestore(real)).toBe(before);
+  });
+
+  it("a mint with the same keys as one already there isn't added beside it", async () => {
+    const { real, wallet, other } = await withSats(false);
+    const why = { code: "same-keys", message: `This mint uses the same keys as ${new URL(real.url).host}, which is in your wallet already. BitLogin can't tell them apart, so it wasn't added.` };
+    await expect(wallet.addMint(other.url)).rejects.toMatchObject(why);
+    expect(wallet.state().mints).toEqual([real.url]);
+    // The mint itself, named again, is no other one.
+    expect((await wallet.addMint(real.url)).mints).toEqual([real.url]);
+    const empty = createEcashWallet(account().store, LOCKS);
+    await empty.open();
+    await empty.addMint(other.url);
+    await expect(empty.addMint(real.url)).rejects.toMatchObject({ code: "same-keys" });
+    expect(empty.state().mints).toEqual([other.url]);
+  });
+
+  it("what is held at one mint is never booked at another", async () => {
+    const { real, one, wallet, other } = await withSats(false);
+    // The other address alone is asked now: what it hands back is held already.
+    await one.store.setMints([other.url]);
+    await wallet.open();
+    const restored = await wallet.restore();
+    expect(restored.mints).toEqual([{ mint: other.url, sats: 0, shares: "other" }]);
+    expect([wallet.balance(real.url), wallet.balance(other.url)]).toEqual([17, 0]);
   });
 });

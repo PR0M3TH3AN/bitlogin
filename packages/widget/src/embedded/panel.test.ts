@@ -62,7 +62,7 @@ describe("the sign-in panel (sign-in-window.md §SW19)", () => {
     expect(readPanelHello(hello({ world: "https://gallery.bitblocks.network" }))).toEqual({ t: "hello", mode: "ask", world: "https://gallery.bitblocks.network" });
     expect(readPanelHello(hello({ world: "https://gallery.bitblocks.network/room?x=1", mode: "switch" }))).toEqual({ t: "hello", mode: "switch", world: "https://gallery.bitblocks.network" });
     expect(readPanelHello(hello({}))).toEqual({ t: "hello", mode: "account" });
-    // A guest's "Secure this account", from a press at the client (docs/guest-accounts.md G6).
+    // A guest's "Make this your account", from a press at the client (docs/guest-accounts.md G6).
     expect(readPanelHello(hello({ mode: "secure" }))).toEqual({ t: "hello", mode: "secure" });
     expect(readPanelHello(hello({ mode: "account", world: "https://gallery.bitblocks.network" }))).toEqual({ t: "hello", mode: "account", world: "https://gallery.bitblocks.network" });
     // Straight to the file browser, or the wallet: no world is needed.

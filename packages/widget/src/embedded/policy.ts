@@ -224,6 +224,8 @@ function prepare(input: unknown, site: string, nowSeconds: number, kindAllowed: 
 export interface SignGate {
   /** Whether another signature may be made for this site now. Counts it if so. `now` is in milliseconds. */
   take(now: number): boolean;
+  /** How long until `take` says yes again, in milliseconds. 0: it would now. Counts nothing. */
+  wait(now: number): number;
   /** When the counted signatures were made, to keep across a page load. */
   times(): number[];
 }
@@ -237,6 +239,11 @@ export function createSignGate(limits: { burst: number; perMs: number; hourly: n
   let times: number[] = already.filter((t) => typeof t === "number" && Number.isFinite(t));
   return {
     times: () => [...times],
+    wait(now) {
+      // The one that has to be `ms` old first, for fewer than `most` to be left within that time.
+      const until = (most: number, ms: number) => (times.filter((t) => now - t < ms).sort((a, b) => b - a)[most - 1] ?? -Infinity) + ms - now;
+      return Math.max(0, until(limits.hourly, 3_600_000), until(limits.burst, limits.perMs));
+    },
     take(now) {
       times = times.filter((t) => now - t < 3_600_000);
       if (times.length >= limits.hourly) return false;
@@ -521,7 +528,7 @@ export type SignerReply =
   | ({ t: "relayPublished"; id: string } & RelaySent)
   /** Answers `open`: what was kept, in which slot, and when. */
   | { t: "opened"; id: string; slot: string; data: string; at: number }
-  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
+  | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** ("slow", to one of those: this site asked too often, so the person was never asked, and nothing was paid.) To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" }
   | { t: "standing"; id: string; open: boolean }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
@@ -680,7 +687,7 @@ export type HandoffMessage =
   | { t: "hello"; nonce: string }
   /** Signer to window: which site embeds it (as the browser says), a throwaway key to seal the hand-off to, and
    *  what that site said it wants, if it is an application (§SW9). */
-  | { t: "frame"; nonce: string; world: string; recipient: string; /** It answers `begin`. */ begins?: true; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Somebody is signed in here now, or signed out here by their own press: never signed in again without the whole question. */ full?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** The site asked for a folder of its own in their files, and has none yet. */ own?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
+  | { t: "frame"; nonce: string; world: string; recipient: string; /** It answers `begin`. */ begins?: true; /** With an `ask` for money: until when a payment for it may begin, by this computer's clock. */ payBy?: number; /** It is signed in as its family's guest account, not yet secured. */ guest?: true; /** Somebody is signed in here now, or signed out here by their own press: never signed in again without the whole question. */ full?: true; /** Its family has BitLogin inside VR here (chosen on the phone, at a pairing). */ vr?: true; wants?: AppPermissions; /** The site asked for a set it may not hold here. */ turnedDown?: boolean; /** A world asked to be let do more, by name. */ more?: WorldMore[]; /** What it was already let do, by name: kept when the user allows it again. */ has?: WorldMore[]; /** The world asked for its family (SF4a), and the signer took it. */ family?: true; /** The site asked for a folder of its own in their files, and has none yet. */ own?: true; /** Something the site put to the person (§SW20), and who it is signed in as. */ ask?: Asked; pubkey?: string }
   /** Window to signer: what the person answered to `ask`. Neither field: they said no. */
   | { t: "answer"; nonce: string; world: string; /** The person's own no, with nothing paid for it. */ declined?: true; review?: string; backlog?: BacklogResult; /** Yes to a `follow` (docs/no-allow.md). */ confirmed?: true; /** With a `post` or `follow`: "Don't ask again in this world". */ noAsk?: true; event?: NostrEvent; wallet?: string; /** It was paid: the invoice that was, and the proof where there is one. */ paid?: { invoice: string; preimage?: string }; /** A file was saved. */ saved?: { name: string; size: number; private: boolean; url?: string }; /** The file the person chose. */ file?: OfferedFile & { url?: string }; /** A tip was paid: how much, and the proof where there is one. */ tipped?: { sats: number; preimage?: string }; /** It was bought, or was held already: the receipt, and what it delivers. */ bought?: { receipt: NostrEvent; delivery?: string }; /** Money went and there is no receipt yet: the order, and how much was paid. */ unconfirmed?: { order: string; paidSats: number }; /** A world's list, signed on BitLogin's page with the one change made. */ listed?: NostrEvent; /** An item's or look's files couldn't be saved: none of the person's servers took them, or there are none. */ failed?: "host" }
   /** Window to signer, at the press and before any money goes: does the question still stand? And its answer (openAsk.ts). */
@@ -891,7 +898,7 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     const ask = readAsked(d.ask, cleanOrigin(d.world));
     if ((d.ask as {what?:unknown})?.what === "backlog" &&
         (ask?.what !== "backlog" || ask.request.owner !== d.pubkey || !wants || d.guest === true)) return null;
-    return { t: "frame", nonce: d.nonce, world: cleanOrigin(d.world), recipient: d.recipient, ...(d.begins === true ? { begins: true as const } : {}), ...(d.guest === true ? { guest: true as const } : {}), ...(d.full === true ? { full: true as const } : {}), ...(d.vr === true ? { vr: true as const } : {}), ...(wants ? { wants } : {}), ...(d.turnedDown === true ? { turnedDown: true } : {}), ...(!wants && cleanMore(d.more).length ? { more: cleanMore(d.more) } : {}), ...(!wants && cleanMore(d.has).length ? { has: cleanMore(d.has) } : {}), ...(d.family === true ? { family: true as const } : {}), ...(d.own === true && mayHaveOwnFolder(cleanOrigin(d.world)) ? { own: true as const } : {}), ...(ask && hex(d.pubkey) && !(wants && ask.what === "wallet") ? { ask, pubkey: d.pubkey } : {}) };
+    return { t: "frame", nonce: d.nonce, world: cleanOrigin(d.world), recipient: d.recipient, ...(d.begins === true ? { begins: true as const } : {}), ...(d.guest === true ? { guest: true as const } : {}), ...(d.full === true ? { full: true as const } : {}), ...(d.vr === true ? { vr: true as const } : {}), ...(wants ? { wants } : {}), ...(d.turnedDown === true ? { turnedDown: true } : {}), ...(!wants && cleanMore(d.more).length ? { more: cleanMore(d.more) } : {}), ...(!wants && cleanMore(d.has).length ? { has: cleanMore(d.has) } : {}), ...(d.family === true ? { family: true as const } : {}), ...(d.own === true && mayHaveOwnFolder(cleanOrigin(d.world)) ? { own: true as const } : {}), ...(ask && hex(d.pubkey) && !(wants && ask.what === "wallet") ? { ask, pubkey: d.pubkey, ...(typeof d.payBy === "number" && Number.isSafeInteger(d.payBy) && d.payBy > 0 ? { payBy: d.payBy } : {}) } : {}) };
   }
   if (d.t === "answer" && cleanOrigin(d.world)) {
     const wallet = d.wallet === undefined ? "" : cleanWalletUri(d.wallet);

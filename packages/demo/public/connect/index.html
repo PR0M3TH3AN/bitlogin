@@ -283,6 +283,7 @@
       <p id="guests-what" class="connect-small"></p>
       <p class="connect-warning">Anyone can read this list. It is signed by your account and kept on public relays.</p>
       <label class="shop-check" id="guests-new-row" hidden><input id="guests-new" type="checkbox" /> <span id="guests-new-words"></span></label>
+      <p id="guests-checking" class="connect-small" role="status" hidden>Checking the newest list.</p>
       <p id="guests-error" class="connect-warning" role="alert" hidden></p>
     </div>
     <div class="cta-row approval-actions">
@@ -371,6 +372,7 @@
         <input id="ecash-fund-amount" type="number" inputmode="numeric" min="1" max="1000000" step="1" required />
         <label for="ecash-fund-mint">At which mint</label>
         <select id="ecash-fund-mint"></select>
+        <p id="ecash-fund-seed" class="ecash-plain" role="status" hidden></p>
         <button class="btn primary" type="submit">Make a Lightning invoice</button>
       </form>
       <div id="ecash-invoice" hidden>
@@ -441,6 +443,15 @@
       <p id="ecash-restore-gap" class="ecash-quiet"></p>
       <p id="ecash-restore-status" class="ecash-waiting" role="status" hidden></p>
       <div class="cta-row"><button id="ecash-restore-yes" class="btn primary" type="button">Restore</button></div>
+      <div id="ecash-restore-apart" hidden>
+        <p id="ecash-restore-alike" class="ecash-plain"></p>
+        <ul id="ecash-restore-mints" class="ecash-mints"></ul>
+        <p class="ecash-quiet">Nothing is lost. As soon as you remove one, BitLogin looks at the other.</p>
+      </div>
+      <div id="ecash-restore-rest" hidden>
+        <p id="ecash-restore-risk" class="ecash-quiet"></p>
+        <button id="ecash-restore-without" class="connect-link" type="button">Go on without it</button>
+      </div>
     </div>
 
     <div data-ecash="done" hidden>
@@ -625,9 +636,9 @@
     </div>
     <!-- A world's guest, in a headset where this window is the way in (2026-12-10, docs/guest-accounts.md G6a). -->
     <div id="secure-guest" class="connect-known" hidden>
-      <p>You're a guest in this world.</p>
-      <p class="connect-small">Make it an account to keep everything it has. Every world keeps knowing you, and nothing is left behind.</p>
-      <button id="secure-guest-go" class="btn primary" type="button">Secure this account</button>
+      <p>You're a guest, and this browser may forget you. Make this your account to keep your name and your things.</p>
+      <p class="connect-small">Every world keeps knowing you, and nothing is left behind.</p>
+      <button id="secure-guest-go" class="btn primary" type="button">Make this your account</button>
       <p id="secure-guest-none" class="connect-small" hidden>That didn't work, and nothing was changed. Press it again, or sign in below instead.</p>
     </div>
     <!-- For BitBrowser, which signs in through this window (2026-12-10): what the panel offers, at login.bitportal.network. -->
@@ -644,10 +655,9 @@
   <section id="account" class="connect-card" hidden>
     <h1 data-bitlogin-name="account">My account</h1>
     <div id="guest" class="connect-known" data-panel-only hidden>
-      <p id="guest-said">You're a guest on this device.</p>
-      <p id="guest-keep" class="connect-small"></p>
-      <p id="guest-first" class="connect-small" hidden>Secure this account first.</p>
-      <button id="guest-secure" class="btn primary" type="button">Secure this account</button>
+      <p id="guest-said">You're a guest, and this browser may forget you. Make this your account to keep your name and your things.</p>
+      <p id="guest-first" class="connect-small" hidden>Make this your account first.</p>
+      <button id="guest-secure" class="btn primary" type="button">Make this your account</button>
     </div>
     <!-- BitLogin's sign-ins brought to its address under bitportal.network, once (docs/one-site-login.md). -->
     <div id="bring" class="connect-known" data-panel-only hidden>
@@ -665,7 +675,7 @@
     </div>
     <p class="connect-small">Everything BitLogin does is here: your accounts, your password, your recovery phrase, your key, your connections and your lock.</p>
     <div class="connect-warning">
-      <p>BitLogin shows your recovery phrase and private key only when you ask, here. Nothing else should ever ask you to type them in, and a world never needs them.</p>
+      <p>BitLogin showed your 12 words when you made this account, and can't show them again. If you don't have them, save your private key here. Nothing else should ever ask you to type them in, and a world never needs them.</p>
     </div>
     <!-- The account itself first, before the doors to Files, Purchases and the wallet (the owner and the orchestrator,
          2026-12-16: below them it was missed). -->

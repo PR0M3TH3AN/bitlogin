@@ -27,8 +27,8 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
+import { askedTooOften, asksOf, firstOf, heldUpWords, holdsUp, mayBegin, payBy, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { HandedOver } from "./handedOver.js";
-import { asksOf, firstOf, heldUpWords, holdsUp, mayBegin, THERE_MS, unclear, waitsOn } from "./openAsk.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
 import { isListAsked } from "./guests.js";
@@ -954,7 +954,9 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // A note the world proposes is prepared here, as for BitLogin's page: only a careful kind that may be asked,
       // with this site's mark. Anything else is refused, as there.
       const proposed = ask.t === "propose" ? prepareAsked(ask.event, site, Date.now() / 1000) : null;
-      if (!pubkey || (ask.t === "propose" && !proposed) || !askGates[what as Exclude<Asked["what"], "backlog">].take(Date.now())) return refuse();
+      if (!pubkey || (ask.t === "propose" && !proposed)) return refuse();
+      const gate = askGates[what as Exclude<Asked["what"], "backlog">];
+      if (!gate.take(Date.now())) return say({ t: "refused", id: ask.id, ...askedTooOften(what, gate.wait(Date.now())) });
       return vrHandler.handle((proposed ? { t: "propose", id: ask.id, event: proposed } : ask) as unknown as VrAsk);
     }
 
@@ -968,7 +970,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       // One question at a time: a new one ends the one before it, unless that is a payment or a note still shown.
       const heldUp = asked && (await stands());
       if (heldUp) return isOpen(ask.id, heldUp);
-      if (!asked || !askGates[asked.what].take(Date.now())) return refuse();
+      if (!asked) return refuse();
+      if (!askGates[asked.what].take(Date.now())) return say({ t: "refused", id: ask.id, ...askedTooOften(asked.what, askGates[asked.what].wait(Date.now())) });
       dropPending();
       const id = ask.id;
       pending = { id, ask: asked, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
@@ -1327,7 +1330,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           void howItStands().then((how) => how === null && pending === was && dropPending());
         }
         if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, shownAs: msg.nonce });
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(ownWanted && folderHere() && !own.on() ? { own: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey } : {}) });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(ownWanted && folderHere() && !own.on() ? { own: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey, ...(payBy(standing()) ? { payBy: payBy(standing())! } : {}) } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }
@@ -1457,7 +1460,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (msg.t === "guestSeal") {
       // Only from the window that said hello, with the word it gave, and for the site this is really in. That window is
       // BitLogin's own: the headset page, which asks only once the phone typed the number it shows, or the sign-in window,
-      // at the guest's press on "Secure this account" (docs/guest-accounts.md G6a). At the pairing's pace.
+      // at the guest's press on "Make this your account" (docs/guest-accounts.md G6a). At the pairing's pace.
       if (!asking || asking.nonce !== msg.nonce || asking.from !== e.source || msg.world !== site) return;
       const sealed = guest && pubkey && pairGate.take(Date.now()) ? await (await load()).sealGuest(msg.to).catch(() => null) : null;
       return back({ t: "guestSealed", nonce: msg.nonce, sealed });

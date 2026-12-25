@@ -82,13 +82,17 @@ export interface MockMintOptions {
   feePpk?: number;
   /** Drop the connection, answering nothing, on the first `n` checks of proofs' states: a socket lost mid-restore. */
   dropsCheckstate?: number;
+  /** Its keysets have the older ids (00…), as many mints' still do. */
+  olderIds?: boolean;
+  /** Ids it lists besides its own, inactive, with no keys to show. */
+  alsoLists?: string[];
 }
 
 export async function startMockMint(options: MockMintOptions = {}): Promise<MockMint> {
   /** Its keysets, oldest first: the last is the one it signs with. */
   const keysets: { id: string; pub: Record<string, string>; privKeys: Record<string, Uint8Array> }[] = [];
   const newKeyset = () => {
-    const keys = createNewMintKeys(12, undefined, options.feePpk ? { input_fee_ppk: options.feePpk, unit: "sat" } : undefined);
+    const keys = createNewMintKeys(12, undefined, options.feePpk || options.olderIds ? { ...(options.feePpk ? { input_fee_ppk: options.feePpk } : {}), unit: "sat", ...(options.olderIds ? { versionByte: 0 } : {}) } : undefined);
     const pub: Record<string, string> = {};
     for (const [amount, key] of Object.entries(keys.pubKeys)) pub[amount] = hex(key as Uint8Array);
     keysets.push({ id: keys.keysetId, pub, privKeys: keys.privKeys as Record<string, Uint8Array> });
@@ -212,7 +216,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     }
     const listed = (k: (typeof keysets)[number]) => ({ id: k.id, unit: "sat", active: k === active(), input_fee_ppk: options.feePpk ?? 0 });
     const feeOf = (inputs: unknown[]) => Math.ceil((inputs.length * (options.feePpk ?? 0)) / 1000);
-    if (method === "GET" && path === "/v1/keysets") return { keysets: keysets.map(listed) };
+    if (method === "GET" && path === "/v1/keysets") return { keysets: [...keysets.map(listed), ...(options.alsoLists ?? []).map((id) => ({ id, unit: "sat", active: false, input_fee_ppk: 0 }))] };
     if (method === "GET" && path === "/v1/keys") return { keysets: [{ ...listed(active()), keys: active().pub }] };
     const asked = keysets.find((k) => path === `/v1/keys/${k.id}`);
     if (method === "GET" && asked) return { keysets: [{ ...listed(asked), keys: asked.pub }] };

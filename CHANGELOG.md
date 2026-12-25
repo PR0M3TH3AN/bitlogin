@@ -17,6 +17,42 @@ would plausibly want. Newest first.
 - `/connect/#files-largest` opens Files with every file in one list, the largest first.
 - The messages are in docs/own-files.md. A site not on the list has nothing to change.
 
+## Unreleased · A question asked too often says so
+
+- A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and
+  the application client passes it on: nobody was asked and nothing was paid. It heard only "refused" before, which a
+  site had to take for "not known". How often a site may ask is unchanged (docs/sign-in-window.md §SW20).
+
+## Unreleased · Restoring compares the mints in your wallet first
+
+- Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice
+  (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
+
+## Unreleased · Signing in before the page has finished opening
+
+- A sign-in pressed in a page's very first moment keeps its connections: the profile's name and picture are found, and
+  relays that lack the account's copies are given them, as after any other sign-in.
+- Nothing for a site to change.
+
+## Unreleased · A world's list is looked at again before it is signed
+
+- A change to a world's guest or block list looks up the newest list again at the press. Where another device changed it
+  meanwhile, nothing is signed and the page says so. `guests.sign()` now takes the list it replaces, or null.
+
+## Unreleased · A guest is told in one line, and "Make this your account"
+
+- The guest's line and its button say the same in the panel and in the sign-in window: "Make this your account", in place
+  of "Secure this account". The step at sign-up is called "Save your 12 words".
+
+## Unreleased · A new account's 12 words stay until they are saved
+
+- The step that shows a new account's 12 words is part of the sign-in until it is finished: opened again, BitLogin goes
+  back to it, for a password's account and a passkey's. Until then the words are kept sealed with the sign-in, in this
+  browser only, and they are deleted when the step ends. No `bitlogin-login` is sent and `readCachedSession()` answers
+  `null` before that, as at a sign-up.
+- `logout()` during that step shows it again, with what signing out would lose; asked a second time, it signs out. The step
+  has a "Sign out" of its own, which asks twice too.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
@@ -27,8 +63,9 @@ would plausibly want. Newest first.
 ## Unreleased · "Add sats" knows what a purchase is missing
 
 - A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
-  what sending costs included, and leads back to the purchase once they have arrived. The site keeps waiting for its
-  answer. Nothing is paid without the person's press (docs/paying.md PY18).
+  what sending costs included, and leads back to the purchase once they have arrived. The site waits for its
+  answer for about five minutes; after that Pay is no longer offered, and it says to press Buy again. Nothing
+  is paid without the person's press (docs/paying.md PY18).
 - On a phone the invoice has "Open a wallet app", as a phone can't scan its own screen.
 - What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.
 - Purchases names something that was bought elsewhere by its seller's own listing.

@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-25. **Status:** agreed by the owner ("Yes to both": a guest's bag with no press; a world may
 refuse guests). Built on `release/guest-accounts`: the guest made, kept and served, its bag, the pass, the
-client's `guest` (part one); the panel's guest line, in Brave's words where it is Brave, and "Secure this account",
+client's `guest` (part one); the panel's guest line, and "Make this your account",
 made from the guest's own phrase and signing the family in as the account (part two).
 
 For NSWP `docs/backlog/guest-accounts.md` (the owner's decisions of 2026-11-23) and the owner's ask of
@@ -30,7 +30,9 @@ phrase like any account, and nothing else: no login name, no password, no passke
   - clearing this site's data (bitblocks.network, or all data) loses the guest for good: no copy exists
     anywhere else. A guest that was never secured can't be got back;
   - Brave by default keeps a framed site's storage only until the browser is closed: a new guest each time
-    (until secured). Safari may clear it after some days without a visit. Chrome, Firefox and Edge keep it.
+    (until secured). Safari gives a framed page storage apart for each website, its subdomains included, and lets go
+    of it when the browser is quit (webkit.org/tracking-prevention): a new guest then too. Chrome, Firefox and Edge
+    keep it.
 - **Only for a family BitLogin knows** (today `bitblocks.network`). Elsewhere a signed-out visitor stays as now.
 - **The owner's two families are one place for a guest** (2026-12-09, the owner: "can we make sure that guests keep
   the same identity from world to world until they clear their browser cache or login?"; the orchestrator's yes).
@@ -50,7 +52,7 @@ phrase like any account, and nothing else: no login name, no password, no passke
   and is unlocked as it at once. A second world of the family finds the same record (the family's) and is
   unlocked as the same guest. Nothing is pressed, nothing is shown.
 - **The panel** (BitLogin's page framed by the portal) reads the same store, so it knows the visitor is a guest:
-  it shows "You're a guest on this device" with one row: "Secure this account".
+  it shows "You're a guest, and this browser may forget you" with one row: "Make this your account".
 - Signing in to a real account here replaces the guest for this browser (the guest record is kept, sealed, so
   "Use the guest account again" can be offered until it is forgotten; see G6).
 
@@ -73,12 +75,12 @@ phrase like any account, and nothing else: no login name, no password, no passke
 
 ## G5. Nothing of value while a guest
 
-- No ecash wallet, no Files, no purchases, no lists a keeper keeps: these say "Secure this account first". The
+- No ecash wallet, no Files, no purchases, no lists a keeper keeps: these say "Make this your account first". The
   screen says plainly: "This account lives in this browser only. Clearing this site's data loses it."
 
 ## G6. Securing it
 
-- In the panel, "Secure this account": a login name and a generated password (or a passkey where the frame may
+- In the panel, "Make this your account": a login name and a generated password (or a passkey where the frame may
   make one), then the recovery phrase shown to be written down, as signing up is today. `registerAccount`
   wraps the guest's key, with its phrase (a small change in core: the phrase a guest was made from may be
   passed in, so the capsules record a derived key, not an imported one).
@@ -102,7 +104,7 @@ the guest is kept.
 **How (BitLogin's design: the frame hands the guest across, sealed, to the window's own worker).**
 - The window finds the world's BitLogin frame through its opener, as for every Allow. The frame says the visitor is
   its family's guest (`guest` in its hello).
-- At the guest's press on "Secure this account", or at once where the window was opened at `/connect/#secure`, the
+- At the guest's press on "Make this your account", or at once where the window was opened at `/connect/#secure`, the
   window's worker makes a one-time key (`windowGuestReady`, ten minutes, kept sealed with this browser's own key).
 - The window asks the frame to seal the guest's phrase to that key (`guestSeal`, the message the headset page already
   uses for a phone). The frame answers only the BitLogin window that said hello to it, for the site it is really in,
@@ -116,9 +118,9 @@ the guest is kept.
   and forgets the guest (`handoffAccept`). Every world keeps who they are and everything they have.
 
 **The kit's side** is one line: open `<sign-in address>/connect/#secure` for a guest's "Create an account" where windows
-are shown in VR. Without `#secure`, the window offers "Secure this account" above its sign-in.
+are shown in VR. Without `#secure`, the window offers "Make this your account" above its sign-in.
 
-**Not changed:** the panel's "Secure this account" (G6); the phone's way for a browser that can't show a window in VR.
+**Not changed:** the panel's "Make this your account" (G6); the phone's way for a browser that can't show a window in VR.
 
 ## G7. What a world is told
 
@@ -131,7 +133,7 @@ are shown in VR. Without `#secure`, the window offers "Secure this account" abov
 - **The pass through the client** (2026-11-25): `createBitLoginClient(...).roomPass(session)` hands a site the pass
   BitLogin made and signed, for an account or a guest; a guest's carries `nswp:guest`, and a site never writes what
   a pass says. For an application, only where the set the person approved signs the pass's kind (27300).
-- **Securing from a press at the client:** the panel's mode `"secure"` opens it straight on "Secure this account"
+- **Securing from a press at the client:** the panel's mode `"secure"` opens it straight on "Make this your account"
   where this browser keeps a guest for the client's family, and on the account pages otherwise. Not a client
   method: a BitLogin window opened by the client is a top-level page, whose storage isn't the one the guest is in.
 
@@ -155,14 +157,14 @@ are shown in VR. Without `#secure`, the window offers "Secure this account" abov
   This account lives in this browser only."
 - Signing in or securing says the same of accounts: every world you reach through BitPortal knows it is you.
 - **Brave**, the owner's everyday browser: its default shields keep a framed site's storage only until the
-  browser closes. A page can tell it is Brave (`navigator.brave`), not whether shields are up for this site. So
-  in Brave the panel always says to a guest: "This browser forgets guests when it closes. Secure this account to
-  keep it." (In other browsers: "This account lives in this browser only. Clearing this site's data loses it.")
+  browser closes. A page can tell it is Brave (`navigator.brave`), not whether shields are up for this site.
+- **One line for every browser** (2026-12-25), since a page can't tell for sure which browser forgets, or when: "You're
+  a guest, and this browser may forget you. Make this your account to keep your name and your things."
 
 ## G9. What changes where
 
 - BitLogin: the guest record and its rule (worker, `signerGrant.ts`), the signer's `guest` want, the pass tag,
-  the panel's guest line and "Secure this account", core's `registerAccount` taking a phrase. Tests failing
+  the panel's guest line and "Make this your account", core's `registerAccount` taking a phrase. Tests failing
   first, in Chromium, with routed `bitblocks.network` pages.
 - Kit: reads `guest` from state and the pass; the Bag for guests; a world's "guests may use items".
 - BitPortal: asks with `guest: true` and its family; writes the starter bag once a guest is made.

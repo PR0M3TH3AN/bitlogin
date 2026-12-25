@@ -555,6 +555,12 @@ export class WorkerClient {
   getSessionStatus() {
     return this.call("getSessionStatus", {});
   }
+  wordsWaiting() {
+    return this.call("wordsWaiting", {});
+  }
+  wordsSaved() {
+    return this.call("wordsSaved", {});
+  }
   restoreSession() {
     return this.call("restoreSession", {});
   }
@@ -996,6 +1002,9 @@ export class WorkerClient {
   }
   ecashLoad() {
     return this.call("ecashLoad", {});
+  }
+  ecashNoteLists(seen: { mint: string; ids: string[] }[]) {
+    return this.call("ecashNoteLists", { seen });
   }
   ecashKeepTrial(trial: WorkerActionMap["ecashKeepTrial"][0]["trial"]) {
     return this.call("ecashKeepTrial", { trial });

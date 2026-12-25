@@ -1344,6 +1344,7 @@ const askBuy = async () => {
     settling,
     hold: holdPayment,
     begin: () => question.begin(),
+    payBy: question.payBy,
     // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
@@ -1379,6 +1380,7 @@ const askGuests = async () => {
   const { world, list, change, key } = found.ask;
   const scope = scopeOf(change);
   const error = (text) => {
+    $("guests-checking").hidden = true;
     $("guests-error").textContent = text;
     $("guests-error").hidden = false;
     $("guests-yes").hidden = true;
@@ -1386,6 +1388,7 @@ const askGuests = async () => {
   };
   $("guests-site").textContent = found.site;
   $("guests-error").hidden = true;
+  $("guests-checking").hidden = true;
   $("guests-yes").hidden = false;
   $("guests-yes").disabled = true;
   $("guests-no").textContent = "No";
@@ -1438,10 +1441,14 @@ const askGuests = async () => {
   $("guests-yes").onclick = async () => {
     if (performance.now() - askedNow < TOO_SOON_MS || (starting && !$("guests-new").checked)) return;
     $("guests-yes").disabled = true;
+    // The relays are asked for the list once more before it is signed: a few seconds where they are slow.
+    $("guests-checking").hidden = false;
     try {
-      const signed = await session.guests.sign(world, scope, after, list ? list.created_at : undefined);
+      const signed = await session.guests.sign(world, scope, after, list ? { id: list.id, created_at: list.created_at } : null);
       await answered({ listed: signed }, "Done. The world has the new list, and sends it to relays.");
-    } catch {
+    } catch (err) {
+      // Changed on another device while this stood open: said here, and the world hears no once it is closed.
+      if (err?.name === "ListChangedError" && found === question) return error(err.message);
       await answered(null);
     }
   };
@@ -1510,7 +1517,7 @@ const showFiles = async () => {
 const showEcash = async (back, buying) => {
   $("account").hidden = true;
   const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
-  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
+  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: (result) => (back ? back(result?.added === true) : showAccount()) });
 };
 
 const askWallet = () => {
@@ -1669,7 +1676,8 @@ const unlock = (lock, then, words) => {
       if (then) return then();
       // Open. Someone is signed in, or nobody is and one of the accounts kept here is to be chosen.
       who = await readWho();
-      return who ? ask() : choose();
+      // Its 12 words come first, which the sign-in's own widget shows.
+      return who ? ask() : result.wordsUnsaved ? signIn() : choose();
     }
     if (result.removed) {
       $("unlock").hidden = true;
@@ -2098,11 +2106,11 @@ const showAccount = () => {
 /**
  * A guest (docs/guest-accounts.md G8): where nobody is signed in here, and this browser keeps a guest account for
  * the client's family, the panel says so, says how long a guest lasts in this browser, and offers to secure it.
- * Only in the panel, for a client in a family BitLogin knows. In Brave, which forgets a framed site's storage when
- * it closes, that is said always: a page can tell it is Brave, not whether its shields are up for this site.
+ * Only in the panel, for a client in a family BitLogin knows. One line for every browser: which of them forget a framed
+ * site's storage, and when, a page can't tell for sure (docs/guest-accounts.md G2).
  */
 let wantedOwn = "";
-/** Opened on "Secure this account" (the "secure" mode): the guest line stands aside, as its button already did its part. */
+/** Opened on "Make this your account" (the "secure" mode): the guest line stands aside, as its button already did its part. */
 let securingGuest = false;
 const showGuest = async () => {
   $("guest").hidden = true;
@@ -2111,10 +2119,6 @@ const showGuest = async () => {
   if (who || !family || !knownFamily(family)) return;
   const kept = await (await theWorker()).guestStatus(family).catch(() => null);
   if (!kept || who) return;
-  const brave = typeof navigator.brave?.isBrave === "function";
-  $("guest-keep").textContent = brave
-    ? "This browser forgets guests when it closes. Secure this account to keep it."
-    : "This account lives in this browser only. Clearing this site's data loses it.";
   // The wallet, Files and purchases are for a secured account: nothing of value lives in a guest's browser alone.
   $("guest-first").hidden = !["wallet", "files", "library"].includes(wantedOwn);
   $("guest-secure").onclick = () => {

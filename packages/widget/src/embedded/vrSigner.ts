@@ -72,7 +72,7 @@ type Confirming =
   | { what: "pick"; id: string; files: string[] }
   | { what: "sign"; id: string; event: UnsignedForSite }
   | { what: "delete"; id: string; ids: string[]; reason: string }
-  | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces?: number; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
+  | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces: { id: string; created_at: number } | null; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
 
 /**
  * The world's own description file (`/.well-known/nswp.json`), read whether VR way is on or not: `site` is the frame's
@@ -561,7 +561,7 @@ export function createVrHandler(deps: {
       // No list was handed over: starting one is said, so a relay that was down can't wipe a list unseen.
       ...(starting ? [`No ${kind} list for ${place} was found${newest.answered ? "" : ", and no relay answered"}. This starts a new one, naming only ${name}.`] : [])
     ];
-    const c = { what: "list" as const, id: ask.id, world, scope, after, ...(given?.created_at !== undefined ? { replaces: given.created_at } : {}), ask: { world, change, key, list } };
+    const c = { what: "list" as const, id: ask.id, world, scope, after, replaces: given ? { id: String(given.id), created_at: Number(given.created_at) } : null, ask: { world, change, key, list } };
     return deps.say({
       t: "confirm",
       id: ask.id,

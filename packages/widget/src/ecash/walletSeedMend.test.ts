@@ -185,10 +185,22 @@ describe("the review's findings, each failing before its mend", { timeout: 120_0
     // A second tab of the same browser, opened before the first adds.
     const two = device(account, one.browser);
     await two.wallet.open();
-    // Added in the first tab while no relay takes a record: kept in this browser only.
-    account.control.down = true;
-    await add(one.wallet, mint, 13);
-    account.control.down = false;
+    // Added in the first tab while no relay takes a record: kept in this browser only. And while the second is asking its
+    // mints: Restore reads what is kept once before that (2026-12-25), so what was there earlier it knows already.
+    const seed = two.store.seed!;
+    let added = false;
+    two.store.seed = {
+      ...seed,
+      blinded: async (id, from, count) => {
+        if (count > 1 && !added) {
+          added = true;
+          account.control.down = true;
+          await add(one.wallet, mint, 13);
+          account.control.down = false;
+        }
+        return seed.blinded(id, from, count);
+      }
+    };
     const restored = await two.wallet.restore();
     expect(restored.found).toBe(13);
     expect(two.wallet.balance()).toBe(14);
