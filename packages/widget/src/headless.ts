@@ -93,8 +93,8 @@ export interface HeadlessSigner {
   /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
   agentsAllowed(fresh?: boolean): Promise<boolean | null>;
   /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
-  siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[] }>;
-  siteYesSet(site: string, on: boolean): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true }>;
+  siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; files: { site: string; on: boolean; at: number }[] }>;
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files"): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true }>;
   /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
   watchTakenBack(on: boolean): Promise<void>;
   /**
@@ -545,9 +545,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       await requirePubkey();
       return client.siteYesList(kept);
     },
-    async siteYesSet(site, on) {
+    async siteYesSet(site, on, what) {
       await requirePubkey();
-      return client.siteYesSet(site, on);
+      return client.siteYesSet(site, on, what);
     },
     onTakenBack(listener) {
       client.onTakenBack = () => {

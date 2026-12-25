@@ -643,8 +643,8 @@ export class WorkerClient {
   siteYesList(kept?: boolean) {
     return this.call("siteYesList", kept ? { kept: true } : {});
   }
-  siteYesSet(site: string, on: boolean) {
-    return this.call("siteYesSet", { site, on });
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files") {
+    return this.call("siteYesSet", { site, on, ...(what ? { what } : {}) });
   }
   sessionsRelayLoad() {
     return this.call("sessionsRelayLoad", {});

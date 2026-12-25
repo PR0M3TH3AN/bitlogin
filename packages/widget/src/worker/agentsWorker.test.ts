@@ -210,7 +210,7 @@ function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BI
 }
 const allow = (account: Uint8Array, on = true, at = now() - 10) => {
   const me = new NostrSigner(account);
-  other.put(siteYesRecord(me, { [FORGE]: { on, at } }, at));
+  other.put(siteYesRecord(me, { agents: { [FORGE]: { on, at } }, files: {} }, at));
 };
 type Listed = { computers: { name: string; sessions: { id: string; name: string }[] }[]; refused?: string };
 
@@ -329,6 +329,26 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     expect(made.error ?? "").toBe("");
     return w;
   };
+  it("the yes for a folder of its own in their files is another one: each is given and taken back by itself, on every device", async () => {
+    const w = await signedUp();
+    const list = async () => (await w.ask("siteYesList")).result;
+    expect(await list()).toMatchObject({ sites: [{ site: FORGE, on: false }], files: [{ site: FORGE, on: false }] });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files" })).result).toMatchObject({ ok: true });
+    expect(await list()).toMatchObject({ sites: [{ on: false, at: 0 }], files: [{ on: true }] });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: false, what: "files" })).result).toMatchObject({ ok: true });
+    expect(await list()).toMatchObject({ sites: [{ on: true }], files: [{ on: false }] });
+    for (const no of [{ site: "https://portal.bitblocks.network", on: true, what: "files" }, { site: FORGE, on: true, what: "wallet" }]) expect(await w.ask("siteYesSet", no)).toMatchObject({ ok: false });
+  }, 60_000);
+
+  it("a yes for the folder alone lets no comment through", async () => {
+    const account = generatePrivateKey();
+    const me = new NostrSigner(account);
+    other.put(siteYesRecord(me, { agents: {}, files: { [FORGE]: { on: true, at: now() - 10 } } }, now() - 10));
+    const forge = await signerAt(FORGE, account);
+    expect((await forge.ask("agentsAllowed")).result).toEqual({ allowed: false });
+  }, 30_000);
+
   const yesAt = (r: Relay) => r.events.filter((e) => tag(e, "d") === SITE_YES_D).length;
 
   it("counts, and is said to, where exactly one relay took it; and the others get that same word at the next look", async () => {
