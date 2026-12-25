@@ -1021,8 +1021,6 @@ const askStanding = (what) => {
   $("confirm-who-key").textContent = who.npub;
   $("confirm-warning").textContent = words.small;
   $("confirm-server").textContent = FOLDER_SERVER_LINE;
-  $("confirm-server").hidden = true;
-  $("confirm-files").hidden = true;
   fill("confirm-lines", []);
   $("confirm-what").hidden = true;
   $("confirm-who-label").textContent = "Your account";
@@ -1621,6 +1619,8 @@ const YES_BUTTONS = ["allow", "allow-family", "allow-more", "allow-app", "allow-
 const ask = () => {
   if (!found || !who || finished) return;
   for (const id of YES_BUTTONS) $(id).disabled = false;
+  // Said of a folder in their files alone: never left beside the next question on that card.
+  for (const id of ["confirm-server", "confirm-files"]) $(id).hidden = true;
   $("signin").hidden = true;
   // Not for a purchase: the buy screen reads the receipts itself, and hands the site the one it asked about.
   if (found.ask?.what === "backlog") return void askBacklog();
