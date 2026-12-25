@@ -28,7 +28,7 @@ import { readCopiesMark, topUpCopies } from "./quietCopies.js";
 import { sweepCounts, takeKeptCount, type CountAnswer, type CountLimits, type CountLocks } from "./keptCounts.js";
 import { keeperClear, keeperHold, keeperHolds, keeperOffers, keeperUsed, whenKeeperClears } from "./keeperLink.js";
 import { lockKeyFromCarry, lockKeyToCarry, mayMoveTo, MOVE_FAMILY, MOVED_KEY, sessionFromCarry, sessionToCarry, takesMove } from "./move.js";
-import type { CachedSessionData } from "./sessionCache.js";
+import type { CachedSessionData, UnsavedWords } from "./sessionCache.js";
 import type { SignerGrant } from "./signerGrant.js";
 import {
   countAcknowledgements,
@@ -958,7 +958,7 @@ function adoptVaultMaterial(root: Uint8Array | undefined, sudoKey?: Uint8Array):
 // Best-effort and silent on any missing field -- every call site here runs
 // right after setting all five, so this only ever no-ops if IndexedDB itself
 // is unavailable (saveCachedSession's own concern, not this one's).
-async function persistSession(): Promise<void> {
+async function persistSession(words?: UnsavedWords | null): Promise<void> {
   // The store was closed under this worker and isn't read yet, or the session was let go by clearing
   // (afterClosedUnder): what was cleared is not written back.
   if (closedPending || leaving()) return;
@@ -980,6 +980,9 @@ async function persistSession(): Promise<void> {
     // in to again the ordinary way.
     await forgetEveryKeptAccount();
   }
+  const me = getPublicKeyHex(session.everydayPrivateKey);
+  // Words not saved yet stay with the account through whatever else is written of it: null takes them off.
+  const waiting = words === undefined ? await wordsKeptFor(me, session.recoveryPublicKey) : words;
   const data = {
     everydayPrivateKey: session.everydayPrivateKey,
     accountId: session.accountId,
@@ -988,19 +991,30 @@ async function persistSession(): Promise<void> {
     activeRecoveryEvent: session.activeRecoveryEvent,
     ...(session.connectionVaultRoot ? { connectionVaultRoot: session.connectionVaultRoot } : {}),
     ...(session.vaultKnown ? { vaultEnabled: session.connectionVaultRoot !== null } : {}),
-    everydayKeyDerived: session.everydayKeyDerived
+    everydayKeyDerived: session.everydayKeyDerived,
+    ...(waiting ? { unsavedWords: waiting } : {})
   };
   const sealWith = lock && lockKey ? lockKey : null;
   await saveCachedSession(store, data, sealWith);
   // And in a slot of its own, so that signing in as another account does not sign this one out of the device
   // (docs/account-switching.md). The list of them holds nothing secret.
-  const me = getPublicKeyHex(session.everydayPrivateKey);
   await saveCachedSession(store, data, sealWith, keptSlot(me));
   const kept = keepKept(await loadKept(store), me, Date.now() / 1000);
   for (const gone of kept.dropped) await clearSessionSlot(store, keptSlot(gone));
   await saveKept(store, kept.list);
-  await persistPublicSession();
+  await persistPublicSession(!!waiting);
 }
+
+/** The 12 words still waiting for this account here, if they are of the recovery it has now. */
+async function wordsKeptFor(pubkey: string, recoveryPublicKey: string): Promise<UnsavedWords | null> {
+  const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
+  if (!kept) return null;
+  wipe(kept.everydayPrivateKey);
+  if (kept.connectionVaultRoot) wipe(kept.connectionVaultRoot);
+  return kept.recoveryPublicKey === recoveryPublicKey ? (kept.unsavedWords ?? null) : null;
+}
+/** Those of the account signed in here. Read before the lock's key changes: they are sealed under it. */
+const wordsHere = async (): Promise<UnsavedWords | null> => (session.everydayPrivateKey && session.recoveryPublicKey ? wordsKeptFor(getPublicKeyHex(session.everydayPrivateKey), session.recoveryPublicKey) : null);
 
 /** Every kept account but the list itself is a slot: remove them all, and the list. */
 async function forgetEveryKeptAccount(): Promise<void> {
@@ -1114,12 +1128,13 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
   // next lightweight read sees the identity, no re-login required.
   // Opening a kept slot only prepares a switch. Its caller verifies the account and persists the active
   // session before announcing the change. Otherwise another tab can wake up and restore the previous slot.
-  if (slot === undefined) await persistPublicSession();
+  if (slot === undefined) await persistPublicSession(!!cached.unsavedWords);
   // An app this browser hasn't put in the person's record yet (TB11.2): once, in the background.
   void rememberSignedIn();
   return {
     restored: true,
     everydayPublicKey: session.signer.getPublicKey(),
+    ...(cached.unsavedWords ? { wordsUnsaved: true as const } : {}),
     accountId: cached.accountId,
     everydayKeyDerived: session.everydayKeyDerived
   };
@@ -1129,11 +1144,11 @@ async function restoreFromCache(slot?: string): Promise<RestoreSessionResult> {
 // encrypted record so a read-only page can show "signed in as …" without
 // loading this worker. Public data only -- never key material. Kept in lockstep
 // with persistSession()/logout so it can't outlive the real session.
-async function persistPublicSession(): Promise<void> {
+async function persistPublicSession(wordsUnsaved: boolean): Promise<void> {
   if (!session.signer || closedPending || leaving()) return;
   const pubkey = session.signer.getPublicKey();
   const was = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey ?? "";
-  await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey) });
+  await savePublicSession(store, { pubkey, npub: encodeNpub(pubkey), ...(wordsUnsaved ? { wordsUnsaved: true as const } : {}) });
   if (was !== pubkey) tellAccountChanged();
 }
 
@@ -1740,11 +1755,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "lockEnable": {
       requireUnlocked();
       if ((await readLock(store)) && !lockKey) throw new Error("Unlock first.");
+      const words = await wordsHere();
       const fresh = await setLockPin(store, (payload as LockPinPayload).pin, lockKey ?? undefined);
       await resealKeptAccounts(lockKey, fresh);
       if (lockKey) wipe(lockKey);
       lockKey = fresh;
-      await persistSession();
+      await persistSession(words);
       keeperHold(fresh);
       return lockStatus();
     }
@@ -1772,11 +1788,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "lockDisable": {
       requireUnlocked();
       if ((await readLock(store)) && !lockKey) throw new Error("Unlock first.");
+      const words = await wordsHere();
       await resealKeptAccounts(lockKey, null);
       await removeLock(store);
       if (lockKey) wipe(lockKey);
       lockKey = null;
-      await persistSession();
+      await persistSession(words);
       keeperClear("off");
       return lockStatus();
     }
@@ -2189,7 +2206,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // account on this device (docs/account-switching.md), never in their place.
       if ((await cachedSessionState(store)) !== "none") {
         const pubkey = getPublicKeyHex(everyday);
-        const data = {
+        const data: CachedSessionData = {
           everydayPrivateKey: everyday,
           accountId: p.accountId,
           recoveryPublicKey: p.recoveryPublicKey,
@@ -2199,6 +2216,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           ...(typeof p.vaultEnabled === "boolean" ? { vaultEnabled: p.vaultEnabled } : {}),
           everydayKeyDerived: p.everydayKeyDerived === true
         };
+        const words = await wordsKeptFor(pubkey, p.recoveryPublicKey);
+        if (words) data.unsavedWords = words;
         try {
           await saveCachedSession(store, data, null, keptSlot(pubkey));
           const kept = keepKept(await loadKept(store), pubkey, Date.now() / 1000);
@@ -2383,7 +2402,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         session.everydayKeyDerived = active.everydayKeyDerived === true;
         session.signerOnly = false;
         const me = getPublicKeyHex(active.everydayPrivateKey);
-        await persistSession();
+        await persistSession(active.unsavedWords);
         if (!listed.some((entry) => entry.pubkey === me)) accounts++;
       }
       if (lockKey) keeperHold(lockKey);
@@ -3278,9 +3297,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           return { session: "here", everydayPublicKey: pubkey, accountId: got.accountId, everydayKeyDerived: got.everydayKeyDerived === true };
         }
         try {
+          const words = await wordsKeptFor(pubkey, got.recoveryPublicKey);
           await saveCachedSession(
             store,
             {
+              ...(words ? { unsavedWords: words } : {}),
               everydayPrivateKey: got.everydayPrivateKey,
               accountId: got.accountId,
               recoveryPublicKey: got.recoveryPublicKey,
@@ -4211,14 +4232,6 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const result = p.importKey
         ? await importAccount({ nsecOrHex: p.importKey, loginName: p.loginName, password: p.password, vaultRelayUrls })
         : await registerAccount({ loginName: p.loginName, password: p.password, vaultRelayUrls, ...(guest ? { recoveryPhrase: guest.phrase } : paired ? { recoveryPhrase: paired } : {}) });
-      if (paired) await forgetPairedPhrase(store);
-      if (fromGuest) {
-        // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
-        // and every world of the family takes the account up, the same key, no longer a guest.
-        const now = Date.now() / 1000;
-        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
-        await forgetGuest(store, fromGuest);
-      }
       clearSession();
       session.signer = new NostrSigner(result.everydayPrivateKey);
       session.everydayPrivateKey = result.everydayPrivateKey;
@@ -4228,7 +4241,18 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       session.activeRecoveryEvent = result.recoveryEvent;
       session.everydayKeyDerived = result.everydayKeyDerived;
       adoptVaultMaterial(result.connectionVaultRoot, result.vaultSudoKey);
-      await persistSession();
+      // Kept with the sign-in, sealed as it is, from the moment there is one: a page closed before the words were saved
+      // shows them again (wordsWaiting), and they go once the person says so (wordsSaved).
+      await persistSession({ phrase: result.recoveryPhrase, ...(p.passkey === true ? { passkey: true } : { loginName: p.loginName }), ...(result.imported ? { imported: true } : {}) });
+      // Only now: until the words are kept with the account, the guest's own record is the one place they are.
+      if (paired) await forgetPairedPhrase(store);
+      if (fromGuest) {
+        // The family is signed in as the account now, by the family's grant, as SF4's is: the guest is forgotten,
+        // and every world of the family takes the account up, the same key, no longer a guest.
+        const now = Date.now() / 1000;
+        await saveSignerGrant(store, { site: fromGuest, everydayPrivateKey: result.everydayPrivateKey, until: keptUntil(now), at: Math.floor(now), signed: [] }, now);
+        await forgetGuest(store, fromGuest);
+      }
       await markSignedIn();
       return {
         recoveryPhrase: result.recoveryPhrase,
@@ -4338,7 +4362,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       // The recovery phrase's signing key must not linger beyond the operations that need it (§7.1, §11.10).
       session.pendingRecovery.recoveryPrivateKey.fill(0);
       session.pendingRecovery = null;
-      await persistSession();
+      // Just typed by the person: they have them.
+      await persistSession(null);
       return {
         locatorPublicKey: result.locatorPublicKey,
         credentialEventId: result.credentialEvent.id,
@@ -4594,10 +4619,23 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // normal welcome screen, exactly like it always has.
     case "restoreSession": {
       // Sealed under the lock, and not unlocked: not "no session". The caller asks for the PIN or the device.
-      if (!lockKey && (await cachedSessionState(store)) === "locked") return { restored: false, locked: true };
+      if (!lockKey && (await cachedSessionState(store)) === "locked") {
+        const waits = parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.wordsUnsaved;
+        return { restored: false, locked: true, ...(waits ? { wordsUnsaved: true as const } : {}) };
+      }
       const restored = await restoreFromCache();
       if (restored.restored) void topUpQuietly().catch(() => undefined);
       return restored;
+    }
+
+    case "wordsWaiting": {
+      requireUnlocked();
+      return { words: await wordsHere() };
+    }
+    case "wordsSaved": {
+      requireUnlocked();
+      await persistSession(null);
+      return {};
     }
 
     // Log out: this account is forgotten on this device. Other accounts kept here stay, and so does the lock
@@ -4667,6 +4705,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const pubkey = String((payload as AccountPayload).pubkey ?? "");
       const active = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
       if (pubkey === active) throw new Error("Log out to remove the account that is signed in.");
+      const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
+      const unsaved = !!kept?.unsavedWords;
+      if (kept) wipe(kept.everydayPrivateKey);
+      if (kept?.connectionVaultRoot) wipe(kept.connectionVaultRoot);
+      if (unsaved) throw new Error("Its 12 words aren't saved yet. Switch to it to see them, then you can remove it.");
       await clearSessionSlot(store, keptSlot(pubkey));
       await saveKept(store, forgetKept(await loadKept(store), pubkey));
       return {};
@@ -5339,7 +5382,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 }
 
 const KNOWN_ACTIONS = new Set<string>([
-  "configure", "register", "previewImportKey", "login", "recover", "previewPhraseRebuild",
+  "configure", "register", "wordsWaiting", "wordsSaved", "previewImportKey", "login", "recover", "previewPhraseRebuild",
   "rebuildFromPhrase", "completeRecovery",
   "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",

@@ -37,6 +37,8 @@ function parsePublicSession(raw: string | null | undefined): PublicSessionInfo |
   try {
     const parsed = JSON.parse(raw) as Partial<PublicSessionInfo>;
     if (typeof parsed.pubkey !== "string" || typeof parsed.npub !== "string") return null;
+    // A new account whose 12 words aren't saved yet: signed in nowhere until that step is done, and the widget shows it.
+    if (parsed.wordsUnsaved === true) return null;
     return {
       pubkey: parsed.pubkey,
       npub: parsed.npub,

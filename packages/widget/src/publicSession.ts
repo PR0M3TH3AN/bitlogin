@@ -27,6 +27,8 @@ export interface PublicSessionInfo {
   npub: string;
   /** Display name, when the widget knows one. Absent otherwise. */
   name?: string;
+  /** Made here, and the person hasn't said they saved its 12 words: BitLogin's own pages show them that step first. */
+  wordsUnsaved?: true;
 }
 
 /** Validates and narrows a raw stored string. Returns null for anything that
@@ -41,7 +43,8 @@ export function parsePublicSession(raw: string | null | undefined): PublicSessio
     return {
       pubkey: parsed.pubkey,
       npub: parsed.npub,
-      ...(typeof parsed.name === "string" && parsed.name ? { name: parsed.name } : {})
+      ...(typeof parsed.name === "string" && parsed.name ? { name: parsed.name } : {}),
+      ...(parsed.wordsUnsaved === true ? { wordsUnsaved: true as const } : {})
     };
   } catch {
     return null;
@@ -61,7 +64,8 @@ export async function savePublicSession(store: KeyValueStore, info: PublicSessio
     const record: PublicSessionInfo = {
       pubkey: info.pubkey,
       npub: info.npub,
-      ...(info.name ? { name: info.name } : {})
+      ...(info.name ? { name: info.name } : {}),
+      ...(info.wordsUnsaved ? { wordsUnsaved: true as const } : {})
     };
     await store.set(PUBLIC_SESSION_KEY, JSON.stringify(record));
   } catch {

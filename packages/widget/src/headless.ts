@@ -161,7 +161,7 @@ export interface HeadlessSigner {
    * On success this signer holds the session. A wrong try is counted; one
    * too many removes the lock and what was cached.
    */
-  lockOpen(with_: { pin?: string; prfOutput?: string }): Promise<{ ok: boolean; left: number; removed: boolean }>;
+  lockOpen(with_: { pin?: string; prfOutput?: string }): Promise<{ ok: boolean; left: number; removed: boolean; wordsUnsaved?: true }>;
   /**
    * At the sign-in address, before a hand-off: fetch this account's own
    * signed profile (kind 0) and check it. What is found is sealed into the
@@ -519,8 +519,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
   return {
     async restore() {
       const res = await client.restoreSession();
-      pubkey = res.restored && res.everydayPublicKey ? res.everydayPublicKey : null;
-      notRestored = pubkey ? undefined : res.why;
+      // Its 12 words aren't saved yet: the widget shows that step first, and nothing here goes on before it.
+      pubkey = res.restored && res.everydayPublicKey && !res.wordsUnsaved ? res.everydayPublicKey : null;
+      notRestored = pubkey ? undefined : res.wordsUnsaved ? "WordsUnsaved" : res.why;
       return pubkey ? { pubkey } : null;
     },
     whyNotRestored() {
@@ -626,8 +627,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async lockOpen(with_) {
       const res = await client.lockOpen(with_);
-      pubkey = res.ok && res.everydayPublicKey ? res.everydayPublicKey : null;
-      return { ok: res.ok, left: res.left, removed: res.removed };
+      pubkey = res.ok && res.everydayPublicKey && !res.wordsUnsaved ? res.everydayPublicKey : null;
+      return { ok: res.ok, left: res.left, removed: res.removed, ...(res.wordsUnsaved ? { wordsUnsaved: true as const } : {}) };
     },
     async loadProfile(options = {}) {
       await requirePubkey();

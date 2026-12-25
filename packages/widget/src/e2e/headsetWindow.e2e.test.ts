@@ -274,7 +274,7 @@ describe.skipIf(!playwright)("BitLogin's sign-in window as a panel in a headset"
         // Straight to securing it, from the guest's own phrase: the guest box has done its part.
         const nameField = widget.locator('form[data-form="create-name"] input[name="loginName"]');
         await nameField.waitFor({ timeout: 60_000 });
-        expect(await widget.locator("h2").first().textContent()).toContain("Secure this account");
+        expect(await widget.locator("h2").first().textContent()).toContain("Make this your account");
         expect(await popup.locator("#secure-guest").isVisible()).toBe(false);
         await shot(popup, "4-headset-window-secure-guest");
         await nameField.fill(`guest-${Date.now().toString(36)}`);
