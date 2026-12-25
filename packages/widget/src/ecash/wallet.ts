@@ -853,6 +853,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       const used = new Set([...(state.counters ?? []), ...(state.trials ?? [])].map((c) => c.keysetId));
       const noted = (state.lists ?? []).filter((l) => state.mints.includes(l.mint));
       const leave = new Set([...sharedParts([...listed, ...used, ...noted.flatMap((l) => l.ids)])].filter((id) => !used.has(id)));
+      // Where one of them was used, that one is asked, and only the other is told that the key isn't used there.
+      const usedParts = new Set([...used].map(seedPart));
       // Silent, and nothing is known of it: the others' older keysets wait, unless the person goes on without it. Those
       // this account has used already are asked about as before.
       const unknown = how.without ? [] : [...silent.keys()].filter((mint) => !noted.some((l) => l.mint === mint));
@@ -898,7 +900,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
             const past = mine ? lanes[mine.lane] : undefined;
             if (mine && past !== undefined && past > mine.next) await parts.forward(id, past);
           }
-          mints.push({ mint, sats: sumProofs(fresh), ...(restored.skipped ? { skipped: restored.skipped } : {}), ...(restored.left.some((id) => !waits.has(id)) ? { shares: restored.left.some((id) => leave.has(id)) ? ("neither" as const) : ("other" as const) } : {}) });
+          mints.push({ mint, sats: sumProofs(fresh), ...(restored.skipped ? { skipped: restored.skipped } : {}), ...(restored.left.some((id) => !waits.has(id)) ? { shares: restored.left.some((id) => leave.has(id) && !usedParts.has(seedPart(id))) ? ("neither" as const) : ("other" as const) } : {}) });
         } catch (err) {
           mints.push({ mint, sats: 0, trouble: (err as Error)?.message || "no answer" });
         }

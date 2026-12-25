@@ -382,8 +382,8 @@ export async function openEcash({ worker, name = "", resize, request, buying, do
         // A mint that doesn't answer and was never seen: the older keys of the others wait for it, and the person can go on.
         const names = restored.waitsFor.map(host);
         const one = names.length === 1;
-        $("ecash-restore-status").textContent = `${restored.found > 0 ? `Restored ${sats(restored.found)}. ` : ""}${names.join(" and ")} ${one ? "doesn't" : "don't"} answer, so ${one ? "it" : "they"} can't be compared with your other mints. Some older sats wait until ${one ? "it does" : "they do"}.`;
-        $("ecash-restore-risk").textContent = `If another of your mints copies the keys of ${names.join(" or ")}, going on now could let it take sats you hold there.`;
+        $("ecash-restore-status").textContent = `${restored.found > 0 ? `Restored ${sats(restored.found)}. ` : ""}Some older sats wait until ${names.join(" and ")} ${one ? "answers" : "answer"}.`;
+        $("ecash-restore-risk").textContent = `${names.join(" and ")} ${one ? "isn't" : "aren't"} answering, so BitLogin can't check your other mints against ${one ? "it" : "them"}. If one of them is dishonest, going on now could let it take the sats you have at ${names.join(" or ")}.`;
         $("ecash-restore-without").textContent = one ? "Go on without it" : "Go on without them";
         $("ecash-restore-rest").hidden = false;
         $("ecash-restore-yes").textContent = "Try again";

@@ -80,7 +80,15 @@ function account(opts: { seed?: boolean; from?: Uint8Array } = {}) {
     };
     return { store, silence: () => void (silent = true) };
   };
-  return { store: storeWith(lock), seed, lanesUsed, withoutLocks, otherDevice };
+  /** The wallet record saved again by a BitLogin from before these rows: it writes only the rows it knows, dated later. */
+  const olderSave = () => {
+    const last = [...events.values()].filter((e) => e.kind === 17375).sort((a, b) => b.created_at - a.created_at)[0]!;
+    const rows = (JSON.parse(signer.nip44Decrypt(signer.getPublicKey(), last.content)) as string[][]).filter((row) => row[0] !== "bitlogin-asked" && row[0] !== "bitlogin-lists");
+    const event = signer.signEvent({ kind: 17375, created_at: last.created_at + 1, tags: last.tags, content: signer.nip44Encrypt(signer.getPublicKey(), JSON.stringify(rows)) });
+    for (const e of [...events.values()]) if (e.kind === 17375) events.delete(e.id);
+    events.set(event.id, event);
+  };
+  return { store: storeWith(lock), seed, lanesUsed, withoutLocks, otherDevice, olderSave };
 }
 
 async function mintWith(options: MockMintOptions = {}) {
@@ -367,7 +375,7 @@ describe("a mint whose keyset shares a part of the seed with another's", { timeo
     // Where the record says which was used, that one is asked, and only the other is left.
     await wallet.addMint(other.url);
     const known = await wallet.restore();
-    expect(known.mints.map((m) => [m.mint, m.shares, m.trouble])).toEqual([[real.url, undefined, undefined], [other.url, "neither", undefined]]);
+    expect(known.mints.map((m) => [m.mint, m.shares, m.trouble])).toEqual([[real.url, undefined, undefined], [other.url, "other", undefined]]);
     expect(askedToRestore(real)).toBeGreaterThan(before);
   });
 
@@ -411,7 +419,7 @@ describe("a mint whose keyset shares a part of the seed with another's", { timeo
   });
 
   /** Two mints whose older keysets come to one part, both in a wallet that has used neither, and one gone silent. */
-  const oneSilent = async (options: { known: boolean }) => {
+  const oneSilent = async (options: { known: boolean; olderSave?: boolean }) => {
     const gone = await mintWith({ olderIds: true });
     const id = gone.keysetIds()[0]!;
     const there = await mintWith({ olderIds: true, alsoLists: [alike(id)] });
@@ -423,10 +431,11 @@ describe("a mint whose keyset shares a part of the seed with another's", { timeo
     await wallet.open();
     await gone.close();
     mints = mints.filter((m) => m !== gone);
+    if (options.olderSave) one.olderSave();
     const two = one.otherDevice();
     const fresh = createEcashWallet(two.store, LOCKS);
     await fresh.open();
-    return { gone, there, fresh, store: two.store, shared: alike(id) };
+    return { one, wallet, gone, there, fresh, store: two.store, shared: alike(id) };
   };
 
   it("a mint that doesn't answer is compared by what was written down of it, on another device too", async () => {
@@ -446,6 +455,41 @@ describe("a mint whose keyset shares a part of the seed with another's", { timeo
     const waiting = await fresh.restore();
     expect([waiting.waitsFor, waiting.found, askedToRestore(there)]).toEqual([[gone.url], 0, 0]);
     expect(waiting.mints[0]).toEqual({ mint: there.url, sats: 0 });
+  });
+
+  it("an older BitLogin saves the record without these rows: a new device waits, and the first one writes them back", async () => {
+    const { one, wallet, gone, there, fresh } = await oneSilent({ known: true, olderSave: true });
+    expect(fresh.state().lists).toBeUndefined();
+    expect((await fresh.restore()).waitsFor).toEqual([gone.url]);
+    expect(askedToRestore(there)).toBe(0);
+    // The browser that knew them still does, and its next opening puts them back on the record.
+    await wallet.open();
+    expect(wallet.state().lists?.find((l) => l.mint === gone.url)?.ids).toEqual(gone.keysetIds());
+    const third = createEcashWallet(one.otherDevice().store, LOCKS);
+    await third.open();
+    expect(third.state().lists?.find((l) => l.mint === gone.url)?.ids).toEqual(gone.keysetIds());
+    expect((await third.restore()).waitsFor).toBeUndefined();
+  });
+
+  it("after an older BitLogin's save, a new device still knows which of two alike keysets was used", async () => {
+    const used = await mintWith({ olderIds: true });
+    const other = await mintWith({ olderIds: true, alsoLists: [alike(used.keysetIds()[0]!)] });
+    const one = account();
+    const wallet = createEcashWallet(one.store, LOCKS);
+    await wallet.open();
+    await wallet.addMint(used.url);
+    await add(wallet, used, 4);
+    expect((await wallet.tryMint(used.url)).outcome).toBe("passed");
+    await add(wallet, used, 21);
+    await wallet.addMint(other.url);
+    one.olderSave();
+    const two = one.otherDevice();
+    const fresh = createEcashWallet(two.store, LOCKS);
+    await fresh.open();
+    const restored = await fresh.restore();
+    expect(restored.mints.find((m) => m.mint === other.url)?.shares).toBe("other");
+    expect(restored.mints.find((m) => m.mint === used.url)?.shares).toBeUndefined();
+    expect([await two.store.seed!.shared(alike(used.keysetIds()[0]!)), await two.store.seed!.shared(used.keysetIds()[0]!)]).toEqual([true, false]);
   });
 
   it("isn't tried where another of the wallet's mints lists a keyset like its own, though neither was used", async () => {
