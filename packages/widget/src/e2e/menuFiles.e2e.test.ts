@@ -213,6 +213,26 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await folder("Averyveryverylongnamewithoutasinglespaceinitthatcannotbebrokenanywhereatallexceptinthemiddle");
       for (const called of ["Drawings", "Music", "Receipts"]) await folder(called);
       await shots(page, "long-names");
+
+      // Opened at the largest first, where a full storage sends the person: no folder is marked, and "Files" beside the
+      // list leads to the folders without a step that Back would stand still on.
+      const largest = await context.newPage();
+      largest.on("pageerror", (error) => wrong.push(String(error)));
+      await largest.goto(`${site.origin}/connect/?in=menu#files-largest`, { waitUntil: "domcontentloaded" });
+      await largest.locator('#files-list li[data-file="Garden sketch.txt"]').waitFor({ timeout: 60_000 });
+      await largest.locator("#files:not(.files-checking)").waitFor({ timeout: 60_000 });
+      expect((await path(largest)).at(-1)).toBe("Largest first");
+      expect(await largest.locator('#files-rail [aria-current="page"]').count()).toBe(0);
+      await shots(largest, "largest");
+      await largest.setViewportSize({ width: 340, height: SIZES.menu.height });
+      expect(await largest.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+      if (SHOTS) await largest.screenshot({ path: join(SHOTS, "menu-files-largest-340.png") });
+      await largest.setViewportSize(SIZES.menu);
+      const steps = await largest.evaluate(() => history.length);
+      await largest.locator("#files-rail button").first().click();
+      await largest.locator('#files-list li[data-folder="Voices"]').waitFor({ timeout: 10_000 });
+      expect([(await path(largest)).length, await largest.evaluate(() => history.length)]).toEqual([1, steps]);
+      await largest.close();
       expect(wrong).toEqual([]);
 
       // The same page without the menu's address is as it was.
