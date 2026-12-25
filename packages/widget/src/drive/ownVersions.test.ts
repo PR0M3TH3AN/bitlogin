@@ -102,25 +102,24 @@ describe("making room where the server is full", () => {
   const free = (files: OwnFile[], open: number[] = []) => {
     const out: number[] = [];
     let left = files;
-    for (let next = nextToFree([folder(left)], SITE, WORLD, open.map(id)); next; next = nextToFree([folder(left)], SITE, WORLD, open.map(id))) {
+    for (let next = nextToFree([folder(left)], SITE, open.map(id)); next; next = nextToFree([folder(left)], SITE, open.map(id))) {
       out.push(parseInt(next.id, 16));
       left = left.filter((f) => f.id !== next!.id);
     }
     return out;
   };
-  it("goes one at a time from the oldest nobody named, down to the newest five", () => {
-    expect(free(line(8))).toEqual([1, 2, 3]);
-    expect(free(line(5))).toEqual([]);
-    expect(free([version(1, { checkpoint: "A" }), version(2, { kept: true }), ...line(12).slice(2)], [3])).toEqual([4, 5, 6, 7]);
+  it("takes only what made room already, the oldest first, and never a version that is listed", () => {
+    expect(free(line(30))).toEqual([]);
+    expect(free([version(1), version(2, { gone: 7 }), version(3, { gone: 5 }), ...line(8).slice(3)])).toEqual([2, 3]);
+    expect(free([version(1, { gone: 5 }), version(2, { gone: 5 }), ...line(8).slice(2)], [1])).toEqual([2]);
   });
-  it("takes one that made room already first, and none whose bytes are still needed", () => {
-    expect(free([version(1), version(2, { gone: 5 }), ...line(8).slice(2)])).toEqual([2, 1, 3]);
-    expect(free([version(1), version(2, { gone: 5 }), ...line(7).slice(2), version(8, { uses: [id(1), id(2)] })])).toEqual([3]);
+  it("none whose bytes are still needed", () => {
+    expect(free([version(1, { gone: 5 }), version(2, { gone: 5 }), ...line(7).slice(2), version(8, { uses: [id(2)] })])).toEqual([1]);
   });
-  it("takes nothing of another world, nothing removed, and nothing at all where a mark is lost", () => {
+  it("takes nothing removed, and nothing at all where a mark is lost", () => {
     expect(free([...line(5), version(60, { key: OTHER, base: undefined }, 1), version(61, { removed: 5 }, 1)])).toEqual([]);
     const { own: _own, ...bare } = version(70);
-    expect(nextToFree([folder([...line(8), bare])], SITE, WORLD)).toBeNull();
+    expect(nextToFree([folder([version(1), version(2, { gone: 5 }), ...line(8).slice(2), bare])], SITE)).toBeNull();
   });
 });
 

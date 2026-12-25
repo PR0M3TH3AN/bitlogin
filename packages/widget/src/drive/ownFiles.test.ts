@@ -293,29 +293,43 @@ describe("where the person's files are kept", () => {
 
 describe("a full server", () => {
   const used = () => [...server.blobs.values()].reduce((n, b) => n + b.bytes.length, 0);
-  it("the oldest unnamed ones go, and then the save goes through", async () => {
+  /** Twelve saves in a day: ten are listed, and the two before them made room and are waiting out their day. */
+  const twelve = async (a: ReturnType<typeof account>) => {
+    const ids = await line(a, 12);
+    expect(await listed(a.forge)).toEqual(ids.slice(2).reverse());
+    expect(server.blobs.size).toBe(12);
+    return ids;
+  };
+  it("what made room already goes, and then the save goes through, one after another", async () => {
     const a = account();
-    const ids = await line(a, 9);
-    await a.forge.name(ids[0]!, "Named");
+    const ids = await twelve(a);
     server.room = used();
-    const saved = await save(a.forge, `${a.how.clock + 1}`, { base: ids.at(-1)! });
-    expect(saved).toMatchObject({ listed: true, room: { of: server.room }, cleared: 1 });
-    expect(await listed(a.forge)).toEqual([saved.file, ...ids.slice(2).reverse(), ids[0]]);
-    // The usual clearing after a save isn't counted, nor is there a word where nothing went.
-    server.room = null;
-    expect((await save(a.forge, "with room", { base: saved.file })).cleared).toBeUndefined();
+    for (let n = 0; n < 4; n++) {
+      a.how.clock += 60;
+      ids.push((await save(a.forge, `${a.how.clock}`, { base: ids.at(-1)! })).file);
+      expect(await listed(a.forge)).toEqual(ids.slice(-10).reverse());
+      expect(used()).toBeLessThanOrEqual(server.room);
+    }
   });
-  it("still full with the newest five left: nothing saved halfway, and the answer says what uses the room", async () => {
+  it("still full: the newest ten, the last of an earlier day and the named one all stay, and the answer says what uses the room", async () => {
     const a = account();
-    const ids = await line(a, 9);
-    await a.forge.name(ids[0]!, "Named");
+    const named = (await save(a.forge, "named", { checkpoint: "Named" })).file;
+    const earlier = (await line(a, 2, named)).at(-1)!;
+    a.how.clock += DAY;
+    const ids = await line(a, 12, earlier);
+    const before = await listed(a.forge);
+    expect(before).toEqual([...ids.slice(2).reverse(), earlier, named]);
     server.room = used();
-    const no = await refusal(save(a.forge, "x".repeat(2000), { base: ids.at(-1)! }));
-    expect(no).toMatchObject({ why: "full", more: { cleared: 3 } });
-    expect(await listed(a.forge)).toEqual([...ids.slice(4).reverse(), ids[0]]);
+    const no = await refusal(save(a.forge, "x".repeat(4000), { base: ids.at(-1)! }));
+    expect(no.why).toBe("full");
+    expect(await listed(a.forge)).toEqual(before);
+    expect(server.blobs.size).toBe(before.length);
     expect(no.more.room).toMatchObject({ of: server.room, used: used(), rest: 0, others: 0 });
     expect(no.more.room!.versions).toBeGreaterThan(no.more.room!.checkpoints);
-    expect(server.blobs.size).toBe(6);
+    for (const id of before) expect((await a.device().forge.get(id)).bytes.length).toBeGreaterThan(0);
+    // Room made by the person: the very same save goes through, with nothing else to do.
+    server.room = null;
+    expect(await save(a.forge, "x".repeat(4000), { base: ids.at(-1)! })).toMatchObject({ listed: true });
   });
   it("a server still busy with the same file is neither full nor done: nothing goes, and it is asked again later", async () => {
     const a = account();
@@ -331,7 +345,7 @@ describe("a full server", () => {
   });
   it("removes nothing where the server doesn't have the newest five, or where the day's uploads are used up too", async () => {
     const a = account();
-    const ids = await line(a, 9);
+    const ids = await twelve(a);
     const newest = createDrive((await a.deps.load()).folders).find(ids.at(-1)!).file.sha256;
     server.room = used();
     const blob = server.blobs.get(newest)!;
@@ -342,8 +356,8 @@ describe("a full server", () => {
     server.room = used();
     server.daily = server.uploads;
     expect(await refusal(save(a.forge, "next", { base: ids.at(-1)! }))).toMatchObject({ why: "too-many-today" });
-    expect(await listed(a.forge)).toHaveLength(9);
-    expect(server.blobs.size).toBe(9);
+    expect(await listed(a.forge)).toHaveLength(10);
+    expect(server.blobs.size).toBe(12);
   });
   /** As `a.forge`, with something done right before the `nth` time a file is sent: the server had said there was room. */
   const inTheMiddle = (a: ReturnType<typeof account>, happens: (nth: number) => void) => {
@@ -360,60 +374,60 @@ describe("a full server", () => {
 
   it("in the middle of a save: room is made, and it goes through on the second sending", async () => {
     const a = account();
-    const ids = await line(a, 9);
-    await a.forge.name(ids[0]!, "Named");
+    const ids = await twelve(a);
     const forge = inTheMiddle(a, (nth) => nth === 1 && (server.room = used()));
     const saved = await save(forge, `${a.how.clock + 1}`, { base: ids.at(-1)! });
     expect(saved).toMatchObject({ listed: true, room: { of: server.room } });
-    expect(server.requests.filter((r) => r === "PUT /upload")).toHaveLength(11);
-    expect(await listed(a.forge)).toEqual([saved.file, ...ids.slice(2).reverse(), ids[0]]);
-    await opens(a, [saved.file, ...ids.slice(2), ids[0]!]);
+    expect(server.requests.filter((r) => r === "PUT /upload")).toHaveLength(14);
+    expect(await listed(a.forge)).toEqual([saved.file, ...ids.slice(3).reverse()]);
+    await opens(a, [saved.file, ...ids.slice(3)]);
   });
-  it("in the middle of a save, and no room to be made: nothing of it stays, the newest five and the named one still open, and it goes later", async () => {
+  it("in the middle of a save, and no room to be made: nothing of it stays, all that was listed still opens, and it goes later", async () => {
     const a = account();
-    const ids = await line(a, 9);
-    await a.forge.name(ids[0]!, "Named");
+    const ids = await twelve(a);
     const forge = inTheMiddle(a, (nth) => nth === 1 && (server.room = used()));
-    const no = await refusal(save(forge, "x".repeat(2000), { base: ids.at(-1)! }));
+    const no = await refusal(save(forge, "x".repeat(4000), { base: ids.at(-1)! }));
     expect(no).toMatchObject({ why: "full", more: { room: { of: server.room, used: used(), rest: 0 } } });
-    const left = [...ids.slice(4).reverse(), ids[0]!];
+    const left = ids.slice(2).reverse();
     expect(await listed(a.forge)).toEqual(left);
-    expect(server.blobs.size).toBe(6);
+    expect(server.blobs.size).toBe(10);
     await opens(a, left);
     server.room = null;
     expect(await save(a.forge, "x".repeat(2000), { base: ids.at(-1)! })).toMatchObject({ listed: true });
   });
   it("filled up again by another device while room was being made: it stops there, and says so", async () => {
     const a = account();
-    const ids = await line(a, 9);
+    const ids = await twelve(a);
     const forge = inTheMiddle(a, () => (server.room = used()));
     expect(await refusal(save(forge, `${a.how.clock + 1}`, { base: ids.at(-1)! }))).toMatchObject({ why: "full", more: { room: { rest: 0 } } });
     // One made room for the first try. It isn't repeated for as long as something else keeps filling it.
-    expect(await listed(a.forge)).toEqual(ids.slice(1).reverse());
-    await opens(a, ids.slice(1));
+    expect(await listed(a.forge)).toEqual(ids.slice(2).reverse());
+    await opens(a, ids.slice(2));
   });
   it("the connection lost after room was made: what is listed still opens, and nothing of the new one is left", async () => {
     const a = account();
-    const ids = await line(a, 9);
+    const ids = await twelve(a);
     const forge = inTheMiddle(a, (nth) => {
       if (nth === 1) server.room = used();
       else throw new Error("offline");
     });
     expect(await refusal(save(forge, `${a.how.clock + 1}`, { base: ids.at(-1)! }))).toMatchObject({ why: "unreachable" });
-    expect(await listed(a.forge)).toEqual(ids.slice(1).reverse());
-    expect(server.blobs.size).toBe(8);
-    await opens(a, ids.slice(1));
+    expect(await listed(a.forge)).toEqual(ids.slice(2).reverse());
+    expect(server.blobs.size).toBe(11);
+    await opens(a, ids.slice(2));
   });
   it("never lets go of the versions the site has open, however old they are", async () => {
     const a = account();
-    const ids = await line(a, 9);
+    const ids = await twelve(a);
+    const open = createDrive((await a.deps.load()).folders).find(ids[0]!).file.sha256;
     server.room = used();
-    expect(await refusal(save(a.forge, "x".repeat(4000), { base: ids.at(-1)!, open: [ids[0]!, ids[1]!] }))).toMatchObject({ why: "full" });
-    expect(await listed(a.forge)).toEqual([...ids.slice(4).reverse(), ids[1], ids[0]]);
+    expect(await refusal(save(a.forge, "x".repeat(4000), { base: ids.at(-1)!, open: [ids[0]!] }))).toMatchObject({ why: "full" });
+    expect(server.blobs.has(open)).toBe(true);
+    expect(server.blobs.size).toBe(11);
   });
   it("never lets go of what the new save itself needs", async () => {
     const a = account();
-    const ids = await line(a, 9);
+    const ids = await twelve(a);
     server.room = used();
     await save(a.forge, `${a.how.clock + 1}`, { base: ids.at(-1)!, uses: [ids[0]!] });
     expect(await a.forge.get(ids[0]!)).toMatchObject({ type: "application/x-forge" });

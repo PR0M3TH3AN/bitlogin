@@ -656,7 +656,6 @@ export interface OwnRefused {
   after?: number;
   room?: OwnRoom;
   said?: string;
-  cleared?: number;
 }
 
 export type WorkerNotification =

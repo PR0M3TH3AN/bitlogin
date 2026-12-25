@@ -38,7 +38,7 @@ export interface OwnRoom {
 export class OwnRefusal extends Error {
   constructor(
     readonly why: OwnWhy | null,
-    readonly more: { files?: string[]; cleared?: number; limit?: number; after?: number; room?: OwnRoom; said?: string } = {}
+    readonly more: { files?: string[]; limit?: number; after?: number; room?: OwnRoom; said?: string } = {}
   ) {
     super(why ?? "refused");
     this.name = "OwnRefusal";
@@ -65,8 +65,6 @@ export interface OwnSaved {
   listed: boolean;
   servers: string[];
   already?: true;
-  /** How many versions went because the storage was full. Not there: none. */
-  cleared?: number;
   room?: OwnRoom;
   today?: OwnToday;
 }
@@ -131,10 +129,10 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
   };
 
   /**
-   * The server is full: what this world can do without goes, one file at a time, and the server is asked again after
-   * each. Before the first one, the server itself says that it has the newest five.
+   * The server is full: what made room already and is waiting out its day goes, one file at a time, and the server is
+   * asked again after each. Nothing that is listed does. Before the first one, the server itself says that it has the newest five.
    */
-  const freeUp = async (server: string, ask: OwnPut, cleared: { n: number }, fits: () => Promise<{ ok: boolean; says: ServerSays }>): Promise<void> => {
+  const freeUp = async (server: string, ask: OwnPut, fits: () => Promise<{ ok: boolean; says: ServerSays }>): Promise<void> => {
     // Nor what the new version itself needs, which nothing here names yet.
     const open = [...(ask.open ?? []), ...ask.uses, ...(ask.base ? [ask.base] : [])];
     let state = await read();
@@ -143,21 +141,20 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     if (last.ok) return;
     // With the day's uploads used up, room wouldn't help.
     if (last.says.today && last.says.today.used >= last.says.today.of) throw refused({ ...last.says, code: "daily-key" }, "");
-    const newest = versionsOf(ownFiles(state.folders, site), ask.key).slice(0, OWN_LIMITS.whenFull);
+    const newest = versionsOf(ownFiles(state.folders, site), ask.key).slice(0, OWN_LIMITS.sure);
     const there = await Promise.all(newest.map((f) => (f.servers.includes(server) ? hasBlob(server, f.sha256, deps.auth) : Promise.resolve(false))));
     if (!there.every(Boolean)) throw full(last.says);
     for (let n = 0; n < DRIVE_LIMITS.filesPerFolder; n++) {
-      const next = state.partly ? null : nextToFree(state.folders, site, ask.key, open);
+      const next = state.partly ? null : nextToFree(state.folders, site, open);
       if (!next) throw full(last.says);
       // Off the list first, and taken by relays; its bytes after that. The other way round could leave a name with nothing behind it.
       const { made, state: after } = await change((drive, fresh) => {
-        const still = fresh.partly ? null : nextToFree(fresh.folders, site, ask.key, open);
+        const still = fresh.partly ? null : nextToFree(fresh.folders, site, open);
         if (still?.id !== next.id) return null;
         return drive.deleteFile(still.id);
       });
       state = after;
       if (after.unsaved) throw full(last.says);
-      if (made) cleared.n++;
       if (made) await forget(made);
       last = await fits();
       if (last.ok) return;
@@ -184,15 +181,6 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
   };
 
   const put = async (ask: OwnPut, step: (at: OwnStep) => void): Promise<OwnSaved> => {
-    const cleared = { n: 0 };
-    try {
-      const saved = await send(ask, step, cleared);
-      return cleared.n ? { ...saved, cleared: cleared.n } : saved;
-    } catch (err) {
-      throw cleared.n && err instanceof OwnRefusal ? new OwnRefusal(err.why, { ...err.more, cleared: cleared.n }) : err;
-    }
-  };
-  const send = async (ask: OwnPut, step: (at: OwnStep) => void, cleared: { n: number }): Promise<OwnSaved> => {
     const checkpoint = ask.checkpoint === undefined ? "" : cleanFileName(ask.checkpoint);
     if (!WORLD_KEY.test(ask.key) || !cleanFileName(ask.name) || ask.uses.length > OWN_LIMITS.uses || ![...ask.uses, ...(ask.open ?? []), ...(ask.base ? [ask.base] : [])].every((id) => FILE_ID.test(id))) throw new OwnRefusal(null);
     if (ask.bytes.length > DRIVE_LIMITS.fileBytes) throw new OwnRefusal("too-big", { limit: DRIVE_LIMITS.fileBytes });
@@ -216,7 +204,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     const { sealed, key } = await sealFile(ask.bytes);
     const blob = { sha256: await sha256Hex(sealed), size: sealed.length, type: "application/octet-stream" };
     const makeWay = (at: string): Promise<void> =>
-      freeUp(at, ask, cleared, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
+      freeUp(at, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
     let server = "";
     for (const one of chosen.length ? chosen : [SUGGESTED_SERVER]) {
       const check = await checkUpload(one, blob, deps.auth);

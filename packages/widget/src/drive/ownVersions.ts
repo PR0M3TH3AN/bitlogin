@@ -53,8 +53,8 @@ export const OWN_LIMITS = {
   /** Versions nobody named that stay listed, for one world: the newest ones, and the last of each of so many earlier days. */
   newest: 10,
   days: 10,
-  /** Where the server is full: this many of the newest stay whatever happens. */
-  whenFull: 5,
+  /** Before any bytes go to make room, the server itself says that it has this many of the newest. */
+  sure: 5,
   /** Nothing goes that was needed within this long: a device may still be saving on it. */
   graceSec: 86_400,
   /** Past this many files for one world, those that made room first go without waiting: a folder is one record, and relays take one of 128 KB. */
@@ -194,17 +194,15 @@ export function makeRoom(files: readonly OwnFile[], key: string, open: readonly 
 const marksLost = (folders: readonly DriveFolder[]): boolean => folders.some((f) => f.files.some((file) => file.type === OWN_TYPE && !file.own));
 
 /**
- * The next file to delete where the server is full, or null: first one that made room already, then the oldest version
- * of this world nobody named, down to the newest five. Only one whose bytes nothing else needs, or nothing would be won.
+ * The next file to delete where the server is full, or null: one that made room already and is waiting out its day. A
+ * version that is listed never goes for this: what the person was told stays, stays (2026-12-24). Only one whose bytes
+ * nothing else needs, or nothing would be won.
  */
-export function nextToFree(folders: readonly DriveFolder[], site: string, key: string, open: readonly string[] = []): OwnFile | null {
+export function nextToFree(folders: readonly DriveFolder[], site: string, open: readonly string[] = []): OwnFile | null {
   if (marksLost(folders)) return null;
   const files = ownFiles(folders, site);
   const needed = (f: OwnFile): boolean => files.some((g) => g !== f && !(g.own.gone && !g.own.removed) && g.own.uses.includes(f.id));
-  const newest = newestOf(files, key);
-  const waiting = files.filter((f) => f.own.gone && !f.own.removed && !open.includes(f.id)).sort((a, b) => later(b, a));
-  const oldest = unnamed(files, key).slice(OWN_LIMITS.whenFull).reverse().filter((f) => f !== newest && !open.includes(f.id));
-  return [...waiting, ...oldest].find((f) => !needed(f)) ?? null;
+  return files.filter((f) => f.own.gone && !f.own.removed && !open.includes(f.id)).sort((a, b) => later(b, a)).find((f) => !needed(f)) ?? null;
 }
 
 /**
