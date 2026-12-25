@@ -675,6 +675,9 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         await own.locator("#ecash-invoice").screenshot({ path: join(SHOTS, "invoice-long-340-whole.png") });
       }
       expect(Math.abs(at.width - at.height)).toBeLessThan(1);
+      // As wide as its box: over three points to a square, so that a camera can tell them apart.
+      const squares = await code.evaluate((svg) => (svg as SVGSVGElement).viewBox.baseVal.width);
+      expect(at.width / squares, `${squares} squares`).toBeGreaterThan(3);
       expect(at.x >= 0 && at.x + at.width <= 340 && at.y >= 0 && at.y + at.height <= 560, JSON.stringify(at)).toBe(true);
       expect(await own.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(340);
     } finally {
