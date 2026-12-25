@@ -47,10 +47,11 @@ minute, ten an hour. An application the person approved may ask them too.
 - `delivery` is what the purchase released, as text of at most 20,000
   characters, where the listing delivers something (a key for a sealed
   world). Left out otherwise.
-- `refused` never says why: over the limit, said no, no lightning address,
-  a listing that couldn't be checked, and a timeout all look the same.
-  `why` tells a site only what it may know (sign-in-window.md §SW20): that the
-  person said no, or that the site asked too often and nobody was asked.
+- `refused` gives a `why` only for what a site may know: that the person said
+  no, that an earlier question still stands, that the site asked too often and
+  nobody was asked, or that how it ended isn't known (sign-in-window.md §SW20).
+  Over the limit, no lightning address, a listing that couldn't be checked and
+  a timeout all look the same.
 - `pay` (an invoice the site made) is unchanged in the messages. Its page
   now says "A payment to this site" and "No receipt: nothing will be
   recorded as yours", and it is held to the limit below.
