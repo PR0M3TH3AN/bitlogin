@@ -851,6 +851,24 @@ const maySignText = (signer: NostrSigner, site: string | null, note: { kind: num
     }
   });
 
+/** The newest of this account's own lists for a world, as relays hold it, and whether any of them answered. */
+async function standingList(me: string, scope: ListScope, subject: string): Promise<{ event: NostrEvent | null; answered: boolean }> {
+  // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
+  // written on it. Every relay that connects within the limit is waited for.
+  const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
+  try {
+    const found = await pool.queryQuorum({ kinds: [30078], authors: [me], "#d": [listD(scope, subject)], limit: 4 }, 5000);
+    const events = found.outcomes.flatMap((o) => o.events);
+    // The one that stands, by the readers' own rule. One that doesn't read is no list to change.
+    const d = listD(scope, subject);
+    const standing = resolveOwnerList(events, { scope, subject, root: [me] });
+    const mine = events.filter((e) => e.pubkey === me && e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === d) && e.created_at <= Date.now() / 1000 + 600).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+    return { event: standing.ok ? (mine[0] ?? null) : null, answered: found.respondedCount > 0 };
+  } finally {
+    pool.closeAll();
+  }
+}
+
 function clearSession(): void {
   sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
@@ -4844,34 +4862,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       requireSignInAddress();
       const p = payload as { subject?: unknown; scope?: unknown };
       if (!isListSubject(p.subject) || (p.scope !== "user-allow" && p.scope !== "user-deny")) throw new Error("That is not a world's list.");
-      const me = signer.getPublicKey();
-      // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
-      // written on it. Every relay that connects within the limit is waited for.
-      const pool = readPool([...new Set([...session.relays, ...vaultRelayUrls, ...discoveryRelayUrls])].slice(0, 12));
-      try {
-        const found = await pool.queryQuorum({ kinds: [30078], authors: [me], "#d": [listD(p.scope, p.subject)], limit: 4 }, 5000);
-        const events = found.outcomes.flatMap((o) => o.events);
-        // The one that stands, by the readers' own rule. One that doesn't read is no list to change.
-        const d = listD(p.scope as ListScope, p.subject as string);
-        const standing = resolveOwnerList(events, { scope: p.scope as ListScope, subject: p.subject as string, root: [me] });
-        const mine = events.filter((e) => e.pubkey === me && e.kind === 30078 && e.tags.some((t) => t[0] === "d" && t[1] === d) && e.created_at <= Date.now() / 1000 + 600).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
-        return { event: standing.ok ? (mine[0] ?? null) : null, answered: found.respondedCount > 0 };
-      } finally {
-        pool.closeAll();
-      }
+      return standingList(signer.getPublicKey(), p.scope, p.subject);
     }
 
-    // Sign this account's list for a world: built here from the world, which list, and who is on it. Nothing else.
+    // Sign this account's list for a world: built here from the world, which list, and who is on it. Nothing else. The
+    // page says which list the change was made to (null: none). It is looked up again now: the question may have stood
+    // open while another device changed it, and signing over that would undo it.
     case "guestListSign": {
       const { signer } = requireUnlocked();
       requireSignInAddress();
       const p = payload as { subject?: unknown; scope?: unknown; people?: unknown; replaces?: unknown };
-      const notBefore = typeof p.replaces === "number" && Number.isSafeInteger(p.replaces) && p.replaces <= Date.now() / 1000 + 600 ? p.replaces : undefined;
-      const template = p.scope === "user-allow" || p.scope === "user-deny" ? ownerListTemplate({ scope: p.scope, subject: String(p.subject), people: Array.isArray(p.people) ? (p.people as string[]) : [], createdAt: Math.floor(Date.now() / 1000), ...(notBefore !== undefined ? { notBefore } : {}) }) : null;
-      if (!template || !isListSubject(p.subject)) throw new Error("That is not a list this account can keep.");
+      const base = p.replaces as { id?: unknown; created_at?: unknown } | null | undefined;
+      if (base === undefined || (base !== null && (typeof base !== "object" || typeof base.id !== "string" || !Number.isSafeInteger(base.created_at)))) throw new Error("That doesn't say which list it changes.");
+      if (!isListSubject(p.subject) || (p.scope !== "user-allow" && p.scope !== "user-deny")) throw new Error("That is not a list this account can keep.");
+      const { event: newest } = await standingList(signer.getPublicKey(), p.scope, p.subject);
+      if (session.signer !== signer) throw new Error("Another account is signed in now.");
+      const dated = base ? (base.created_at as number) : 0;
+      if (newest && newest.id !== base?.id && newest.created_at >= dated)
+        throw Object.assign(new Error("This list was just changed on another device, so nothing was saved. Open it again to see the change."), { name: "ListChangedError" });
+      const notBefore = base && dated <= Date.now() / 1000 + 600 ? dated : undefined;
+      const template = ownerListTemplate({ scope: p.scope, subject: p.subject, people: Array.isArray(p.people) ? (p.people as string[]) : [], createdAt: Math.floor(Date.now() / 1000), ...(notBefore !== undefined ? { notBefore } : {}) });
+      if (!template) throw new Error("That is not a list this account can keep.");
       return { event: signer.signEvent(template) };
     }
-
     // The receipts kept with the account: in this browser first, then on its relays, each sealed to its own key.
     case "paySettingsLoad":
     case "paySettingsSave":

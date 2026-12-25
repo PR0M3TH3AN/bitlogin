@@ -1724,8 +1724,39 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await panel.locator("#guests-yes").click();
           const secondList = (await waitFor("g2")).event as NostrEvent;
           expect(listOf(secondList)).toEqual([alice.getPublicKey(), bo].sort());
-          // Relays now hold the newer list. A world handing over the older one is told so, and nothing changes.
+          // A change to the first list stands open while the second reaches relays, as from another device: looked at
+          // again at the press, which is said, and nothing is signed.
+          await propose({ t: "guests", world: home, list: firstList, change: "unallow", key: alice.getPublicKey() }, "g2b");
+          await asking("g2b");
+          await showFor();
+          await panel.locator("#guests-title").filter({ hasText: "Take Alice off the list for home?" }).waitFor({ timeout: 60_000 });
+          expect(await panel.locator("#guests-checking").isVisible()).toBe(false);
           await publish([secondList]);
+          await page.waitForTimeout(1000);
+          for (const relay of relays) relay.eoseDelayMs = 800;
+          try {
+            await panel.locator("#guests-yes").click();
+            await panel.locator("#guests-checking").filter({ hasText: "Checking the newest list." }).waitFor({ state: "visible", timeout: 5_000 });
+            await panel.locator("#guests-error").filter({ hasText: "This list was just changed on another device, so nothing was saved. Open it again to see the change." }).waitFor({ timeout: 30_000 });
+          } finally {
+            for (const relay of relays) relay.eoseDelayMs = 0;
+          }
+          expect(await panel.locator("#guests-checking").isVisible()).toBe(false);
+          expect(await panel.locator("#guests-yes").isVisible()).toBe(false);
+          if (process.env.BITLOGIN_SHOTS) {
+            // As wide as the panel is on a phone.
+            const wide = await page.locator("#panel").evaluate((frame: HTMLElement) => {
+              const was = frame.style.width;
+              frame.style.width = "355px";
+              return was;
+            });
+            await page.waitForTimeout(300);
+            await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/guests-changed-355.png` });
+            await page.locator("#panel").evaluate((frame: HTMLElement, was) => void (frame.style.width = was), wide);
+          }
+          await panel.locator("#guests-no").click();
+          expect((await waitFor("g2b")).t).toBe("refused");
+          // Relays now hold the newer list. A world handing over the older one is told so, and nothing changes.
           await propose({ t: "guests", world: home, list: firstList, change: "block", key: bo }, "g3");
           await asking("g3");
           await showFor();

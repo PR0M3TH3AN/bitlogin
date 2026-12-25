@@ -101,7 +101,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       vrDelete: async (ids: string[], reason: string, dry?: boolean) => ({ lines: ids.map((id) => `"a note ${id.slice(0, 4)}"`), ...(dry ? {} : { event: signer.signEvent({ kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [...ids.map((id) => ["e", id]), ["k", "1"], ["nswp:world", SITE]], content: reason }) }) }),
       guests: {
         find: async () => ({ event: null, answered: true }),
-        sign: async (subject: string, scope: "user-allow" | "user-deny", people: string[], replaces?: number) => signer.signEvent(ownerListTemplate({ scope, subject, people, createdAt: Math.floor(Date.now() / 1000), ...(replaces !== undefined ? { notBefore: replaces } : {}) })!)
+        sign: async (subject: string, scope: "user-allow" | "user-deny", people: string[], replaces: { created_at: number } | null) => signer.signEvent(ownerListTemplate({ scope, subject, people, createdAt: Math.floor(Date.now() / 1000), ...(replaces ? { notBefore: replaces.created_at } : {}) })!)
       },
       vrNotice: async (paid: number) => (notices.push(paid), { sent: 1 }),
       vrNoticeShown: async (title: string) => (shownNotices.push(title), { sent: 1 }),

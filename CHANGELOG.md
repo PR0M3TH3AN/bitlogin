@@ -17,6 +17,11 @@ would plausibly want. Newest first.
   relays that lack the account's copies are given them, as after any other sign-in.
 - Nothing for a site to change.
 
+## Unreleased · A world's list is looked at again before it is signed
+
+- A change to a world's guest or block list looks up the newest list again at the press. Where another device changed it
+  meanwhile, nothing is signed and the page says so. `guests.sign()` now takes the list it replaces, or null.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
