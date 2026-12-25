@@ -12,9 +12,27 @@ would plausibly want. Newest first.
   their own file server, and open them again on another device. It is given back only files it made. BitLogin sends each one,
   reads it back, lists it, and only then lets an older one make room.
 - Asked once, on BitLogin's own page or in the phone's one Allow, and kept with the account. Taken back on Sites you allowed.
+- Somebody with no file server on their list reads that BitRelay keeps their files. It goes on the list with their Allow.
 - A pairing offer carries `own: true` where the world asks for it. Older pages leave it unread.
 - `/connect/#files-largest` opens Files with every file in one list, the largest first.
 - The messages are in docs/own-files.md. A site not on the list has nothing to change.
+
+## Unreleased · A world's saves can use the room claimed on BitRelay
+
+- A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
+  as the person, so that it counts towards the room they claimed. The world never gets the sign-in. Offered as
+  `supportsRelayPublish` in `state`; not to a guest or an application's set (docs/bitrelay-enroll.md, "A world's saves").
+- The last 1 MB there, and a fifth of the day's records, stay free for BitLogin's own.
+
+## Unreleased · "Add sats" knows what a purchase is missing
+
+- A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
+  what sending costs included, and leads back to the purchase once they have arrived. The site keeps waiting for its
+  answer. Nothing is paid without the person's press (docs/paying.md PY18).
+- On a phone the invoice has "Open a wallet app", as a phone can't scan its own screen.
+- What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.
+- Purchases names something that was bought elsewhere by its seller's own listing.
+- Nothing for a site to change.
 
 ## Unreleased · A comment in a world can go straight to the person's agents
 

@@ -188,9 +188,10 @@ export interface UnlockClient {
    * only read, never refreshed, and this throws unless the service had counted them all.
    * `known.paid` is what the wallet says was paid of it: its proofs go with the check, and a part that still isn't counted
    * throws, so that it is never offered to be paid again, under a new invoice or the same one.
+   * `mine` is an order this same purchase was quoted a moment ago and paid nothing on: named by the service, it goes on.
    * Null only where the service says there is none: where it can't be asked, this throws, and nothing is quoted.
    */
-  resume(listing: Listing, order?: string, known?: { paid: readonly PaidPart[]; open: readonly { part: TriedPart; pending: boolean }[] }): Promise<Plan | null>;
+  resume(listing: Listing, order?: string, known?: { paid: readonly PaidPart[]; open: readonly { part: TriedPart; pending: boolean }[] }, mine?: string): Promise<Plan | null>;
   /** On a test service only: settle one pretend payment, in place of a wallet paying it. */
   settle(hash: string): Promise<void>;
   /** Ask the service to look again at what was paid. Proofs of payment are offered where the wallet gave them. */
@@ -301,7 +302,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const response = await fetcher(`${service.endpoint}/sandbox/v1/payments/${hash}/settle`, { method: "POST", credentials: "omit", referrerPolicy: "no-referrer", headers: { accept: "application/json", authorization: `Bearer ${session.token}`, "x-bitunlock-sandbox-session": session.sessionId } }).catch(() => null);
       if (!response?.ok) throw new PurchaseError("service", "The test service didn't settle that pretend payment.");
     },
-    async resume(listing, kept, { paid, open } = { paid: [], open: [] }) {
+    async resume(listing, kept, { paid, open } = { paid: [], open: [] }, mine) {
       if (kept && ORDER.test(kept)) {
         // One BitLogin kept the id of. Whatever state it is in short of finished, it is the order: asked about again,
         // so that what was paid is counted and a part whose invoice ran out is given a new one.
@@ -355,7 +356,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         }
       }
       const plan = await client.refresh(listing, order.orderId).catch(unchecked);
-      return paidInto || plan.legs.some((leg) => leg.status === "settled") ? plan : null;
+      return paidInto || plan.order === mine || plan.legs.some((leg) => leg.status === "settled") ? plan : null;
     },
     async refresh(listing, order, preimages = []) {
       const proofs = preimages.filter((p) => HEX64.test(p));

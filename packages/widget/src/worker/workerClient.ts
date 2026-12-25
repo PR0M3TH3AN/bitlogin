@@ -43,6 +43,7 @@ import type {
   WorldSavePayload,
   WorldFindPayload,
   WorldOpenPayload,
+  RelayPublishPayload,
   WorldFollowPayload,
   WorldBagAddPayload,
   WorldScorePayload,
@@ -622,6 +623,9 @@ export class WorkerClient {
   }
   worldOpen(payload: WorldOpenPayload) {
     return this.call("worldOpen", payload);
+  }
+  relayPublish(payload: RelayPublishPayload) {
+    return this.call("relayPublish", payload);
   }
   worldFollow(payload: WorldFollowPayload) {
     return this.call("worldFollow", payload);

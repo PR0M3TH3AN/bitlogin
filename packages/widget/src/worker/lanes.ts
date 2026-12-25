@@ -40,6 +40,9 @@ export const READS_OUTSIDE_QUEUE = new Set(["loadProfile", "profileContent", "ec
  */
 export const AGENTS_OUTSIDE_QUEUE = new Set(["agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet"]);
 
+/** A world's records on their way to BitRelay (worldSends.ts): in a line of their own, dropped when the session goes. */
+export const SENDS_OUTSIDE_QUEUE = new Set(["relayPublish"]);
+
 /**
  * A site's own worlds in the person's files (drive/ownFiles.ts): a save waits on relays and a file server for minutes,
  * and holds its own order. Nothing is signed for it once the session is gone, and a sign-out never waits for it.
@@ -53,7 +56,7 @@ export const OWN_OUTSIDE_QUEUE = new Set(["ownAllowed", "ownPut", "ownWorlds", "
  * screen while the queue is busy asking relays (docs/panel-speed-2026-11-23.md).
  */
 export function outsideQueue(action: string): boolean {
-  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || OWN_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
+  return action.startsWith("nip46") || action === "ecashPeek" || action === "drivePeek" || action === "receiptsPeek" || AGENTS_OUTSIDE_QUEUE.has(action) || OWN_OUTSIDE_QUEUE.has(action) || SENDS_OUTSIDE_QUEUE.has(action) || READS_OUTSIDE_QUEUE.has(action);
 }
 
 /** The action's line, or null to run alone. */

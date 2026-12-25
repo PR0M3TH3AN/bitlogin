@@ -19,6 +19,7 @@
  * exactly as for `bitlogin.js` — the worker is where the keys live.
  */
 import type { OwnWorker } from "./embedded/ownFrame.js";
+import type { RelaySent } from "./worker/worldSends.js";
 import { afterPayments } from "./paymentGate.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import type { AppPermissions } from "./embedded/permissions.js";
@@ -325,6 +326,8 @@ export interface HeadlessSigner {
   worldSave(slot: string, data: string): Promise<NostrEvent>;
   worldFind(slot: string): Promise<string>;
   worldOpen(event: unknown): Promise<{ slot: string; data: string; at: number }>;
+  /** In the same kind of session: a record signed for that world a moment ago, sent to BitRelay, signed in there as the person. */
+  relayPublish(event: unknown): Promise<RelaySent>;
   /**
    * In the same kind of session, for a world the user let change who they
    * follow (NSWP-14): their follow list with one person added or taken out,
@@ -869,6 +872,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     },
     async worldOpen(event) {
       return client.worldOpen({ event });
+    },
+    async relayPublish(event) {
+      return client.relayPublish({ event });
     },
     async worldFollow(list, change) {
       return client.worldFollow({ list, ...change });

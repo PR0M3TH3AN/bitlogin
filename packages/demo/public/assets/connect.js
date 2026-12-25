@@ -1336,7 +1336,7 @@ const askBuy = async () => {
     // The page showing this panel is the client that brought the buyer. In a window of BitLogin's own there is none.
     client: inPanel && client ? client : "",
     // The wallet, to add sats, and then back to this purchase: the site keeps waiting for its answer meanwhile.
-    openWallet: (back) => void showEcash(back),
+    openWallet: (back, buying) => void showEcash(back, buying),
     active: () => found === question,
     settling,
     hold: holdPayment,
@@ -1454,7 +1454,7 @@ const ownPayment = () => {
 const showLibrary = async () => {
   $("account").hidden = true;
   const { openLibrary } = await shopCode("Purchases", OWN_PAGES.library.opening);
-  await openLibrary({ ...ownPayment(), worker: await theWorker(), pubkey: who.pubkey, resize: (size) => toClient({ t: "size", size }), done: () => showAccount() });
+  await openLibrary({ ...ownPayment(), worker: await theWorker(), pubkey: who.pubkey, resize: (size) => toClient({ t: "size", size }), openWallet: (back, buying) => void showEcash(back, buying), done: () => showAccount() });
 };
 /**
  * A site offered a file to be saved, or asked for one (docs/files.md). The person's own file browser is shown. The
@@ -1500,11 +1500,14 @@ const showFiles = async () => {
   await openFiles({ worker: session, menu: filesMenu, largest: atOwnAddress && location.hash === "#files-largest", resize: (size) => toClient({ t: "size", size }), done: () => showAccount(), framedBySite: !!client && panelFramedBySite(client) });
 };
 /** The wallet opened on its own, from the account page. */
-/** The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats. */
-const showEcash = async (back) => {
+/**
+ * The wallet. `back`, where given, is where closing it leads instead of the account: a purchase waiting for sats, and
+ * `buying` what that is.
+ */
+const showEcash = async (back, buying) => {
   $("account").hidden = true;
   const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
-  await openEcash({ ...ownPayment(), worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
+  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
 };
 
 const askWallet = () => {
