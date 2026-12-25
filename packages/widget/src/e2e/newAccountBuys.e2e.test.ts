@@ -17,6 +17,7 @@ import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { askedToPay } from "./askedToPay.js";
+import { readQr, squaresOf } from "./readQr.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
@@ -746,7 +747,10 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await own.locator('#ecash-fund-form button[type="submit"]').click();
       const code = own.locator("#ecash-qr svg");
       await code.waitFor();
-      expect(await own.locator("#ecash-invoice-text").textContent()).toHaveLength(330);
+      const invoice = (await own.locator("#ecash-invoice-text").textContent())!;
+      expect(invoice).toHaveLength(330);
+      // What stands on the page reads back as this very invoice.
+      expect(readQr(squaresOf(await code.evaluate((svg) => svg.outerHTML))).text).toBe(`LIGHTNING:${invoice.toUpperCase()}`);
       await code.evaluate((svg) => svg.scrollIntoView({ block: "center" }));
       const at = (await code.boundingBox())!;
       if (SHOTS) {
@@ -754,9 +758,9 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         await own.locator("#ecash-invoice").screenshot({ path: join(SHOTS, "invoice-long-340-whole.png") });
       }
       expect(Math.abs(at.width - at.height)).toBeLessThan(1);
-      // As wide as its box: over three points to a square, so that a camera can tell them apart.
+      // As wide as its box and in capitals: over three and a half points to a square, so that a camera can tell them apart.
       const squares = await code.evaluate((svg) => (svg as SVGSVGElement).viewBox.baseVal.width);
-      expect(at.width / squares, `${squares} squares`).toBeGreaterThan(3);
+      expect(at.width / squares, `${squares} squares`).toBeGreaterThan(3.5);
       expect(at.x >= 0 && at.x + at.width <= 340 && at.y >= 0 && at.y + at.height <= 560, JSON.stringify(at)).toBe(true);
       expect(await own.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(340);
     } finally {

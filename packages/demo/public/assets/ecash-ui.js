@@ -778,7 +778,8 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     error("");
     try {
       funding = await wallet.fund($("ecash-fund-mint").value || wallet.state().mints[0], Number($("ecash-fund-amount").value));
-      const svg = new DOMParser().parseFromString(lib.renderQrSvg(`lightning:${funding.invoice}`, "The invoice, as a code to scan"), "image/svg+xml").documentElement;
+      // In capitals and in solid squares, so that a camera has fewer and bigger squares to read; wallets take both.
+      const svg = new DOMParser().parseFromString(lib.renderQrSvg(`LIGHTNING:${funding.invoice.toUpperCase()}`, "The invoice, as a code to scan", { solid: true }), "image/svg+xml").documentElement;
       $("ecash-qr").replaceChildren(document.importNode(svg, true));
       $("ecash-invoice-text").textContent = funding.invoice;
       // On a phone the wallet is mostly on the same phone, which can't scan its own screen. Not in a headset, which

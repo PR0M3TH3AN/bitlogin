@@ -34,16 +34,33 @@ function finderEye(x: number, y: number): string {
   );
 }
 
-/** Encodes `data` and returns a complete `<svg>` element string. */
-export function renderQrSvg(data: string, ariaLabel = "QR code"): string {
+/** What a QR code can hold in its denser way, five and a half bits to a sign in place of eight. */
+const CAPITALS = /^[0-9A-Z $%*+\-./:]+$/u;
+
+/** Encodes `data` and returns a complete `<svg>` element string. `solid` draws plain squares, eyes and all, touching
+ * each other: for a long text such as an invoice, whose squares are too small on a phone to be dots with gaps. */
+export function renderQrSvg(data: string, ariaLabel = "QR code", { solid = false }: { solid?: boolean } = {}): string {
   const qr = qrcodeGenerator(0, "M");
-  qr.addData(data);
+  qr.addData(data, CAPITALS.test(data) ? "Alphanumeric" : "Byte");
   qr.make();
   const moduleCount = qr.getModuleCount();
   const size = moduleCount + QUIET_ZONE * 2;
 
   const parts: string[] = [];
   parts.push(`<rect x="0" y="0" width="${size}" height="${size}" rx="3" fill="${LIGHT}"/>`);
+  if (solid) {
+    // One shape for all of them, so that no hairline shows between two squares that touch.
+    let runs = "";
+    for (let row = 0; row < moduleCount; row++) {
+      for (let col = 0; col < moduleCount; col++) {
+        const from = col;
+        while (col < moduleCount && qr.isDark(row, col)) col++;
+        if (col > from) runs += `M${QUIET_ZONE + from} ${QUIET_ZONE + row}h${col - from}v1h-${col - from}z`;
+      }
+    }
+    parts.push(`<path d="${runs}" fill="${DARK}"/>`);
+    return wrap(parts, size, ariaLabel);
+  }
   parts.push(finderEye(QUIET_ZONE, QUIET_ZONE));
   parts.push(finderEye(QUIET_ZONE + moduleCount - 7, QUIET_ZONE));
   parts.push(finderEye(QUIET_ZONE, QUIET_ZONE + moduleCount - 7));
@@ -57,5 +74,9 @@ export function renderQrSvg(data: string, ariaLabel = "QR code"): string {
     }
   }
 
+  return wrap(parts, size, ariaLabel);
+}
+
+function wrap(parts: string[], size: number, ariaLabel: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="${ariaLabel}" shape-rendering="geometricPrecision">${parts.join("")}</svg>`;
 }
