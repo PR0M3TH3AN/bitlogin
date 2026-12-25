@@ -45,6 +45,8 @@ export class OwnRefusal extends Error {
   }
 }
 
+/** A server that couldn't be reached is asked last for this long. */
+const UNREACHED_SEC = 300;
 /** Of several servers' refusals the one that helps most: what the person can do something about, or what passes. */
 const HELPS: readonly OwnWhy[] = ["full", "too-many-today", "slow", "unreachable", "server-refused", "too-big", "no-fitting-server"];
 const mostHelpful = (all: readonly OwnRefusal[]): OwnRefusal => {
@@ -144,8 +146,12 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     if (err.failed && !err.says.code) return new OwnRefusal("server-refused", err.reason ? { said: err.reason } : {});
     return refused(err.says, err.reason);
   };
-  /** Servers that took a file here and couldn't hand it back: asked last, so that not every save goes there first. */
-  const unfit = new Set<string>();
+  /**
+   * Servers asked last, and until when, so that not every save goes there first: one that couldn't be reached or said
+   * nothing for five minutes, one that took a file and couldn't hand it back for as long as this page is open.
+   */
+  const unfit = new Map<string, number>();
+  const askedLast = (server: string): boolean => (unfit.get(server) ?? 0) > now();
 
   /**
    * The server is full: what made room already and is waiting out its day goes, one file at a time, and the server is
@@ -261,7 +267,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       } catch (err) {
         // Full, or still busy with this very file: the server says so before it takes anything.
         if ((err instanceof OwnRefusal && err.why === "full") || (err instanceof BlossomError && (err.says.code === "room-full" || err.says.code === "busy"))) await deps.pace?.back(server);
-        if (there) unfit.add(server);
+        if (there && !(err instanceof BlossomError && err.code === "network")) unfit.set(server, Infinity);
         // Bytes just sealed are nobody else's.
         await forget({ sha256: blob.sha256, servers: [server] });
         if (err instanceof BlossomError && err.says.code === "room-full") {
@@ -275,7 +281,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     let says: ServerSays = {};
     const no: OwnRefusal[] = [];
     // Each of the person's servers in their order, until one has it whole. Only where none has, the save is refused.
-    for (const one of [...chosen.filter((s) => !unfit.has(s)), ...chosen.filter((s) => unfit.has(s))]) {
+    for (const one of [...chosen.filter((s) => !askedLast(s)), ...chosen.filter(askedLast)]) {
       if (no.length) step("sending");
       try {
         says = await sendTo(one);
@@ -285,7 +291,9 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
         // The folders couldn't be read or written: that is no server's doing, and the next one wouldn't help.
         if (!(err instanceof OwnRefusal) && !(err instanceof BlossomError)) throw err;
         if (err instanceof OwnRefusal && (err.why === "unread" || err.why === null)) throw err;
-        no.push(why(err));
+        const said = why(err);
+        if (said.why === "unreachable") unfit.set(one, Math.max(unfit.get(one) ?? 0, now() + UNREACHED_SEC));
+        no.push(said);
       }
     }
     if (!server) throw mostHelpful(no);

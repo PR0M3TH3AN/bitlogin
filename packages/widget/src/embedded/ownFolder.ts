@@ -14,4 +14,4 @@ export const FOLDER_WORDS = {
 
 /** Below them, only to somebody whose list of file servers was read and is empty: BitRelay goes on it with their Allow, and with nothing else. */
 export const FOLDER_SERVER_LINE = "Your files are kept on BitRelay. You can choose another place under Files.";
-export const FOLDER_UNREAD = "Your list of servers couldn't be read. Try again.";
+export const FOLDER_UNREAD = "Your list of servers couldn't be read. Try again, or choose a place yourself under Files.";

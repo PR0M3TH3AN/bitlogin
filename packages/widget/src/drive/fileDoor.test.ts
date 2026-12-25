@@ -56,6 +56,17 @@ describe("what the signer frame carries for a site's own folder", () => {
     expect((await carryFileAsk(get(`${at}/${HASH}`), fetch, true))?.body).toHaveLength(200_000);
     expect(await carryFileAsk(get(`http://127.0.0.1:1/${HASH}`), fetch, true)).toBeNull();
   });
+  it("lets go of a question nobody answers after the short limit, and leaves a file its time", async () => {
+    const left: string[] = [];
+    const at = await start((req, res) => {
+      res.on("close", () => void (res.writableEnded || left.push(req.method!)));
+      if (req.method === "GET" || req.method === "PUT") req.resume().on("end", () => setTimeout(() => res.writeHead(200).end("ok"), 500));
+    });
+    for (const method of ["HEAD", "DELETE"]) expect(await carryFileAsk(get(`${at}/${HASH}`, { method }), fetch, true, 150)).toBeNull();
+    await vi.waitFor(() => expect(left).toEqual(["HEAD", "DELETE"]));
+    expect(await carryFileAsk(get(`${at}/${HASH}`), fetch, true, 150)).toMatchObject({ status: 200 });
+    expect(await carryFileAsk({ method: "PUT", url: `${at}/upload`, headers: AUTH, body: new Uint8Array(3) }, fetch, true, 150)).toMatchObject({ status: 200 });
+  });
 });
 
 describe("the worker's side of it", () => {
@@ -86,6 +97,20 @@ describe("the worker's side of it", () => {
       const gone = expect(createFileCarrier(() => {}, 1000, async () => true).fetch(`https://files.example/${HASH}`, {})).rejects.toThrow();
       await vi.advanceTimersByTimeAsync(1001);
       await gone;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("and the worker waits no longer for one either, should the page not say", async () => {
+    vi.useFakeTimers();
+    try {
+      const ended: string[] = [];
+      const carrier = createFileCarrier(() => {}, 540_000, async () => true);
+      for (const method of ["HEAD", "DELETE", "GET"]) void carrier.fetch(`https://files.example/${HASH}`, { method }).catch(() => ended.push(method));
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect(ended).toEqual(["HEAD", "DELETE"]);
+      await vi.advanceTimersByTimeAsync(540_000);
+      expect(ended).toEqual(["HEAD", "DELETE", "GET"]);
     } finally {
       vi.useRealTimers();
     }

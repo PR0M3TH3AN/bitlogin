@@ -4,6 +4,8 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
 import { blossomAuth, loadDrive, saveDrive, type DriveRelays, type DriveSave } from "../worker/driveStore.js";
+import { carryFilesBy } from "./blossom.js";
+import { carryFileAsk, createFileCarrier } from "./fileDoor.js";
 import { startMockBlossom, type MockBlossom } from "./mockBlossom.js";
 import { createOwnFiles, OwnRefusal, type OwnDeps, type OwnPut, type OwnStep } from "./ownFiles.js";
 import { createOwnPace } from "./ownPace.js";
@@ -20,7 +22,7 @@ let server: MockBlossom;
 beforeAll(async () => void (server = await startMockBlossom()));
 afterAll(() => server.close());
 beforeEach(() => {
-  Object.assign(server, { price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null });
+  Object.assign(server, { price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null, mute: [] });
   server.blobs.clear();
   server.requests.length = 0;
 });
@@ -330,6 +332,42 @@ describe("several servers on the person's list", () => {
     const before = server.requests.length;
     expect((await save(a.forge, "two", { base: first.file })).servers).toEqual([new URL(second.url).host]);
     expect(server.requests.length).toBe(before);
+  });
+
+  describe("one that takes the connection and says nothing", () => {
+    // As in the signer: the worker's requests go by the frame. The short limit is shorter here, the long one as it is.
+    beforeEach(() => {
+      const carrier = createFileCarrier((id, ask) => void carryFileAsk(ask, fetch, true, 300).then((answer) => carrier.heard(id, answer)), 540_000, async () => true, 300);
+      carryFilesBy(carrier.fetch);
+    });
+    afterEach(() => carryFilesBy(null));
+
+    it("holds a save up for the short limit alone, and the next saves go straight to the other for five minutes", async () => {
+      const a = both();
+      server.mute = ["HEAD", "DELETE"];
+      const began = performance.now();
+      const first = await save(a.forge, "one");
+      expect(first.servers).toEqual([new URL(second.url).host]);
+      expect(performance.now() - began).toBeLessThan(5000);
+      const asked = () => server.requests.length;
+      const before = asked();
+      a.how.clock += 290;
+      const next = await save(a.forge, "two", { base: first.file });
+      expect(next.servers).toEqual([new URL(second.url).host]);
+      expect(asked()).toBe(before);
+      // Then it has its old place again.
+      server.mute = [];
+      a.how.clock += 20;
+      expect((await save(a.forge, "three", { base: next.file })).servers).toEqual([new URL(server.url).host]);
+    }, 20_000);
+
+    it("is still asked where it is the only one", async () => {
+      const a = account();
+      server.mute = ["HEAD"];
+      expect(await refusal(save(a.forge, "one"))).toMatchObject({ why: "unreachable" });
+      server.mute = [];
+      expect(await save(a.forge, "one")).toMatchObject({ listed: true });
+    }, 20_000);
   });
 
   it("where none takes it, the reason is the one that helps most", async () => {

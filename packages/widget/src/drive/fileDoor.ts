@@ -28,6 +28,9 @@ const SENT_ELSEWHERE = 302;
 /** What sealing adds to a file, with room to spare; and the most an answer that isn't a file may be. */
 const BYTES_MOST = DRIVE_LIMITS.fileBytes + 1024;
 const WORDS_MOST = 64 * 1024;
+/** A question about a file, and taking one off, are short: a server that says nothing holds nobody up for longer. */
+const QUESTION_MS = 10_000;
+const isShort = (method: string | undefined): boolean => method === "HEAD" || method === "DELETE";
 
 /** The request, read strictly, or null. `local`: BitLogin itself runs at a local address, as in a test. */
 export function readFileAsk(input: unknown, local: boolean): FileAsk | null {
@@ -51,9 +54,11 @@ export function readFileAsk(input: unknown, local: boolean): FileAsk | null {
 }
 
 /** In the frame: one request, sent as it stands. Null where nothing answered, or it isn't one of these. */
-export async function carryFileAsk(input: unknown, inner: typeof fetch, local: boolean): Promise<FileAnswer | null> {
+export async function carryFileAsk(input: unknown, inner: typeof fetch, local: boolean, questionMs = QUESTION_MS): Promise<FileAnswer | null> {
   const ask = readFileAsk(input, local);
   if (!ask) return null;
+  const stop = new AbortController();
+  const timer = isShort(ask.method) ? setTimeout(() => stop.abort(), questionMs) : undefined;
   try {
     const response = await inner(ask.url, {
       method: ask.method,
@@ -63,7 +68,8 @@ export async function carryFileAsk(input: unknown, inner: typeof fetch, local: b
       credentials: "omit",
       referrerPolicy: "no-referrer",
       // Never sent on to another address, a file that is fetched neither: the person chose this one.
-      redirect: "manual"
+      redirect: "manual",
+      signal: stop.signal
     });
     // It answered, but would send it elsewhere: said as that, which isn't the same as no answer.
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return { status: SENT_ELSEWHERE, headers: {}, body: new Uint8Array(0) };
@@ -76,6 +82,8 @@ export async function carryFileAsk(input: unknown, inner: typeof fetch, local: b
     return body ? { status: response.status, headers, body } : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -118,9 +126,9 @@ export function readFileAnswer(input: unknown): Response | null {
 
 /**
  * In the worker: a `fetch` for file servers that goes by its page. `send` puts one to the page; `heard` is the page's
- * answer. One the page never answers ends as a server that didn't. `may` is asked before each, and a no sends nothing.
+ * answer. One the page never answers ends as a server that didn't: after `waitMs`, a question after `questionMs`. `may` is asked before each, and a no sends nothing.
  */
-export function createFileCarrier(send: (id: string, ask: FileAsk) => void, waitMs: number, may: (server: string) => Promise<boolean>) {
+export function createFileCarrier(send: (id: string, ask: FileAsk) => void, waitMs: number, may: (server: string) => Promise<boolean>, questionMs = QUESTION_MS) {
   const waiting = new Map<string, (answer: Response | null) => void>();
   return {
     heard(id: unknown, answer: unknown): void {
@@ -135,7 +143,7 @@ export function createFileCarrier(send: (id: string, ask: FileAsk) => void, wait
       try {
         const answer = await new Promise<Response | null>((done) => {
           waiting.set(id, done);
-          timer = setTimeout(() => done(null), waitMs);
+          timer = setTimeout(() => done(null), isShort(init.method) ? Math.min(questionMs, waitMs) : waitMs);
           send(id, { method: (init.method ?? "GET") as FileAsk["method"], url, headers, ...(body ? { body } : {}) });
         });
         if (!answer) throw new TypeError("The file server couldn't be reached.");

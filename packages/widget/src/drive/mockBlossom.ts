@@ -27,6 +27,8 @@ export interface MockBlossom {
   uploads: number;
   /** Still taking or removing this same file: `ask` at the question, `send` at the upload itself, the way BitRelay says it. */
   busy: "ask" | "send" | null;
+  /** Takes a request of these kinds and never answers it. */
+  mute: string[];
   requests: string[];
   /** The host name it stands in for, where a test routes another address to it: what a permission note must name. */
   answersAs: string;
@@ -34,7 +36,7 @@ export interface MockBlossom {
 }
 
 export async function startMockBlossom(): Promise<MockBlossom> {
-  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null, requests: [], answersAs: "", close: () =>
+  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null, mute: [], requests: [], answersAs: "", close: () =>
       new Promise((resolve) => {
         // Every connection cut first: one a page holds open would otherwise hold close() forever.
         server.closeAllConnections();
@@ -71,6 +73,7 @@ export async function startMockBlossom(): Promise<MockBlossom> {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       self.requests.push(`${req.method} ${path}`);
       if (req.method === "OPTIONS") return say(204);
+      if (self.mute.includes(req.method ?? "")) return;
       const body = Buffer.concat(chunks);
 
       if (path === "/upload" && (req.method === "PUT" || req.method === "HEAD")) {

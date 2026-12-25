@@ -1022,6 +1022,7 @@ const askStanding = (what) => {
   $("confirm-warning").textContent = words.small;
   $("confirm-server").textContent = FOLDER_SERVER_LINE;
   $("confirm-server").hidden = true;
+  $("confirm-files").hidden = true;
   fill("confirm-lines", []);
   $("confirm-what").hidden = true;
   $("confirm-who-label").textContent = "Your account";
@@ -1042,6 +1043,7 @@ const askStanding = (what) => {
       showHeld(askedAt, $("confirm-yes"));
     }
     $("confirm-yes").disabled = false;
+    $("confirm-files").hidden = servers !== "unread";
     status(servers === "unread" ? FOLDER_UNREAD : "");
   };
   if (what === "files") {
@@ -2258,7 +2260,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
     await handOverBought(bought);
     const folderKept = await Promise.race([kept, new Promise((done) => setTimeout(() => done({ ok: false, unsure: true }), 9000))]);
-    const folderSaid = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
+    const folderSaid = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed, or choose a place yourself under Files first." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
     // The site's own frame has said whether it could keep it: where this browser gave it nothing to keep it in, it is

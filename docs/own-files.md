@@ -45,6 +45,7 @@ A refusal is `refused` with `why`: `not-allowed`, `signed-out`, `no-server`, `no
 A save goes to the first server on the person's list, and to the next where that one doesn't take it, or can't hand it back. A full one
 is first made room in, as below. Only where none is left it is refused, with the reason that helps most. `no-fitting-server`: none of them
 takes such files, as one for pictures only, or one that wants paying. Each server's day is counted by itself.
+A question before or after a file waits 10 seconds for a server. One that couldn't be reached is asked last for the next five minutes.
 
 ## What stays
 
@@ -68,7 +69,8 @@ older version kept there either.
 Somebody with no server on that list reads one line more before Allow: "Your files are kept on BitRelay. You can choose another
 place under Files." Their Allow then puts BitRelay on the list; "Not now" changes nothing. A list counts as empty only
 where the person's own relays are known and all of them have answered, BitRelay too, and more than half of all that were asked. For an
-account made in this browser in the last half hour no relay's word is waited for. Otherwise nothing is added or allowed: "Your list of servers couldn't be read. Try again." Emptied later,
+account made in this browser in the last half hour no relay's word is waited for. Otherwise nothing is added or allowed: "Your list of servers
+couldn't be read. Try again, or choose a place yourself under Files." A server chosen there counts at once, also while a relay stays silent. Emptied later,
 the next save is refused with `no-server`.
 
 The site can't put a request, and the frame carries none for a guest, at an address that may have no folder, or without the person's yes.

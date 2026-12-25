@@ -203,6 +203,7 @@ const YESES = {
 const sayYes = (id, text) => {
   $(`${id}-said`).textContent = text;
   $(`${id}-said`).hidden = !text;
+  $("folder-files").hidden = id !== "folder" || text !== FOLDER_UNREAD;
 };
 const withAccount = async (work) => {
   let session = null;

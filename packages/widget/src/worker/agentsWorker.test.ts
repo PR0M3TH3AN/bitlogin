@@ -399,6 +399,21 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     expect(await allow(true)).toMatchObject({ ok: true });
   }, 90_000);
 
+  it("a relay of theirs that never answers doesn't shut them out: they choose a place themselves, and then Allow goes on", async () => {
+    const key = generatePrivateKey();
+    other.put(new NostrSigner(key).signEvent({ kind: 10002, created_at: now() - 100, tags: [["r", BITRELAY]], content: "" }));
+    const w = await signedUp(key);
+    const allow = allowFor(w);
+    bitrelay.lists = "silent";
+    expect(await allow(true)).toMatchObject({ ok: false, servers: "unread" });
+    // As Files does it: what it read of the list, and the one they pressed.
+    expect((await w.ask("blossomServers")).result).toMatchObject({ mine: [] });
+    expect((await w.ask("blossomSetServers", { servers: ["https://files.example.org"] })).error ?? "").toBe("");
+    expect(await allow()).toMatchObject({ ok: true });
+    expect(await onNow(w)).toBe(true);
+    expect(new Set(lists().map((e) => e.tags[0]![1]))).toEqual(new Set(["https://files.example.org"]));
+  }, 90_000);
+
   it("an account made here a moment ago waits for no relay's word that it has no list, and what it chose since still counts", async () => {
     const w = await signedUp();
     for (const r of more) r.lists = "silent, of relays too";

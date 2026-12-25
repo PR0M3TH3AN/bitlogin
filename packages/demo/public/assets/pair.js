@@ -481,7 +481,7 @@ const answer = async (asFamily) => {
     const folder = folderShown ? agents.then(() => worker.siteYesSet(offer.site, true, "files", folderBitrelay)).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
     const agentsNote = async () => {
       const [kept, folderKept] = await Promise.all([agents, folder].map((one) => within(one, 12_000).catch(() => ({ unsure: true }))));
-      const files = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
+      const files = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed, or choose a place yourself under Files first." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
       if (kept.ok) return files;
       return files + (kept.unsure ? " Whether sending comments to your agents was kept isn't sure: look under Sites you allowed." : " Sending comments to your agents wasn't kept: allow it under Sites you allowed.");
     };
