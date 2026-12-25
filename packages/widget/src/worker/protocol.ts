@@ -922,7 +922,7 @@ export type WorkerActionMap = {
   /** BitLogin's own account page only: the sessions relay set, or none. */
   /** A comment straight to the person's agents (embedded/agents.ts): for the one site this signer serves, at the yes kept with the account. */
   agentsSessions: [Record<string, never>, SessionsForWorld | { refused: AgentsRefusal }];
-  agentsComment: [{ to: string; comment: unknown; points?: number }, CommentState | { refused: AgentsRefusal }];
+  agentsComment: [{ to: string; comment: unknown; points?: number; build?: unknown }, CommentState | { refused: AgentsRefusal }];
   agentsComments: [{ ids: string[] }, { comments: CommentState[] } | { refused: AgentsRefusal }];
   /** Whether that yes stands. `fresh`: relays are asked now. */
   agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];

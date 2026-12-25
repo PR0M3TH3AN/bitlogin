@@ -1145,7 +1145,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           return say({ t: "agents-allowed", id });
         }
         if (ask.t === "agentsSend") {
-          const sent = await headless.agentsComment({ to: ask.to, comment: ask.comment, ...(ask.points ? { points: ask.points } : {}) });
+          const sent = await headless.agentsComment({ to: ask.to, comment: ask.comment, ...(ask.points ? { points: ask.points } : {}), ...(ask.build !== undefined ? { build: ask.build } : {}) });
           return "refused" in sent ? no(sent.refused) : say({ t: "agents-sent", id, comment: sent });
         }
         if (ask.t === "agentsComments") {

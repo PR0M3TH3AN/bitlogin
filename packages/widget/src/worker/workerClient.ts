@@ -660,7 +660,7 @@ export class WorkerClient {
   agentsSessions() {
     return this.call("agentsSessions", {});
   }
-  agentsComment(payload: { to: string; comment: unknown; points?: number }) {
+  agentsComment(payload: { to: string; comment: unknown; points?: number; build?: unknown }) {
     return this.call("agentsComment", payload);
   }
   agentsComments(ids: string[]) {

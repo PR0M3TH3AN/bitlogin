@@ -45,6 +45,11 @@ would plausibly want. Newest first.
   records. An application whose Allow names that kind reads it there, and the Allow now says so in words.
 - "Add sats" says that the sats arrive in the browser the invoice was made in.
 
+## Unreleased · A comment to an agent can carry leave to build
+
+- A world on BitLogin's list for comments to agents can send `build` along with a comment, after the person's own press for it. It
+  goes only to a computer that is there now, and the answer says whether it went (docs/agents-comment.md). Without it nothing changes.
+
 ## Unreleased · A question asked too often says so
 
 - A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and

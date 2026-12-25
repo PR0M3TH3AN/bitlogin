@@ -4223,10 +4223,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
       const line = lineToAgents(signer);
       if (action === "agentsComment") {
-        const p = payload as { to?: unknown; comment?: unknown; points?: unknown };
+        const p = payload as { to?: unknown; comment?: unknown; points?: unknown; build?: unknown };
         if (typeof p.to !== "string" || !HANDLE.test(p.to)) return { refused: "no-session" };
         if (!(await takeWorldCount("agents-comment", site, AGENTS_SEND_LIMITS))) return { refused: "slow" };
-        return line.comment(site, { to: p.to, comment: p.comment, ...(p.points !== undefined ? { points: p.points } : {}) });
+        return line.comment(site, { to: p.to, comment: p.comment, ...(p.points !== undefined ? { points: p.points } : {}), ...(p.build !== undefined ? { build: p.build } : {}) });
       }
       if (!(await takeWorldCount("agents-look", site, AGENTS_LOOK_LIMITS, false))) return { refused: "slow" };
       if (action === "agentsSessions") return (await line.sessions(site)) ?? { refused: "unread" };

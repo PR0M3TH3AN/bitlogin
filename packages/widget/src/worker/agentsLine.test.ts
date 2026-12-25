@@ -4,7 +4,7 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { computeEventId, type NostrEvent, type NostrFilter } from "@bitlogin/core/nostr";
 import { NostrSigner } from "@bitlogin/core/account";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
-import { AGENTS_KIND, AGENTS_LIMITS, isAgentsWrap, readComputers, sealCommand, type Computer } from "../embedded/agents.js";
+import { AGENTS_KIND, AGENTS_LIMITS, isAgentsWrap, readBuild, readComputers, sealCommand, type Computer } from "../embedded/agents.js";
 import { AgentsLine, type AgentsConnection } from "./agentsLine.js";
 
 const SITE = "https://forge.bitblocks.network";
@@ -107,6 +107,17 @@ describe("the sessions a world may name", () => {
     expect(got.computers[0]!.sessions[0]).toEqual({ id: expect.stringMatching(/^[0-9a-f]{32}$/u), name: "Forge", kind: "claude", state: "idle", lastUsed: 9 });
     const all = JSON.stringify(got);
     for (const secret of [t.helper.key.getPublicKey(), SESSION, "secret", "private words", RELAY]) expect(all).not.toContain(secret);
+  });
+
+  it("say whether they can build, to a world that may let them, and nothing where it isn't known", async () => {
+    const t = setUp();
+    const plain = t.helper.state;
+    const ids = ["a", "b", "c", "d"].map((x) => SESSION.replace("5555", x.repeat(4)));
+    t.helper.state = () => ({ ...plain(), sessions: ["yes", "no", undefined, "maybe"].map((builds, i) => ({ ...plain().sessions[0]!, id: ids[i]!, title: `S${i}`, ...(builds ? { builds } : {}) })) });
+    const l = t.line();
+    const told = async (site: string) => (await l.sessions(site))!.computers[0]!.sessions.map((s) => [s.name, "builds" in s ? s.builds : "-"]).sort();
+    expect(await told(SITE)).toEqual([["S0", "yes"], ["S1", "no"], ["S2", "-"], ["S3", "-"]]);
+    expect(await told("https://elsewhere.example")).toEqual([["S0", "-"], ["S1", "-"], ["S2", "-"], ["S3", "-"]]);
   });
 
   it("of a computer that is off stay in the list, as it last said them", async () => {
@@ -312,6 +323,132 @@ describe("a comment to a session", () => {
     for (const bad of [comment({ site: "https://elsewhere.example" }), { verb: "stop" }, comment({ marks: long }), null]) expect(await l.comment(SITE, { to, comment: bad })).toEqual({ refused: "unreadable" });
     expect(await l.comment(SITE, { to: "0".repeat(32), comment: comment() })).toEqual({ refused: "no-session" });
     expect(t.helper.comments()).toHaveLength(0);
+  });
+
+  const seconds = () => Math.floor(Date.now() / 1000);
+  const invitation = (over: Record<string, unknown> = {}) => ({ v: 1, page: "a".repeat(64), relays: ["wss://relay.bitblocks.network"], seat: "b".repeat(32), place: { x: 1.5, z: -2 }, world: "Our house", until: seconds() + 3600, ...over });
+  const handleIn = async (l: AgentsLine) => (await l.sessions(SITE))!.computers[0]!.sessions[0]!.id;
+
+  it("takes an invitation to build along, whole and inside the seal, to a computer that is there now", async () => {
+    const t = setUp();
+    t.helper.answer = (m) => ({ ok: true, comment: JSON.parse(m.content).comment.id, step: "waiting" });
+    const l = t.line();
+    const build = invitation({ of: "c".repeat(24) });
+    const said = await l.comment(SITE, { to: await handleIn(l), comment: comment(), build });
+    expect(said).toMatchObject({ build: true });
+    const { message, wrap } = t.helper.comments()[0]!;
+    expect(JSON.parse(message.content)).toEqual({ session: SESSION, comment: expect.anything(), build });
+    expect(JSON.stringify(wrap)).not.toContain(build.seat);
+    // Neither its secret nor its page is kept: only that it went along.
+    const id = (said as { id: string }).id;
+    const kept = t.me.nip44Decrypt(t.me.getPublicKey(), (await t.store.get(`bitlogin:agent-comments:v1:${t.me.getPublicKey()}:${SITE}`))!);
+    expect(kept).toContain(id);
+    for (const secret of [build.seat, build.page]) expect(kept).not.toContain(secret);
+    await settle();
+    expect(await l.comments(SITE, [id])).toEqual([{ id, step: "waiting", build: true }]);
+    // Its computer had no seat free: its word is the last one.
+    t.helper.say("result", { ok: true, comment: id, step: "given", build: false }, message.id, { at: seconds() + 1 });
+    await settle();
+    expect(await l.comments(SITE, [id])).toEqual([{ id, step: "given", build: false }]);
+  });
+
+  it("goes without the invitation to a computer that hasn't answered within the last minute, and says so", async () => {
+    const t = setUp();
+    let ahead = 0;
+    const l = t.line(() => Date.now() + ahead);
+    const to = await handleIn(l);
+    t.helper.on = false;
+    ahead = 61_000;
+    // A relay that repeats an old answer, and a computer whose clock runs ahead, are no sign that it is there.
+    t.helper.say("state", t.helper.state(), "f".repeat(64), { at: seconds() + 7200 });
+    expect(await l.comment(SITE, { to, comment: comment(), build: invitation({ until: seconds() + 3000 }) })).toMatchObject({ step: "sent", build: false });
+    const sent = t.relay.events.filter((e) => e.tags.some((x) => x[0] === "p" && x[1] === t.helper.key.getPublicKey())).at(-1)!;
+    t.helper.read(sent);
+    expect(Object.keys(JSON.parse(t.helper.comments()[0]!.message.content))).toEqual(["session", "comment"]);
+  });
+
+  it("asks a computer again that was last heard longer ago, and takes the invitation along when it answers", async () => {
+    const t = setUp();
+    let ahead = 0;
+    const l = t.line(() => Date.now() + ahead);
+    const to = await handleIn(l);
+    ahead = 61_000;
+    expect(await l.comment(SITE, { to, comment: comment(), build: invitation() })).toMatchObject({ build: true });
+    expect(JSON.parse(t.helper.comments()[0]!.message.content)).toHaveProperty("build");
+  });
+
+  it("counts a computer's word on a comment as an answer, by the time inside it and not by when it was read", async () => {
+    // Its list is never answered here: only what it said on an earlier comment can show that it is there.
+    for (const [said, along] of [[-10, true], [-300, false], [3600, false]] as const) {
+      const t = setUp();
+      let ahead = 0;
+      const l = t.line(() => Date.now() + ahead);
+      const to = await handleIn(l);
+      const first = await l.comment(SITE, { to, comment: comment() });
+      t.helper.on = false;
+      ahead = 600_000;
+      t.helper.say("result", { ok: true, comment: (first as { id: string }).id, step: "given" }, t.helper.comments()[0]!.message.id, { at: seconds() + 600 + said });
+      await settle();
+      const next = comment({ id: "d".repeat(24) });
+      expect(await l.comment(SITE, { to, comment: next, build: invitation({ until: seconds() + 3600, of: (first as { id: string }).id }) }), String(said)).toMatchObject({ id: "d".repeat(24), build: along });
+    }
+  });
+
+  it("pressed again on one invitation carries the same id and seat, and one that may have arrived with it still counts as with it", async () => {
+    const t = setUp();
+    let ahead = 0;
+    const l = t.line(() => Date.now() + ahead);
+    const to = await handleIn(l);
+    const build = invitation();
+    await l.comment(SITE, { to, comment: comment(), build });
+    // At once: nothing goes a second time, and the answer is the same.
+    expect(await l.comment(SITE, { to, comment: comment(), build })).toMatchObject({ step: "sent", build: true });
+    expect(t.helper.comments()).toHaveLength(1);
+    ahead = 40_000;
+    await l.comment(SITE, { to, comment: comment(), build });
+    const got = t.helper.comments().map((g) => JSON.parse(g.message.content));
+    expect(got).toHaveLength(2);
+    expect(got[1]).toEqual(got[0]);
+    t.helper.on = false;
+    ahead = 140_000;
+    expect(await l.comment(SITE, { to, comment: comment(), build })).toMatchObject({ step: "sent", build: true });
+  });
+
+  it("already with its session, or where nothing went, never says that an invitation is with it", async () => {
+    const t = setUp();
+    const l = t.line();
+    const to = await handleIn(l);
+    t.relay.up = false;
+    expect(await l.comment(SITE, { to, comment: comment(), build: invitation() })).toMatchObject({ step: "unreached", build: false });
+    t.relay.up = true;
+    t.helper.answer = (m) => ({ ok: true, comment: JSON.parse(m.content).comment.id, step: "given" });
+    await l.comment(SITE, { to, comment: comment() });
+    await settle();
+    const again = await l.comment(SITE, { to, comment: comment(), build: invitation() });
+    expect(again).toMatchObject({ step: "given", build: false });
+    expect(t.helper.comments()).toHaveLength(1);
+    // Without an invitation nothing is said of one.
+    expect(await l.comment(SITE, { to, comment: comment() })).not.toHaveProperty("build");
+  });
+
+  it("isn't sent at all with an invitation that is wrong or over", async () => {
+    const t = setUp();
+    const l = t.line();
+    const to = await handleIn(l);
+    const now = seconds();
+    const bad: unknown[] = [
+      null, "yes", [], {}, invitation({ v: 2 }), invitation({ until: now - 1 }), invitation({ until: now + 62 * 60 }), invitation({ until: String(now + 60) }), invitation({ page: "a" }), invitation({ seat: "B".repeat(32) }),
+      invitation({ relays: [] }), invitation({ relays: Array(4).fill("wss://relay.bitblocks.network") }), invitation({ relays: ["https://relay.bitblocks.network"] }), invitation({ relays: ["relay.bitblocks.network"] }), invitation({ relays: ["wss://relay.bitblocks.network", "http://relay.bitblocks.network"] }),
+      invitation({ place: { x: 1 } }), invitation({ place: { x: 1, y: 0, z: 1 } }), invitation({ place: { x: Infinity, z: 1 } }), invitation({ world: "w".repeat(81) }), invitation({ world: "a\nb" }), invitation({ of: "x" }),
+      invitation({ note: "do this too" }), invitation({ relays: Array(3).fill(`wss://relay.example.org/${"r".repeat(300)}`) })
+    ];
+    for (const build of bad) expect(await l.comment(SITE, { to, comment: comment(), build }), JSON.stringify(build)).toEqual({ refused: "build" });
+    // A world that may comment isn't by that one that may let an agent build.
+    const elsewhere = "https://elsewhere.example";
+    const there = (await l.sessions(elsewhere))!.computers[0]!.sessions[0]!.id;
+    expect(await l.comment(elsewhere, { to: there, comment: comment({ site: elsewhere }), build: invitation() })).toEqual({ refused: "build" });
+    expect(t.helper.comments()).toHaveLength(0);
+    expect(readBuild(invitation(), now)).toEqual(invitation());
   });
 
   it("nothing of it lies open in the browser's storage", async () => {

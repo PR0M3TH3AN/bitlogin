@@ -147,6 +147,9 @@ describe("a world asking for the person's agents", () => {
     expect((await ask({ t: "agents" })).answer).toMatchObject({ t: "agents", computers: [], count: 0 });
     expect((await ask({ t: "agentsSend", to: "e".repeat(32), comment: { v: 1 }, points: 3 })).answer).toMatchObject({ t: "agents-sent", comment: { id: COMMENT, step: "sent" } });
     expect(sent).toEqual([{ to: "e".repeat(32), comment: { v: 1 }, points: 3 }]);
+    // An invitation to build goes to the worker as it came: only that reads it.
+    await ask({ t: "agentsSend", to: "e".repeat(32), comment: { v: 1 }, build: { v: 1 } });
+    expect(sent.at(-1)).toEqual({ to: "e".repeat(32), comment: { v: 1 }, build: { v: 1 } });
     expect((await ask({ t: "agentsComments", ids: [COMMENT] })).answer).toMatchObject({ t: "agents-comments", comments: [{ step: "given" }] });
     changed!();
     expect(heard.at(-1)).toMatchObject({ t: "agents-changed" });

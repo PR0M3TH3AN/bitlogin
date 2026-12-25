@@ -93,7 +93,7 @@ export interface HeadlessSigner {
   /** The signer frame alone: it carries the worker's requests to the person's file servers (drive/fileDoor.ts). */
   carryFiles(door: (ask: unknown) => Promise<FileAnswer | null>): void;
   agentsSessions(): Promise<SessionsForWorld | { refused: AgentsRefusal }>;
-  agentsComment(ask: { to: string; comment: unknown; points?: number }): Promise<CommentState | { refused: AgentsRefusal }>;
+  agentsComment(ask: { to: string; comment: unknown; points?: number; build?: unknown }): Promise<CommentState | { refused: AgentsRefusal }>;
   agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
   /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
   agentsAllowed(fresh?: boolean): Promise<boolean | null>;

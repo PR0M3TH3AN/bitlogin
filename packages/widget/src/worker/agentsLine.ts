@@ -9,7 +9,7 @@ import type { NostrEvent, NostrFilter, PublishResult } from "@bitlogin/core/nost
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import type { MessageKey } from "../embedded/messages.js";
 import {
-  AGENTS_LABEL, AGENTS_LIMITS, AGENTS_WRAP_KIND, COMMENT_ID, commentCommand, commentFrom, forWorld, isAgentsWrap, listCommand, NOT_GONE, openAnswer, readCommentStep, readComputerState, sealCommand,
+  AGENTS_LABEL, AGENTS_LIMITS, AGENTS_WRAP_KIND, BUILD_LIMITS, COMMENT_ID, commentCommand, commentFrom, forWorld, isAgentsWrap, listCommand, mayLetAgentsBuild, NOT_GONE, openAnswer, readBuild, readCommentStep, readComputerState, sealCommand,
   type AgentMessage, type CommentStep, type Computer, type ComputerState, type SessionsForWorld
 } from "../embedded/agents.js";
 
@@ -51,13 +51,16 @@ interface SentComment {
   again?: true;
   /** When its computer said that, by the answer's own time. */
   heard?: number;
+  /** Only where the site gave an invitation to build: whether it went along, then whether its computer could use it. Never the invitation itself. */
+  build?: boolean;
 }
 export interface CommentState {
   id: string;
   step: CommentStep;
   again?: true;
+  build?: boolean;
 }
-export type SendRefusal = "unreadable" | "no-session" | "unread";
+export type SendRefusal = "unreadable" | "build" | "no-session" | "unread";
 
 const SENT_PREFIX = "bitlogin:agent-comments:v1:";
 const SENT_MOST = 60;
@@ -65,6 +68,8 @@ const ASK_AGAIN_SEC = 15;
 const LIST_SEC = 60;
 /** Sent, and no word on it for this long: nobody knows whether it arrived, and a press may send it again. */
 const NO_WORD_SEC = 30;
+/** How far ahead a computer's clock may be for its own times to be believed. */
+const CLOCK_SEC = 5;
 const IDLE_MS = 10 * 60_000;
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -74,7 +79,12 @@ export class AgentsLine {
   private readonly connections = new Map<string, AgentsConnection>();
   private readonly states = new Map<string, ComputerState>();
   /** When each computer was last asked for its list, and by which command. */
-  private readonly asked = new Map<string, number>();
+  private readonly asked = new Map<string, { at: number; command: string }>();
+  /**
+   * When a computer was last there for certain. For its list, when it was asked, by this clock. For its word on a comment,
+   * the time inside that word, never when it was read: a relay repeats it for days. One dated ahead of this clock proves nothing.
+   */
+  private readonly answered = new Map<string, number>();
   private readonly waiting = new Set<() => void>();
   private readonly opened = new Set<string>();
   private readonly sent = new Map<string, Map<string, SentComment>>();
@@ -153,10 +163,12 @@ export class AgentsLine {
     if (answer.verb === "state") {
       const state = readComputerState(answer.content);
       if (!state) return;
+      const asked = this.asked.get(answer.from);
+      if (asked?.command && asked.command === answer.answers) this.answered.set(answer.from, asked.at);
       // By the message's own time, never a content's alone: the newest is the one that stands.
       state.at = answer.at;
-      if (state.at < (this.states.get(answer.from)?.at ?? 0)) return;
-      this.states.set(answer.from, state);
+      if (state.at >= (this.states.get(answer.from)?.at ?? 0)) this.states.set(answer.from, state);
+      else if (asked?.command !== answer.answers) return;
       for (const done of [...this.waiting]) done();
       this.deps.changed?.();
       return;
@@ -178,14 +190,18 @@ export class AgentsLine {
         // Only the computer it went to has a say on it.
         if (one.computer !== from || ("old" in said ? one.command !== command : one.id !== said.comment)) continue;
         const step: CommentStep = "old" in said ? "old" : said.step;
+        if (at <= this.now() + CLOCK_SEC) this.answered.set(from, Math.max(at, this.answered.get(from) ?? 0));
         // Answers come from several relays and out of order: an older word never replaces a newer one, and what a
         // session has isn't waiting again. "Nothing went" is about the one sending it answers, never a later one.
         if (at < (one.heard ?? 0) || (NOT_GONE.includes(step) && one.command !== command)) continue;
+        // About the invitation only its computer knows; where nothing went, that didn't either.
+        const build = one.build === undefined ? undefined : NOT_GONE.includes(step) ? false : "build" in said ? said.build : undefined;
         // Times are whole seconds: said in the same one, waiting came first, and what a session has stays.
         if (one.step === step || (at === one.heard && (step === "waiting" || one.step === "given"))) continue;
         one.heard = at;
         one.step = step;
         if ("again" in said && said.again) one.again = true;
+        if (build !== undefined) one.build = build;
         await this.keep(site, kept);
         this.deps.changed?.();
       }
@@ -246,9 +262,10 @@ export class AgentsLine {
   }
 
   private ask(computer: Computer): void {
-    if (this.now() - (this.asked.get(computer.pubkey) ?? 0) < ASK_AGAIN_SEC) return;
-    this.asked.set(computer.pubkey, this.now());
-    const message = listCommand({ from: this.deps.key.getPublicKey(), to: computer.pubkey, nonce: hex(this.deps.random(16)), nowSeconds: this.now() });
+    const at = this.now();
+    if (at - (this.asked.get(computer.pubkey)?.at ?? 0) < ASK_AGAIN_SEC) return;
+    const message = listCommand({ from: this.deps.key.getPublicKey(), to: computer.pubkey, nonce: hex(this.deps.random(16)), nowSeconds: at });
+    this.asked.set(computer.pubkey, { at, command: message?.id ?? "" });
     if (message) void this.send(computer, message, AGENTS_LIMITS.askSec, false).catch(() => {});
   }
 
@@ -261,18 +278,32 @@ export class AgentsLine {
     for (const c of this.computers) this.ask(c);
     // A clock some seconds behind ours still counts as an answer to this asking.
     const fresh = () => this.computers.every((c) => (this.states.get(c.pubkey)?.at ?? 0) >= from - ASK_AGAIN_SEC);
-    if (!fresh())
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          if (!this.closed && !fresh()) return;
-          clearTimeout(timer);
-          this.waiting.delete(done);
-          resolve();
-        };
-        const timer = setTimeout(() => (this.waiting.delete(done), resolve()), this.deps.freshMs ?? 2500);
-        this.waiting.add(done);
-      });
-    return this.closed ? null : forWorld(this.computers, this.states, (c, s) => this.deps.handle(site, c, s), this.now());
+    await this.until(fresh);
+    return this.closed ? null : forWorld(this.computers, this.states, (c, s) => this.deps.handle(site, c, s), this.now(), mayLetAgentsBuild(site));
+  }
+
+  /** Wait for computers' answers until it is so, a moment at most. */
+  private async until(so: () => boolean): Promise<void> {
+    if (so()) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        if (!this.closed && !so()) return;
+        clearTimeout(timer);
+        this.waiting.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(() => (this.waiting.delete(done), resolve()), this.deps.freshMs ?? 2500);
+      this.waiting.add(done);
+    });
+  }
+
+  /** Whether a computer answered within the last minute, asked again where it hasn't: leave to build is for now, and never waits for one that is off. */
+  private async isThere(computer: Computer): Promise<boolean> {
+    const there = () => this.now() - (this.answered.get(computer.pubkey) ?? 0) <= BUILD_LIMITS.answeredSec;
+    if (there()) return true;
+    this.ask(computer);
+    await this.until(there);
+    return !this.closed && there();
   }
 
   /** The session a handle names, among those known; asked for where none are known yet (a page just loaded). */
@@ -288,44 +319,57 @@ export class AgentsLine {
    * Send one comment, and say where it stands. The id belongs to the comment, not to the press: the same id is one
    * comment, however often it is pressed. It goes again where nothing went the first time; and where there was no word
    * on it, to the same computer only, which knows the id and never gives it twice. Another wouldn't know it. Written down before it goes, so a page that is closed in the middle finds it again.
+   *
+   * An invitation to build goes along only to a computer that is there now. To any other the comment goes without it,
+   * and the answer says so. One that can't be read, or whose time is over, stops the comment too: the person meant both.
    */
-  async comment(site: string, o: { to: string; comment: unknown; points?: unknown }): Promise<CommentState | { refused: SendRefusal }> {
+  async comment(site: string, o: { to: string; comment: unknown; points?: unknown; build?: unknown }): Promise<CommentState | { refused: SendRefusal }> {
     const comment = commentFrom(site, o.comment);
     if (!comment) return { refused: "unreadable" };
+    const build = o.build === undefined ? null : readBuild(o.build, this.now());
+    if (o.build !== undefined && (!build || !mayLetAgentsBuild(site))) return { refused: "build" };
+    // Pressed again where nothing goes now: this invitation is with it only if one went along before.
+    const stands = (was: SentComment): CommentState => ({ ...this.tell(was), ...(build ? { build: was.build === true } : {}) });
     const kept = await this.sentFrom(site);
     if (!(await this.ready())) return { refused: "unread" };
     const before = kept.get(comment.id);
     const mayGo = (was: SentComment): boolean => NOT_GONE.includes(was.step) || (was.step === "sent" && this.now() - was.at >= NO_WORD_SEC);
-    if (before && !mayGo(before)) return this.tell(before);
+    if (before && !mayGo(before)) return stands(before);
     const to = await this.find(site, o.to);
     if (!to) return { refused: "no-session" };
     const stays = (was: SentComment): boolean => !mayGo(was) || (was.step === "sent" && was.computer !== to.computer.pubkey);
+    const along = !!build && (await this.isThere(to.computer));
+    // Its time may have ended while its computer was asked.
+    if (build && !readBuild(build, this.now())) return { refused: "build" };
     const message = commentCommand({
-      from: this.deps.key.getPublicKey(), to: to.computer.pubkey, session: to.session, site, comment, ...(o.points !== undefined ? { points: o.points } : {}), nonce: hex(this.deps.random(16)), nowSeconds: this.now()
+      from: this.deps.key.getPublicKey(), to: to.computer.pubkey, session: to.session, site, comment, ...(o.points !== undefined ? { points: o.points } : {}), ...(build && along ? { build } : {}), nonce: hex(this.deps.random(16)), nowSeconds: this.now()
     });
     if (!message) return { refused: "unreadable" };
-    const one: SentComment = { id: comment.id, computer: to.computer.pubkey, command: message.id, at: Math.floor(this.now()), step: "sent" };
+    const one: SentComment = { id: comment.id, computer: to.computer.pubkey, command: message.id, at: Math.floor(this.now()), step: "sent", ...(build ? { build: along } : {}) };
     // The first may have arrived: then one that reaches no relay now says nothing about it.
     let maybeThere = false;
     const again = await this.inTurn(async () => {
       const there = kept.get(comment.id);
       if (there && stays(there)) return there;
       maybeThere = there?.step === "sent";
+      // One that may have arrived with an invitation may still be taken up with it.
+      if (maybeThere && there?.build) one.build = true;
       kept.set(comment.id, one);
       await this.keep(site, kept);
       return null;
     });
-    if (again) return this.tell(again);
+    if (again) return stands(again);
     const went = await this.send(to.computer, message, AGENTS_LIMITS.commentSec, true).catch(() => false);
     // Its computer may have answered already: only what still stands as sent is said to have gone nowhere.
     if (!went && !maybeThere && one.step === "sent") {
       one.step = "unreached";
+      if (one.build) one.build = false;
       await this.inTurn(() => this.keep(site, kept));
     }
     return this.tell(one);
   }
 
-  private tell = (one: SentComment): CommentState => ({ id: one.id, step: one.step, ...(one.again ? { again: true as const } : {}) });
+  private tell = (one: SentComment): CommentState => ({ id: one.id, step: one.step, ...(one.again ? { again: true as const } : {}), ...(one.build !== undefined ? { build: one.build } : {}) });
 
   /** Where comments stand, among those this site sent from this browser. Another site's, or an unknown one, isn't in it. */
   async comments(site: string, ids: readonly string[]): Promise<CommentState[]> {
