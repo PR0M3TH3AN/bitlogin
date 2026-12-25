@@ -118,7 +118,7 @@ export interface FoundSigner {
    */
   readonly payBy: number;
   /** How this question stands here, told to its signer when it asks. A panel is kept after its question was put away. */
-  onHowItStands(say: () => HowItStands): void;
+  onHowItStands(say: () => HowItStands, /** Its page asks for it to be put away: do so, as the person's "not now". False where it stays, since money may be on its way. */ away?: () => boolean): void;
   /**
    * At the press, before any money goes: whether the question still stands, and from then on no other of that page takes
    * its place. "over" where the page no longer waits; "silent" where its signer didn't answer in time (a phone may let a
@@ -244,6 +244,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
     let onDone: ((ok: boolean, forVisit: boolean) => void) | null = null;
     let forVisit = false;
     let howItStands: () => HowItStands = () => "shown";
+    let putAway: (() => boolean) | undefined;
     let onBegun: ((said: "stands" | "over") => void) | null = null;
     let onSealed: ((sealed: { senderPublicKey: string; payload: string } | null) => void) | null = null;
     let onFrameAgain: ((source: Window, msg: Extract<NonNullable<ReturnType<typeof readHandoffMessage>>, { t: "frame" }>) => void) | null = null;
@@ -271,7 +272,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       const msg = readHandoffMessage(e.data);
       if (!msg || msg.nonce !== nonce) return;
       if (msg.t === "done" && frame && e.source === frame) return void onDone?.(msg.ok, msg.forVisit === true);
-      if (msg.t === "there" && frame && e.source === frame) return void frame.postMessage(handoffMessage({ t: "there", nonce, how: howItStands() }), me);
+      if (msg.t === "there" && frame && e.source === frame) return void frame.postMessage(handoffMessage({ t: "there", nonce, how: msg.away && putAway ? (putAway() ? "gone" : "paying") : howItStands() }), me);
       if (msg.t === "begun" && frame && e.source === frame) return void onBegun?.(msg.ok ? "stands" : "over");
       if (msg.t === "guestSealed" && frame && e.source === frame) return void onSealed?.(msg.sealed);
       // Every signer's last answer, before and after one is chosen: one heard late still says what its world wants.
@@ -369,8 +370,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
             frame!.postMessage(handoffMessage({ t: "hello", nonce }), me);
           });
         },
-        onHowItStands(say) {
+        onHowItStands(say, away) {
           howItStands = say;
+          putAway = away;
         },
         payBy: !msg.begins ? Infinity : Math.min(msg.payBy ?? Infinity, Date.now() + BEGIN_WITHIN_MS),
         async begin() {

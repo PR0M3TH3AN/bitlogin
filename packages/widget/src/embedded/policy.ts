@@ -114,6 +114,8 @@ export const ASK_LIMITS = { burst: 2, perMs: 60_000, hourly: 10 } as const;
 export const SIGNED_IN_MEANS_SIGNED_IN = true;
 /** On screen; put away with money still on its way; or put away, and over or not known. */
 export type HowItStands = "shown" | "paying" | "gone";
+/** What came of a page asking for its question to be put away. */
+export type PutAway = "closed" | "paying" | "none";
 /** How long a question waits for the person before it is dropped, in milliseconds. */
 export const ASK_WAIT_MS = 5 * 60_000;
 
@@ -268,6 +270,8 @@ export type SignerRequest =
   | { t: "state"; id: string }
   /** Does a payment or a note of this page's still stand in BitLogin's window? Answered `standing` (openAsk.ts). */
   | { t: "standing"; id: string }
+  /** "Not now", pressed in the page's own menu: put BitLogin's question to this page away. Answered `putAway` (openAsk.ts). */
+  | { t: "notNow"; id: string }
   | { t: "lock"; id: string }
   | { t: "sign"; id: string; event: unknown }
   // Put to the person each time, on a page of BitLogin's own (§SW20). Answered "asking" at once, and later
@@ -530,6 +534,8 @@ export type SignerReply =
   | { t: "opened"; id: string; slot: string; data: string; at: number }
   | { t: "refused"; id: string; /** Words a world can show, where there are some: "Do this from your phone." */ words?: string; /** For `bagAdd` only: the bag is full, the bag couldn't be read, the item isn't one to add, or try later. */ why?: AgentsRefusal | BagRefusal | LookRefusal | ItemRefusal | CarryRefusal | "not-sessions" | /** For `sign` and `pass`: the browser couldn't write the count. ("slow", there too: asked too often, try in a minute.) */ "unsaved" | /** The person's own no, with nothing paid: the only one that is certain. */ "declined" | /** ("slow", to one of those: this site asked too often, so the person was never asked, and nothing was paid.) To a question put to the person: an earlier one still stands in BitLogin's window, and goes on. */ "open" | /** It was pressed, and how it ended isn't known: it may have been paid. */ "unclear" | /** They said yes, it couldn't be done, and nothing was. Never said of money. */ "failed" }
   | { t: "standing"; id: string; open: boolean }
+  /** Answers `notNow`: put away, and the question itself answered under its own id; staying, since money may be on its way; or there was none. */
+  | { t: "putAway"; id: string; how: PutAway }
   /** Answers `bagAdd`: the visitor's bag with that item in it, signed, for the world to publish. `had`: it was there already, and this is their bag as it is. */
   | { t: "bagAdded"; id: string; event: NostrEvent; had?: true }
   // VR way's answers (NSWP everything-in-vr; names given). Amounts are BitLogin's own reading.
@@ -562,6 +568,7 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   }
   if (d.t === "state") return { t: "state", id: d.id };
   if (d.t === "standing") return { t: "standing", id: d.id };
+  if (d.t === "notNow") return { t: "notNow", id: d.id };
   if (d.t === "carryReady") return { t: "carryReady", id: d.id };
   if (d.t === "carrySeal" && typeof d.to === "string" && /^[0-9a-f]{64}$/u.test(d.to)) return { t: "carrySeal", id: d.id, to: d.to };
   if (d.t === "carryOpen" && readCarried(d.sealed)) return { t: "carryOpen", id: d.id, sealed: readCarried(d.sealed)! };
@@ -694,7 +701,7 @@ export type HandoffMessage =
   | { t: "begin"; nonce: string; world: string }
   | { t: "begun"; nonce: string; ok: boolean }
   /** Signer to window: how does the question stand there? And its answer (openAsk.ts). A crashed window gives none. */
-  | { t: "there"; nonce: string; how?: HowItStands }
+  | { t: "there"; nonce: string; how?: HowItStands; /** Signer to window: and put it away, as the person's "not now", unless money may be on its way. */ away?: true }
   /** Window to signer: the person's receipts for this site's own listings, so `have` can be answered with no question. They replace what it held. */
   | { t: "held"; nonce: string; world: string; receipts: NostrEvent[] }
   /** Window to signer, after the user pressed Allow: the sealed hand-off, for that site. */
@@ -949,7 +956,7 @@ export function readHandoffMessage(data: unknown): HandoffMessage | null {
     return { t: "guestSealed", nonce: d.nonce, sealed: s ? { senderPublicKey: s.senderPublicKey as string, payload: s.payload as string } : null };
   }
   if (d.t === "begin" && cleanOrigin(d.world)) return { t: "begin", nonce: d.nonce, world: cleanOrigin(d.world) };
-  if (d.t === "there") return { t: "there", nonce: d.nonce, ...(d.how === "shown" || d.how === "paying" || d.how === "gone" ? { how: d.how as HowItStands } : {}) };
+  if (d.t === "there") return { t: "there", nonce: d.nonce, ...(d.how === "shown" || d.how === "paying" || d.how === "gone" ? { how: d.how as HowItStands } : {}), ...(d.away === true ? { away: true as const } : {}) };
   if (d.t === "begun" && typeof d.ok === "boolean") return { t: "begun", nonce: d.nonce, ok: d.ok };
   if (d.t === "done" && typeof d.ok === "boolean") return { t: "done", nonce: d.nonce, ok: d.ok, ...(d.ok && d.forVisit === true ? { forVisit: true as const } : {}) };
   return null;

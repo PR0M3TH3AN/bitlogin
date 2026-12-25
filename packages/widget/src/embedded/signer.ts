@@ -27,7 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
-import { askedTooOften, asksOf, closedOn, CLOSED_LOOK_MS, firstOf, heldUpWords, holdsUp, mayBegin, payBy, THERE_MS, endedAs, unclear, waitsOn } from "./openAsk.js";
+import { askedTooOften, asksOf, closedOn, CLOSED_LOOK_MS, firstOf, heldUpWords, holdsUp, mayBegin, putAwayOn, payBy, THERE_MS, endedAs, unclear, waitsOn } from "./openAsk.js";
 import { HandedOver } from "./handedOver.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { backlogSite, checkedBacklogResult, importOrigin } from "./backlog.js";
@@ -56,7 +56,7 @@ import {
   heldReceipts,
   answerHave,
   prepareAsked,
-  type Asked, type HowItStands,
+  type Asked, type HowItStands, type PutAway,
   type LookRefusal,
   type ItemNote,
   createSignGate,
@@ -222,8 +222,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   /** Asked of the window itself: a browser calls a crashed one open, and a panel put away is kept by its client. Null: no answer. */
   const listening = new Set<(source: MessageEventSource, nonce: string, how: HowItStands) => void>();
-  const howItStands = (): Promise<HowItStands | null> => firstOf(() => asksOf(standing()), askedOnce);
-  const askedOnce = (): Promise<HowItStands | null> =>
+  const howItStands = (): Promise<HowItStands | null> => firstOf(() => asksOf(standing()), () => askedOnce());
+  const askedOnce = (away = false): Promise<HowItStands | null> =>
     new Promise((done) => {
       const [shownIn, nonce] = [pending?.shownIn as Window | undefined, pending?.shownAs];
       if (!shownIn || !nonce) return done(null);
@@ -235,8 +235,18 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const heard = (source: MessageEventSource, said: string, how: HowItStands) => void (source === shownIn && said === nonce && end(how));
       const timer = setTimeout(() => end(null), THERE_MS);
       listening.add(heard);
-      shownIn.postMessage(handoffMessage({ t: "there", nonce }), me);
+      shownIn.postMessage(handoffMessage({ t: "there", nonce, ...(away ? { away: true as const } : {}) }), me);
     });
+  /** The page's own "Not now" for its question. The window answers the question first, and then this. */
+  const putAway = async (): Promise<PutAway> => {
+    const was = pending;
+    const how = was ? await askedOnce(true) : null;
+    // Answered meanwhile, by the window or by the person: it is over.
+    if (was && pending !== was) return "closed";
+    const { how: said, drop } = putAwayOn(standing(), how);
+    if (drop) dropPending(drop === "no");
+    return said;
+  };
   /** What the next question is told where a payment or a note holds it up: null where nothing does. */
   const stands = async (): Promise<string | null> => {
     if (!holdsUp(standing())) return null;
@@ -680,6 +690,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     own.look();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "standing") return say({ t: "standing", id: ask.id, open: (await stands()) !== null });
+    if (ask.t === "notNow") return say({ t: "putAway", id: ask.id, how: await putAway() });
     if (ask.t === "lock") {
       // A payment this frame is making is finished first (paymentGate.ts).
       await vrHandler.paymentsOver();

@@ -148,6 +148,12 @@ export interface BitLoginClient {
    * application never sees the list of accounts, only the one chosen.
    */
   switchAccount(): Promise<boolean>;
+  /**
+   * "Not now", pressed in this page's own menu while BitLogin's window is open: the window is asked to close. "closed":
+   * it is, and the question ends as any other does, through its own promise and `why`. "paying": it stays, since money
+   * may be on its way, so say that it is still being checked. "none": nothing of this page's was open.
+   */
+  notNow(): Promise<"closed" | "paying" | "none">;
   /** Sign out of this application: the signer forgets this site. */
   signOut(): Promise<void>;
   /**
@@ -519,6 +525,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     decrypt: (peer: string, ciphertext: string) => text({ t: "decrypt", peer, text: ciphertext, scheme }, "decrypt that")
   });
 
+  /** The window this opened last, for a sign-in or a question. */
+  let latest: Window | null = null;
   /** The headset page this opened and is still open, with what was said of it: a second press comes back to it. */
   let phonePage: { window: Window; mode: string; done: Promise<boolean> } | null = null;
   /** BitLogin's own headset page, opened from the person's press: to sign in from a phone, or to secure the guest there. */
@@ -591,6 +599,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       // Without `noopener`: the window finds this page's frame through its link back to this page.
       const opened = window.open(`${at}/connect/`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
       if (!opened) return false;
+      latest = opened;
       return new Promise<boolean>((resolve) => {
         const stop = onChangeOnce((state) => {
           if (!state.signedIn) return false;
@@ -622,6 +631,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       if (await toFront()) return false;
       const opened = window.open(`${at}/connect/#switch`, "bitlogin-connect", approvalWindowFeatures(navigator.userAgent));
       if (!opened) return false;
+      latest = opened;
       return new Promise<boolean>((resolve) => {
         const watch = setInterval(() => {
           if (!opened.closed) return;
@@ -637,6 +647,17 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const reply = await request({ t: "pass", session });
       if (reply.t !== "signed" || !verifyNostrEvent(reply.event as NostrEvent)) throw new BitLoginRefused("make a room pass");
       return reply.event as NostrEvent;
+    },
+    async notNow() {
+      const reply = await request({ t: "notNow" }).catch(() => null);
+      const how = reply?.t === "putAway" && (reply.how === "closed" || reply.how === "paying") ? reply.how : "none";
+      if (how === "paying") return how;
+      // A sign-in has no question to put away, and a window that stopped answering can't close itself. Money that may
+      // be moving there, for something of the person's own, holds it open: its browser asks them first.
+      if (!latest || latest.closed) return how;
+      latest.close();
+      for (let i = 0; i < 20 && !latest.closed; i++) await new Promise((done) => setTimeout(done, 100));
+      return latest.closed ? "closed" : "paying";
     },
     async signOut() {
       await request({ t: "lock" });
@@ -872,6 +893,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       }
       return nothing("unclear");
     }
+    if (opened) latest = opened;
     const mine = {};
     if (opened && ["pay", "tip", "buy", "propose", "sign"].includes(String(message.t))) setShown({ window: opened, mine, stands: async () => (await request({ t: "standing" })).open === true });
     const reply = await second;

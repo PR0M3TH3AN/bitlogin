@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A page's own "Not now"
+
+- `client.notNow()`: asks BitLogin's window, opened by this page, to close. "closed", "paying" (it stays: say that it is
+  still being checked) or "none" (docs/sign-in-window.md §SW22).
+
 ## Unreleased · Every question ends the same way
 
 - BitLogin's window shows a tick and closes by itself when it has done what it was opened for. Where something didn't

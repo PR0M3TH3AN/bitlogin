@@ -1660,6 +1660,11 @@ is over: a tick or none, the words, the buttons, and when it closes. `connect.js
   done, or "unsure", where nobody knows; the site hears `refused` with `why: "failed"` or `"unclear"`, and the client's
   `options.why` says the same. Of a payment neither is said: only `"declined"`, and `"slow"` as a first answer, are certain
   that nothing was paid. A client or a frame from before this passes over the new word and answers as it always has.
+- **"Not now" in the page's own menu** (`client.notNow()`; `{ t: "notNow", id }`, answered `{ t: "putAway", id, how }`): the
+  window is asked to close, and it decides, since only it knows whether Pay was just pressed. "closed": the question is
+  answered under its own id, as at the window's own "Not now". "paying": it stays, since money may be on its way. "none":
+  nothing stood. A window that gives no word in time is over all the same: the site hears "unclear", and no payment can
+  begin for it any more, however late it wakes. It says nothing the page couldn't learn from its own question.
 - **A press counts only if it also began** after the 0.9 s (`pressCounts`, `assets/press-guard.js`): a trigger held from
   the world behind and let go late was meant for that world. A press by keyboard or screen reader, where nothing goes
   down first, counts by its own time. One that is too early is answered by a small shake of the button, and forgotten.

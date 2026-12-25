@@ -2,7 +2,7 @@
  * One question of a page at a time, where money or a note is at stake (docs/sign-in-window.md §SW20): it is finished in
  * BitLogin's window before the next is put. A second one is refused as "open" for as long as the first stands there.
  */
-import { ASK_WAIT_MS, type Asked, type HowItStands } from "./policy.js";
+import { ASK_WAIT_MS, type Asked, type HowItStands, type PutAway } from "./policy.js";
 
 /** What a second question may not end. Anything else is ended by the next, as before: nothing of it is lost. */
 const KEPT: readonly Asked["what"][] = ["pay", "tip", "buy", "sign", "post"];
@@ -78,6 +78,18 @@ export const CLOSED_LOOK_MS = 400;
  * to the page at once. Never for a panel. Seen closed twice, one look apart: an answer given just before it closed is heard first.
  */
 export const closedOn = (q: Standing | null, seenBefore: boolean): "no" | "look again" | null => (!q || q.begun || !q.ownWindow || q.shownIn?.closed !== true ? null : seenBefore ? "no" : "look again");
+
+/**
+ * The page asked for its question to be put away. Its window decides, since only it knows whether Pay was just pressed:
+ * `how` is what it said, and null where it said nothing in time. `drop`: what is left to do here, where the window hasn't
+ * answered the question itself. A no only where nothing can have been pressed: it was never shown, or its window was
+ * closed. Either way no payment begins for it any more (`mayBegin`), however late the window wakes.
+ */
+export const putAwayOn = (q: Standing | null, how: HowItStands | null): { how: PutAway; drop: "no" | "unclear" | null } => {
+  if (!q) return { how: "none", drop: null };
+  if (how === "paying" || q.begun) return { how: "paying", drop: null };
+  return { how: "closed", drop: !q.shownIn || (q.ownWindow && q.shownIn.closed === true) ? "no" : "unclear" };
+};
 
 /** What the next question's page is told, by how the earlier one stands in its window. Null: it holds nothing up. */
 export const heldUpWords = (how: HowItStands | null): string | null => (how === "shown" ? OPEN_WORDS : how === "paying" ? PAYING_WORDS : null);

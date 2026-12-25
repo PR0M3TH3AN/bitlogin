@@ -474,7 +474,15 @@ const putAside = (no = null) => {
  * its way; or put away, and over or not known, where it holds nothing up.
  */
 const saysHowItStands = (question) => {
-  question?.onHowItStands(() => (found === question && !finished ? "shown" : moneyOut.has(question) ? "paying" : "gone"));
+  question?.onHowItStands(
+    () => (found === question && !finished ? "shown" : moneyOut.has(question) ? "paying" : "gone"),
+    // "Not now", pressed in the page's own menu: as pressed here, and Escape's one exception holds for it too.
+    () => {
+      if (moneyOut.size) return false;
+      if (found === question && !finished) notNow();
+      return true;
+    }
+  );
   return question;
 };
 /** The workers still starting: one that never does is ended too, with whatever it holds. */
@@ -2908,6 +2916,9 @@ const hide = () => {
   putAwayNow?.();
   putAwayNow = null;
   codeTurn++;
+  // What was typed goes with its screen, and is said before a showing begins anew.
+  typedIn.clear();
+  lookTyped();
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;
   holdingSizes = false;
