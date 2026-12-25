@@ -117,6 +117,8 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
   const refused = (says: ServerSays, said: string): OwnRefusal => {
     if (says.code === "file-size") return new OwnRefusal("too-big", says.limit ? { limit: says.limit } : {});
     if (says.code === "daily-key" || says.code === "daily-network" || says.code === "daily-all") return new OwnRefusal("too-many-today", says.after ? { after: says.after } : {});
+    // This same file is still arriving there, or going: neither full nor saved. The site keeps it and asks again.
+    if (says.code === "busy") return new OwnRefusal("slow", { after: says.after ?? 60 });
     return new OwnRefusal("server-refused", said ? { said } : {});
   };
 

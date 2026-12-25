@@ -25,6 +25,8 @@ export interface MockBlossom {
   room: number | null;
   daily: number | null;
   uploads: number;
+  /** Still taking or removing this same file: `ask` at the question, `send` at the upload itself, the way BitRelay says it. */
+  busy: "ask" | "send" | null;
   requests: string[];
   /** The host name it stands in for, where a test routes another address to it: what a permission note must name. */
   answersAs: string;
@@ -32,7 +34,7 @@ export interface MockBlossom {
 }
 
 export async function startMockBlossom(): Promise<MockBlossom> {
-  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, requests: [], answersAs: "", close: () =>
+  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null, requests: [], answersAs: "", close: () =>
       new Promise((resolve) => {
         // Every connection cut first: one a page holds open would otherwise hold close() forever.
         server.closeAllConnections();
@@ -81,6 +83,7 @@ export async function startMockBlossom(): Promise<MockBlossom> {
         if (self.closed) return say(403, { "x-reason": "members only" });
         const kind = String(head ? (req.headers["x-content-type"] ?? "") : (req.headers["content-type"] ?? ""));
         if (self.mediaOnly && !/^(image|video)\//u.test(kind)) return say(415, { "x-reason": `unsupported content type: ${kind}` });
+        if (self.busy === (head ? "ask" : "send")) return say(head ? 409 : 503, { "x-reason": "still arriving", "x-reason-code": "busy", "retry-after": "60" });
         const used = [...self.blobs.values()].reduce((n, blob) => n + blob.bytes.length, 0);
         const room = (plus: number): Record<string, string> => (self.room === null ? {} : { "x-room": `used=${used + plus};of=${self.room}` });
         if (self.room !== null && !self.blobs.has(sha256) && used + size > self.room) return say(413, { "x-reason": "storage full", "x-reason-code": "room-full", ...room(0), ...(self.daily === null ? {} : { "x-uploads-today": `used=${self.uploads};of=${self.daily}` }) });

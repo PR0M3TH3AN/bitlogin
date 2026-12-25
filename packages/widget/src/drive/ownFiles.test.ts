@@ -19,7 +19,7 @@ let server: MockBlossom;
 beforeAll(async () => void (server = await startMockBlossom()));
 afterAll(() => server.close());
 beforeEach(() => {
-  Object.assign(server, { price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0 });
+  Object.assign(server, { price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null });
   server.blobs.clear();
   server.requests.length = 0;
 });
@@ -313,6 +313,18 @@ describe("a full server", () => {
     expect(no.more.room).toMatchObject({ of: server.room, used: used(), rest: 0, others: 0 });
     expect(no.more.room!.versions).toBeGreaterThan(no.more.room!.checkpoints);
     expect(server.blobs.size).toBe(6);
+  });
+  it("a server still busy with the same file is neither full nor done: nothing goes, and it is asked again later", async () => {
+    const a = account();
+    const ids = await line(a, 9);
+    for (const busy of ["ask", "send"] as const) {
+      server.busy = busy;
+      expect(await refusal(save(a.forge, "next", { base: ids.at(-1)! }))).toMatchObject({ why: "slow", more: { after: 60 } });
+    }
+    expect(await listed(a.forge)).toHaveLength(9);
+    expect(server.blobs.size).toBe(9);
+    server.busy = null;
+    expect(await save(a.forge, "next", { base: ids.at(-1)! })).toMatchObject({ listed: true });
   });
   it("removes nothing where the server doesn't have the newest five, or where the day's uploads are used up too", async () => {
     const a = account();
