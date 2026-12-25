@@ -269,7 +269,7 @@ describe("a save that fails", () => {
 
   it("where the site's pace is used up, nothing is sent", async () => {
     const a = account();
-    a.deps.pace = async () => ({ why: "slow", after: 30 });
+    a.deps.pace = { take: async () => ({ why: "slow", after: 30 }), today: async () => undefined };
     expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "slow", more: { after: 30 } });
     expect(server.uploads).toBe(0);
   });
@@ -400,6 +400,13 @@ describe("a full server", () => {
     expect(await listed(a.forge)).toEqual(ids.slice(1).reverse());
     expect(server.blobs.size).toBe(8);
     await opens(a, ids.slice(1));
+  });
+  it("never lets go of the versions the site has open, however old they are", async () => {
+    const a = account();
+    const ids = await line(a, 9);
+    server.room = used();
+    expect(await refusal(save(a.forge, "x".repeat(4000), { base: ids.at(-1)!, open: [ids[0]!, ids[1]!] }))).toMatchObject({ why: "full" });
+    expect(await listed(a.forge)).toEqual([...ids.slice(4).reverse(), ids[1], ids[0]]);
   });
   it("never lets go of what the new save itself needs", async () => {
     const a = account();

@@ -1,4 +1,5 @@
 /** Main-thread proxy for the crypto Web Worker. Every method returns a Promise resolving to public data only. */
+import type { OwnPut, OwnStep } from "../drive/ownFiles.js";
 import { grantedStorageHandle, storageAccessOffered, type StorageHandle } from "../storageAccess.js";
 import type { WorldMore } from "../embedded/follows.js";
 import type { AppPermissions } from "../embedded/permissions.js";
@@ -72,6 +73,8 @@ const CALL_TIMEOUT_MS = 60_000;
  */
 const NIP46_CALL_TIMEOUT_MS = 260_000;
 const NIP46_AWAIT_TIMEOUT_MS = 320_000;
+/** A world saved or opened: a file sent or fetched on a slow line, and relays asked before and after. */
+const OWN_CALL_TIMEOUT_MS = 600_000;
 
 /**
  * Reads that open a screen. The same one asked again while it is still running gets the same answer: each is a whole
@@ -285,6 +288,8 @@ export class WorkerClient {
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
   onAgentsChanged: (() => void) | null = null;
+  /** Saves of a site's own worlds under way, and who is told how far each has got. */
+  private readonly ownSteps = new Map<string, (step: OwnStep) => void>();
   /** Locked in another frame, through the lock-keeper: locked here too. */
   onLocked: (() => void) | null = null;
 
@@ -357,6 +362,11 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "agents-changed") {
         this.onAgentsChanged?.();
+        return;
+      }
+      if (maybeNotification.notify === "own-step") {
+        const { put, step } = maybeNotification as { put?: unknown; step?: unknown };
+        if (typeof put === "string" && (step === "sending" || step === "checking" || step === "listing")) this.ownSteps.get(put)?.(step);
         return;
       }
       if (maybeNotification.notify === "ecash-sealed") {
@@ -642,6 +652,33 @@ export class WorkerClient {
   }
   siteYesList(kept?: boolean) {
     return this.call("siteYesList", kept ? { kept: true } : {});
+  }
+  ownAllowed(fresh?: boolean) {
+    return this.call("ownAllowed", fresh ? { fresh } : {});
+  }
+  async ownPut(ask: OwnPut, step: (at: OwnStep) => void) {
+    const put = crypto.randomUUID();
+    this.ownSteps.set(put, step);
+    try {
+      return await this.call("ownPut", { ...ask, put }, OWN_CALL_TIMEOUT_MS);
+    } finally {
+      this.ownSteps.delete(put);
+    }
+  }
+  ownWorlds() {
+    return this.call("ownWorlds", {});
+  }
+  ownVersions(key: string) {
+    return this.call("ownVersions", { key });
+  }
+  ownGet(file: string) {
+    return this.call("ownGet", { file }, OWN_CALL_TIMEOUT_MS);
+  }
+  ownName(file: string, name: string) {
+    return this.call("ownName", { file, name });
+  }
+  ownRemove(file: string) {
+    return this.call("ownRemove", { file });
   }
   siteYesSet(site: string, on: boolean, what?: "agents" | "files") {
     return this.call("siteYesSet", { site, on, ...(what ? { what } : {}) });

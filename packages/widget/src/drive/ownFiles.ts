@@ -2,6 +2,7 @@ import { BlossomError, checkUpload, deleteBlob, downloadBlob, hasBlob, openFile,
 import { BUSY, inTurn } from "./files.js";
 import { deviceDay, FILE_ID, isListed, judge, makeRoom, mayDelete, newestOf, nextToFree, OWN_LIMITS, OWN_TYPE, ownFiles, versionsOf, WORLD_KEY, type OwnFile } from "./ownVersions.js";
 import { cleanFileName, createDrive, DRIVE_LIMITS, DriveError, SUGGESTED_SERVER, type Drive } from "./tree.js";
+import type { OwnPace, OwnToday } from "./ownPace.js";
 import type { DriveSave, DriveState } from "../worker/driveStore.js";
 
 /**
@@ -18,8 +19,8 @@ export interface OwnDeps {
   servers(): Promise<string[]>;
   auth: BlossomSigner;
   pubkey: string;
-  /** Asked right before a file is sent: whether this site may send another one today. Counts it if so. */
-  pace?(): Promise<{ why: "slow" | "too-many-today"; after?: number } | null>;
+  /** Asked before a file is sent, and before anything makes room for it: whether this site may send another now. */
+  pace?: OwnPace;
   now?(): number;
   dayOf?(atSec: number): string;
 }
@@ -65,6 +66,7 @@ export interface OwnSaved {
   servers: string[];
   already?: true;
   room?: OwnRoom;
+  today?: OwnToday;
 }
 export interface OwnVersion {
   file: string;
@@ -82,6 +84,8 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
   const now = (): number => (deps.now ? deps.now() : Math.floor(Date.now() / 1000));
   const dayOf = deps.dayOf ?? deviceDay;
 
+  /** What a server last said of its storage, while this page is open. */
+  let lastSaid: { server: string; says: ServerSays } | null = null;
   let seen: { at: number; state: DriveState } | null = null;
   /** The folders as relays hold them now. A copy kept here alone is no ground for a change. */
   const read = async (): Promise<DriveState> => {
@@ -128,7 +132,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
    */
   const freeUp = async (server: string, ask: OwnPut, fits: () => Promise<{ ok: boolean; says: ServerSays }>): Promise<void> => {
     // Nor what the new version itself needs, which nothing here names yet.
-    const open = [...(ask.open ?? []), ...ask.uses];
+    const open = [...(ask.open ?? []), ...ask.uses, ...(ask.base ? [ask.base] : [])];
     let state = await read();
     const full = (says: ServerSays): OwnRefusal => ((room) => new OwnRefusal("full", room ? { room } : {}))(roomOf(state, says, server, ask.key));
     let last = await fits();
@@ -197,8 +201,6 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     }
     const { sealed, key } = await sealFile(ask.bytes);
     const blob = { sha256: await sha256Hex(sealed), size: sealed.length, type: "application/octet-stream" };
-    const wait = await deps.pace?.();
-    if (wait) throw new OwnRefusal(wait.why, wait.after ? { after: wait.after } : {});
     const makeWay = (at: string): Promise<void> =>
       freeUp(at, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
     let server = "";
@@ -207,9 +209,12 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       if (check.state === "unreachable") continue;
       if (check.state === "paid") throw new OwnRefusal("payment-needed");
       const says = check.says ?? {};
+      const mayGo = says.code === "room-full" || !(says.code || check.state === "closed" || check.state === "too-large" || check.state === "media-only");
+      const wait = mayGo ? await deps.pace?.take(one, says.today) : null;
+      if (wait) throw new OwnRefusal(wait.why, { after: wait.after });
       if (says.code === "room-full") {
         await makeWay(one);
-      } else if (says.code || check.state === "closed" || check.state === "too-large" || check.state === "media-only") throw refused(says, check.reason);
+      } else if (!mayGo) throw refused(says, check.reason);
       server = one;
       break;
     }
@@ -266,7 +271,9 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       const listed = !state.unsaved;
       if (listed) await tidy(ask.key, [...(ask.open ?? []), saved.id]).catch(() => {});
       const room = roomOf(state, says, server, ask.key);
-      return { file: saved.id, sha256, size: ask.bytes.length, at: saved.at, listed, servers: [serverName(server)], ...(room ? { room } : {}) };
+      if (says.room) lastSaid = { server, says };
+      const today = await deps.pace?.today();
+      return { file: saved.id, sha256, size: ask.bytes.length, at: saved.at, listed, servers: [serverName(server)], ...(room ? { room } : {}), ...(today ? { today } : {}) };
     } catch (err) {
       // Bytes just sealed are nobody else's. Once the record was handed over it may stand, and then they stay.
       if (!handed) await forget(sent);
@@ -294,11 +301,14 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
         })
         .sort((a, b) => b.at - a.at);
     },
-    async versions(key: string): Promise<{ name: string; versions: OwnVersion[]; newest?: string }> {
-      const { folders } = await read();
+    async versions(key: string): Promise<{ name: string; versions: OwnVersion[]; newest?: string; room?: OwnRoom; today?: OwnToday }> {
+      const state = await read();
+      const { folders } = state;
+      const room = lastSaid ? roomOf(state, lastSaid.says, lastSaid.server, key) : undefined;
+      const today = await deps.pace?.today();
       const files = ownFiles(folders, site);
       const newest = newestOf(files, key)?.id;
-      return { name: folders.find((f) => f.own?.site === site && f.own.key === key && !f.own.part)?.name ?? "", versions: versionsOf(files, key).map(shown), ...(newest ? { newest } : {}) };
+      return { name: folders.find((f) => f.own?.site === site && f.own.key === key && !f.own.part)?.name ?? "", versions: versionsOf(files, key).map(shown), ...(newest ? { newest } : {}), ...(room ? { room } : {}), ...(today ? { today } : {}) };
     },
     /** One of its files, whole. One that made room or was removed is handed over only while a listed version needs it. */
     async get(id: string): Promise<{ name: string; type: string; bytes: Uint8Array }> {

@@ -81,7 +81,7 @@ export function cleanServer(input: unknown): string {
   }
 }
 
-const cleanType = (input: unknown): string => (typeof input === "string" && /^[a-z0-9!#$&^_.+-]{1,60}\/[a-z0-9!#$&^_.+-]{1,60}$/iu.test(input) ? input.toLowerCase() : "application/octet-stream");
+export const cleanType = (input: unknown): string => (typeof input === "string" && /^[a-z0-9!#$&^_.+-]{1,60}\/[a-z0-9!#$&^_.+-]{1,60}$/iu.test(input) ? input.toLowerCase() : "application/octet-stream");
 
 export function cleanFile(input: unknown): DriveFile | null {
   if (!input || typeof input !== "object") return null;

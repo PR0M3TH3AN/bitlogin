@@ -93,7 +93,7 @@ import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, r
 import { AGENTS_LOOK_LIMITS, AGENTS_SEND_LIMITS, AGENT_COMMENT_SITES, COMMENT_ID, COMPUTERS_D, COMPUTERS_KIND, HANDLE, mayCommentToAgents, readComputers, type Computer } from "../embedded/agents.js";
 import { AgentsLine } from "./agentsLine.js";
 import { mayHoldYes, mergeSiteYeses, NO_YESES, openSiteYeses, readSiteYeses, SITE_YES_D, SITE_YES_KIND, siteAllowed, siteYesRecord, YES_FRESH_SEC, YES_STANDS_SEC, type SiteYeses, type Yeses, type YesFor } from "./siteYes.js";
-import { OWN_FOLDER_SITES } from "../embedded/ownFolder.js";
+import { mayHaveOwnFolder, OWN_FOLDER_SITES } from "../embedded/ownFolder.js";
 import { familyOf } from "../embedded/publicSuffix.js";
 import { addNoAsk, loadNoAsk, noAskFor, removeNoAsk } from "./noAsk.js";
 import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS, dayCount, enoughAnswered, ITEM_KIND, itemCoordinate, keptFromGuests, newestBag, newestItem, readBag } from "../embedded/bag.js";
@@ -107,6 +107,11 @@ import { quickRelays } from "./quickRelays.js";
 import { isListSubject, listD, ownerListTemplate, resolveOwnerList, type ListScope } from "../embedded/guests.js";
 import { lightningAddressOfProfile } from "../pay/lightning.js";
 import { cleanCoordinate, sellerOf, UNLOCK_SERVICES } from "../pay/listing.js";
+import { createOwnFiles, OwnRefusal, type OwnFiles, type OwnPut } from "../drive/ownFiles.js";
+import type { OwnRefused } from "./protocol.js";
+import { createOwnPace } from "../drive/ownPace.js";
+import { FILE_ID, WORLD_KEY } from "../drive/ownVersions.js";
+import { cleanType } from "../drive/tree.js";
 import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave } from "./driveStore.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
@@ -803,6 +808,90 @@ function lineToAgents(signer: NostrSigner): AgentsLine {
   return line;
 }
 
+// ---- Files and folders: the relays they are on, and the person's own file servers (driveStore.ts)
+
+/** The relays the folders are on: where the person writes, and BitLogin's. `lists`: where a server list may be, too. */
+async function drivePool(signer: NostrSigner, lists: boolean): Promise<ReturnType<typeof storePool>> {
+  const me = signer.getPublicKey();
+  const finderUrls = [...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
+  let mine: string[] = session.relays;
+  if (mine.length === 0 && finderUrls.length) {
+    const finder = readPool(finderUrls);
+    try {
+      mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+      // Kept for this session, as loadProfile keeps it: the next read needn't look it up again.
+      if (mine.length && session.signer === signer) session.relays = mine;
+    } catch {
+      mine = [];
+    } finally {
+      finder.closeAll();
+    }
+  }
+  return storePool([...new Set([...mine, ...vaultRelayUrls, ...(lists ? discoveryRelayUrls : [])])].slice(0, 16));
+}
+async function ownServerList(pool: ReturnType<typeof storePool>, me: string): Promise<string[]> {
+  const found = await pool.queryQuorum({ kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, 4000);
+  // Silence is not "no servers": a list written from it would replace the real one.
+  if (found.respondedCount === 0) throw new Error("No relay answered for your server list.");
+  const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
+  return newest ? serversIn(newest) : [];
+}
+
+// ---- A site's own worlds in the person's files (docs/own-files.md, drive/ownFiles.ts)
+
+const OWN_DAY = "bitlogin:own-day:v1:";
+/** Reading, naming and taking off the list: generous, as a world is opened from many files at once. */
+const OWN_LOOKS: CountLimits = { burst: 120, perMs: 60_000, hourly: 2000 };
+const OWN_CHANGES: CountLimits = { burst: 20, perMs: 60_000, hourly: 300 };
+let ownHeld: { of: string; site: string; files: OwnFiles } | null = null;
+
+/** The site this signer serves, for a person: never a guest, nor a headset's own key, which isn't the person's. */
+function requireOwnSite(): { signer: NostrSigner; site: string } {
+  const { signer } = requireUnlocked();
+  if (!session.signerOnly || !session.site || session.guest || session.deviceGrant || !mayHaveOwnFolder(session.site)) throw new Error("refused");
+  return { signer, site: session.site };
+}
+function ownFilesOf(signer: NostrSigner, site: string): OwnFiles {
+  const me = signer.getPublicKey();
+  if (ownHeld?.of === me && ownHeld.site === site) return ownHeld.files;
+  // A save takes a while. Signed out or changed over meanwhile, nothing more is read, signed or kept for it.
+  const still = (): void => {
+    if (session.signer !== signer) throw new Error("Signed out.");
+  };
+  const withPool = async <T>(lists: boolean, work: (pool: ReturnType<typeof storePool>) => Promise<T>): Promise<T> => {
+    still();
+    const pool = await drivePool(signer, lists);
+    try {
+      still();
+      return await work(pool);
+    } finally {
+      pool.closeAll();
+    }
+  };
+  const files = createOwnFiles(
+    {
+      load: () => withPool(false, (relays) => loadDrive({ signer, store, relays })),
+      save: (changes) => withPool(false, (relays) => saveDrive({ signer, store, relays }, changes)),
+      servers: () => withPool(true, (relays) => ownServerList(relays, me)),
+      auth: async (verb, server, sha256) => (still(), blossomAuth(signer, { verb, server, sha256 })),
+      pubkey: me,
+      pace: createOwnPace({ store, key: `${OWN_DAY}${me}:${site}`, now: () => Date.now(), locks: countLocks() })
+    },
+    site
+  );
+  ownHeld = { of: me, site, files };
+  return files;
+}
+
+/** A refusal is an answer. Anything else that goes wrong is no answer about the file: it couldn't be read now. */
+async function ownAnswer<T>(work: Promise<T>): Promise<T | OwnRefused> {
+  try {
+    return await work;
+  } catch (err) {
+    return err instanceof OwnRefusal ? { ...err.more, refused: err.why } : { refused: "unread" };
+  }
+}
+
 async function takeWorldCount(what: string, site: string, limits: CountLimits, /** False for a count too busy to write down each time: it starts again with the page, and is generous either way. */ kept = true): Promise<boolean> {
   return (await countFor(`${what}:${site}`, limits, kept, kept && (await outlivesPage(site)))) === "ok";
 }
@@ -857,6 +946,7 @@ function clearSession(): void {
   relayKeeper.closeAll();
   agentsLine?.line.close();
   agentsLine = null;
+  ownHeld = null;
   yesesHeld = null;
   bitRelayRoom.clear();
   session.signer?.destroy();
@@ -3840,6 +3930,43 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const ids = (payload as { ids?: unknown }).ids;
       return { comments: await line.comments(site, Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && COMMENT_ID.test(id)) : []) };
     }
+    // ---- A site's own worlds in the person's files (docs/own-files.md). For one exact address, at a yes kept with the
+    // account. The site names a world and hands over bytes, and is given back only files it made itself.
+    case "ownAllowed": {
+      const { signer, site } = requireOwnSite();
+      return { allowed: await yesStands(signer, "files", site, (payload as { fresh?: unknown }).fresh === true) };
+    }
+    case "ownPut":
+    case "ownWorlds":
+    case "ownVersions":
+    case "ownGet":
+    case "ownName":
+    case "ownRemove": {
+      const { signer, site } = requireOwnSite();
+      const allowed = await yesStands(signer, "files", site);
+      if (session.signer !== signer) throw new Error("refused");
+      if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
+      const p = payload as { put?: unknown; key?: unknown; name?: unknown; bytes?: unknown; type?: unknown; uses?: unknown; base?: unknown; open?: unknown; checkpoint?: unknown; file?: unknown };
+      const ids = (value: unknown): string[] | null => (value === undefined ? [] : Array.isArray(value) && value.length <= 100 && value.every((id) => typeof id === "string" && FILE_ID.test(id)) ? (value as string[]) : null);
+      const no = { refused: null };
+      if (action === "ownPut") {
+        const [uses, open] = [ids(p.uses), ids(p.open)];
+        if (typeof p.put !== "string" || typeof p.key !== "string" || typeof p.name !== "string" || !(p.bytes instanceof Uint8Array) || !uses || !open) return no;
+        if ((p.base !== undefined && typeof p.base !== "string") || (p.checkpoint !== undefined && typeof p.checkpoint !== "string")) return no;
+        const put = p.put;
+        const ask: OwnPut = { key: p.key, name: p.name, bytes: p.bytes, type: cleanType(p.type), uses, open, ...(p.base !== undefined ? { base: p.base } : {}), ...(p.checkpoint !== undefined ? { checkpoint: p.checkpoint } : {}) };
+        return ownAnswer(ownFilesOf(signer, site).put(ask, (step) => toPage({ notify: "own-step", put, step } satisfies WorkerNotification)));
+      }
+      const changes = action === "ownName" || action === "ownRemove";
+      if (!(await takeWorldCount(changes ? "own-change" : "own-look", site, changes ? OWN_CHANGES : OWN_LOOKS, changes))) return { refused: "slow", after: 60 };
+      const files = ownFilesOf(signer, site);
+      if (action === "ownWorlds") return ownAnswer(files.worlds().then((worlds) => ({ worlds })));
+      if (action === "ownVersions") return typeof p.key === "string" && WORLD_KEY.test(p.key) ? ownAnswer(files.versions(p.key)) : no;
+      if (typeof p.file !== "string" || !FILE_ID.test(p.file)) return no;
+      if (action === "ownGet") return ownAnswer(files.get(p.file));
+      if (action === "ownRemove") return ownAnswer(files.remove(p.file).then(() => ({ done: true })));
+      return typeof p.name === "string" ? ownAnswer(files.name(p.file, p.name).then(() => ({ done: true }))) : no;
+    }
     // BitLogin's own page, with the whole session: what was said of each site that can hold that yes, and saying it.
     case "siteYesList": {
       const { signer } = requireUnlocked();
@@ -4661,32 +4788,12 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "blossomSetServers": {
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
-      const finderUrls = [...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8);
-      let mine: string[] = session.relays;
-      if (mine.length === 0 && finderUrls.length) {
-        const finder = readPool(finderUrls);
-        try {
-          mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
-          // Kept for this session, as loadProfile keeps it: the next read needn't look it up again.
-          if (mine.length) session.relays = mine;
-        } catch {
-          mine = [];
-        } finally {
-          finder.closeAll();
-        }
-      }
-      const pool = storePool([...new Set([...mine, ...vaultRelayUrls, ...(action.startsWith("blossom") ? discoveryRelayUrls : [])])].slice(0, 16));
+      const pool = await drivePool(signer, action.startsWith("blossom"));
       try {
         const deps = { signer, store, relays: pool };
         if (action === "driveLoad") return await loadDrive(deps);
         if (action === "driveSave") return await saveDrive(deps, payload as DriveSave);
-        const ownList = async (): Promise<string[]> => {
-          const found = await pool.queryQuorum({ kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, 4000);
-          // Silence is not "no servers": a list written from it would replace the real one.
-          if (found.respondedCount === 0) throw new Error("No relay answered for your server list.");
-          const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
-          return newest ? serversIn(newest) : [];
-        };
+        const ownList = () => ownServerList(pool, me);
         if (action === "blossomSetServers") {
           const servers = [...new Set(((payload as { servers?: unknown }).servers as unknown[] | undefined ?? []).map(cleanServer).filter(Boolean))].slice(0, DRIVE_LIMITS.servers);
           if (servers.length === 0) throw new Error("Name at least one file server, by its https address.");
@@ -5283,6 +5390,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "signerKeep", "signerRestore", "guestStatus", "knownVisitor", "noAskSet", "noAskList", "noAskForget", "liftReady", "liftSeal", "liftOpen", "liftDone", "liftSessionReady", "liftSessionSeal", "liftSessionOpen", "moveReady", "moveSeal", "moveOpen", "signerCount", "signerForget", "signerHold", "signerHeld",
   "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet",
+  "ownAllowed", "ownPut", "ownWorlds", "ownVersions", "ownGet", "ownName", "ownRemove",
   "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial",

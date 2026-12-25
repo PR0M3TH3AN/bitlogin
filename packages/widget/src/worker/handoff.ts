@@ -146,6 +146,15 @@ export const SIGNER_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "agentsComment",
   "agentsComments",
   "agentsAllowed",
+  // The site's own worlds in the person's files (docs/own-files.md): one exact address, at a yes kept with the account,
+  // and only the files it made. The key of a file, its server and its folder never leave the worker.
+  "ownAllowed",
+  "ownPut",
+  "ownWorlds",
+  "ownVersions",
+  "ownGet",
+  "ownName",
+  "ownRemove",
   // Asking the user's relays whether this site was taken back (docs/take-back.md). It reads one record and the
   // user's relay list, and can only end the grant or leave it be.
   "signerCheck",

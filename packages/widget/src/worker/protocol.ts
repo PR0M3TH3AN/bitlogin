@@ -1,4 +1,6 @@
 /** Request/response envelope for the main-thread <-> crypto-worker RPC channel. */
+import type { OwnPut, OwnRoom, OwnSaved, OwnStep, OwnVersion, OwnWhy } from "../drive/ownFiles.js";
+import type { OwnToday } from "../drive/ownPace.js";
 import type { NostrEvent, NostrTag } from "@bitlogin/core/nostr";
 import type { RebroadcastResult, RecoveryExportFile, ReplicaHealthResult } from "@bitlogin/core/account";
 import type { AppPermissions } from "../embedded/permissions.js";
@@ -646,7 +648,20 @@ export interface Nip46NostrconnectAwaitResult {
 /** Why nothing was done for a world's comment. "unread": what it needs couldn't be read now, which is never a no. */
 export type AgentsRefusal = SendRefusal | "not-allowed" | "slow";
 
+/** Why nothing was done with a site's own worlds. No word: a plain no. */
+export interface OwnRefused {
+  refused: OwnWhy | "not-allowed" | null;
+  files?: string[];
+  limit?: number;
+  after?: number;
+  room?: OwnRoom;
+  said?: string;
+  cleared?: number;
+}
+
 export type WorkerNotification =
+  /** How far the save asked for as `put` has got. Says nothing else. */
+  | { notify: "own-step"; put: string; step: OwnStep }
   /** What a world was told of the person's agents, or of a comment it sent, has changed. Says nothing else. */
   | { notify: "agents-changed" }
   | { notify: "nip46-auth-url"; url: string }
@@ -884,6 +899,15 @@ export type WorkerActionMap = {
   agentsComments: [{ ids: string[] }, { comments: CommentState[] } | { refused: AgentsRefusal }];
   /** Whether that yes stands. `fresh`: relays are asked now. */
   agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  /** A site's own worlds in the person's files (docs/own-files.md): the same, for a yes of its own. */
+  ownAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  /** `put`: a name for this call, given back with each step. */
+  ownPut: [OwnPut & { put: string }, OwnSaved | OwnRefused];
+  ownWorlds: [Record<string, never>, { worlds: { key: string; name: string; versions: number; size: number; at: number }[] } | OwnRefused];
+  ownVersions: [{ key: string }, { name: string; versions: OwnVersion[]; newest?: string; room?: OwnRoom; today?: OwnToday } | OwnRefused];
+  ownGet: [{ file: string }, { name: string; type: string; bytes: Uint8Array } | OwnRefused];
+  ownName: [{ file: string; name: string }, { done: true } | OwnRefused];
+  ownRemove: [{ file: string }, { done: true } | OwnRefused];
   /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
   siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; /** The same for a folder of its own in their files. */ files: { site: string; on: boolean; at: number }[] }];
   siteYesSet: [{ site: string; on: boolean; /** What for. Left out: comments to their agents. */ what?: "agents" | "files" }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true }];
