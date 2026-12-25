@@ -330,6 +330,65 @@ describe("a full server", () => {
     expect(await listed(a.forge)).toHaveLength(9);
     expect(server.blobs.size).toBe(9);
   });
+  /** As `a.forge`, with something done right before the `nth` time a file is sent: the server had said there was room. */
+  const inTheMiddle = (a: ReturnType<typeof account>, happens: (nth: number) => void) => {
+    let asked = 0;
+    return createOwnFiles({ ...a.deps, auth: async (verb, at, sha256) => {
+      // One note for asking, one for sending; then again for each time room was made and it is sent once more.
+      if (verb === "upload" && server.requests.at(-1) === "HEAD /upload" && ++asked) happens(asked);
+      return a.deps.auth(verb, at, sha256);
+    } }, SITE);
+  };
+  const opens = async (a: ReturnType<typeof account>, ids: string[]) => {
+    for (const id of ids) expect((await a.device().forge.get(id)).bytes.length).toBeGreaterThan(0);
+  };
+
+  it("in the middle of a save: room is made, and it goes through on the second sending", async () => {
+    const a = account();
+    const ids = await line(a, 9);
+    await a.forge.name(ids[0]!, "Named");
+    const forge = inTheMiddle(a, (nth) => nth === 1 && (server.room = used()));
+    const saved = await save(forge, `${a.how.clock + 1}`, { base: ids.at(-1)! });
+    expect(saved).toMatchObject({ listed: true, room: { of: server.room } });
+    expect(server.requests.filter((r) => r === "PUT /upload")).toHaveLength(11);
+    expect(await listed(a.forge)).toEqual([saved.file, ...ids.slice(2).reverse(), ids[0]]);
+    await opens(a, [saved.file, ...ids.slice(2), ids[0]!]);
+  });
+  it("in the middle of a save, and no room to be made: nothing of it stays, the newest five and the named one still open, and it goes later", async () => {
+    const a = account();
+    const ids = await line(a, 9);
+    await a.forge.name(ids[0]!, "Named");
+    const forge = inTheMiddle(a, (nth) => nth === 1 && (server.room = used()));
+    const no = await refusal(save(forge, "x".repeat(2000), { base: ids.at(-1)! }));
+    expect(no).toMatchObject({ why: "full", more: { room: { of: server.room, used: used(), rest: 0 } } });
+    const left = [...ids.slice(4).reverse(), ids[0]!];
+    expect(await listed(a.forge)).toEqual(left);
+    expect(server.blobs.size).toBe(6);
+    await opens(a, left);
+    server.room = null;
+    expect(await save(a.forge, "x".repeat(2000), { base: ids.at(-1)! })).toMatchObject({ listed: true });
+  });
+  it("filled up again by another device while room was being made: it stops there, and says so", async () => {
+    const a = account();
+    const ids = await line(a, 9);
+    const forge = inTheMiddle(a, () => (server.room = used()));
+    expect(await refusal(save(forge, `${a.how.clock + 1}`, { base: ids.at(-1)! }))).toMatchObject({ why: "full", more: { room: { rest: 0 } } });
+    // One made room for the first try. It isn't repeated for as long as something else keeps filling it.
+    expect(await listed(a.forge)).toEqual(ids.slice(1).reverse());
+    await opens(a, ids.slice(1));
+  });
+  it("the connection lost after room was made: what is listed still opens, and nothing of the new one is left", async () => {
+    const a = account();
+    const ids = await line(a, 9);
+    const forge = inTheMiddle(a, (nth) => {
+      if (nth === 1) server.room = used();
+      else throw new Error("offline");
+    });
+    expect(await refusal(save(forge, `${a.how.clock + 1}`, { base: ids.at(-1)! }))).toMatchObject({ why: "unreachable" });
+    expect(await listed(a.forge)).toEqual(ids.slice(1).reverse());
+    expect(server.blobs.size).toBe(8);
+    await opens(a, ids.slice(1));
+  });
   it("never lets go of what the new save itself needs", async () => {
     const a = account();
     const ids = await line(a, 9);

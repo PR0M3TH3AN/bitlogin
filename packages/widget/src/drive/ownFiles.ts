@@ -197,6 +197,8 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     const blob = { sha256: await sha256Hex(sealed), size: sealed.length, type: "application/octet-stream" };
     const wait = await deps.pace?.();
     if (wait) throw new OwnRefusal(wait.why, wait.after ? { after: wait.after } : {});
+    const makeWay = (at: string): Promise<void> =>
+      freeUp(at, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
     let server = "";
     for (const one of chosen.length ? chosen : [SUGGESTED_SERVER]) {
       const check = await checkUpload(one, blob, deps.auth);
@@ -204,7 +206,7 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
       if (check.state === "paid") throw new OwnRefusal("payment-needed");
       const says = check.says ?? {};
       if (says.code === "room-full") {
-        await freeUp(one, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(one, blob, deps.auth)));
+        await makeWay(one);
       } else if (says.code || check.state === "closed" || check.state === "too-large" || check.state === "media-only") throw refused(says, check.reason);
       server = one;
       break;
@@ -216,16 +218,26 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     let handed = false;
     try {
       try {
-        says = (await uploadBlob(server, sealed, blob.type, blob.sha256, deps.auth)).says;
+        const send = async (): Promise<ServerSays> => (await uploadBlob(server, sealed, blob.type, blob.sha256, deps.auth)).says;
+        says = await send().catch(async (err: unknown) => {
+          // There was room when it was asked, and something else took it since: room is made once, and it is sent once more.
+          if (!(err instanceof BlossomError) || err.says.code !== "room-full") throw err;
+          await makeWay(server);
+          return send();
+        });
         step("checking");
         const back = await downloadBlob(server, blob.sha256, deps.auth);
         if ((await sha256Hex(await openFile(back, key))) !== sha256) throw new BlossomError("mismatch", "");
       } catch (err) {
+        if (err instanceof OwnRefusal) throw err;
         const e = err instanceof BlossomError ? err : null;
         if (e?.code === "network" || !e) throw new OwnRefusal("unreachable");
         if (e.code === "payment") throw new OwnRefusal("payment-needed");
         if (e.code === "quota" && !e.says.code) throw new OwnRefusal("too-many-today", e.says.after ? { after: e.says.after } : {});
-        if (e.says.code === "room-full") throw new OwnRefusal("full");
+        if (e.says.code === "room-full") {
+          const room = roomOf(await read(), e.says, server, ask.key);
+          throw new OwnRefusal("full", room ? { room } : {});
+        }
         throw refused(e.says, e.reason);
       }
       step("listing");
