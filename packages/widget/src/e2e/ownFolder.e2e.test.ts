@@ -3,6 +3,8 @@
  * pages with the live site's headers, a pretend Forge at its own address, a throwaway account, stand-in relays and a
  * stand-in file server. Nothing leaves this machine.
  *
+ * The Content-Security-Policy is the live site's too: BitLogin's worker reaches no file server, and the frame carries.
+ *
  * With BITLOGIN_SHOTS set, pictures of what asks (BitLogin's window at a first sign-in and later, the phone's Allow),
  * of Sites you allowed, and of Files at the largest things.
  */
@@ -16,8 +18,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerAccount } from "../../../core/src/account/create.js";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockBlossom, type MockBlossom } from "../drive/mockBlossom.js";
-import { FOLDER_WORDS } from "../embedded/ownFolder.js";
-import { liveHeaders } from "./liveHeaders.js";
+import { FOLDER_SERVER_LINE, FOLDER_WORDS } from "../embedded/ownFolder.js";
+import { liveHeaders, livePolicy } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".woff2": "font/woff2" };
@@ -98,7 +100,7 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
       if (!existsSync(file)) return void res.writeHead(404).end();
       let body: Buffer | string = await readFile(file);
       if (relative.endsWith(".html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${list}" data-discovery-relays="${list}">`).replace('<bitlogin-auth id="bitlogin-widget">', `<bitlogin-auth id="bitlogin-widget" vault-relays="${list}" discovery-relays="${list}">`);
-      res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
+      res.writeHead(200, { ...liveHeaders(url.pathname), "content-security-policy": livePolicy(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     origin = `http://localhost:${(server.address() as { port: number }).port}`;
@@ -199,6 +201,7 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
         expect(await win.locator("#own-folder").isVisible(), "the line is on the card").toBe(true);
         expect(await win.locator("#own-folder-line").innerText()).toBe(FOLDER_WORDS.line);
         expect(await win.locator("#own-folder-small").innerText()).toBe(FOLDER_WORDS.small);
+        expect(await win.locator("#own-folder-server").isVisible(), "they chose their own server").toBe(false);
         await shots(win, "first-allow", { width: 460, height: 660 }, true);
         await shots(win, "first-allow-375", { width: 375, height: 812 }, true);
       });
@@ -230,6 +233,31 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
       await again.locator("#files-path button").first().click();
       await again.locator("#files-list li[data-folder]").first().waitFor({ timeout: 10_000 });
       expect(await again.locator("#files-list li[data-file]").count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 300_000);
+
+  it("somebody with no file server reads that BitRelay keeps their files, and it is on their list after Allow", async () => {
+    const newcomer = { loginName: `newcomer-${Date.now()}`, password: "a long stand-in password for this test 8" };
+    await registerAccount({ ...newcomer, vaultRelayUrls: relays.map((r) => r.url) });
+    const context = await signedIn({}, newcomer);
+    try {
+      // Nothing here goes to the real one.
+      await context.route("https://blossom.bitblocks.network/**", (route) => route.abort());
+      const page = await forge(context);
+      await ask(page, { t: "want", family: FAMILY });
+      await ask(page, { t: "want", more: ["own-files"] });
+      await signIn(context, page, async (win) => {
+        expect(await win.locator("#own-folder-small").innerText()).toBe(FOLDER_WORDS.small);
+        expect(await win.locator("#own-folder-server").innerText()).toBe(FOLDER_SERVER_LINE);
+        await shots(win, "first-allow-bitrelay", { width: 460, height: 660 }, true);
+        await shots(win, "first-allow-bitrelay-375", { width: 375, height: 812 }, true);
+      });
+      await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
+      const files = await context.newPage();
+      await files.goto(`${origin}/connect/#files`, { waitUntil: "domcontentloaded" });
+      await files.locator('#files-mine li[data-server="https://blossom.bitblocks.network"]').waitFor({ state: "attached", timeout: 60_000 });
     } finally {
       await context.close();
     }

@@ -5,7 +5,7 @@
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
 import { showHeld, TOO_SOON_MS } from "./press-guard.js";
-import { AGENTS_WORDS, FOLDER_WORDS, mayCommentToAgents, accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
+import { AGENTS_WORDS, FOLDER_SERVER_LINE, FOLDER_WORDS, mayCommentToAgents, accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 
@@ -334,7 +334,7 @@ $("create-yes").addEventListener("click", async () => {
 /** Whether a family's every site may be offered: the site's own, and one BitLogin knows, as the window offers it. */
 let family = "";
 const ask = async () => {
-  agentsShown = folderShown = false;
+  agentsShown = folderShown = folderBitrelay = false;
   if (canOfferAgents()) {
     const asked = offer;
     show(null);
@@ -342,6 +342,7 @@ const ask = async () => {
     const look = lookForAgents();
     agentsShown = (await within(look, (await agentsLook?.known) ? AGENTS_KNOWN_WAIT_MS : AGENTS_WAIT_MS).catch(() => false)) === true;
     folderShown = offer.own === true && !!agentsLook && !(await within(agentsLook.folder(), AGENTS_WAIT_MS).catch(() => true));
+    if (folderShown) folderBitrelay = (await within(worker.blossomServers(false, true), AGENTS_KNOWN_WAIT_MS).then(({ mine, sure }) => sure && mine.length === 0, () => false)) === true;
     if (offer !== asked) return;
     say("");
   }
@@ -385,6 +386,8 @@ const ask = async () => {
   $("ask-folder").hidden = !folderShown;
   $("ask-folder-line").textContent = FOLDER_WORDS.line;
   $("ask-folder-small").textContent = FOLDER_WORDS.small;
+  $("ask-folder-server").textContent = FOLDER_SERVER_LINE;
+  $("ask-folder-server").hidden = !folderBitrelay;
   $("ask-family").hidden = !offerFamily;
   if (offerFamily) $("ask-family").textContent = `Stay signed in at every ${familyDomain(family)} site`;
   $("ask-site-only").textContent = offerFamily ? "Just this site" : "Sign in";
@@ -421,6 +424,8 @@ const canOfferAgents = () => !!offer?.to && !lockOn && mayCommentToAgents(offer.
 /** Whether the line was shown before the press: only then is it given with it. */
 let agentsShown = false;
 let folderShown = false;
+/** Their list of file servers was read and is empty: the line says BitRelay goes on it with this Allow. */
+let folderBitrelay = false;
 /** The sign-in waits this long to learn whether the line means anything to them, then goes on without it. */
 const AGENTS_WAIT_MS = 1000;
 /** Longer where this phone knows from before that it does: on a slow connection the line would be missing without a word. */
@@ -471,10 +476,10 @@ const answer = async (asFamily) => {
     // Kept with the account, beside the sign-in and never in its way: said at the end only where it didn't work.
     const agents = agentsShown ? worker.siteYesSet(offer.site, true).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
     // After it, never beside it: both are in the one record, and each writes it whole.
-    const folder = folderShown ? agents.then(() => worker.siteYesSet(offer.site, true, "files")).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
+    const folder = folderShown ? agents.then(() => worker.siteYesSet(offer.site, true, "files", folderBitrelay)).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
     const agentsNote = async () => {
       const [kept, folderKept] = await Promise.all([agents, folder].map((one) => within(one, 12_000).catch(() => ({ unsure: true }))));
-      const files = folderKept.ok ? "" : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
+      const files = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
       if (kept.ok) return files;
       return files + (kept.unsure ? " Whether sending comments to your agents was kept isn't sure: look under Sites you allowed." : " Sending comments to your agents wasn't kept: allow it under Sites you allowed.");
     };

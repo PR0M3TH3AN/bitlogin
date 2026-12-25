@@ -11,3 +11,7 @@ export const FOLDER_WORDS = {
   line: "Save your worlds in your files, in a folder of their own",
   small: "For this it sees only the files it made. It can save by itself while its page is open. It can't make them public or pay for storage."
 } as const;
+
+/** Below them, only to somebody whose list of file servers was read and is empty: BitRelay goes on it with their Allow, and with nothing else. */
+export const FOLDER_SERVER_LINE = "Your files are kept on BitRelay. You can choose another place under Files.";
+export const FOLDER_UNREAD = "Your list of servers couldn't be read. Try again.";

@@ -16,6 +16,13 @@ let site = FORGE;
 let allowed: boolean | null = false;
 let guest = false;
 let calls: unknown[][] = [];
+/** The frame's door to file servers, as the worker's client would use it. */
+let network: (url: string, init: RequestInit) => Promise<Response> = async () => {
+  throw new TypeError("Failed to fetch");
+};
+// In place before the frame puts its guard over it, once.
+globalThis.fetch = ((url: string, init: RequestInit) => network(url, init)) as typeof fetch;
+let door: ((ask: unknown) => Promise<unknown>) | null = null;
 /** What the worker answers a save, once it is let. */
 let answers: { saved: unknown; step: (at: string) => void; done: (answer: unknown) => void; gone: () => void } | null = null;
 
@@ -26,6 +33,7 @@ vi.mock("../headless.js", () => ({
         if (name === "then") return undefined;
         if (name === "destroy" || name === "onSignedOut" || name === "onTakenBack") return () => {};
         if (name === "restoreSignerGrant") return async () => ({ pubkey: PERSON, until: Date.now() / 1000 + 86400, ...(guest ? { guest: true } : {}) });
+        if (name === "carryFiles") return (given: typeof door) => void (door = given);
         if (name === "beginHandoff") return async () => "d".repeat(64);
         if (name === "ownAllowed") return async (fresh: unknown) => (calls.push([name, fresh]), allowed);
         const no = allowed ? null : { refused: allowed === null ? "unread" : "not-allowed" };
@@ -118,6 +126,63 @@ describe("a site with a folder of its own in the person's files", () => {
     expect(await start()).toMatchObject({ offers: expect.arrayContaining(["own-files"]), guest: true });
     expect((await ask(put())).answer).toMatchObject({ t: "refused", why: "not-allowed" });
     expect(calls).toEqual([]);
+  });
+
+  it("has its file requests carried by the frame, for a person at the Forge's own address alone", async () => {
+    const sent: [string, RequestInit][] = [];
+    network = async (url, init) => (sent.push([url, init]), new Response("ok"));
+    const request = { method: "GET", url: `https://files.example/${"a".repeat(64)}`, headers: { authorization: "Nostr abc" } };
+    allowed = true;
+    await start();
+    expect(await door!(request)).toMatchObject({ status: 200 });
+    expect(sent).toEqual([[request.url, expect.objectContaining({ method: "GET", credentials: "omit", referrerPolicy: "no-referrer" })]]);
+    // The frame's own fetch reaches none of it, as before.
+    await expect(globalThis.fetch(request.url)).rejects.toThrow(/isn't one of your/u);
+    expect(await door!({ ...request, url: "https://files.example/other" })).toBeNull();
+    const old = door!;
+    // The next to come is the guest.
+    guest = true;
+    await ask({ t: "lock" });
+    expect(await old(request), "signed out").toBeNull();
+    stop();
+    for (const [at, visitor] of [["https://portal.bitblocks.network", false], [FORGE, true]] as const) {
+      listeners = [];
+      door = null;
+      guest = visitor;
+      await start(at);
+      expect((await (door as ((ask: unknown) => Promise<unknown>) | null)?.(request)) ?? null, at).toBeNull();
+      stop();
+    }
+    expect(sent).toHaveLength(1);
+  });
+
+  it("has nothing carried without the person's yes, nor from the moment it is taken back on BitLogin's page", async () => {
+    let sent = 0;
+    network = async () => (sent++, new Response("ok"));
+    const channels: { onmessage?: (e: unknown) => void }[] = [];
+    vi.stubGlobal("BroadcastChannel", class { onmessage?: (e: unknown) => void; constructor() { channels.push(this); } postMessage() {} close() {} });
+    const request = { method: "DELETE", url: `https://files.example/${"a".repeat(64)}`, headers: { authorization: "Nostr abc" } };
+    await start();
+    expect(await door!(request), "never allowed").toBeNull();
+    allowed = null;
+    expect(await door!(request), "not known").toBeNull();
+    stop();
+    listeners = [];
+    allowed = true;
+    await start();
+    expect(await door!(request)).toMatchObject({ status: 200 });
+    // Another site's folder is no news here.
+    for (const c of channels) c.onmessage?.({ data: { site: "https://portal.bitblocks.network", folder: false } });
+    expect(await door!(request)).toMatchObject({ status: 200 });
+    expect(sent).toBe(2);
+    // No relay answers, so nothing is read: it is shut by the word alone.
+    allowed = null;
+    for (const c of channels) c.onmessage?.({ data: { site: FORGE, folder: false } });
+    expect(await door!(request), "taken back").toBeNull();
+    await flush();
+    expect(states().at(-1)).not.toHaveProperty("more");
+    expect(await door!(request), "still").toBeNull();
+    expect(sent).toBe(2);
   });
 
   it("is told each step, again every twenty seconds, and then that it is saved", async () => {

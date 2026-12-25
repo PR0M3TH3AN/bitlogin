@@ -36,6 +36,7 @@ import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
 import type { EcashRoll, EcashState, KeptAccountInfo, LockStatusResult, SignedWhat, SignEventPayload, WorldBagAddResult } from "./worker/protocol.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import type { SessionsForWorld } from "./embedded/agents.js";
+import type { FileAnswer } from "./drive/fileDoor.js";
 import type { CommentState } from "./worker/agentsLine.js";
 import type { AgentsRefusal } from "./worker/protocol.js";
 import type { WorldMore } from "./embedded/follows.js";
@@ -88,6 +89,8 @@ export interface HeadlessSigner {
   onTakenBack(listener: () => void): void;
   /** What the world was told of the person's agents has changed (embedded/agents.ts). */
   onAgentsChanged(listener: () => void): void;
+  /** The signer frame alone: it carries the worker's requests to the person's file servers (drive/fileDoor.ts). */
+  carryFiles(door: (ask: unknown) => Promise<FileAnswer | null>): void;
   agentsSessions(): Promise<SessionsForWorld | { refused: AgentsRefusal }>;
   agentsComment(ask: { to: string; comment: unknown; points?: number }): Promise<CommentState | { refused: AgentsRefusal }>;
   agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
@@ -103,7 +106,7 @@ export interface HeadlessSigner {
   ownRemove: OwnWorker["ownRemove"];
   /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
   siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; files: { site: string; on: boolean; at: number }[] }>;
-  siteYesSet(site: string, on: boolean, what?: "agents" | "files"): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true }>;
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay?: boolean): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true; servers?: "none" | "unread" }>;
   /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
   watchTakenBack(on: boolean): Promise<void>;
   /**
@@ -192,7 +195,7 @@ export interface HeadlessSigner {
     save(changes: DriveSave): Promise<DriveState>;
     auth(verb: "upload" | "delete" | "get", server: string, sha256: string): Promise<string>;
     /** The account's own server list; with `ranked`, also the servers people use (asked only where one is chosen). */
-    servers(ranked?: boolean): Promise<{ mine: string[]; ranked: RankedServer[] }>;
+    servers(ranked?: boolean, surely?: boolean): Promise<{ mine: string[]; ranked: RankedServer[]; sure: boolean }>;
     /** The browser's own copy of the folders, asking no relay: to show at once, marked as being checked. */
     peek(): Promise<DriveState>;
     /** Whose Drive it is. */
@@ -535,6 +538,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         listener(why);
       };
     },
+    carryFiles(door) {
+      client.onFileAsk = door;
+    },
     onAgentsChanged(listener) {
       client.onAgentsChanged = listener;
     },
@@ -563,9 +569,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       await requirePubkey();
       return client.siteYesList(kept);
     },
-    async siteYesSet(site, on, what) {
+    async siteYesSet(site, on, what, bitrelay) {
       await requirePubkey();
-      return client.siteYesSet(site, on, what);
+      return client.siteYesSet(site, on, what, bitrelay);
     },
     onTakenBack(listener) {
       client.onTakenBack = () => {
@@ -762,9 +768,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         await requirePubkey();
         return (await client.blossomAuth({ verb, server, sha256 })).token;
       },
-      async servers(ranked) {
+      async servers(ranked, surely) {
         await requirePubkey();
-        return client.blossomServers(ranked === true);
+        return client.blossomServers(ranked === true, surely === true);
       },
       async peek() {
         await requirePubkey();

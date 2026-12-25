@@ -104,8 +104,15 @@ export interface UploadCheck {
   says?: ServerSays;
 }
 
+/** Another way to a file server than this context's own `fetch`: BitLogin's worker reaches none (fileDoor.ts). */
+let carrier: ((url: string, init: RequestInit) => Promise<Response>) | null = null;
+export function carryFilesBy(other: typeof carrier): void {
+  carrier = other;
+}
+
 async function request(url: string, init: RequestInit): Promise<Response> {
   try {
+    if (carrier) return await carrier(url, init);
     return await fetch(url, { ...init, cache: "no-store", credentials: "omit", redirect: "follow", referrerPolicy: "no-referrer" });
   } catch {
     throw new BlossomError("network", "The file server couldn't be reached.");

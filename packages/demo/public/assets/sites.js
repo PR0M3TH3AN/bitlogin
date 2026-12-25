@@ -1,6 +1,6 @@
 // The sign-in address's list of the sites it allowed from this browser (docs/sign-in-window.md §SW18). A record,
 // read from this origin's own storage. Everything a site supplied is written as text, never as markup.
-import { AGENTS_WORDS, FOLDER_WORDS, describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
+import { AGENTS_WORDS, FOLDER_SERVER_LINE, FOLDER_UNREAD, FOLDER_WORDS, describeAllowed, describePermissions, forgetRefusals, inFamily, loadAllowed, loadRefusals, readTypedAddress, saveAllowed } from "../vendor/bitlogin/bitlogin-window.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 
@@ -238,15 +238,22 @@ const drawYes = (id, list) => {
       item.append(el("p", on ? `Allowed ${day(at)}, on all your devices.` : "Not allowed.", "connect-small"));
       const press = el("button", on ? "Take it back" : "Allow", "btn secondary");
       press.type = "button";
+      // Whether they read here that BitRelay goes on their empty list of file servers: only then does it.
+      let told = false;
       press.addEventListener("click", async () => {
         press.disabled = true;
         saying(on ? "Taking it back." : "Keeping this with your account.");
         const next = await withAccount(async (session) => {
-          const kept = await session.siteYesSet(site, !on, what);
+          const kept = await session.siteYesSet(site, !on, what, told);
           return { kept, list: kept.ok ? await session.siteYesList().catch(() => null) : null };
         });
         press.disabled = false;
         if (!next || next.kept.unsure) return saying("Your relays haven't confirmed it, so it may or may not count. Try again.");
+        if (next.kept.servers === "unread") return saying(FOLDER_UNREAD);
+        if (next.kept.servers === "none") {
+          told = true;
+          return saying(`${FOLDER_SERVER_LINE} Press Allow again to go on.`);
+        }
         if (!next.kept.ok) return saying("Your relays didn't take it, so nothing changed. Try again.");
         // As it was said just now, where the list couldn't be read again.
         const at = Math.floor(Date.now() / 1000);

@@ -53,6 +53,25 @@ answer is `full`, with what uses the room; nothing of the new version stays behi
 the version on the device and hands it over again later. `https://bitlogin.network/connect/#files-largest` opens the person's files with the
 largest first.
 
+## Who sends
+
+BitLogin's worker decides, seals, signs and checks. It reaches no file server itself: its headers and its own guard allow BitLogin's
+address and BitRelay's alone, and that stays so. The signer frame, whose headers allow https, carries each request
+(`drive/fileDoor.ts`): a server's address, `/upload` or a file's hash, five headers and the sealed bytes, and nothing else. The
+worker takes the addresses from the person's own server list alone: a server they took off it is asked for nothing, not for an
+older version kept there either.
+
+Somebody with no server on that list reads one line more before Allow: "Your files are kept on BitRelay. You can choose another
+place under Files." Their Allow then puts BitRelay on the list; "Not now" changes nothing. A list counts as empty only where every
+relay asked has answered. Otherwise nothing is added or allowed: "Your list of servers couldn't be read. Try again." Emptied later,
+the next save is refused with `no-server`.
+
+The site can't put a request, and the frame carries none for a guest, at an address that may have no folder, or without the person's yes.
+
+The yes is asked for again before each request. Taken back on BitLogin's page, the folder shuts at once in every open page that
+shares that browser storage; anywhere else a save reads the account's record first, so the next save is refused. Where no relay
+answers, the last word read counts, for a day at most. No request is sent on to another address.
+
 ## Limits
 
 10 saves a minute and 300 an hour for one site, and 60% of what the server takes from the account in a day. A save refused as full, or

@@ -7,6 +7,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { AGENTS_KIND, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
 import { SITE_YES_D, SITE_YES_KIND, siteYesRecord } from "./siteYes.js";
 import { sealHandoff } from "./handoff.js";
+import { carryFileAsk } from "../drive/fileDoor.js";
 import { startMockBlossom } from "../drive/mockBlossom.js";
 
 /**
@@ -37,6 +38,8 @@ class Relay {
   refused = 0;
   /** What it does with a yes for a site: takes it, turns it down, takes it without a word, or loses it without one. */
   yeses: "takes" | "refuses" | "says nothing" | "loses" = "takes";
+  /** Whether it answers when it is asked for a list of file servers. */
+  lists: "answers" | "silent" = "answers";
   constructor(private readonly server: WebSocketServer, private readonly asks: boolean) {
     server.on("connection", (socket) => {
       const challenge = `c-${Math.trunc(performance.now() * 1000)}`;
@@ -67,6 +70,7 @@ class Relay {
         }
         if (type === "CLOSE") return void mine.delete(a);
         const filter = b as NostrFilter;
+        if (this.lists === "silent" && filter.kinds?.includes(10063)) return;
         if (this.asks && filter.kinds?.includes(1059) && !((filter["#p"] as string[] | undefined) ?? []).every((p) => p === as)) {
           this.refused++;
           say("CLOSED", a, "auth-required: sign in to read your messages");
@@ -94,6 +98,7 @@ class Relay {
   clear() {
     this.events.length = this.signedInAs.length = this.signedInOn.length = this.listeners.length = this.refused = 0;
     this.yeses = "takes";
+    this.lists = "answers";
     this.authorsOnly = false;
   }
   stop = () => new Promise((done) => (this.server.clients.forEach((c) => c.terminate()), this.server.close(done)));
@@ -105,6 +110,10 @@ let other: Relay;
 let more: Relay[] = [];
 const outside: string[] = [];
 const RealSocket = globalThis.WebSocket;
+const realNow = Date.now.bind(Date);
+const realFetch = globalThis.fetch.bind(globalThis);
+/** What the worker itself asked over http. The live site's headers would let none of it through to a file server. */
+const fetched: string[] = [];
 
 beforeAll(async () => {
   [bitrelay, other, ...more] = (await Promise.all([Relay.start(true), Relay.start(false), Relay.start(false), Relay.start(false)])) as [Relay, Relay, ...Relay[]];
@@ -112,7 +121,7 @@ beforeAll(async () => {
 afterAll(async () => void (await Promise.all([bitrelay, other, ...more].map((r) => r.stop()))));
 beforeEach(() => {
   vi.unstubAllGlobals();
-  outside.length = 0;
+  outside.length = fetched.length = 0;
   bitrelay.clear();
   other.clear();
   for (const r of more) r.clear();
@@ -153,10 +162,16 @@ async function worker(relays: { url: string }[] = [other], keeps = false) {
       }
     }
   );
+  vi.stubGlobal("fetch", async (input: unknown) => {
+    fetched.push(String(input));
+    throw new TypeError("Failed to fetch");
+  });
   vi.stubGlobal("self", {
     location,
     addEventListener: (what: string, on: (e: unknown) => void) => void (what === "message" && (hear = on)),
-    postMessage: (m: { id?: string; notify?: string }) => {
+    postMessage: (m: { id?: string; notify?: string; ask?: unknown }) => {
+      // As the signer frame does: it carries the request, and hands back what came.
+      if (m.notify === "file-ask") return void carryFileAsk(m.ask, realFetch, true).then((answer) => hear!({ data: { t: "bitlogin:file-carried", id: m.id, answer } }));
       if (m.notify) told.push(m.notify);
       if (m.id) waiting.get(m.id)?.(m as never);
     }
@@ -334,12 +349,42 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     const w = await signedUp();
     const list = async () => (await w.ask("siteYesList")).result;
     expect(await list()).toMatchObject({ sites: [{ site: FORGE, on: false }], files: [{ site: FORGE, on: false }] });
-    expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files" })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", bitrelay: true })).result).toMatchObject({ ok: true });
     expect(await list()).toMatchObject({ sites: [{ on: false, at: 0 }], files: [{ on: true }] });
     expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toMatchObject({ ok: true });
     expect((await w.ask("siteYesSet", { site: FORGE, on: false, what: "files" })).result).toMatchObject({ ok: true });
     expect(await list()).toMatchObject({ sites: [{ on: true }], files: [{ on: false }] });
     for (const no of [{ site: "https://portal.bitblocks.network", on: true, what: "files" }, { site: FORGE, on: true, what: "wallet" }]) expect(await w.ask("siteYesSet", no)).toMatchObject({ ok: false });
+  }, 60_000);
+
+  const lists = () => [other, ...more].flatMap((r) => r.events).filter((e) => e.kind === 10063);
+  it("a folder is allowed only where files have a place: BitRelay goes on an empty list once the person read that, and nowhere else", async () => {
+    const w = await signedUp();
+    const allow = async (bitrelay?: boolean) => (await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", ...(bitrelay ? { bitrelay } : {}) })).result;
+    const on = async () => ((await w.ask("siteYesList")).result as { files: { on: boolean }[] }).files[0]!.on;
+    // Not read that yet: nothing is written, and nothing is allowed.
+    expect(await allow()).toEqual({ ok: false, accepted: 0, of: 3, servers: "none" });
+    expect((await w.ask("blossomServers")).result).toMatchObject({ mine: [], sure: true });
+    // One relay doesn't answer: their list may be there, so it isn't taken for empty.
+    more[1]!.lists = "silent";
+    expect((await w.ask("blossomServers")).result).toMatchObject({ mine: [], sure: false });
+    expect(await allow(true)).toEqual({ ok: false, accepted: 0, of: 3, servers: "unread" });
+    expect(await on()).toBe(false);
+    expect(lists()).toEqual([]);
+    more[1]!.lists = "answers";
+    expect(await allow(true)).toMatchObject({ ok: true });
+    expect(await on()).toBe(true);
+    expect(lists().length).toBeGreaterThan(0);
+    for (const list of lists()) expect(list.tags).toEqual([["server", "https://blossom.bitblocks.network"]]);
+  }, 60_000);
+
+  it("a list of their own is left as it is, even where BitRelay was offered and a relay is silent", async () => {
+    const w = await signedUp();
+    expect((await w.ask("blossomSetServers", { servers: ["https://files.example.org"] })).error ?? "").toBe("");
+    const before = lists().map((e) => e.id);
+    more[1]!.lists = "silent";
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", bitrelay: true })).result).toMatchObject({ ok: true });
+    expect(lists().map((e) => e.id)).toEqual(before);
   }, 60_000);
 
   it("a yes for the folder alone lets no comment through", async () => {
@@ -461,7 +506,53 @@ describe("the Forge's own worlds in the person's files, through BitLogin's own w
     // What the server holds is sealed, and so is every record of it.
     for (const blob of server.blobs.values()) expect(blob.bytes.toString("latin1")).not.toContain("the first");
     expect(JSON.stringify(other.events)).not.toMatch(/forge|Palm Bay|storm/u);
+    // The worker asked no file server itself.
+    expect(fetched).toEqual([]);
     await w.ask("logout");
+  }, 60_000);
+
+  it("a take-back on another device stops the next save, and one under way before its next request", async () => {
+    const account = person();
+    allowFolder(account, true, now() - 60);
+    const w = await forgeOf(account);
+    expect((await w.ask("ownPut", put("one"))).result).toMatchObject({ listed: true });
+    // The yes was read a moment ago; the next save is under way when the word is heard here.
+    const held = server.blobs.size;
+    allowFolder(account, false, now());
+    const real = server.requests.length;
+    const [saving, heard] = [w.ask("ownPut", put("two", { put: "two" })), w.ask("ownAllowed", { fresh: true })];
+    expect((await heard).result).toEqual({ allowed: false });
+    expect((await saving).result).toHaveProperty("refused");
+    expect(server.blobs.size).toBe(held);
+    // And with no word heard but a little time gone, a save reads the record itself.
+    const date = vi.spyOn(Date, "now").mockImplementation(() => realNow() + 11_000);
+    allowFolder(account, true, now() + 1);
+    expect((await w.ask("ownAllowed", { fresh: true })).result).toEqual({ allowed: true });
+    allowFolder(account, false, now() + 2);
+    date.mockImplementation(() => realNow() + 22_000);
+    const before = server.requests.length;
+    expect(before).toBeGreaterThanOrEqual(real);
+    expect((await w.ask("ownPut", put("three", { put: "three" }))).result).toEqual({ refused: "not-allowed" });
+    expect(server.requests.length).toBe(before);
+  }, 60_000);
+
+  it("go to the servers on the person's own list alone: one they took off it is asked for nothing, not for an older version either", async () => {
+    const account = person();
+    allowFolder(account);
+    const w = await forgeOf(account);
+    const first = (await w.ask("ownPut", put("kept on the first"))).result as { file: string };
+    const next = await startMockBlossom();
+    try {
+      other.put(new NostrSigner(account).signEvent({ kind: 10063, created_at: now() - 50, tags: [["server", next.url]], content: "" }));
+      vi.spyOn(Date, "now").mockImplementation(() => realNow() + 61_000);
+      const before = server.requests.length;
+      expect((await w.ask("ownGet", { file: first.file })).result).toEqual({ refused: "unreachable" });
+      expect((await w.ask("ownPut", put("kept on the next", { base: first.file }))).result).toMatchObject({ listed: true });
+      expect((await w.ask("ownRemove", { file: first.file })).result).toEqual({ done: true });
+      expect([server.requests.length, next.blobs.size]).toEqual([before, 1]);
+    } finally {
+      await next.close();
+    }
   }, 60_000);
 
   it("wait for the yes, read one given meanwhile, and stop at one taken back", async () => {

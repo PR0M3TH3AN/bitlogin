@@ -112,7 +112,8 @@ import type { OwnRefused } from "./protocol.js";
 import { createOwnPace } from "../drive/ownPace.js";
 import { FILE_ID, WORLD_KEY } from "../drive/ownVersions.js";
 import { cleanType } from "../drive/tree.js";
-import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave } from "./driveStore.js";
+import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave, type DriveState } from "./driveStore.js";
+import { SUGGESTED_SERVER } from "../drive/tree.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
@@ -174,7 +175,9 @@ import { BitRelayRoom } from "./bitRelayRoom.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
-import { beforeClose, fromPage, shared as onOwnStorage, toPage, whenPageStore } from "./workerPort.js";
+import { carryFilesBy } from "../drive/blossom.js";
+import { createFileCarrier } from "../drive/fileDoor.js";
+import { beforeClose, fromPage, shared as onOwnStorage, toPage, whenCarried, whenPageStore } from "./workerPort.js";
 import { UPLOAD_STANDIN } from "../embedded/itemAsk.js";
 import { BITRELAY, BITRELAY_PATHS, claimBodyOk, memoryKey, parseMemory, relayProofTemplate, type BitrelayPath, type EnrollMemory } from "../bitrelayEnroll.js";
 
@@ -749,13 +752,13 @@ function requireAgentsSite(): { signer: NostrSigner; site: string } {
 }
 
 /** Whether that site may, by the account's own record. Null where it couldn't be read, and nothing read lately says so. */
-async function yesStands(signer: NostrSigner, what: YesFor, site: string, fresh = false): Promise<boolean | null> {
+async function yesStands(signer: NostrSigner, what: YesFor, site: string, fresh = false, freshSec = YES_FRESH_SEC): Promise<boolean | null> {
   const now = Date.now() / 1000;
   // A site, its family or everything taken back since ends the yes with it (docs/take-back.md).
   const back = await seenTakenBack(signer.getPublicKey(), null, now);
   const stands = (yeses: Yeses): boolean => siteAllowed(yeses, what, site) && !(back && (isTakenBack(back, site, yeses[what][site]!.at) || (!!familyOf(site) && isTakenBack(back, familyOf(site)!, yeses[what][site]!.at))));
   const kept = await keptYeses(signer);
-  if (kept && !fresh && now - kept.readAt < (stands(kept.yeses) ? YES_FRESH_SEC : YES_AGAIN_SEC)) return stands(kept.yeses);
+  if (kept && !fresh && now - kept.readAt < (stands(kept.yeses) ? freshSec : YES_AGAIN_SEC)) return stands(kept.yeses);
   const read = await readYeses(signer);
   if (read) return stands(read.yeses);
   return kept && now - kept.readAt < YES_STANDS_SEC ? stands(kept.yeses) : null;
@@ -830,11 +833,50 @@ async function drivePool(signer: NostrSigner, lists: boolean): Promise<ReturnTyp
   return storePool([...new Set([...mine, ...vaultRelayUrls, ...(lists ? discoveryRelayUrls : [])])].slice(0, 16));
 }
 async function ownServerList(pool: ReturnType<typeof storePool>, me: string): Promise<string[]> {
-  const found = await pool.queryQuorum({ kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 }, 4000);
+  return (await readServerList(pool, me)).mine;
+}
+/**
+ * `sure`: there are servers on it, or every relay answered. Where one was silent, an empty answer may be only theirs.
+ * `surely`: one that is passed over for having been silent a moment ago is asked too, so "Try again" tries again.
+ */
+async function readServerList(pool: ReturnType<typeof storePool>, me: string, surely = false): Promise<{ mine: string[]; sure: boolean; at: number }> {
+  const filter = { kinds: [SERVER_LIST_KIND], authors: [me], limit: 2 };
+  const found = await pool.queryQuorum(filter, 4000);
+  if (surely && found.respondedCount < found.totalCount && !found.outcomes.some((o) => o.events.length)) {
+    found.outcomes = await Promise.all(
+      found.outcomes.map(async (o) => {
+        if (o.responded || !/^(?:timeout: an extra|Not waited for)/u.test(o.error ?? "")) return o;
+        const alone = readPool([o.relayUrl]);
+        return alone.queryQuorum(filter, 4000).then((r) => r.outcomes[0] ?? o, () => o).finally(() => alone.closeAll());
+      })
+    );
+    found.respondedCount = found.outcomes.filter((o) => o.responded).length;
+  }
   // Silence is not "no servers": a list written from it would replace the real one.
   if (found.respondedCount === 0) throw new Error("No relay answered for your server list.");
   const newest = found.outcomes.flatMap((o) => o.events).filter((event) => event.kind === SERVER_LIST_KIND && event.pubkey === me && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
-  return newest ? serversIn(newest) : [];
+  const mine = newest ? serversIn(newest) : [];
+  return { mine, sure: mine.length > 0 || found.respondedCount === found.totalCount, at: newest?.created_at ?? 0 };
+}
+/** The standard, public list (BUD-03): it is how other apps find a person's files when a link breaks. */
+async function writeServerList(pool: ReturnType<typeof storePool>, signer: NostrSigner, servers: string[], after = 0): Promise<boolean> {
+  const event = signer.signEvent({ kind: SERVER_LIST_KIND, created_at: Math.max(Math.floor(Date.now() / 1000), after + 1), tags: servers.map((server) => ["server", server]), content: "" });
+  return countAcknowledgements(await pool.publishAll(event, 6000)) >= Math.min(2, pool.relayUrls.length);
+}
+/** A folder is allowed only where files have a place to go: null, or why not. BitRelay is put on an empty list only where the person read that it is. */
+async function serversForFolder(signer: NostrSigner, bitrelay: boolean): Promise<"none" | "unread" | "unsaved" | null> {
+  const pool = await drivePool(signer, true);
+  try {
+    const read = await readServerList(pool, signer.getPublicKey(), true);
+    if (read.mine.length) return null;
+    if (!read.sure) return "unread";
+    if (!bitrelay) return "none";
+    return (await writeServerList(pool, signer, [SUGGESTED_SERVER], read.at)) ? null : "unsaved";
+  } catch {
+    return "unread";
+  } finally {
+    pool.closeAll();
+  }
 }
 
 // ---- A site's own worlds in the person's files (docs/own-files.md, drive/ownFiles.ts)
@@ -843,7 +885,22 @@ const OWN_DAY = "bitlogin:own-day:v1:";
 /** Reading, naming and taking off the list: generous, as a world is opened from many files at once. */
 const OWN_LOOKS: CountLimits = { burst: 120, perMs: 60_000, hourly: 2000 };
 const OWN_CHANGES: CountLimits = { burst: 20, perMs: 60_000, hourly: 300 };
-let ownHeld: { of: string; site: string; files: OwnFiles } | null = null;
+/** This worker reaches no file server, and none is opened to it: the signer frame carries each request (drive/fileDoor.ts). */
+const OWN_CARRY_MS = 540_000;
+/** The yes a save goes by was read at most this long ago: a page that sends several at once asks the relays once. */
+const OWN_YES_SEC = 10;
+const OWN_LIST_MS = 60_000;
+const carrier = createFileCarrier((id, ask) => toPage({ notify: "file-ask", id, ask } satisfies WorkerNotification), OWN_CARRY_MS, async (server) => {
+  // Asked again before each request, so a save under way stops too once a take-back is known here.
+  const held = ownHeld;
+  if (!held || !(await held.servers()).includes(server)) return false;
+  const { signer, site } = requireOwnSite();
+  return ownHeld === held && held.of === signer.getPublicKey() && (await yesStands(signer, "files", site)) === true && session.signer === signer;
+});
+carryFilesBy(carrier.fetch);
+whenCarried(carrier.heard);
+/** `servers`: the person's own list, read a minute ago at most. A server that only a file names isn't one. */
+let ownHeld: { of: string; site: string; files: OwnFiles; servers: () => Promise<string[]> } | null = null;
 
 /** The site this signer serves, for a person: never a guest, nor a headset's own key, which isn't the person's. */
 function requireOwnSite(): { signer: NostrSigner; site: string } {
@@ -868,18 +925,29 @@ function ownFilesOf(signer: NostrSigner, site: string): OwnFiles {
       pool.closeAll();
     }
   };
+  let listed: { at: number; servers: string[] } | null = null;
+  const servers = () =>
+    withPool(true, async (relays) => {
+      const chosen = await ownServerList(relays, me);
+      listed = { at: Date.now(), servers: chosen };
+      return chosen;
+    });
+  const allowed = async (): Promise<string[]> => {
+    const chosen = listed && Date.now() - listed.at < OWN_LIST_MS ? listed.servers : await servers();
+    return chosen;
+  };
   const files = createOwnFiles(
     {
       load: () => withPool(false, (relays) => loadDrive({ signer, store, relays })),
       save: (changes) => withPool(false, (relays) => saveDrive({ signer, store, relays }, changes)),
-      servers: () => withPool(true, (relays) => ownServerList(relays, me)),
+      servers,
       auth: async (verb, server, sha256) => (still(), blossomAuth(signer, { verb, server, sha256 })),
       pubkey: me,
       pace: createOwnPace({ store, key: `${OWN_DAY}${me}:${site}`, now: () => Date.now(), locks: countLocks() })
     },
     site
   );
-  ownHeld = { of: me, site, files };
+  ownHeld = { of: me, site, files, servers: allowed };
   return files;
 }
 
@@ -1212,6 +1280,18 @@ function tellAccountChanged(): void {
     channel.close();
   } catch {
     /* no channel here: frames take it up at their next load */
+  }
+}
+
+/** A folder's yes taken back: the site's open frames that share this storage send nothing from now (ownFrame.ts `shut`). */
+function tellFolderTakenBack(site: string): void {
+  try {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(SIGNER_CHANNEL);
+    channel.postMessage({ site, folder: false });
+    channel.close();
+  } catch {
+    /* no channel here: a frame reads the record again before each save */
   }
 }
 
@@ -3943,7 +4023,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ownName":
     case "ownRemove": {
       const { signer, site } = requireOwnSite();
-      const allowed = await yesStands(signer, "files", site);
+      // A save sends something out: the record is read again for it, so a take-back on another device counts from the next one.
+      const allowed = await yesStands(signer, "files", site, false, action === "ownPut" ? OWN_YES_SEC : undefined);
       if (session.signer !== signer) throw new Error("refused");
       if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
       const p = payload as { put?: unknown; key?: unknown; name?: unknown; bytes?: unknown; type?: unknown; uses?: unknown; base?: unknown; open?: unknown; checkpoint?: unknown; file?: unknown };
@@ -3997,7 +4078,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const p = payload as { site?: unknown; on?: unknown; what?: unknown };
+      const p = payload as { site?: unknown; on?: unknown; what?: unknown; bitrelay?: unknown };
       const what: YesFor | null = p.what === undefined || p.what === "agents" ? "agents" : p.what === "files" ? "files" : null;
       if (!what || !mayHoldYes(what, p.site) || typeof p.on !== "boolean") throw new Error("refused");
       // The person's own write relays too: a headset reads there, and at BitLogin's.
@@ -4005,6 +4086,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const read = await readYeses(signer, urls);
       // Unread, another site's word could be written over: nothing is changed.
       if (!read) return { ok: false, accepted: 0, of: urls.length };
+      const servers = what === "files" && p.on ? await serversForFolder(signer, p.bitrelay === true) : null;
+      if (servers) return { ok: false, accepted: 0, of: urls.length, ...(servers === "unsaved" ? {} : { servers }) };
       const now = Math.floor(Date.now() / 1000);
       const at = Math.max(now, (Object.hasOwn(read.yeses[what], p.site) ? read.yeses[what][p.site]!.at : 0) + 1);
       const next: Yeses = { ...read.yeses, [what]: { ...read.yeses[what], [p.site]: { on: p.on, at } } };
@@ -4024,6 +4107,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           unsure = !ok;
         }
         if (ok) await keepYeses(signer, next, Date.now() / 1000);
+        if (what === "files" && !p.on && (ok || unsure)) tellFolderTakenBack(p.site);
         return { ok, accepted, of: urls.length, ...(unsure ? { unsure: true as const } : {}) };
       } finally {
         pool.closeAll();
@@ -4793,18 +4877,16 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const deps = { signer, store, relays: pool };
         if (action === "driveLoad") return await loadDrive(deps);
         if (action === "driveSave") return await saveDrive(deps, payload as DriveSave);
-        const ownList = () => ownServerList(pool, me);
+        const ownList = () => readServerList(pool, me, (payload as { surely?: unknown }).surely === true);
         if (action === "blossomSetServers") {
           const servers = [...new Set(((payload as { servers?: unknown }).servers as unknown[] | undefined ?? []).map(cleanServer).filter(Boolean))].slice(0, DRIVE_LIMITS.servers);
           if (servers.length === 0) throw new Error("Name at least one file server, by its https address.");
-          // The standard, public list (BUD-03): it is how other apps find a person's files when a link breaks.
-          const event = signer.signEvent({ kind: SERVER_LIST_KIND, created_at: Math.floor(Date.now() / 1000), tags: servers.map((server) => ["server", server]), content: "" });
-          if (countAcknowledgements(await pool.publishAll(event, 6000)) < Math.min(2, pool.relayUrls.length)) throw new Error("No relay took your server list. Try again when you are online.");
+          if (!(await writeServerList(pool, signer, servers))) throw new Error("No relay took your server list. Try again when you are online.");
           return { mine: servers };
         }
         // The servers people use are for the screen where a server is chosen, and only asked for there. They are only
         // shown, never written from, so they are asked quickly: not waiting on the slowest relay.
-        if ((payload as { ranked?: unknown }).ranked !== true) return { mine: await ownList(), ranked: [] };
+        if ((payload as { ranked?: unknown }).ranked !== true) return await ownList().then(({ mine, sure }) => ({ mine, sure, ranked: [] }));
         const shown = quick(pool.relayUrls);
         const [own, lists, follows] = await Promise.all([
           ownList(),
@@ -4814,7 +4896,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         const followList = follows.outcomes.flatMap((o) => o.events).filter((event) => event.pubkey === me && event.kind === FOLLOWS_KIND && verifyNostrEvent(event)).sort((a, b) => b.created_at - a.created_at)[0];
         const followed = new Set((followList?.tags ?? []).filter((tag) => tag[0] === "p" && typeof tag[1] === "string").map((tag) => tag[1]!));
         const byId = new Map(lists.outcomes.flatMap((o) => o.events).filter((event) => event.pubkey !== me && verifyNostrEvent(event)).map((event) => [event.id, event]));
-        return { mine: own, ranked: rankServers([...byId.values()], followed) };
+        return { mine: own.mine, sure: own.sure, ranked: rankServers([...byId.values()], followed) };
       } finally {
         pool.closeAll();
       }

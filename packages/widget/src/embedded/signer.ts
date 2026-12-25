@@ -40,7 +40,7 @@ import { allowsInVr, knownFamily } from "./family.js";
 import { deviceLabel, PAIRING_PAUSED, pairUrl } from "./pair.js";
 import { FROM_PHONE } from "./deviceGrant.js";
 import type { SignedWhat } from "../worker/protocol.js";
-import { createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
+import { carryFile, createVrHandler, isVrAsk, isVrDrawn, readWorldFile, VR_REFUSED, type VrAsk } from "./vrSigner.js";
 import { createConfirmGate, VR_LISTS, VR_PARTS } from "./vrWay.js";
 import { familyOf } from "./publicSuffix.js";
 import { APP_LIMITS, buyingOpenAt, describePermissions, isLocalAddress, knownAppName, limitClass, mayHold, prepareForApp, touchesMoney, whyAppRefuses, type AppPermissions } from "./permissions.js";
@@ -289,6 +289,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       drop(CLEARED_KEEP_MS);
       say(state());
     });
+    // Only for a person whose yes to this site's folder stands (own.open): for anybody else nothing is carried.
+    made.carryFiles(async (ask) => ((await own.open()) ? carryFile(ask) : null));
     made.onAgentsChanged(() => {
       if (headless === made && agentsHere()) say({ t: "agents-changed" });
     });
@@ -549,7 +551,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       beside.onmessage = (e: MessageEvent) => {
         // Only where this frame has taken something up already, or been asked: one that hasn't yet has nothing stale.
         if (!site || !remembering) return;
-        const news = e.data as { site?: unknown; account?: unknown } | null;
+        const news = e.data as { site?: unknown; account?: unknown; folder?: unknown } | null;
         // Who is signed in to BitLogin changed, in any world or on BitLogin's own page (docs/no-allow.md NA8): taken
         // up again, and the world told unasked. A grant kept for this site stays what it was.
         // In the same worker (2026-12-16): a panel or window may be mid-conversation with this frame, its Allow sealed to
@@ -557,6 +559,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         // And only once this frame's own payment is over: its change is kept by the account that paid (paymentGate.ts).
         if (news?.account === true) return void vrHandler.paymentsOver().then(() => again(true)).then(() => say(state()));
         if (news?.site !== site) return;
+        if (news.folder === false) return own.shut();
         void again().then(() => say(state()));
       };
     });

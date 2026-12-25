@@ -277,17 +277,17 @@ describe("a save that fails", () => {
 });
 
 describe("where the person's files are kept", () => {
-  it("is BitRelay where they chose no server, and nowhere at all where their list can't be read", async () => {
+  it("is nowhere where they have no server, and nowhere at all where their list can't be read", async () => {
     const a = account();
     const asked: string[] = [];
     const auth = a.deps.auth;
     a.deps.auth = (verb, at, sha256) => (asked.push(at), at === SUGGESTED_SERVER ? Promise.reject(new Error("not from a test")) : auth(verb, at, sha256));
     a.how.servers = [];
-    await refusal(save(a.forge, "x"));
-    expect(asked).toEqual([SUGGESTED_SERVER]);
+    expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "no-server" });
     a.how.servers = null;
     expect(await refusal(save(a.forge, "x"))).toMatchObject({ why: "unread" });
-    expect(asked).toEqual([SUGGESTED_SERVER]);
+    // BitRelay goes on an empty list with their Allow, on BitLogin's own page, and never by itself here.
+    expect(asked).toEqual([]);
     expect(server.requests).toEqual([]);
   });
 });

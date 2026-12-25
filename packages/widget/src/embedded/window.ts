@@ -23,7 +23,7 @@ import { worldSetNow, type FrameSaid } from "./worldSet.js";
 
 export { describePermissions, knownAppName, nameOfAddress, type AppPermissions, type PermissionWords };
 export { AGENT_COMMENT_SITES, AGENTS_WORDS, mayCommentToAgents } from "./agents.js";
-export { FOLDER_WORDS, mayHaveOwnFolder } from "./ownFolder.js";
+export { FOLDER_SERVER_LINE, FOLDER_UNREAD, FOLDER_WORDS, mayHaveOwnFolder } from "./ownFolder.js";
 export { declineFamily, standingFor, describeAllowed, familyDeclined, familyOffer, loadAllowed, recordAllowed, removeAllowed, saveAllowed, type AllowedSite } from "./allowed.js";
 export { familyDomain, familyOf, inFamily, knownFamily };
 export { askStorageAccess, askStorageHandle, grantedStorageHandle, storageAccessState } from "../storageAccess.js";

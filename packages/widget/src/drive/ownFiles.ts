@@ -206,7 +206,9 @@ export function createOwnFiles(deps: OwnDeps, site: string) {
     const makeWay = (at: string): Promise<void> =>
       freeUp(at, ask, async () => ((again) => ({ ok: again.state === "free" || (again.state === "unknown" && !again.says?.code), says: again.says ?? {} }))(await checkUpload(at, blob, deps.auth)));
     let server = "";
-    for (const one of chosen.length ? chosen : [SUGGESTED_SERVER]) {
+    // BitRelay goes on an empty list with the person's Allow alone. Emptied since, it isn't chosen for them here.
+    if (chosen.length === 0) throw new OwnRefusal("no-server");
+    for (const one of chosen) {
       const check = await checkUpload(one, blob, deps.auth);
       if (check.state === "unreachable") continue;
       if (check.state === "paid") throw new OwnRefusal("payment-needed");

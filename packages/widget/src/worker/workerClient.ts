@@ -1,4 +1,5 @@
 /** Main-thread proxy for the crypto Web Worker. Every method returns a Promise resolving to public data only. */
+import type { FileAnswer } from "../drive/fileDoor.js";
 import type { OwnPut, OwnStep } from "../drive/ownFiles.js";
 import { grantedStorageHandle, storageAccessOffered, type StorageHandle } from "../storageAccess.js";
 import type { WorldMore } from "../embedded/follows.js";
@@ -99,7 +100,7 @@ export interface Channel {
 
 /** The frame that asks a worker on BitLogin's own storage to let its session go and close (cryptoWorker.ts). */
 export { CLOSE_WORKER } from "./workerPort.js";
-import { CLOSE_WORKER } from "./workerPort.js";
+import { CLOSE_WORKER, FILE_CARRIED } from "./workerPort.js";
 import { KEEPER_FILE, KEEPER_GONE, KEEPER_PORT, LOCK_KEEPER_NAME } from "./lockKeeper.js";
 import { isSignInAddress } from "../embedded/permissions.js";
 import { PAGE_STORE, servePageStore, storeByPage } from "../storage/pageStore.js";
@@ -288,6 +289,8 @@ export class WorkerClient {
   /** The grant was taken back elsewhere, heard while the page was visible: the worker ended it. */
   onTakenBack: (() => void) | null = null;
   onAgentsChanged: (() => void) | null = null;
+  /** The signer frame's door to file servers, for a site's own folder. Nobody else sets one, and then nothing is sent. */
+  onFileAsk: ((ask: unknown) => Promise<FileAnswer | null>) | null = null;
   /** Saves of a site's own worlds under way, and who is told how far each has got. */
   private readonly ownSteps = new Map<string, (step: OwnStep) => void>();
   /** Locked in another frame, through the lock-keeper: locked here too. */
@@ -362,6 +365,12 @@ export class WorkerClient {
       }
       if (maybeNotification.notify === "agents-changed") {
         this.onAgentsChanged?.();
+        return;
+      }
+      if (maybeNotification.notify === "file-ask") {
+        const { id, ask } = maybeNotification as { id?: unknown; ask?: unknown };
+        const answered = (answer: FileAnswer | null) => channel.post({ t: FILE_CARRIED, id, answer });
+        void (this.onFileAsk?.(ask) ?? Promise.resolve(null)).then(answered, () => answered(null));
         return;
       }
       if (maybeNotification.notify === "own-step") {
@@ -680,8 +689,8 @@ export class WorkerClient {
   ownRemove(file: string) {
     return this.call("ownRemove", { file });
   }
-  siteYesSet(site: string, on: boolean, what?: "agents" | "files") {
-    return this.call("siteYesSet", { site, on, ...(what ? { what } : {}) });
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay = false) {
+    return this.call("siteYesSet", { site, on, ...(what ? { what } : {}), ...(bitrelay ? { bitrelay } : {}) });
   }
   sessionsRelayLoad() {
     return this.call("sessionsRelayLoad", {});
@@ -885,8 +894,8 @@ export class WorkerClient {
   blossomAuth(payload: WorkerActionMap["blossomAuth"][0]) {
     return this.call("blossomAuth", payload);
   }
-  blossomServers(ranked = false) {
-    return this.call("blossomServers", ranked ? { ranked: true } : {});
+  blossomServers(ranked = false, surely = false) {
+    return this.call("blossomServers", { ...(ranked ? { ranked } : {}), ...(surely ? { surely } : {}) });
   }
   ecashBegun(change: WorkerActionMap["ecashBegun"][0]) {
     return this.call("ecashBegun", change);

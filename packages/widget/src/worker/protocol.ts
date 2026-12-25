@@ -1,4 +1,5 @@
 /** Request/response envelope for the main-thread <-> crypto-worker RPC channel. */
+import type { FileAsk } from "../drive/fileDoor.js";
 import type { OwnPut, OwnRoom, OwnSaved, OwnStep, OwnVersion, OwnWhy } from "../drive/ownFiles.js";
 import type { OwnToday } from "../drive/ownPace.js";
 import type { NostrEvent, NostrTag } from "@bitlogin/core/nostr";
@@ -661,6 +662,8 @@ export interface OwnRefused {
 export type WorkerNotification =
   /** How far the save asked for as `put` has got. Says nothing else. */
   | { notify: "own-step"; put: string; step: OwnStep }
+  /** One request to a file server, for the signer frame to carry (drive/fileDoor.ts). Answered with FILE_CARRIED. */
+  | { notify: "file-ask"; id: string; ask: FileAsk }
   /** What a world was told of the person's agents, or of a comment it sent, has changed. Says nothing else. */
   | { notify: "agents-changed" }
   | { notify: "nip46-auth-url"; url: string }
@@ -909,7 +912,7 @@ export type WorkerActionMap = {
   ownRemove: [{ file: string }, { done: true } | OwnRefused];
   /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
   siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; /** The same for a folder of its own in their files. */ files: { site: string; on: boolean; at: number }[] }];
-  siteYesSet: [{ site: string; on: boolean; /** What for. Left out: comments to their agents. */ what?: "agents" | "files" }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true }];
+  siteYesSet: [{ site: string; on: boolean; /** What for. Left out: comments to their agents. */ what?: "agents" | "files"; /** The person read that BitRelay goes on their empty list of file servers with this. */ bitrelay?: boolean }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true; /** Why a folder wasn't allowed: they have no file server and weren't told of BitRelay, or their list couldn't be read. */ servers?: "none" | "unread" }];
   sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
   sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];
   driveLoad: [Record<string, never>, DriveState];
@@ -920,7 +923,8 @@ export type WorkerActionMap = {
   blossomAuth: [{ verb: "upload" | "delete" | "get"; server: string; sha256: string }, { token: string }];
   /** The account's own server list (BUD-03), and the servers people use, the user's follows first. */
   /** `ranked`: also the servers people use, for the screen where one is chosen. Without it, the account's own list alone. */
-  blossomServers: [{ ranked?: boolean }, { mine: string[]; ranked: RankedServer[] }];
+  /** `sure`: they have servers, or every relay asked answered and none holds one. */
+  blossomServers: [{ ranked?: boolean; /** Every relay is asked, also one just now silent. */ surely?: boolean }, { mine: string[]; ranked: RankedServer[]; sure: boolean }];
   blossomSetServers: [{ servers: string[] }, { mine: string[] }];
   /** Whom a tip is for: the name and lightning address in that account's own signed profile. */
   payProfile: [{ pubkey: string }, { name: string; /** From their signed profile, where it names one. Shown as an image only. */ picture?: string; address: string; answered: boolean }];

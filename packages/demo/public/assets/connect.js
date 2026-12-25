@@ -61,6 +61,8 @@ import {
   paymentBegins,
   storageAccessState,
   AGENTS_WORDS,
+  FOLDER_SERVER_LINE,
+  FOLDER_UNREAD,
   FOLDER_WORDS
 } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
@@ -602,16 +604,21 @@ const MORE_WORDS = { follows: "change who I follow", messages: "send and read my
  * on any device, as this browser knows it; not with the lock on; and not for a session that was itself handed over,
  * which can't keep a yes. `of`: whose it was looked up for.
  */
-const folder = { of: "", shown: false };
+const folder = { of: "", shown: false, bitrelay: false };
 const FOLDER_LOOK_MS = 1500;
+/** Longer, and only where the line is shown: whether they have a file server is read from their relays. */
+const SERVERS_LOOK_MS = 3000;
+/** "none": their list of file servers was read and is empty. "unread": it couldn't be read. "": they have some. */
+const lookForServers = (session) => session.drive.servers(false, true).then(({ mine, sure }) => (mine.length ? "" : sure ? "none" : "unread"), () => "unread");
 /** The site's sign-in waits this long for the yes to be kept, so its first look finds it, then goes on without. */
 const FOLDER_KEEP_MS = 3000;
 const lookForFolder = async () => {
   const [site, of] = [found.site, who.pubkey];
   const known = prepare().then((session) => session.siteYesList(true)).then((list) => list.files.some((f) => f.site === site && f.on));
   const on = await Promise.race([known.catch(() => true), new Promise((done) => setTimeout(() => done(true), FOLDER_LOOK_MS))]);
+  const servers = on ? "" : await Promise.race([prepare().then(lookForServers).catch(() => "unread"), new Promise((done) => setTimeout(() => done("unread"), SERVERS_LOOK_MS))]);
   if (found?.site !== site || who?.pubkey !== of || finished) return;
-  Object.assign(folder, { of, shown: !on });
+  Object.assign(folder, { of, shown: !on, bitrelay: servers === "none" });
   ask();
 };
 const familyShown = () => !lockOn && (familyAsked || (!!offer && $("remember").checked));
@@ -1010,6 +1017,8 @@ const askStanding = (what) => {
   $("confirm-who").textContent = who.name || "An account with no name";
   $("confirm-who-key").textContent = who.npub;
   $("confirm-warning").textContent = words.small;
+  $("confirm-server").textContent = FOLDER_SERVER_LINE;
+  $("confirm-server").hidden = true;
   fill("confirm-lines", []);
   $("confirm-what").hidden = true;
   $("confirm-who-label").textContent = "Your account";
@@ -1021,7 +1030,21 @@ const askStanding = (what) => {
   $("confirm").hidden = false;
   askedAt = performance.now();
   showHeld(askedAt, $("confirm-yes"));
-  void prepare().catch(() => {});
+  // The line about BitRelay is there before Allow counts, and the short wait starts again with it.
+  const tellServers = (servers) => {
+    if (found !== question || finished) return;
+    if (servers === "none" && $("confirm-server").hidden) {
+      $("confirm-server").hidden = false;
+      askedAt = performance.now();
+      showHeld(askedAt, $("confirm-yes"));
+    }
+    $("confirm-yes").disabled = false;
+    status(servers === "unread" ? FOLDER_UNREAD : "");
+  };
+  if (what === "files") {
+    $("confirm-yes").disabled = true;
+    void prepare().then(lookForServers).catch(() => "unread").then(tellServers);
+  } else void prepare().catch(() => {});
   $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = async () => {
     if (performance.now() - askedAt < TOO_SOON_MS) return;
@@ -1030,9 +1053,10 @@ const askStanding = (what) => {
     const session = await prepare().catch(() => null);
     // Their relay list first, for a moment: the yes goes to their own relays too, where a headset reads.
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
-    const kept = await session?.siteYesSet(question.site, true, what).catch(() => null);
+    const kept = await session?.siteYesSet(question.site, true, what, !$("confirm-server").hidden).catch(() => null);
     endWorker(session);
     if (kept?.ok) return void answered({ confirmed: true }, "Done. You can take it back in your sites list.");
+    if (kept?.servers) return tellServers(kept.servers);
     // The question stays open: nothing was allowed, and another press tries again.
     $("confirm-yes").disabled = false;
     status(kept?.unsure ? "Your relays haven't confirmed it, so it may or may not count. Try again." : "Your relays didn't take it, so nothing was allowed. Try again.");
@@ -1603,6 +1627,8 @@ const ask = () => {
   $("own-folder").hidden = !folder.shown;
   $("own-folder-line").textContent = FOLDER_WORDS.line;
   $("own-folder-small").textContent = FOLDER_WORDS.small;
+  $("own-folder-server").textContent = FOLDER_SERVER_LINE;
+  $("own-folder-server").hidden = !folder.bitrelay;
   $("site").textContent = found.site;
   $("ask").querySelector("details").open = false;
   // It asked for more than it may have here: said plainly, so the smaller question is not mistaken for all of it.
@@ -2218,7 +2244,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     const bought = boughtHere(session);
     // The line on the card, kept with the account beside the sign-in and never in its way: said at the end only where
     // it didn't work.
-    const kept = found.own && folder.shown ? session.siteYesSet(found.site, true, "files").catch(() => ({ ok: false, unsure: true })) : Promise.resolve({ ok: true });
+    const kept = found.own && folder.shown ? session.siteYesSet(found.site, true, "files", folder.bitrelay).catch(() => ({ ok: false, unsure: true })) : Promise.resolve({ ok: true });
     await Promise.race([kept, new Promise((done) => setTimeout(done, FOLDER_KEEP_MS))]);
     const ok = await found.grant(session, who.name, asked, asFamily, withMore);
     $("ask").hidden = true;
@@ -2226,7 +2252,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
     await handOverBought(bought);
     const folderKept = await Promise.race([kept, new Promise((done) => setTimeout(() => done({ ok: false, unsure: true }), 9000))]);
-    const folderSaid = folderKept.ok ? "" : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
+    const folderSaid = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
     const at = Math.floor(Date.now() / 1000);
     // The site's own frame has said whether it could keep it: where this browser gave it nothing to keep it in, it is

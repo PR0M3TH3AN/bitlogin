@@ -110,6 +110,14 @@ export function createOwnFrame(o: {
     look(): void {
       if (o.who() && !reading && (held?.of !== o.who() || Date.now() - held.readAt > LOOK_MS)) void read(false);
     },
+    /** Taken back on BitLogin's page in this browser: shut now, then read from the relays. */
+    shut(): void {
+      if (held) held = { ...held, on: false, readAt: Date.now() };
+      o.tell();
+      void read(true);
+    },
+    /** Whether a file request may go out now: a person here, whose yes stands. */
+    open: async (): Promise<boolean> => (o.who() ? on() || (await read(false)) : false),
     /** After BitLogin's page answered: read from the relays, never taken from the page's word. */
     again: (): Promise<boolean> => read(true),
     async asked(ask: OwnRequest): Promise<void> {
