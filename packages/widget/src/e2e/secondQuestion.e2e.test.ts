@@ -406,13 +406,68 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         await page.waitForFunction(() => (window as any).isReady && (window as any).client.state().signedIn, null, { timeout: 60_000 });
         const answers = await slowly(context);
         await page.evaluate((buy) => { (window as any).next = { buy }; }, lamp.coordinate);
+        // Probe: the style file that hides Pay's foot comes late, as it can on a busy machine.
+        if (process.env.PROBE_SLOW_CSS) await context.route("**/assets/approval.css", async (route) => { await new Promise((done) => setTimeout(done, 700)); await route.continue(); });
         const [win] = await Promise.all([context.waitForEvent("page"), page.click("#buy")]);
-        await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+        // The mend: the question itself, not the empty button that stands in the page until its style has loaded.
+        if (process.env.PROBE_MEND) await win.locator("#shop-yes", { hasText: "Pay 50 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+        else await win.locator("#shop-yes").waitFor({ state: "visible", timeout: 60_000 });
+        console.log("PROBE seen", JSON.stringify(await win.evaluate(() => [Math.round(performance.now()), document.getElementById("shop-yes")!.textContent, document.getElementById("shop-yes")!.dataset.held ?? null, document.styleSheets.length])));
         await win.waitForTimeout(1300);
+        // 311's one line of style: the same window with that rule as it was before, box for box (probe).
+        const styled = await win.evaluate(() => {
+          const boxes = () => JSON.stringify([...document.querySelectorAll("body *")].map((n) => { const b = n.getBoundingClientRect(); return [b.top, b.height, b.left, b.width]; }));
+          for (const sheet of document.styleSheets) {
+            const at = [...sheet.cssRules].findIndex((rule) => (rule as CSSStyleRule).selectorText === ".connect .approval ul.connect-warning");
+            if (at < 0) continue;
+            const now = boxes(), text = sheet.cssRules[at]!.cssText;
+            sheet.deleteRule(at);
+            sheet.insertRule(text.replace(".connect .approval", ".approval"), at);
+            const before = boxes();
+            sheet.deleteRule(at);
+            sheet.insertRule(text, at);
+            return { found: true, same: now === before, sameAgain: boxes() === now, elements: document.querySelectorAll("body *").length, lists: [...document.querySelectorAll<HTMLElement>("ul.connect-warning")].map((u) => u.offsetHeight) };
+          }
+          return { found: false };
+        });
+        /** Every signer frame there is, whether it sleeps and what it holds; and how many the site's page has. */
+        const frames = async () => ({
+          inPage: await page.evaluate(() => [...document.querySelectorAll("iframe")].map((f) => f.src)).catch(String),
+          all: await Promise.all(page.frames().filter((f) => f.url().includes("/signer/")).map((f) => f.evaluate(() => ({ asleep: (window as any).asleep === true, held: ((window as any).held ?? []).map((h: any) => h.data?.t ?? typeof h.data) })).catch(String)))
+        });
+        const report: Record<string, unknown> = { styled, framesBefore: await frames() };
+        const tell = async (how: string) => {
+          report.framesAtEnd = await frames();
+          report.paid = mint.paid.length;
+          report.melts = mint.requests.filter((q) => /melt/u.test(q));
+          report.window = await win.evaluate(() => [Math.round(performance.now()), ...(window as any).said]).catch(String);
+          console.log(`PROBE ${how} ${JSON.stringify(report)}`);
+        };
         const wake = await sleeper(page);
+        report.framesAsleep = await frames();
+        // What the window says from the press on, and when, by its own clock (probe).
+        await win.evaluate(() => {
+          const w = window as any;
+          const el = (id: string) => document.getElementById(id)!;
+          const look = () => {
+            const box = (id: string) => { const b = el(id).getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; };
+            const now = { short: el("shop-short").hidden ? "" : el("shop-short").textContent, yes: [el("shop-yes").hidden, (el("shop-yes") as HTMLButtonElement).disabled, el("shop-yes").dataset.held ?? null, el("shop-yes").textContent], working: el("shop-working").textContent, error: el("shop-error").hidden ? "" : el("shop-error").textContent, foot: el("shop-foot").className, size: [innerWidth, innerHeight], view: [...document.querySelectorAll<HTMLElement>("[data-shop]")].filter((v) => !v.hidden).map((v) => v.dataset.shop), shop: el("shop").hidden, total: box("shop-total"), what: box("shop-what"), payee: box("shop-payee"), payer: box("shop-payer") };
+            const text = JSON.stringify(now);
+            if (text !== w.lastSaid) (w.said ??= []).push([Math.round(performance.now()), (w.lastSaid = text)]);
+          };
+          el("shop-yes").addEventListener("click", (e) => (w.said ??= []).push([Math.round(performance.now()), `press trusted ${e.isTrusted}`]), true);
+          look();
+          setInterval(look, 100);
+        });
         await win.locator("#shop-yes").click();
+        report.framesAfterPress = await frames();
+        report.paidAfterPress = mint.paid.length;
         // "Just now": of a purchase begun before, a part may be paid already (2026-12-23).
-        await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid just now." }).waitFor({ state: "visible", timeout: 30_000 });
+        await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid just now." }).waitFor({ state: "visible", timeout: 30_000 }).catch(async (err) => {
+          await tell("RED");
+          throw new Error(`Probe: ${JSON.stringify(report, null, 1)}`, { cause: err });
+        });
+        await tell("green");
         expect(mint.paid).toEqual([]);
         await wake();
         await win.locator("#shop-yes").click();
