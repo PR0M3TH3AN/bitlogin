@@ -3763,7 +3763,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "create-name":
         return `
-          ${this.renderScreenHead(this.guestFamily || this.pairedGuest ? "Secure this account" : this.importKey ? "Set up your login" : "Create your BitLogin")}
+          ${this.renderScreenHead(this.guestFamily || this.pairedGuest ? "Make this your account" : this.importKey ? "Set up your login" : "Create your BitLogin")}
           <p class="sub">${
             this.importKey
               ? "Choose a login name for your imported identity. It's a convenience, not a secret."
@@ -3804,7 +3804,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "confirm-phrase":
         return `
-          <h2>Save your recovery phrase</h2>
+          <h2>Save your 12 words</h2>
           ${this.phraseAgain ? `<div class="notice warn" role="status" data-words-first>Save your 12 words first. If you lose your ${this.phraseOfPasskey ? "passkey" : "password"}, they're the only way back in.</div>` : ""}
           <p class="sub">These 12 words can recover your identity if you forget your password or lose all your devices. We cannot recover these words for you.</p>
           <p class="small">${
@@ -3826,8 +3826,8 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "verify-phrase":
         return `
-          <h2>Verify your recovery phrase</h2>
-          <p class="sub">Your phrase is hidden now so you can confirm you actually saved it. Enter the requested words below.</p>
+          <h2>Check your 12 words</h2>
+          <p class="sub">They're hidden now, so you can check that you saved them. Type the ones asked for below.</p>
           ${this.renderError()}
           <form data-form="verify-phrase">
             ${this.confirmSlots

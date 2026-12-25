@@ -75,7 +75,7 @@ export const PANEL_FRAMED_BY: readonly string[] = [...PANEL_CLIENTS, ...PANEL_BU
 /** What the panel is opened for. */
 /**
  * "ask": a world asked something. "switch": the account chooser, for a world. "account": the account pages.
- * "secure": straight to "Secure this account", where this browser keeps a guest account for the client's family
+ * "secure": straight to "Make this your account", where this browser keeps a guest account for the client's family
  * (docs/guest-accounts.md G6), and otherwise the account pages.
  * "files", "wallet" and "library": straight to the person's file browser, their ecash wallet, or what they have
  * bought, with no world.

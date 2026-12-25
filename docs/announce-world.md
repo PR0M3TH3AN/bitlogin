@@ -82,7 +82,7 @@ published for a guest.
 
 1. **Nothing is ever signed with a guest key.** A guest's Publish press opens the choice in the same
    panel (the "BitLogin asks" card in VR, docs/vr-sign-in.md):
-   - **"Secure this account"** (G6, G6a; Create using Phone in a headset);
+   - **"Make this your account"** (G6, G6a; Create using Phone in a headset);
    - **"Sign in"**, to an account the person already has.
 
    The words: "Publishing a world needs an account. Secure this one and keep everything it has, or sign in." Both
@@ -111,7 +111,7 @@ and no VR way choice are needed. The same rules apply as for that card:
 - a press sooner than 0.9 s after the card is refused, and the card is sent again;
 - `ASK_LIMITS`.
 
-The card carries none of VS3's secrets. A guest's "Secure this account" goes through Create using Phone, since
+The card carries none of VS3's secrets. A guest's "Make this your account" goes through Create using Phone, since
 nothing can be typed safely in VR.
 
 ## Answers to the orchestrator
@@ -122,7 +122,7 @@ nothing can be typed safely in VR.
   signed-in key, the route must be at the asking origin, and a world at another site is never replaced. The confirm
   says new or update.
 - **A guest key:** never publishes. Decided by the owner: publishing needs a login. A guest is refused
-  (`why: "login"`) and offered "Secure this account" or "Sign in" in the same panel and in VR. Securing keeps the same
+  (`why: "login"`) and offered "Make this your account" or "Sign in" in the same panel and in VR. Securing keeps the same
   key, and the publish carries on from where it was, at the account's own press.
 
 ## Tests, when built (stand-in relays only)

@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A guest is told in one line, and "Make this your account"
+
+- The guest's line and its button say the same in the panel and in the sign-in window: "Make this your account", in place
+  of "Secure this account". The step at sign-up is called "Save your 12 words".
+
 ## Unreleased · A new account's 12 words stay until they are saved
 
 - The step that shows a new account's 12 words is part of the sign-in until it is finished: opened again, BitLogin goes

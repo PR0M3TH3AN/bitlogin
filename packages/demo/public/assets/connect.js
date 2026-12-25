@@ -2037,11 +2037,11 @@ const showAccount = () => {
 /**
  * A guest (docs/guest-accounts.md G8): where nobody is signed in here, and this browser keeps a guest account for
  * the client's family, the panel says so, says how long a guest lasts in this browser, and offers to secure it.
- * Only in the panel, for a client in a family BitLogin knows. In Brave, which forgets a framed site's storage when
- * it closes, that is said always: a page can tell it is Brave, not whether its shields are up for this site.
+ * Only in the panel, for a client in a family BitLogin knows. One line for every browser: which of them forget a framed
+ * site's storage, and when, a page can't tell for sure (docs/guest-accounts.md G2).
  */
 let wantedOwn = "";
-/** Opened on "Secure this account" (the "secure" mode): the guest line stands aside, as its button already did its part. */
+/** Opened on "Make this your account" (the "secure" mode): the guest line stands aside, as its button already did its part. */
 let securingGuest = false;
 const showGuest = async () => {
   $("guest").hidden = true;
@@ -2050,10 +2050,6 @@ const showGuest = async () => {
   if (who || !family || !knownFamily(family)) return;
   const kept = await (await theWorker()).guestStatus(family).catch(() => null);
   if (!kept || who) return;
-  const brave = typeof navigator.brave?.isBrave === "function";
-  $("guest-keep").textContent = brave
-    ? "This browser forgets guests when it closes. Secure this account to keep it."
-    : "This account lives in this browser only. Clearing this site's data loses it.";
   // The wallet, Files and purchases are for a secured account: nothing of value lives in a guest's browser alone.
   $("guest-first").hidden = !["wallet", "files", "library"].includes(wantedOwn);
   $("guest-secure").onclick = () => {

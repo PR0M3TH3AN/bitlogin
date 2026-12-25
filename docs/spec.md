@@ -175,7 +175,7 @@ The client generates the credential. The alpha does not accept user-invented pas
 After account creation, the client displays:
 
 ```text
-Save your recovery phrase
+Save your 12 words
 
 These 12 words can recover your identity if you forget
 your password or lose all of your devices.
