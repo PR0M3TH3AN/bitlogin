@@ -6,6 +6,29 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Files inside BitBrowser's menu
+
+- `/connect/?in=menu#files` lays the Files page out for BitBrowser's menu. The address allows nothing more than the page
+  does without it. BitLogin's own page only: nothing to re-vendor.
+- A page of BitLogin's that is hidden is no longer loaded anew by a new release while a payment or a file is on its way.
+
+## Unreleased · A world can keep its saves in a folder of its own in the person's files
+
+- A world on BitLogin's list (the Forge, `https://forge.bitblocks.network`, alone) can save its worlds as files of the person's, on
+  their own file server, and open them again on another device. It is given back only files it made. BitLogin sends each one,
+  reads it back, lists it, and only then lets an older one make room.
+- Asked once, on BitLogin's own page or in the phone's one Allow, and kept with the account. Taken back on Sites you allowed.
+- Somebody with no file server on their list reads that BitRelay keeps their files. It goes on the list with their Allow.
+- A pairing offer carries `own: true` where the world asks for it. Older pages leave it unread.
+- `/connect/#files-largest` opens Files with every file in one list, the largest first.
+- The messages are in docs/own-files.md. A site not on the list has nothing to change.
+
+## Unreleased · A record of sats being added is opened like the wallet's others
+
+- BitLogin asks each time before a site may open a record of sats being added (kind 7374), as it does for the wallet's other
+  records. An application whose Allow names that kind reads it there, and the Allow now says so in words.
+- "Add sats" says that the sats arrive in the browser the invoice was made in.
+
 ## Unreleased · A question asked too often says so
 
 - A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and

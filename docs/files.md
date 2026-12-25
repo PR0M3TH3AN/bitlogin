@@ -220,3 +220,32 @@ original port before closure. A hidden, busy or checking view, a site
 request, a move or copy in progress, and a confirmation have no Files
 choices. Only text labels cross the port. No identity, internal IDs, keys,
 links or file bytes are included.
+
+## Inside BitBrowser
+
+BitBrowser shows Files as a part of its own menu, not in a tab (the owner, 2026-12-23). It opens this page at
+`https://bitlogin.network/connect/?in=menu#files`.
+
+- **The address changes the layout only.** `assets/in-menu.js` marks the page before it is first drawn: no site header,
+  the folders beside the list, the actions on top, and BitBrowser's colours and sizes (`assets/in-menu.css`). It is the
+  same page, with the same worker, limits and questions. Any page may link to this address, so nothing may ever be
+  allowed or left unasked because of it. `menuPage.test.ts` lists every place that reads the mark.
+- It counts only at the top, and only where no page opened it. It is not known on `/connect/panel/`.
+- **Sizes** are BitBrowser's own units, taken from the page's width: 1104 of them, however many pixels there are.
+- **Back** goes out of one folder or form at a time. Each is an entry in the history, at the same address, holding a
+  folder's id and no name. A form left by Back was answered "no". While something is being saved, Back waits.
+- **Signing in and unlocking** happen on the same page, and Files is next.
+
+BitBrowser hides the page when its menu closes, and asks it `agents-holds/1` before it closes it. The answer is one word
+(`assets/holds.js`):
+
+| Answer | Meaning |
+|---|---|
+| `paying` | money may be on its way |
+| `sending` | a file, or a change to the files, is being fetched or saved |
+| `words` | something is typed in a form of Files and not saved |
+| nothing | closing it loses nothing |
+
+Never an amount, a name or a file. A half-typed password or PIN is not told. A new release of BitLogin loads a hidden
+page anew only when the answer is nothing, or after two hours out of sight. For `paying` it always waits: a payment is
+over five minutes after its press at the latest.

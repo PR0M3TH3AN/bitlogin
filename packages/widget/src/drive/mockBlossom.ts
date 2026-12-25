@@ -21,6 +21,14 @@ export interface MockBlossom {
   closed: boolean;
   /** Take pictures and video only, as many public servers do. */
   mediaOnly: boolean;
+  /** How much it keeps in all and how many uploads a day it takes, said the way BitRelay says it. */
+  room: number | null;
+  daily: number | null;
+  uploads: number;
+  /** Still taking or removing this same file: `ask` at the question, `send` at the upload itself, the way BitRelay says it. */
+  busy: "ask" | "send" | null;
+  /** Takes a request of these kinds and never answers it. */
+  mute: string[];
   requests: string[];
   /** The host name it stands in for, where a test routes another address to it: what a permission note must name. */
   answersAs: string;
@@ -28,7 +36,7 @@ export interface MockBlossom {
 }
 
 export async function startMockBlossom(): Promise<MockBlossom> {
-  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, requests: [], answersAs: "", close: () =>
+  const self: MockBlossom = { url: "", blobs: new Map(), price: null, maxBytes: 10_000_000, lie: false, closed: false, mediaOnly: false, room: null, daily: null, uploads: 0, busy: null, mute: [], requests: [], answersAs: "", close: () =>
       new Promise((resolve) => {
         // Every connection cut first: one a page holds open would otherwise hold close() forever.
         server.closeAllConnections();
@@ -60,11 +68,12 @@ export async function startMockBlossom(): Promise<MockBlossom> {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,PUT,DELETE,OPTIONS", "access-control-expose-headers": "X-Reason, X-Lightning, X-Cashu" };
+      const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,HEAD,PUT,DELETE,OPTIONS", "access-control-expose-headers": "X-Reason, X-Reason-Code, X-Room, X-Uploads-Today, X-File-Limit, Retry-After, X-Lightning, X-Cashu" };
       const say = (status: number, headers: Record<string, string> = {}, body: string | Buffer = "") => res.writeHead(status, { ...cors, ...headers }).end(req.method === "HEAD" ? undefined : body);
       const path = new URL(req.url ?? "/", "http://x").pathname;
       self.requests.push(`${req.method} ${path}`);
       if (req.method === "OPTIONS") return say(204);
+      if (self.mute.includes(req.method ?? "")) return;
       const body = Buffer.concat(chunks);
 
       if (path === "/upload" && (req.method === "PUT" || req.method === "HEAD")) {
@@ -77,17 +86,23 @@ export async function startMockBlossom(): Promise<MockBlossom> {
         if (self.closed) return say(403, { "x-reason": "members only" });
         const kind = String(head ? (req.headers["x-content-type"] ?? "") : (req.headers["content-type"] ?? ""));
         if (self.mediaOnly && !/^(image|video)\//u.test(kind)) return say(415, { "x-reason": `unsupported content type: ${kind}` });
+        if (self.busy === (head ? "ask" : "send")) return say(head ? 409 : 503, { "x-reason": "still arriving", "x-reason-code": "busy", "retry-after": "60" });
+        const used = [...self.blobs.values()].reduce((n, blob) => n + blob.bytes.length, 0);
+        const room = (plus: number): Record<string, string> => (self.room === null ? {} : { "x-room": `used=${used + plus};of=${self.room}` });
+        if (self.room !== null && !self.blobs.has(sha256) && used + size > self.room) return say(413, { "x-reason": "storage full", "x-reason-code": "room-full", ...room(0), ...(self.daily === null ? {} : { "x-uploads-today": `used=${self.uploads};of=${self.daily}` }) });
+        if (self.daily !== null && self.uploads >= self.daily) return say(429, { "x-reason": "daily limit", "x-reason-code": "daily-key", "x-uploads-today": `used=${self.uploads};of=${self.daily}`, "retry-after": "3600" });
         if (size > self.maxBytes) return say(413, { "x-reason": `File too large. Max allowed size is ${self.maxBytes} bytes.` });
         if (self.price && req.headers["x-lightning"] !== self.price.proof) {
           // A HEAD is for finding out only: it is never answered with a paid upload (BUD-07).
           if (!head && req.headers["x-lightning"]) return say(400, { "x-reason": "invalid payment proof" });
           return say(402, { "x-lightning": self.price.invoice, "x-reason": "payment required" });
         }
-        if (head) return say(200);
+        if (head) return say(200, room(0));
+        self.uploads++;
         const existed = self.blobs.has(sha256);
         const type = String(req.headers["content-type"] ?? "application/octet-stream");
         if (!existed) self.blobs.set(sha256, { bytes: body, type, owner: who.pubkey });
-        return say(existed ? 200 : 201, { "content-type": "application/json" }, JSON.stringify({ url: `${self.url}/${sha256}`, sha256, size: body.length, type, uploaded: Math.floor(Date.now() / 1000) }));
+        return say(existed ? 200 : 201, { "content-type": "application/json", ...room(existed ? 0 : body.length) }, JSON.stringify({ url: `${self.url}/${sha256}`, sha256, size: body.length, type, uploaded: Math.floor(Date.now() / 1000) }));
       }
 
       const match = /^\/([0-9a-f]{64})(\.[a-z0-9]+)?$/u.exec(path);

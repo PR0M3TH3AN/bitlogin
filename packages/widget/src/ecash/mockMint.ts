@@ -86,6 +86,8 @@ export interface MockMintOptions {
   olderIds?: boolean;
   /** Ids it lists besides its own, inactive, with no keys to show. */
   alsoLists?: string[];
+  /** How long its invoices for adding sats are. Short by default; a real mint's are mostly 250 to 400 characters. */
+  invoiceChars?: number;
 }
 
 export async function startMockMint(options: MockMintOptions = {}): Promise<MockMint> {
@@ -103,6 +105,11 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     const key = keysets.find((k) => k.id === keysetId)?.privKeys[String(amount)];
     if (!key) throw new Error(`no key for ${amount}`);
     return key;
+  };
+  /** Nobody can pay these, long or short: they're no invoices, only as long as one. */
+  const longer = (invoice: string): string => {
+    while (invoice.length < (options.invoiceChars ?? 0)) invoice += rand(16).replace(/1/gu, "q");
+    return options.invoiceChars ? invoice.slice(0, options.invoiceChars) : invoice;
   };
   let swaps = 0;
   let signatures = 0;
@@ -222,7 +229,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
     if (method === "GET" && asked) return { keysets: [{ ...listed(asked), keys: asked.pub }] };
     if (method === "POST" && path === "/v1/mint/quote/bolt11") {
       const quote = rand();
-      funding.set(quote, { amount: Number(body.amount), state: "UNPAID", request: `lnbc${Number(body.amount) * 10}n1fund${rand(12).replace(/1/gu, "q")}` });
+      funding.set(quote, { amount: Number(body.amount), state: "UNPAID", request: longer(`lnbc${Number(body.amount) * 10}n1fund${rand(12).replace(/1/gu, "q")}`) });
       return { quote, ...funding.get(quote), unit: "sat", expiry: Math.floor(Date.now() / 1000) + 600 };
     }
     if (method === "GET" && path.startsWith("/v1/mint/quote/bolt11/")) {

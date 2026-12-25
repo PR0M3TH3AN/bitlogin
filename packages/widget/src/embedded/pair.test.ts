@@ -83,6 +83,12 @@ describe("a pairing code", () => {
     expect(withSet({ to: "dd".repeat(32), create: true })).toMatchObject({ create: true, wants: expect.anything() });
     expect(withSet({ create: true })?.wants).toBeUndefined();
     expect(withSet({})?.wants).toBeUndefined();
+    // A folder of its own in the person's files: carried for a site that may have one, and for no other.
+    const folder = (site: string, extra: Record<string, unknown>) => readOffer({ ...offer({ content: JSON.stringify({ device: "Meta Quest Browser", salt: SALT, hint: "7f", ...extra }) }), tags: offer({}).tags.map((t: string[]) => (t[0] === "nswp:origin" ? ["nswp:origin", site] : t)) }, now);
+    expect(folder("https://forge.bitblocks.network", { to: "dd".repeat(32), own: true })?.own).toBe(true);
+    expect(folder("https://forge.bitblocks.network", { to: "dd".repeat(32) })?.own).toBeUndefined();
+    expect(folder("https://forge.bitblocks.network", { own: true })?.own).toBeUndefined();
+    expect(folder("https://portal.bitblocks.network", { to: "dd".repeat(32), own: true })?.own).toBeUndefined();
     // An offer that lasts more than five minutes is not one.
     expect(readOffer(offer({ tags: [["nswp:pair", TAG], ["nswp:origin", SITE], ["expiration", String(now + 3600)]] }), now)).toBeNull();
   });

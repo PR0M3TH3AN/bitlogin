@@ -36,6 +36,25 @@ export function underSource(source: string, path: string): boolean {
   if (except.some((name) => !/^[a-z0-9-]+\/$/u.test(name))) throw new Error(`A header rule of a shape not read here: ${source}`);
   return !except.some((name) => path.slice(prefix.length).startsWith(name));
 }
+/**
+ * The Content-Security-Policy as well, for a test that shows what each page may reach. Two things are added, for the
+ * stand-ins on this machine: where the live rule allows `wss:`, relays here; and where it allows every `https:` address, servers
+ * here. So what the live rule turns down is turned down here too. `upgrade-insecure-requests` is left out: nothing here is https.
+ */
+export function livePolicy(pathname: string): string {
+  let policy = "";
+  for (const rule of rules) if (underSource(rule.source, pathname)) policy = rule.headers.find((h) => h.key === "Content-Security-Policy")?.value ?? policy;
+  return policy
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part !== "upgrade-insecure-requests")
+    .map((part) => {
+      if (!part.startsWith("connect-src ")) return part;
+      const words = part.split(" ");
+      return [...words, ...(words.includes("wss:") ? ["ws://127.0.0.1:*"] : []), ...(words.includes("https:") ? ["http://127.0.0.1:*"] : [])].join(" ");
+    })
+    .join("; ");
+}
 const rules = vercel.headers.map((rule) => ({ source: rule.source, headers: rule.headers }));
 
 /** As Vercel applies them: every rule whose source matches the path, later ones winning. */

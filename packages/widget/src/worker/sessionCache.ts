@@ -52,6 +52,8 @@ export interface CachedSessionData {
   /** The capsule's hint that the recovery phrase alone rebuilds this identity
    *  (spec §12.1). Absent in cache entries written before the field existed. */
   everydayKeyDerived?: boolean;
+  /** When this account was made in this browser, in unix seconds. Absent for one signed in to or brought in. */
+  madeAt?: number;
   /** The recovery phrase of an account made here, until the person has said they saved it. */
   unsavedWords?: UnsavedWords;
 }
@@ -65,6 +67,8 @@ interface PlainSession {
   connectionVaultRootHex?: string;
   vaultEnabled?: boolean;
   everydayKeyDerived?: boolean;
+  /** When this account was made in this browser, in unix seconds. Absent for one signed in to or brought in. */
+  madeAt?: number;
   /** The recovery phrase of an account made here, until the person has said they saved it. */
   unsavedWords?: UnsavedWords;
 }
@@ -158,6 +162,7 @@ export async function saveCachedSession(store: SessionStore, data: CachedSession
       : {}),
     ...(data.vaultEnabled !== undefined ? { vaultEnabled: data.vaultEnabled } : {}),
     ...(data.everydayKeyDerived !== undefined ? { everydayKeyDerived: data.everydayKeyDerived } : {}),
+    ...(data.madeAt ? { madeAt: data.madeAt } : {}),
     ...(data.unsavedWords ? { unsavedWords: data.unsavedWords } : {})
   };
   // Best-effort: a full disk or a browser blocking IndexedDB (some private-
@@ -259,6 +264,7 @@ export async function loadCachedSession(store: SessionStore, lockKey?: Uint8Arra
         : {}),
       ...(typeof parsed.vaultEnabled === "boolean" ? { vaultEnabled: parsed.vaultEnabled } : {}),
       ...(typeof parsed.everydayKeyDerived === "boolean" ? { everydayKeyDerived: parsed.everydayKeyDerived } : {}),
+      ...(typeof parsed.madeAt === "number" ? { madeAt: parsed.madeAt } : {}),
       ...(readUnsavedWords(parsed.unsavedWords) ? { unsavedWords: readUnsavedWords(parsed.unsavedWords)! } : {})
     };
   } catch (error) {

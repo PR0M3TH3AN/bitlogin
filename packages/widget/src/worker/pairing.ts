@@ -176,6 +176,8 @@ export async function startHeadsetPairing(opts: {
   create?: boolean;
   /** Way 1: what the world's application asks for, for the phone to show and allow in its one Allow. Already read. */
   wants?: AppPermissions;
+  /** Way 1: the world asks for a folder of its own in the person's files. Said on the phone, in the same Allow. */
+  own?: boolean;
   /**
    * The whole account (W1): this page's own worker's one-time key, and this page's address. With `to`, the phone sends
    * both the world's grant and the account; without, the account alone (BitLogin's own account page).
@@ -239,7 +241,7 @@ export async function startHeadsetPairing(opts: {
       if (status !== "waiting") return;
       const content = signer.nip44Encrypt(
         opts.qr.phoneKey,
-        JSON.stringify({ s: opts.qr.secret, site: opts.site, device: opts.device, ...(opts.to ? { to: opts.to } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.account ? { account: opts.account.key, page: opts.account.page } : {}) })
+        JSON.stringify({ s: opts.qr.secret, site: opts.site, device: opts.device, ...(opts.to ? { to: opts.to } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.own && opts.to ? { own: true } : {}), ...(opts.account ? { account: opts.account.key, page: opts.account.page } : {}) })
       );
       void pool.publishAll(signer.signEvent({ kind: PAIR_KIND, created_at: now(), tags: [[QR_TAG, qrTagged], ["expiration", String(expires)]], content }), 4000).catch(() => []);
       return;
@@ -248,7 +250,7 @@ export async function startHeadsetPairing(opts: {
       kind: PAIR_KIND,
       created_at: now(),
       tags: [[PAIR_TAG, hash], ["nswp:origin", opts.site], ["expiration", String(expires)]],
-      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.account && !opts.create ? { account: opts.account.key, page: opts.account.page } : {}) })
+      content: JSON.stringify({ device: opts.device, salt, hint, ...(opts.to ? { to: opts.to } : {}), ...(opts.create ? { create: true } : {}), ...(opts.wants && opts.to ? { wants: opts.wants } : {}), ...(opts.own && opts.to ? { own: true } : {}), ...(opts.account && !opts.create ? { account: opts.account.key, page: opts.account.page } : {}) })
     });
     void pool.publishAll(event, 4000).catch(() => []);
   };

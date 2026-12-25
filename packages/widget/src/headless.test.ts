@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { createHeadlessSigner } from "./headless.js";
 
 const PK = "ab".repeat(32);
@@ -42,6 +43,24 @@ describe("createHeadlessSigner", () => {
   });
   afterEach(() => {
     delete (globalThis as unknown as { Worker?: unknown }).Worker;
+  });
+
+  it("has every call BitLogin's own pages make on it: one it lacks throws only when that page gets there", async () => {
+    const signer = (await createHeadlessSigner()) as unknown as Record<string, unknown>;
+    const pages = new URL("../../demo/public/assets/", import.meta.url);
+    const missing: string[] = [];
+    let calls = 0;
+    // `worker` and `session` are this signer in each of these.
+    for (const page of ["connect.js", "pair.js", "sites.js"]) {
+      const text = readFileSync(new URL(page, pages), "utf8");
+      for (const [, path] of text.matchAll(/\b(?:worker|session)\??\.([a-zA-Z]+(?:\??\.[a-zA-Z]+)*)\(/gu)) {
+        calls++;
+        const found = path!.split(/\??\./u).reduce<unknown>((at, name) => (at as Record<string, unknown> | undefined)?.[name], signer);
+        if (typeof found !== "function") missing.push(`${page}: ${path}`);
+      }
+    }
+    expect(missing).toEqual([]);
+    expect(calls).toBeGreaterThan(50);
   });
 
   it("restores a cached session and exposes the identity", async () => {

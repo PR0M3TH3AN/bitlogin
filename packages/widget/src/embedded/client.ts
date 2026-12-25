@@ -188,7 +188,7 @@ export interface BitLoginClient {
   nip44: { encrypt(peer: string, plaintext: string): Promise<string>; decrypt(peer: string, ciphertext: string): Promise<string> };
   nip04: { encrypt(peer: string, plaintext: string): Promise<string>; decrypt(peer: string, ciphertext: string): Promise<string> };
   /**
-   * The content of a whole signed event of a kind the application may read. A NIP-60 wallet record (7375, 7376, 17375)
+   * The content of a whole signed event of a kind the application may read. A NIP-60 wallet record (7374, 7375, 7376, 17375)
    * opened by a BitBlocks app signed in with no Allow (docs/no-allow.md NA9) is asked on BitLogin's page each time:
    * call it from a press, or pass `show` where the host shows BitLogin's panel itself.
    */

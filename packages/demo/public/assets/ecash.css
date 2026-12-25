@@ -34,8 +34,14 @@
 .ecash-form :is(input, select, textarea):focus-visible, .ecash button:focus-visible { outline: 2px solid var(--seal); outline-offset: 2px; }
 .ecash-form .btn { margin-top: .6rem; justify-self: start; }
 
-.ecash-qr { width: min(15rem, 100%); margin: .8rem 0; padding: .5rem; background: #fff; border-radius: 12px; }
+/* As large as there is room: an invoice makes a fine code, and it is scanned off a computer's screen too. Its white
+   margin of four squares is drawn in the code itself. */
+.ecash-qr { width: min(20rem, 100%); margin: .8rem 0; background: #fff; border-radius: 12px; }
 .ecash-qr svg { display: block; width: 100%; height: auto; }
+/* Right below the code, before the buttons that lead away. */
+#ecash-invoice > p:first-child { margin-bottom: .6rem; }
+.ecash-keep { margin: 0; font-size: .9rem; line-height: 1.45; }
+@media (max-height: 700px) { .ecash-qr { margin: .6rem 0; } }
 .ecash-code { font: .78rem/1.45 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; max-height: 4.4em; overflow: hidden; }
 .ecash-waiting { display: flex; align-items: center; gap: .55rem; margin-top: .9rem; color: var(--muted); }
 .ecash-waiting::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: var(--brass); animation: ecash-wait 1.4s ease-in-out infinite; }

@@ -583,6 +583,7 @@ const READ_WORDS: Readonly<Record<number, string>> = {
   13: "read your private messages",
   1059: "read your private messages",
   1573: "read orders sent to you",
+  7374: "read the invoices you add sats with, and collect those sats",
   7375: "read the money in your Cashu wallet",
   7376: "read what your Cashu wallet spent",
   10000: "read who you have muted",
@@ -635,7 +636,7 @@ export function describePermissions(perms: AppPermissions, site: string): Permis
       continue;
     }
     const words = READ_WORDS[kind];
-    if (words) add(MESSAGE_KINDS.includes(kind) || kind === 7375 ? sensitive : ordinary, words);
+    if (words) add(MESSAGE_KINDS.includes(kind) || kind === 7374 || kind === 7375 ? sensitive : ordinary, words);
     else add(ordinary, isAddressable(kind) ? `read its own kind of data (kind ${kind})` : `read what is encrypted in kind ${kind}`);
   }
   if (perms.peers.length > 0) {

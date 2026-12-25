@@ -34,9 +34,9 @@ export interface FilesOptions {
 /** How long a change waits for another tab's. One takes a reading of the relays and a save. */
 const TURN_WAIT_MS = 45_000;
 const TAKE_BACK_MS = 8_000;
-const BUSY = "Your files are being changed in another tab, so nothing was changed here. Try again in a moment.";
+export const BUSY = "Your files are being changed in another tab, so nothing was changed here. Try again in a moment.";
 /** One change at a time among this browser's tabs, for one account: two that both read and then both save would lose one. */
-async function inTurn<T>(pubkey: string | undefined, work: () => Promise<T>): Promise<T> {
+export async function inTurn<T>(pubkey: string | undefined, work: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   if (!locks || !pubkey) return work();
   let begun = false;
@@ -309,6 +309,13 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
     async remove(target: { file: string } | { folder: string }): Promise<void> {
       const blobs = await change(() => ("file" in target ? [drive.deleteFile(target.file)].filter((blob): blob is DriveFile => !!blob) : drive.deleteFolder(target.folder)));
       await forget(blobs);
+    },
+    /** What a site took off its list of one of its worlds: back on it, or gone for good. */
+    async restoreWorld(world: { site: string; key: string }): Promise<void> {
+      await change(() => drive.restoreWorld(world.site, world.key));
+    },
+    async deleteRemovedWorld(world: { site: string; key: string }): Promise<void> {
+      await forget(await change(() => drive.deleteRemovedWorld(world.site, world.key)));
     },
     usage: () => drive.usage(),
     ROOT

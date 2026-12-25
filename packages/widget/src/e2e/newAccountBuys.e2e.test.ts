@@ -651,6 +651,41 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 300_000);
 
+  it("an invoice as long as a real one: its code whole and square on a low, narrow screen, with the words around it", async () => {
+    const mint = await startMockMint({ invoiceChars: 330 });
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 340, height: 560 } });
+      await made(context);
+      const own = await context.newPage();
+      await own.goto(`${signIn}/connect/#wallet`);
+      await own.locator('[data-ecash="setup"]').waitFor({ state: "visible" });
+      await own.locator("#ecash-mint").fill(mint.url);
+      await own.locator('#ecash-mint-form button[type="submit"]').click();
+      await own.locator("#ecash-go-fund").click();
+      await own.locator("#ecash-fund-amount").fill("510");
+      await own.locator('#ecash-fund-form button[type="submit"]').click();
+      const code = own.locator("#ecash-qr svg");
+      await code.waitFor();
+      expect(await own.locator("#ecash-invoice-text").textContent()).toHaveLength(330);
+      await code.evaluate((svg) => svg.scrollIntoView({ block: "center" }));
+      const at = (await code.boundingBox())!;
+      if (SHOTS) {
+        await own.screenshot({ path: join(SHOTS, "invoice-long-340x560.png") });
+        await own.locator("#ecash-invoice").screenshot({ path: join(SHOTS, "invoice-long-340-whole.png") });
+      }
+      expect(Math.abs(at.width - at.height)).toBeLessThan(1);
+      // As wide as its box: over three points to a square, so that a camera can tell them apart.
+      const squares = await code.evaluate((svg) => (svg as SVGSVGElement).viewBox.baseVal.width);
+      expect(at.width / squares, `${squares} squares`).toBeGreaterThan(3);
+      expect(at.x >= 0 && at.x + at.width <= 340 && at.y >= 0 && at.y + at.height <= 560, JSON.stringify(at)).toBe(true);
+      expect(await own.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(340);
+    } finally {
+      await browser.close();
+      await mint.close();
+    }
+  }, 120_000);
+
   it("sats added by invoice arrive though the page was closed, or asleep, while it was paid", async () => {
     const mint = await startMockMint();
     const browser = await playwright!.chromium.launch({ channel: "chromium" });
@@ -672,7 +707,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await own.locator('#ecash-mint-form button[type="submit"]').click();
       await own.locator('[data-ecash="home"]').waitFor({ state: "visible" });
       await asksFor(own, 1000);
-      await own.getByText("You can leave this page. The sats arrive when you come back.").waitFor();
+      // Only this browser knows of the invoice: said before they leave.
+      await own.getByText("You can leave this page. Once it's paid, open your BitLogin wallet in this browser again, and the sats arrive. Only this browser can collect them, so don't clear its data before then. In a private window, keep this page open.").waitFor();
       if (SHOTS) await own.screenshot({ path: join(SHOTS, "invoice-leave.png") });
       await own.close();
       mint.payAllFunding();

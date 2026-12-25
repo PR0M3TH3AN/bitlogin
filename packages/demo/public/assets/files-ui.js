@@ -4,6 +4,9 @@
 //
 // Nothing a file, a folder, a server or a site says is ever put on the page as markup: every word is written as text.
 
+import { sendingUntil, typedWhile } from "./holds.js";
+import { createSteps } from "./menu-steps.js";
+
 const $ = (id) => document.getElementById(id);
 const host = (url) => {
   try {
@@ -20,20 +23,28 @@ const el = (tag, props = {}, ...children) => {
 
 let lib = null;
 let tries = 0;
+/** The steps of the opening before this one: they end when Files is opened anew. */
+let lastSteps = null;
 
 /**
  * Open the file browser.
  *   worker   the page's headless signer, with a full session
  *   resize   tell a client the size this would like
  *   request  where a site asked: { site, save: { name, type, bytes, private } } or { site, pick: true }
+ *   pays     told of a payment to a file server, until the wallet is done with it
+ *   inMenu   inside BitBrowser's menu: folders beside the list, and Back goes one step back
+ *   largest  every file in one list, the largest first: where a full storage sent the person here to make room
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null }) {
+export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {
   // Only a standalone Files view gets a menu. A picker's open button would send the file.
   if (request || framedBySite) {
     menu?.draw(null);
     menu = null;
   }
+  if (request) largest = false;
+  /** So many of the largest are drawn at once: enough to make room with, and quick on a phone. */
+  const LARGEST_MOST = 100;
   const views = [...document.querySelectorAll("#files [data-files]")];
   let files = null;
   let at = "root";
@@ -42,6 +53,27 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   let carrying = null;
   let finished = false;
   let view = "loading";
+  /** Ends the open form with an answer; null while none is open. */
+  let endAsk = null;
+  let working = 0;
+  const inOwnMenu = inMenu && !request && !framedBySite;
+  lastSteps?.end();
+  const steps = (lastSteps = inOwnMenu
+    ? createSteps({
+        busy: () => working > 0 || !files || view === "loading",
+        form: () => endAsk?.(null, true),
+        show(step) {
+          if (step.view === "servers") return void drawServers();
+          at = step.at;
+          opened = "";
+          show("browse");
+          draw();
+        }
+      })
+    : null);
+  if (steps) at = steps.here().at;
+  const askTyped = () => endAsk !== null && !$("files-ask-input").hidden && $("files-ask-input").value !== $("files-ask-input").defaultValue;
+  typedWhile(() => !finished && !$("files").hidden && (askTyped() || $("files-server").value !== "" || (view === "servers" && $("files-autopay").value !== String(files?.state().settings.autoPaySats))));
 
   const error = (text) => {
     $("files-error").textContent = text || "";
@@ -57,13 +89,15 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   /** Do something that takes a moment: say what, and say plainly if it didn't work. */
   const doing = async (text, work) => {
     error("");
+    working++;
     busy(text);
     try {
-      return await work();
+      return await sendingUntil(work());
     } catch (err) {
       fail(err);
       return undefined;
     } finally {
+      working--;
       busy("");
       if (view === "browse") draw();
     }
@@ -71,6 +105,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const finish = (result) => {
     if (finished) return;
     finished = true;
+    steps?.end();
     menu?.draw(null);
     $("files").hidden = true;
     done(result);
@@ -88,6 +123,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     error("");
     $("files-nav").hidden = name === "loading" || (!!request && name === "browse");
     $("files-back").textContent = name === "servers" && files?.servers().length ? "Back to your files" : "Back to your account";
+    // In BitBrowser's menu there is no account page behind this one.
+    if (inOwnMenu) $("files-nav").hidden = name !== "servers" || !files?.servers().length;
   };
 
   /** One line to type, or a yes and a no, in the page itself: a framed page may not use the browser's own prompts. */
@@ -105,17 +142,23 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       const input = $("files-ask-input");
       $("files-ask-label").textContent = label;
       input.hidden = value === undefined;
-      input.value = value ?? "";
+      input.value = input.defaultValue = value ?? "";
       form.hidden = false;
       if (value !== undefined) {
         input.focus();
         input.select();
       }
-      const end = (answer) => {
+      // A form of its own, or a question in the middle of some work: only the first is a step to go back from.
+      if (!working) steps?.openForm();
+      const end = async (answer, wentBack = false) => {
+        if (endAsk !== end) return;
+        endAsk = null;
         form.hidden = true;
         form.onsubmit = null;
+        if (!wentBack) await steps?.closeForm();
         resolve(answer);
       };
+      endAsk = end;
       form.onsubmit = (e) => {
         e.preventDefault();
         if (careful && framedBySite && performance.now() - shownAt < CAREFUL_MS) return;
@@ -176,6 +219,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   };
 
   const carry = (what) => {
+    // Put down in a folder: the folders are shown for it.
+    if (what) largest = false;
     carrying = what;
     opened = "";
     draw();
@@ -196,13 +241,24 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     }
     const here = drive.folder(at);
     const picking = !!request?.pick;
+    /** Every file in every folder, with where it is, the largest first. */
+    const all = [];
+    if (largest) {
+      const within = (folder, where) => {
+        for (const file of drive.shown(folder.id)) all.push({ file, where });
+        for (const child of drive.children(folder.id)) within(child, [...where, child.name]);
+      };
+      within(drive.folder("root"), []);
+      all.sort((a, b) => b.file.size - a.file.size || a.file.name.localeCompare(b.file.name));
+    }
     // The path, each step a way back.
     const path = drive.path(at);
     $("files-path").replaceChildren(
       ...path.flatMap((folder, i) => [
         ...(i ? [el("span", { className: "sep", ariaHidden: "true" }, "›")] : []),
-        el("button", { type: "button", ariaCurrent: i === path.length - 1 ? "page" : "false", onclick: () => go(folder.id) }, folder.name)
-      ])
+        el("button", { type: "button", ariaCurrent: !largest && i === path.length - 1 ? "page" : "false", onclick: () => go(folder.id) }, folder.name)
+      ]),
+      ...(largest ? [el("span", { className: "sep", ariaHidden: "true" }, "›"), el("button", { type: "button", ariaCurrent: "page" }, "Largest first")] : [])
     );
     const state = files.state();
     $("files-note").textContent = checking
@@ -214,16 +270,21 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         : "";
     $("files-note").hidden = !$("files-note").textContent;
 
+    if (all.length > LARGEST_MOST && !$("files-note").textContent) {
+      $("files-note").textContent = `The ${LARGEST_MOST} largest of ${all.length} files.`;
+      $("files-note").hidden = false;
+    }
+
     const rows = [];
     const entries = [];
-    for (const folder of drive.children(at)) {
+    for (const folder of largest ? [] : drive.children(at)) {
       const id = `d:${folder.id}`;
-      const count = folder.files.length + drive.children(folder.id).length;
+      const count = drive.shown(folder.id).length + drive.children(folder.id).length;
       const row = el(
         "div",
         { className: "files-row" },
         el("button", { type: "button", className: "files-open", onclick: () => go(folder.id) }, el("span", { className: "files-icon folder", ariaHidden: "true" }), el("span", { className: "files-name" }, folder.name)),
-        el("span", { className: "files-meta" }, count === 1 ? "1 thing" : `${count} things`)
+        el("span", { className: "files-meta" }, (count === 1 ? "1 thing" : `${count} things`) + (drive.ownSize(folder.id) === null ? "" : ` · ${sizeOf(drive.ownSize(folder.id))}`))
       );
       if (!request && !carrying && folder.id !== "root") {
         row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
@@ -232,7 +293,8 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       rows[rows.length - 1].dataset.folder = folder.name;
       if (menu) entries.push({ title: folder.name, detail: "Folder · " + (count === 1 ? "1 item" : count + " items"), open: () => goFromMenu(folder.id) });
     }
-    for (const file of [...here.files].sort((a, b) => a.name.localeCompare(b.name))) {
+    const listed = largest ? all.slice(0, LARGEST_MOST) : drive.shown(here.id).sort((a, b) => a.name.localeCompare(b.name)).map((file) => ({ file }));
+    for (const { file, where } of listed) {
       const id = `f:${file.id}`;
       const row = el(
         "div",
@@ -241,7 +303,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
           "button",
           { type: "button", className: "files-open", onclick: () => (picking ? void send(file) : ((opened = opened === id ? "" : id), draw())) },
           el("span", { className: "files-icon file", ariaHidden: "true" }),
-          el("span", { className: "files-name" }, file.name)
+          el("span", { className: "files-name" }, file.name, ...(where?.length ? [el("small", {}, where.join(" › "))] : []))
         ),
         el("span", { className: `files-seal ${file.key ? "private" : ""}` }, file.key ? "Private" : "Public"),
         el("span", { className: "files-meta" }, sizeOf(file.size))
@@ -264,7 +326,9 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     }
     $("files-list").replaceChildren(...rows);
     $("files-empty").hidden = rows.length > 0;
-    if (menu) {
+    // A menu beside the page goes through the folders: there is none for this list.
+    if (menu && largest) menu.draw(null);
+    else if (menu) {
       const list = $("files-list");
       const crumb = $("files-path").lastElementChild;
       const pathLabel = $("files-path").textContent;
@@ -297,25 +361,86 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
 
     $("files-carry").hidden = !carrying;
     if (carrying) $("files-carry-what").textContent = `${carrying.how === "copy" ? "Copying" : "Moving"} "${carrying.name}". Go to where it should be, then put it here.`;
-    $("files-tools").hidden = !!carrying || !!request?.pick;
+    $("files-tools").hidden = !!carrying || !!request?.pick || largest;
     $("files-upload").hidden = !!request;
     $("files-private").closest("label").hidden = !!request;
     $("files-save").hidden = !request?.save;
     $("files-pick").hidden = !request?.pick;
 
+    // What is kept and stands on no list: the rows and these together come to what the servers count.
+    const under = (id) => [id, ...drive.children(id).flatMap((child) => under(child.id))];
+    const hidden = (largest ? under("root") : [here.id]).reduce((sum, id) => sum + drive.hiddenSize(id), 0);
+    $("files-hidden").hidden = !hidden || !!request;
+    $("files-hidden").textContent = `Parts of earlier saves, kept while newer ones need them: ${sizeOf(hidden)}.`;
+    const gone = request || carrying || at !== "root" ? [] : drive.removedWorlds();
+    $("files-removed").hidden = gone.length === 0;
+    $("files-removed-list").replaceChildren(...gone.map((world) => {
+      const by = lib.nameOfAddress(world.site) ?? host(world.site);
+      const versions = `${world.versions} ${world.versions === 1 ? "version" : "versions"}`;
+      return el(
+        "li",
+        {},
+        el("div", { className: "files-row" }, el("span", { className: "files-name" }, world.name), el("span", { className: "files-meta" }, `${versions} · ${sizeOf(world.bytes)}`)),
+        el("p", { className: "ecash-quiet" }, `Removed by ${by === "Forge" ? "the Forge" : by}`),
+        el(
+          "div",
+          { className: "files-acts" },
+          el("button", { type: "button", onclick: () => void doing("Bringing it back.", () => files.restoreWorld(world)) }, "Bring back"),
+          el("button", { type: "button", className: "danger", onclick: async () => {
+            if (await ask(`Delete "${world.name}" for good? ${versions}, ${sizeOf(world.bytes)}. This can't be undone.`, undefined, true)) await doing("Deleting.", () => files.deleteRemovedWorld(world));
+          } }, "Delete now")
+        )
+      );
+    }));
+
     const usage = files.usage();
     $("files-usage").textContent = usage.length ? `You keep ${usage.map((u) => `${sizeOf(u.bytes)} in ${u.files} ${u.files === 1 ? "file" : "files"} on ${host(u.server)}`).join(", and ")}.` : "You keep nothing on any server yet.";
+    // A server counts all of an account's files: nobody should think some are lost.
+    $("files-usage-note").hidden = usage.length === 0;
     $("files-go-servers").hidden = !!request;
+    drawRail();
     resize("tall");
   };
-  const go = (id) => {
+  const go = async (id) => {
+    if (steps) {
+      if (steps.moving()) return;
+      if (endAsk && !working) await endAsk(null);
+      if (view !== "browse") show("browse");
+      else if (id === at) return void ((largest = false), (opened = ""), draw());
+      steps.to({ at: id });
+    }
+    largest = false;
     at = id;
     opened = "";
     draw();
   };
+  /** The folders at the top, and the servers, beside the list. A press on one goes there as a press in the list does. */
+  const drawRail = () => {
+    if (!inOwnMenu) return;
+    const drive = files.drive();
+    const inside = view === "browse" && !largest ? drive.path(at).map((folder) => folder.id) : [];
+    const step = (label, icon, current, run) => {
+      const button = el("button", { type: "button", onclick: run }, el("span", { className: `files-icon ${icon}`, ariaHidden: "true" }), el("span", { className: "files-name" }, label));
+      if (current) button.setAttribute("aria-current", "page");
+      return button;
+    };
+    const root = drive.folder("root");
+    $("files-rail").replaceChildren(
+      step(root.name, "folder", inside.length === 1, () => void go("root")),
+      ...drive.children("root").map((folder) => step(folder.name, "folder", inside[1] === folder.id, () => void go(folder.id))),
+      step("Servers and storage", "server", view === "servers", () => void toServers())
+    );
+    $("files-rail").hidden = false;
+  };
+  const toServers = async () => {
+    if (steps?.moving()) return;
+    if (steps && endAsk && !working) await endAsk(null);
+    if (steps && view !== "servers") steps.to({ at, view: "servers" });
+    void drawServers();
+  };
 
-  const goFromMenu = (id) => {
-    go(id);
+  const goFromMenu = async (id) => {
+    await go(id);
     focus();
   };
 
@@ -363,12 +488,20 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   const drawServers = async () => {
     show("servers");
     resize("tall");
+    drawRail();
     const mine = files.servers();
     const usage = new Map(files.usage().map((u) => [u.server, u]));
     // Until the relays have answered, the list isn't known: not "none chosen", and nothing is suggested in its place.
     const known = files.serversRead();
     $("files-mine-empty").textContent = known ? "You haven't chosen one yet." : unreadWords || "Checking with your relays for the servers you chose.";
     $("files-mine-empty").hidden = known && mine.length > 0;
+    // Nobody's servers yet: what there is to press comes first, and what there is to read after it.
+    const none = known && mine.length === 0;
+    $("files-choose").hidden = !none;
+    $("files-yours").hidden = none;
+    $("files-others").textContent = none ? "Other servers" : "Servers people use";
+    if (none) $("files-pay-form").after($("files-about"));
+    else $("files-choose").after($("files-about"));
     $("files-autopay").value = String(files.state().settings.autoPaySats);
     const tag = (state) => {
       const words = { free: "Free, any file", paid: "Charges", closed: "Not open to you", "too-large": "Free, any file", "media-only": "Pictures and video only", unknown: "Didn't say", unreachable: "Didn't answer" }[state] ?? "";
@@ -442,9 +575,15 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     e.preventDefault();
     await doing("Saving.", () => files.setAutoPay(Math.max(0, Math.floor(Number($("files-autopay").value) || 0))));
   };
-  $("files-go-servers").onclick = () => void drawServers();
+  $("files-go-servers").onclick = () => void toServers();
   $("files-back").onclick = () => {
-    if (view === "servers" && files.servers().length) return void (show("browse"), draw());
+    if (view === "servers" && files.servers().length) {
+      // One step back, where there is one: the same as the browser's own Back.
+      if (steps?.here().view === "servers" && steps.here().n > 0) return steps.back();
+      steps?.instead({ at });
+      return void (show("browse"), draw());
+    }
+    if (inOwnMenu) return location.reload();
     finish(request ? null : undefined);
   };
 
@@ -471,7 +610,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         const wallet = ecash.createEcashWallet(worker.ecash);
         await wallet.open();
         const quoted = await wallet.quote(invoice);
-        return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await wallet.pay(quoted)).preimage };
+        return { sats: quoted.amount + quoted.feeReserve, pay: async () => (await pays(wallet.pay(quoted))).preimage };
       }
     };
     files = lib.createFiles(worker.drive, { payer, confirmPay: (sats, server) => ask(`${host(server)} charges up to ${sats} sats to keep this file. Pay it from your ecash wallet?`).then((yes) => !!yes) });
@@ -514,6 +653,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
     $("files-tools").hidden = true;
     error("Your files couldn't be opened. Nothing was changed.");
     $("files-nav").hidden = false;
+    if (inOwnMenu) $("files-back").textContent = "Try again";
     return;
   }
   if (request?.save) {

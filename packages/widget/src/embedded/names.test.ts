@@ -38,3 +38,17 @@ describe("the account page's name", () => {
     expect(read("assets/connect.js")).not.toContain('"BitLogin — your account"');
   });
 });
+
+describe("the card several questions share, in a panel kept between them", () => {
+  it("starts each one with none of the last one's lines, and only there", () => {
+    const page = read("assets/connect.js");
+    const begins = page.indexOf("\nconst ask = () => {");
+    const ask = page.slice(begins, page.indexOf("\n};", begins));
+    const hides = 'for (const id of ["confirm-server", "confirm-files"]) $(id).hidden = true;';
+    expect(ask).toContain(hides);
+    // Before the question is put on it, whichever it is.
+    expect(ask.indexOf(hides)).toBeLessThan(ask.indexOf("if (found.ask) return"));
+    // And every one is put there by `ask` alone.
+    for (const card of ["askPostOrFollow(", "askStanding(", "askUnseal(", "askBacklog(", "askSign("]) expect(page.split(card).length, card).toBe(ask.split(card).length);
+  });
+});

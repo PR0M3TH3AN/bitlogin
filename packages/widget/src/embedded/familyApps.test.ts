@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { getPublicKeyHex, generatePrivateKey } from "@bitlogin/core/crypto";
 import { noAllowApp, NO_ALLOW_APP_FAMILIES } from "./family.js";
@@ -36,7 +37,11 @@ describe("BitBlocks' own apps, signed in with no Allow (NA9)", () => {
     const key = getPublicKeyHex(generatePrivateKey());
     const SITE = "https://relay.bitblocks.network";
     const frame = (ask: unknown) => readHandoffMessage({ ...handoffMessage({ t: "frame", nonce: "n1", world: SITE, recipient: key }), ask, pubkey: key });
-    expect(MONEY_RECORD_KINDS).toEqual([7375, 7376, 17375]);
+    expect(MONEY_RECORD_KINDS).toEqual([7374, 7375, 7376, 17375]);
+    // BitLogin's page has its own words for each: one it doesn't know would ask nothing at all.
+    const page = readFileSync(new URL("../../../demo/public/assets/connect.js", import.meta.url), "utf8");
+    const words = page.slice(page.indexOf("const UNSEAL_WORDS = {"), page.indexOf("const askUnseal"));
+    for (const kind of MONEY_RECORD_KINDS) expect(words, String(kind)).toContain(`\n  ${kind}: ["Open `);
     for (const kind of MONEY_RECORD_KINDS) expect(frame({ what: "unseal", kind, created: 1_800_000_000 })).toMatchObject({ ask: { what: "unseal", kind, created: 1_800_000_000 } });
     // Any other kind, a time that is not one, or the record itself: no question at all.
     for (const bad of [

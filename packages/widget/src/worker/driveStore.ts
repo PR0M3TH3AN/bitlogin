@@ -39,6 +39,8 @@ export interface DriveState {
   offline: boolean;
   /** Something here is not on any relay yet. It is sent again when the drive is next opened. */
   unsaved: boolean;
+  /** A record that couldn't be read, or too few relays answered: what is here may not be all. Nothing is deleted on it. */
+  partly?: true;
 }
 
 /** Dates of records sent: the last a relay is known to hold, and the last sent that no relay said yes to. */
@@ -197,6 +199,7 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
   }
   const changed: string[] = [];
   const dropped: string[] = [];
+  let partly = found.respondedCount < Math.min(2, relays.relayUrls.length);
   for (const [id, records] of held) {
     const read = [...records.values()].map((event) => ({ event, says: saysOf(signer, id, event) })).sort((a, b) => b.event.created_at - a.event.created_at);
     // The latest change made, not the record sent last: a change made earlier may be sent later. A new one is dated
@@ -204,7 +207,10 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
     const last = read[0]!.event;
     const best = read.reduce((a, b) => (b.says && a.says && b.says.at > a.says.at ? b : a));
     // The last one sent can't be read here: nothing is taken from it, and nothing is said over it.
-    if (!best.says) continue;
+    if (!best.says) {
+      partly = true;
+      continue;
+    }
     const { at, body, folder } = best.says;
     // A relay holds an earlier change in a record of a later date: the latest is sent again, dated after that.
     const behind = best.event !== last;
@@ -255,7 +261,7 @@ export async function loadDrive(deps: { signer: NostrSigner; store: KeyValueStor
   for (const [id, entry] of local.folders) if (!held.has(id)) entry.saved = false;
   await writeLocal(store, signer, local, changed, dropped);
   await flush(deps, local);
-  return state(local, false);
+  return { ...state(local, false), ...(partly ? { partly } : {}) };
 }
 
 export interface DriveSave {

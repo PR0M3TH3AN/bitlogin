@@ -2,7 +2,7 @@ import { BITRELAY } from "./bitrelayEnroll.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PANEL_FRAMED_BY } from "./embedded/panel.js";
-import { liveHeaders, underSource } from "./e2e/liveHeaders.js";
+import { liveHeaders, livePolicy, underSource } from "./e2e/liveHeaders.js";
 
 const widgetSource = readFileSync(
   new URL("./element.ts", import.meta.url),
@@ -357,8 +357,15 @@ describe("widget security policy", () => {
     // frame's own word for the world (docs/bag-add.md; embedded/vrWay.test.ts holds what that read may be).
     expect(signerPage).toContain("const vrHandler = createVrHandler(");
     expect(vrPage).toContain("globalThis.fetch = guard.wrap(globalThis.fetch.bind(globalThis));");
-    // The frame's fetch as it was before the guard is named three times and no more: kept, set, and used by that read.
-    expect(vrPage.match(/\bplainFetch\b/gu)).toHaveLength(3);
+    // The frame's fetch as it was before the guard is named five times and no more: kept, set, used by that read, and
+    // (twice) by the files of a site's own folder. That is the one exception to the owner's rule of 2026-11-25, by their
+    // "Yes to all" of 2026-12-24, to "let BitLogin inside the Forge save your encrypted worlds to your own file server":
+    // the Forge alone, sealed files alone, the servers on the person's own list alone, and only after their yes to the
+    // folder (docs/own-files.md, "Who sends"). The worker's reach and the headers are what they were.
+    expect(vrPage.match(/\bplainFetch\b/gu)).toHaveLength(5);
+    expect(vrPage).toContain("return plainFetch ? carryFileAsk(ask, plainFetch, isLocalAddress(location.origin)) : Promise.resolve(null);");
+    expect(signerPage.match(/\bcarryFile\(/gu)).toHaveLength(1);
+    expect(signerPage).toContain("made.carryFiles(async (ask) => ((await own.open()) ? carryFile(ask) : null));");
     expect(vrPage).toContain("const inner = plainFetch ?? ");
     expect(vrPage).toContain("return inner ? guard.readWorldFile(inner, site) : Promise.resolve(null);");
     expect(signerPage.match(/readWorldFile\(/gu)).toHaveLength(1);
@@ -440,6 +447,11 @@ describe("widget security policy", () => {
     expect(underSource("/connect/panel/(.*)", "/connect/")).toBe(false);
     expect(underSource("/signer/(.*)", "/connect/")).toBe(false);
     expect(liveHeaders("/connect/")["x-frame-options"]).toBe("DENY");
+    // What the worker may reach comes with its own script: BitLogin, relays and BitRelay, and no file server. The signer
+    // frame may reach https, so it carries a site's own files (drive/fileDoor.ts). The tests' stand-ins follow that.
+    const connects = (path: string) => livePolicy(path).split("; ").find((part) => part.startsWith("connect-src "));
+    expect(connects("/vendor/bitlogin/cryptoWorker.js")).toBe("connect-src 'self' wss: https://relay.bitblocks.network ws://127.0.0.1:*");
+    expect(connects("/signer/")).toBe("connect-src 'self' wss: https: ws://127.0.0.1:* http://127.0.0.1:*");
   });
 
   it("keeps the opener policy as it is: the account page keeps its passkey window's link, and nothing else is loosened (2026-12-09)", () => {
