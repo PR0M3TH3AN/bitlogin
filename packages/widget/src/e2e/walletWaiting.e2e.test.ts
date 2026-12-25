@@ -237,7 +237,7 @@ describe.skipIf(!playwright)("sats waiting on an earlier payment, on the wallet'
         await frame().locator("#ecash-pay-yes").click();
         const said = frame().locator("#ecash-error");
         await said.waitFor({ state: "visible", timeout: 30_000 });
-        expect(await said.textContent()).toBe("The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again in a few minutes.");
+        expect(await said.textContent()).toBe("Nothing was paid. Your wallet's mint said no. Some of your sats there are waiting on an earlier payment. Try again in a few minutes.");
         await warnedAbove("#ecash-pay-yes");
         expect(await frame().locator("#ecash-pay-yes").isEnabled()).toBe(true);
         expect(mint.paid).not.toContain(refused);

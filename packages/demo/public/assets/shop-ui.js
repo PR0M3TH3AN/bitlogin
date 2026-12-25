@@ -4,6 +4,7 @@
 // receipt with the account, and hands the site the receipt. The site never signs as the buyer and never sees the wallet.
 //
 // Nothing a listing, a seller or a service says is ever put on the page as markup: every word is written as text.
+import { openWalletPage } from "./endings.js";
 import { pressCounts, showHeld } from "./press-guard.js";
 
 const $ = (id) => document.getElementById(id);
@@ -233,12 +234,15 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     done(result, how);
   };
   /** It can't go on: say why, and offer Close, and "Try again" only where nothing was spent and trying may help. */
-  const stop = (text, mayRetry = false) => {
+  const stop = (text, mayRetry = false, unsure = false) => {
     if (!active()) return;
     show("done");
     $("shop-done").textContent = text;
     $("shop-again").hidden = !mayRetry;
+    // Nobody knows whether it was paid: the wallet will, and nothing is offered there to be paid again.
+    $("shop-look").hidden = !unsure || !request.site;
   };
+  $("shop-look").onclick = openWalletPage;
   $("shop-again").onclick = () => {
     if (finished) return;
     // This view ends without an answer: the site keeps waiting, and hears from the next one.
@@ -280,7 +284,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
   if (fromWallet && late()) return;
 
   /** Bought: kept before the site hears of it, in this browser first, then on the account's relays. */
-  const handOver = async (bought, order, title, via) => {
+  const handOver = async (bought, order, title, via, paid = {}) => {
     const saved = await keepBought(worker, pubkey, { event: bought.receipt.event, title, via });
     await worker.pay.dropOrder(order).catch(() => null);
     const words = `${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`;
@@ -288,7 +292,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     if (active()) $("shop-nav").hidden = true;
     const result = { receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) };
     // A site's question ends as every other does, with the tick. Finished from Purchases, there is none.
-    if (request.site) finish(result, { small: words });
+    if (request.site) finish(result, { small: words, stays: !saved, ...paid });
     else setTimeout(() => finish(result), 1400);
   };
   /** Every part is paid: say what finishing does, and finish it at a press. */
@@ -315,7 +319,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       try {
         const bought = await lib.unlockPaid(its, begun.listing, begun.order);
         moneyMoved = null;
-        await handOver(bought, begun.order, begun.title, begun.via || request.site || "");
+        await handOver(bought, begun.order, begun.title, begun.via || request.site || "", { paid: paid.sats });
       } catch (err) {
         stop(`${err?.message || "It couldn't be finished just now. Nothing more is owed."} It is kept under Purchases as not finished.`);
       } finally {
@@ -352,7 +356,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // Held, wherever it was bought, and the person lets worlds be told: the receipt is handed over as `have` would
       // hand it (2026-12-04). Turned off, they are asked first.
       if (!request.site || tellsWorlds(pubkey)) {
-        if (request.site) return void finish({ receipt: held.event }, { said: "You already have this.", small: `${lasts(held)} Nothing was charged.` });
+        if (request.site) return void finish({ receipt: held.event }, { said: "You already have this.", small: `${lasts(held)} Nothing was charged.`, longer: true });
         // Said for a moment, so a press isn't met with nothing.
         stop(`You already have this. ${lasts(held)} Nothing was charged.`);
         $("shop-nav").hidden = true;
@@ -651,6 +655,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           return paying(false);
         }
         paying(true, { order: plan.order, paidSats: owed || plan.totalSats });
+        let feesPaid = 0;
         const bought = await lib.completePurchase({
           client,
           listing,
@@ -666,10 +671,12 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
             await worker.pay.noteTried(plan.order, lib.triedPart(leg, quoted)).catch(() => {
               throw new lib.PurchaseError("plan", "This payment couldn't be written down first, so it wasn't made.");
             });
-            return settling(wallet.pay(quoted));
+            const went = await settling(wallet.pay(quoted));
+            feesPaid += went.fee ?? 0;
+            return went;
           }
         });
-        await handOver(bought, plan.order, listing.title, request.site || "");
+        await handOver(bought, plan.order, listing.title, request.site || "", { paid: plan.totalSats, fee: feesPaid });
       } catch (err) {
         // What was noted as paid goes to the account's relays now, for another device.
         void worker.pay.settings().catch(() => null);
@@ -684,7 +691,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           // Not known to be paid, and not known not to be: the order is kept, and the site is told so, never "no".
           if (err?.code === "unclear") {
             moneyMoved = { order: plan.order, paidSats: owed };
-            return stop(err.message);
+            return stop(err.message, false, true);
           }
           // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
           // is one kept from an earlier try: what became of that payment may still not be known.

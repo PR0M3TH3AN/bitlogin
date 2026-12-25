@@ -95,7 +95,9 @@ describe("one question of a page at a time", () => {
     for (const how of ["shown", "gone", null] as const) expect(putAwayOn(asked({ begun: true }), how)).toEqual({ how: "paying", drop: null });
     // Never shown, or closed already: nothing can have been pressed.
     expect(putAwayOn(asked({ shownIn: null }), null)).toEqual({ how: "closed", drop: "no" });
-    expect(putAwayOn(asked({ ownWindow: true, shownIn: { closed: true } }), null)).toEqual({ how: "closed", drop: "no" });
+    expect(putAwayOn(asked({ ownWindow: true, seenOpen: true, shownIn: { closed: true } }), null)).toEqual({ how: "closed", drop: "no" });
+    // One that never read as open says nothing of the person.
+    expect(putAwayOn(asked({ ownWindow: true, shownIn: { closed: true } }), null)).toEqual({ how: "closed", drop: "unclear" });
     // Shown, and no word from it: over, and not told as a no.
     expect(putAwayOn(asked({ shownIn: { closed: false } }), null)).toEqual({ how: "closed", drop: "unclear" });
     // However late that window wakes, nothing is paid for a question that is over.

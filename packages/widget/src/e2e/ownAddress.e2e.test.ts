@@ -353,7 +353,7 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         // A page opens it, as a site would: it looks for a signer there and finds none. (A blank page, with no
         // opener policy of its own: BitLogin's own pages cut the link to any window they open.)
         const [popup] = await Promise.all([context.waitForEvent("page"), page.evaluate((url) => void window.open(url, "bitlogin"), `${site.origin}/connect/`)]);
-        await popup.locator("#ended-said", { hasText: "BitLogin can't find the site that asked." }).waitFor({ timeout: 60_000 });
+        await popup.locator("#ended-said", { hasText: "We lost the site that opened this." }).waitFor({ timeout: 60_000 });
         expect(await popup.locator("#account").isVisible()).toBe(false);
         expect(await popup.locator("nav .links").isVisible()).toBe(false);
         expect(await popup.title()).not.toBe(`BitLogin — ${ACCOUNT_NAME}`);
@@ -361,6 +361,8 @@ describe.skipIf(!playwright)("your account at BitLogin's own address", () => {
         // The panel's own address, with no client: still says where it is shown, and is not the account page.
         await page.goto(`${site.origin}/connect/panel/`, { waitUntil: "domcontentloaded" });
         await page.locator("#status", { hasText: "There is nothing to do here on its own." }).waitFor({ timeout: 60_000 });
+        expect(new URL(await page.locator("#go-account").evaluate((a: HTMLAnchorElement) => a.href)).pathname).toBe("/connect/");
+        expect(await page.locator("#go-account").isVisible()).toBe(true);
         expect(await page.locator("#account").isVisible()).toBe(false);
         await page.evaluate(() => { location.hash = "files"; });
         expect(new URL(page.url()).hash).toBe("#files");

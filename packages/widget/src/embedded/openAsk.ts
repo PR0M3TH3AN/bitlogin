@@ -15,6 +15,8 @@ export interface Standing {
   at: number;
   /** BitLogin's window or panel that was told of it. A browser says of any window whether it is closed. */
   shownIn?: { readonly closed?: boolean } | null;
+  /** That window read as open when it was shown the question. One that a browser shows some other way may never do so. */
+  seenOpen?: boolean;
   /** That is a window of its own, and not a panel: a client may take its panel out of the page and put it back. */
   ownWindow?: boolean;
   /** The person pressed, and money may be on its way. */
@@ -75,20 +77,21 @@ export const waitsOn = (q: Standing | null): boolean => !!q?.begun && isShown(q)
 export const CLOSED_LOOK_MS = 400;
 /**
  * The window was closed on its question, and nothing had been pressed that may move money: the person's "not now", said
- * to the page at once. Never for a panel. Seen closed twice, one look apart: an answer given just before it closed is heard first.
+ * to the page at once. Never for a panel, nor for a window that never
+ * read as open: that says nothing of the person. Seen closed twice, one look apart: an answer given just before it closed is heard first.
  */
-export const closedOn = (q: Standing | null, seenBefore: boolean): "no" | "look again" | null => (!q || q.begun || !q.ownWindow || q.shownIn?.closed !== true ? null : seenBefore ? "no" : "look again");
+export const closedOn = (q: Standing | null, seenBefore: boolean): "no" | "look again" | null => (!q || q.begun || !q.ownWindow || !q.seenOpen || q.shownIn?.closed !== true ? null : seenBefore ? "no" : "look again");
 
 /**
  * The page asked for its question to be put away. Its window decides, since only it knows whether Pay was just pressed:
  * `how` is what it said, and null where it said nothing in time. `drop`: what is left to do here, where the window hasn't
  * answered the question itself. A no only where nothing can have been pressed: it was never shown, or its window was
- * closed. Either way no payment begins for it any more (`mayBegin`), however late the window wakes.
+ * seen open and then closed. Either way no payment begins for it any more (`mayBegin`), however late the window wakes.
  */
 export const putAwayOn = (q: Standing | null, how: HowItStands | null): { how: PutAway; drop: "no" | "unclear" | null } => {
   if (!q) return { how: "none", drop: null };
   if (how === "paying" || q.begun) return { how: "paying", drop: null };
-  return { how: "closed", drop: !q.shownIn || (q.ownWindow && q.shownIn.closed === true) ? "no" : "unclear" };
+  return { how: "closed", drop: !q.shownIn || (q.ownWindow && q.seenOpen && q.shownIn.closed === true) ? "no" : "unclear" };
 };
 
 /** What the next question's page is told, by how the earlier one stands in its window. Null: it holds nothing up. */

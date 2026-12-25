@@ -196,7 +196,7 @@ describe.skipIf(!playwright)("the panel where its browser keeps nothing", () => 
       expect(new URL(win.url()).hash).toBe(`#panel=${encodeURIComponent(elsewhere)}`);
       // The world in the page answers the window's hello (it is BitLogin's own signer), and is turned away: the window
       // finds nothing to allow, and shows no sign-in for it.
-      await expect.poll(() => win.locator("#ended").innerText(), { timeout: 30_000 }).toContain("can't find the site that asked");
+      await expect.poll(() => win.locator("#ended").innerText(), { timeout: 30_000 }).toContain("lost the site that opened this");
       expect(await win.locator('#widget-slot bitlogin-auth [data-action="goto-create"]').isVisible().catch(() => false)).toBe(false);
     } finally {
       await browser.close();

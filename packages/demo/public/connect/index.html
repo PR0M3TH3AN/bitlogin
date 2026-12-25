@@ -35,6 +35,7 @@
   <p id="status" class="connect-status" role="status">Looking for the site that asked.</p>
   <button id="reload-updated" class="btn primary" type="button" hidden>Reload BitLogin</button>
   <button id="code-again" class="btn primary" type="button" hidden>Try again</button>
+  <a id="go-account" class="btn primary" href="/connect/" rel="noopener" hidden>Go to your account</a>
 
   <!-- How a question ended (endings.js, §SW22): the tick, or what went wrong and what can be done. -->
   <section id="ended" class="connect-card ended" hidden>
@@ -464,6 +465,7 @@
         <button id="ecash-pay-no" class="btn secondary" type="button">Don't pay</button>
         <button id="ecash-pay-yes" class="btn primary" type="button">Pay</button>
         <button id="ecash-pay-fund" class="btn secondary" type="button" hidden>Add sats first</button>
+        <button id="ecash-look" class="btn primary" type="button" hidden>Open wallet</button>
       </div>
     </div>
 
@@ -547,7 +549,7 @@
     <div data-shop="working" hidden><p id="shop-working" class="ecash-waiting" role="status"></p></div>
     <div data-shop="done" hidden><p id="shop-done" class="ecash-done"></p></div>
     <p id="shop-error" class="connect-warning" role="alert" hidden></p>
-    <div class="cta-row" id="shop-nav" hidden><button id="shop-close" class="btn secondary" type="button">Close</button><button id="shop-again" class="btn primary" type="button" hidden>Try again</button></div>
+    <div class="cta-row" id="shop-nav" hidden><button id="shop-close" class="btn secondary" type="button">Close</button><button id="shop-again" class="btn primary" type="button" hidden>Try again</button><button id="shop-look" class="btn primary" type="button" hidden>Open wallet</button></div>
   </section>
 
   <section id="library" class="connect-card ecash shop" hidden>

@@ -170,7 +170,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
     const win = await popup;
     const said = async () => `${await win.locator("#status").innerText()} ${await win.locator("#ended").innerText()}`;
-    await expect.poll(said, { timeout: 60_000 }).toMatch(/asking to sign notes as you|can't find the site that asked/u);
+    await expect.poll(said, { timeout: 60_000 }).toMatch(/asking to sign notes as you|lost the site that opened this/u);
     return said();
   };
 

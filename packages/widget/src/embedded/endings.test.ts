@@ -4,28 +4,49 @@ import { closedOn, endedAs } from "./openAsk.js";
 import { handoffMessage, readHandoffMessage } from "./policy.js";
 
 const PATH = "../../../demo/public/assets/endings.js";
-interface Ending { tick: boolean; said: string; small: string; again: boolean; closeMs: number | null }
-const { endingOf, toldOf } = (await import(/* @vite-ignore */ PATH)) as { endingOf: (of: Record<string, unknown>) => Ending; toldOf: (what: string, how?: string) => { ended: string } | null };
+interface Ending { tick: boolean; said: string; small: string; again: string; closeMs: number | null }
+const { endingOf, heardAs, toldOf } = (await import(/* @vite-ignore */ PATH)) as { endingOf: (of: Record<string, unknown>) => Ending; toldOf: (what: string, how?: string) => { ended: string } | null; heardAs: (what: string | undefined, ok: boolean | null) => string };
 const page = readFileSync(new URL("../../../demo/public/assets/connect.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../../../demo/public/connect/index.html", import.meta.url), "utf8");
-const KINDS = ["signin", "agents", "files", "follow", "unfollow", "post", "look", "item", "guests", "sign", "wallet", "unseal", "save", "pick", "pay", "tip", "buy", "backlog", "bring"];
+const KINDS = ["signin", "agents", "files", "follow", "unfollow", "post", "remove", "look", "item", "guests", "sign", "wallet", "unseal", "save", "pick", "pay", "tip", "buy", "backlog", "bring"];
 
 describe("how a question ends (docs/sign-in-window.md SW22)", () => {
   it("shows a tick for a yes that worked, and closes by itself: later in a headset, and after a payment", () => {
     for (const what of KINDS) {
       const end = endingOf({ what, how: "done" });
-      expect(end).toMatchObject({ tick: true, again: false, closeMs: ["pay", "tip", "buy"].includes(what) ? 2500 : 1200 });
+      expect(end).toMatchObject({ tick: true, again: "", closeMs: ["pay", "tip", "buy"].includes(what) ? 2500 : 1200 });
       expect(end.said, what).not.toMatch(/^Done/u);
       // A few words: the place they came from says the rest.
-      if (!["look", "follow", "unfollow", "backlog"].includes(what)) expect(end.said.split(" ").length, end.said).toBeLessThanOrEqual(3);
+      if (!["look", "bring"].includes(what)) expect(end.said.split(" ").length, end.said).toBeLessThanOrEqual(3);
     }
     expect(endingOf({ what: "post", how: "done", headset: true }).closeMs).toBe(2000);
     expect(endingOf({ what: "pay", how: "done", headset: true, paid: 100, fee: 2 })).toMatchObject({ said: "Paid 100 sats, and 2 in fees.", closeMs: 3000 });
     expect(endingOf({ what: "signin", how: "done", name: "Ada" }).said).toBe("Signed in as Ada.");
     expect(endingOf({ what: "agents", how: "done" }).said).toBe("Allowed.");
     expect(endingOf({ what: "pay", how: "done", paid: 1 }).said).toBe("Paid 1 sat.");
-    expect(endingOf({ what: "follow", how: "done", name: "Ada" }).said).toBe("You follow Ada now.");
-    expect(endingOf({ what: "follow", how: "done" }).said).toBe("You follow them now.");
+    expect(endingOf({ what: "buy", how: "done", paid: 100, fee: 1 }).said).toBe("Paid 100 sats, and 1 in fees. It's yours.");
+    expect(endingOf({ what: "buy", how: "done" }).said).toBe("It's yours.");
+    expect(endingOf({ what: "buy", how: "done", longer: true, said: "You already have this.", small: "Nothing was charged." }).closeMs).toBe(4000);
+  });
+  it("says only that it was sent, and to whom, where the site is the one that publishes it", () => {
+    for (const what of ["follow", "unfollow", "post", "remove", "guests", "backlog"]) {
+      expect(endingOf({ what, how: "done", to: "BitPortal" }).said, what).toBe("Sent to BitPortal.");
+      expect(endingOf({ what, how: "done" }).said, what).toBe("Sent.");
+    }
+    // By its address, never by what it calls itself.
+    expect(page).toContain("to: siteName(question.site)");
+  });
+  it("never blames the site for what BitLogin has done itself, and says so however silent the site is", () => {
+    for (const [what, said] of [
+      ["look", "Your look is changed. This site doesn't know it yet."],
+      ["item", "Published. This site doesn't know it yet."],
+      ["save", "The file is in your files. This site didn't get it."]
+    ]) for (const ok of [false, null]) expect(endingOf({ what, how: heardAs(what, ok) }).said).toBe(said);
+    // Refused by the site's signer, a follow was never signed; and of one it said nothing about, nobody knows.
+    expect(endingOf({ what: "follow", how: heardAs("follow", false) }).said).toBe("Nothing was changed. Try again from the site.");
+    expect(heardAs("follow", null)).toBe("unsure");
+    for (const what of ["pay", "tip", "buy"]) expect(heardAs(what, null)).toBe("untold");
+    expect(heardAs("post", true)).toBe("done");
   });
   it("stays where the person still has something to do", () => {
     expect(endingOf({ what: "signin", how: "done", stays: true, small: "Look there." })).toMatchObject({ tick: true, small: "Look there.", closeMs: null });
@@ -35,19 +56,21 @@ describe("how a question ends (docs/sign-in-window.md SW22)", () => {
   });
   it("offers to try again only where the page can, and never where it isn't certain or the site wasn't told", () => {
     for (const what of KINDS) {
-      for (const how of ["unsure", "untold"]) expect(endingOf({ what, how, again: true }).again, `${what} ${how}`).toBe(false);
+      for (const how of ["unsure", "untold"]) expect(endingOf({ what, how, again: true }).again, `${what} ${how}`).toBe("");
       for (const how of ["failed", "unheard", "unsure", "untold"]) {
         const end = endingOf({ what, how, again: false });
-        expect(end.again).toBe(false);
+        expect(end.again).toBe("");
         // Never a question with no button that answers it.
-        expect(end.said, `${what} ${how}`).not.toMatch(/Try again/u);
+        expect(end.said, `${what} ${how}`).not.toMatch(/Try again(?! from the site)|\?$/u);
       }
     }
-    expect(endingOf({ what: "post", how: "failed", again: true })).toMatchObject({ said: "It wasn't posted. Try again?", again: true });
-    expect(endingOf({ what: "post", how: "unsure", again: true })).toMatchObject({ said: "We can't tell whether it was posted. Look before you post it again.", again: false });
+    expect(endingOf({ what: "post", how: "failed", again: true })).toMatchObject({ said: "It wasn't posted.", again: "Try again" });
+    expect(endingOf({ what: "post", how: "unsure", again: true })).toMatchObject({ said: "We can't tell whether it was posted. Look at your posts first: it may be there.", again: "" });
+    // Sent already: the very same thing goes again, and the button says so.
+    for (const what of ["look", "item", "agents", "files"]) expect(endingOf({ what, how: "unheard", again: true }).again).toBe("Send again");
   });
   it("never says a payment didn't go where the site only couldn't be told of it", () => {
-    for (const what of ["pay", "tip", "buy"]) expect(endingOf({ what, how: "untold", again: true })).toMatchObject({ said: "This was paid, but the site couldn't be told.", small: "Don't pay again: your wallet shows it.", again: false });
+    for (const what of ["pay", "tip", "buy"]) expect(endingOf({ what, how: "untold", again: true })).toMatchObject({ said: "This was paid, but the site couldn't be told.", small: "Don't pay again: your wallet shows it.", again: "" });
   });
 });
 
@@ -87,10 +110,13 @@ describe("the page ends every question there", () => {
 });
 
 describe("a window closed on its question", () => {
-  const q = { what: "post" as const, at: 0, ownWindow: true, shownIn: { closed: true } };
+  const q = { what: "post" as const, at: 0, ownWindow: true, seenOpen: true, shownIn: { closed: true } };
   it("is a no, once it is seen closed a second time", () => {
     expect(closedOn(q, false)).toBe("look again");
     expect(closedOn(q, true)).toBe("no");
+  });
+  it("is nothing where that window never read as open: a browser may show it some other way, and the question stands", () => {
+    for (const seenOpen of [false, undefined]) for (const before of [false, true]) expect(closedOn({ ...q, seenOpen }, before)).toBeNull();
   });
   it("is nothing while it is open, was never shown, or something was pressed that may move money", () => {
     expect(closedOn(null, true)).toBeNull();

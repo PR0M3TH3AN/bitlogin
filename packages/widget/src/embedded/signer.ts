@@ -183,7 +183,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; ownWindow?: boolean; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; ownWindow?: boolean; seenOpen?: boolean; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), files: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
@@ -202,7 +202,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     // Pressed already: how it ended isn't known here, and "no" may not be true.
     if (site) window.parent.postMessage(signerMessage({ t: "refused", id, ...(begun ? unclear(ask.what) : byPerson ? { why: "declined" as const } : {}) }), site);
   };
-  const standing = () => pending && { what: pending.ask.what, at: pending.at, begun: pending.begun === true, ownWindow: pending.ownWindow === true, shownIn: (pending.shownIn ?? null) as { closed?: boolean } | null };
+  const standing = () => pending && { what: pending.ask.what, at: pending.at, begun: pending.begun === true, ownWindow: pending.ownWindow === true, seenOpen: pending.seenOpen === true, shownIn: (pending.shownIn ?? null) as { closed?: boolean } | null };
   /** BitLogin's window closed on its question: "not now", told at once and not after the whole wait. */
   let closedBefore: string | null = null;
   const lookClosed = setInterval(() => {
@@ -1350,7 +1350,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           const was = pending;
           void howItStands().then((how) => how === null && pending === was && dropPending());
         }
-        if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, ownWindow: (e.source as Window | null)?.top === e.source, shownAs: msg.nonce });
+        if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, ownWindow: (e.source as Window | null)?.top === e.source, seenOpen: (e.source as Window | null)?.closed === false, shownAs: msg.nonce });
         back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(visit ? { visit: true as const } : {}), ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(ownWanted && folderHere() && !own.on() ? { own: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey, ...(payBy(standing()) ? { payBy: payBy(standing())! } : {}) } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */

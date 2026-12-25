@@ -375,16 +375,14 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       expect(await heard("one")).toMatchObject({ answer: { preimage: "00".repeat(32) } });
     }), 240_000);
 
-  it("a browser that won't close the window: it says so, and keeps a Close to press", () =>
+  it("a browser that won't close the window: it says how to go back, and shows no button that can't work", () =>
     run(async ({ first, heard, why }) => {
       const win = await first();
       await win.evaluate(() => { const w = window as any; w.reallyClose = window.close.bind(window); window.close = () => { w.tried = (w.tried ?? 0) + 1; }; });
       await win.locator("#ecash-pay-no").click();
-      await expect.poll(() => win.locator("#ended-said").innerText(), { timeout: 10_000 }).toBe("You can close this window.");
+      await expect.poll(() => win.locator("#ended-said").innerText(), { timeout: 10_000 }).toBe("Close this window yourself, and go back to where you were.");
       expect(await win.locator("#ecash").isVisible()).toBe(false);
-      await win.evaluate(() => { window.close = (window as any).reallyClose; });
-      await win.locator("#ended-close").click();
-      await expect.poll(() => win.isClosed(), { timeout: 5000 }).toBe(true);
+      for (const id of ["#ended-close", "#ended-again", "#close"]) expect(await win.locator(id).isVisible(), id).toBe(false);
       expect(await heard("one")).toMatchObject({ answer: null });
       expect(await why("one")).toBe("declined");
     }), 240_000);
