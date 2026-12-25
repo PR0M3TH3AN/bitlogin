@@ -11,6 +11,17 @@ would plausibly want. Newest first.
 - Restoring compares the mints in your wallet first, and a mint with the same keys as one you have isn't added twice
   (docs/ecash-seed-counter.md, rule 3b). Nothing for a site to change.
 
+## Unreleased · Signing in before the page has finished opening
+
+- A sign-in pressed in a page's very first moment keeps its connections: the profile's name and picture are found, and
+  relays that lack the account's copies are given them, as after any other sign-in.
+- Nothing for a site to change.
+
+## Unreleased · A world's list is looked at again before it is signed
+
+- A change to a world's guest or block list looks up the newest list again at the press. Where another device changed it
+  meanwhile, nothing is signed and the page says so. `guests.sign()` now takes the list it replaces, or null.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in
@@ -21,8 +32,9 @@ would plausibly want. Newest first.
 ## Unreleased · "Add sats" knows what a purchase is missing
 
 - A purchase the wallet can't cover says how many sats are missing. "Add sats" opens the wallet with that sum filled in,
-  what sending costs included, and leads back to the purchase once they have arrived. The site keeps waiting for its
-  answer. Nothing is paid without the person's press (docs/paying.md PY18).
+  what sending costs included, and leads back to the purchase once they have arrived. The site waits for its
+  answer for about five minutes; after that Pay is no longer offered, and it says to press Buy again. Nothing
+  is paid without the person's press (docs/paying.md PY18).
 - On a phone the invoice has "Open a wallet app", as a phone can't scan its own screen.
 - What is held is counted at the mint that pays, with the mint's own fees where it takes any. In VR too.
 - Purchases names something that was bought elsewhere by its seller's own listing.

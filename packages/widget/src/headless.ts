@@ -227,7 +227,8 @@ export interface HeadlessSigner {
    */
   guests: {
     find(subject: string, scope: "user-allow" | "user-deny"): Promise<{ event: NostrEvent | null; answered: boolean }>;
-    sign(subject: string, scope: "user-allow" | "user-deny", people: string[], replaces?: number): Promise<NostrEvent>;
+    /** `replaces` is the list the change was made to, or null. Fails as `ListChangedError` where relays hold a newer one. */
+    sign(subject: string, scope: "user-allow" | "user-deny", people: string[], replaces: { id: string; created_at: number } | null): Promise<NostrEvent>;
   };
   pay: {
     profile(pubkey: string): Promise<{ name: string; address: string; answered: boolean }>;
@@ -682,7 +683,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       },
       async sign(subject, scope, people, replaces) {
         await requirePubkey();
-        return (await client.guestListSign({ subject, scope, people, ...(replaces !== undefined ? { replaces } : {}) })).event;
+        return (await client.guestListSign({ subject, scope, people, replaces })).event;
       }
     },
     pay: {

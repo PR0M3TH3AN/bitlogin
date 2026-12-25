@@ -42,7 +42,9 @@ On its own page (the window, or the panel), every time:
 5. With no list handed over, starting one must be ticked: "No guest list
    for home was found. Start a new one, naming only Ana." So a relay that
    was down can't wipe a list.
-6. On Yes, the worker builds the new list itself (`guestListSign`) and
+6. On Yes, the worker asks the relays for the list once more. Where
+   another device changed it meanwhile, nothing is signed, and the page
+   says so. Otherwise it builds the new list itself (`guestListSign`) and
    signs it. The world's signer frame checks it is exactly the list handed
    over with the one change, by this account, for that world, before
    passing it on (`isListAsked`). The world sends it to relays.

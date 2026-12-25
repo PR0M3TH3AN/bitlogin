@@ -1291,6 +1291,7 @@ const askBuy = async () => {
     settling,
     hold: holdPayment,
     begin: () => question.begin(),
+    payBy: question.payBy,
     // From the press until it is over. Put away meanwhile, the site hears "unconfirmed" at once: it isn't "no", and a
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
@@ -1326,6 +1327,7 @@ const askGuests = async () => {
   const { world, list, change, key } = found.ask;
   const scope = scopeOf(change);
   const error = (text) => {
+    $("guests-checking").hidden = true;
     $("guests-error").textContent = text;
     $("guests-error").hidden = false;
     $("guests-yes").hidden = true;
@@ -1333,6 +1335,7 @@ const askGuests = async () => {
   };
   $("guests-site").textContent = found.site;
   $("guests-error").hidden = true;
+  $("guests-checking").hidden = true;
   $("guests-yes").hidden = false;
   $("guests-yes").disabled = true;
   $("guests-no").textContent = "No";
@@ -1385,10 +1388,14 @@ const askGuests = async () => {
   $("guests-yes").onclick = async () => {
     if (performance.now() - askedNow < TOO_SOON_MS || (starting && !$("guests-new").checked)) return;
     $("guests-yes").disabled = true;
+    // The relays are asked for the list once more before it is signed: a few seconds where they are slow.
+    $("guests-checking").hidden = false;
     try {
-      const signed = await session.guests.sign(world, scope, after, list ? list.created_at : undefined);
+      const signed = await session.guests.sign(world, scope, after, list ? { id: list.id, created_at: list.created_at } : null);
       await answered({ listed: signed }, "Done. The world has the new list, and sends it to relays.");
-    } catch {
+    } catch (err) {
+      // Changed on another device while this stood open: said here, and the world hears no once it is closed.
+      if (err?.name === "ListChangedError" && found === question) return error(err.message);
       await answered(null);
     }
   };
@@ -1457,7 +1464,7 @@ const showFiles = async () => {
 const showEcash = async (back, buying) => {
   $("account").hidden = true;
   const { openEcash } = await walletCode(OWN_PAGES.wallet.opening);
-  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: () => (back ? back() : showAccount()) });
+  await openEcash({ ...ownPayment(), buying, worker: await theWorker(), resize: (size) => toClient({ t: "size", size }), done: (result) => (back ? back(result?.added === true) : showAccount()) });
 };
 
 const askWallet = () => {
