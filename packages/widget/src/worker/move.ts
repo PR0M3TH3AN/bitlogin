@@ -4,7 +4,7 @@
  * world, in every browser: nothing kept apart, nothing to ask for. Its store starts empty; this fills it from
  * bitlogin.network's, sealed from one of BitLogin's own workers to the other.
  */
-import type { CachedSessionData } from "./sessionCache.js";
+import { readUnsavedWords, type CachedSessionData } from "./sessionCache.js";
 import type { NostrEvent } from "@bitlogin/core/nostr";
 import { isLocalAddress } from "../embedded/permissions.js";
 
@@ -36,7 +36,8 @@ export function sessionToCarry(data: CachedSessionData): Record<string, unknown>
     activeRecoveryEvent: data.activeRecoveryEvent,
     ...(data.connectionVaultRoot ? { vaultRoot: toHex(data.connectionVaultRoot) } : {}),
     ...(typeof data.vaultEnabled === "boolean" ? { vaultEnabled: data.vaultEnabled } : {}),
-    ...(typeof data.everydayKeyDerived === "boolean" ? { everydayKeyDerived: data.everydayKeyDerived } : {})
+    ...(typeof data.everydayKeyDerived === "boolean" ? { everydayKeyDerived: data.everydayKeyDerived } : {}),
+    ...(data.unsavedWords ? { unsavedWords: data.unsavedWords } : {})
   };
 }
 
@@ -51,6 +52,7 @@ export function sessionFromCarry(input: unknown): CachedSessionData | null {
     return null;
   }
   const root = fromHex(p.vaultRoot);
+  const words = readUnsavedWords(p.unsavedWords);
   return {
     everydayPrivateKey: everyday,
     accountId: p.accountId,
@@ -59,7 +61,8 @@ export function sessionFromCarry(input: unknown): CachedSessionData | null {
     activeRecoveryEvent: p.activeRecoveryEvent,
     ...(root ? { connectionVaultRoot: root } : {}),
     ...(typeof p.vaultEnabled === "boolean" ? { vaultEnabled: p.vaultEnabled } : {}),
-    ...(typeof p.everydayKeyDerived === "boolean" ? { everydayKeyDerived: p.everydayKeyDerived } : {})
+    ...(typeof p.everydayKeyDerived === "boolean" ? { everydayKeyDerived: p.everydayKeyDerived } : {}),
+    ...(words ? { unsavedWords: words } : {})
   };
 }
 

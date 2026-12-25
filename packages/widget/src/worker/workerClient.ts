@@ -536,6 +536,12 @@ export class WorkerClient {
   getSessionStatus() {
     return this.call("getSessionStatus", {});
   }
+  wordsWaiting() {
+    return this.call("wordsWaiting", {});
+  }
+  wordsSaved() {
+    return this.call("wordsSaved", {});
+  }
   restoreSession() {
     return this.call("restoreSession", {});
   }

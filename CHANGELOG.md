@@ -6,6 +6,14 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A new account's 12 words stay until they are saved
+
+- The step that shows a new account's 12 words is part of the sign-in until it is finished: opened again, BitLogin goes
+  back to it, for a password's account and a passkey's. Until then the words are kept sealed with the sign-in, in this
+  browser only, and they are deleted when the step ends. No `bitlogin-login` is sent and `readCachedSession()` answers
+  `null` before that, as at a sign-up.
+- `logout()` during that step shows it again, with what signing out would lose.
+
 ## Unreleased · A world's saves can use the room claimed on BitRelay
 
 - A world can hand BitLogin a record that was signed for it (`relayPublish`), and BitLogin sends it to BitRelay signed in

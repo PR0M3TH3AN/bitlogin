@@ -31,6 +31,7 @@ import { askPasskeyWindow, usePasskeyWindow } from "./passkeyWindowAsk.js";
 import { base64urlToBytes } from "@bitlogin/core/crypto";
 import { askLockDevice, createLockDevice } from "./lockDevice.js";
 import type { KeptAccountInfo, LockOpenResult, LockStatusResult } from "./worker/protocol.js";
+import type { UnsavedWords } from "./worker/sessionCache.js";
 import type { Profile } from "./embedded/profile.js";
 import { isOwnBitLoginPage } from "./ownPage.js";
 import { readRestoreFile, readWordsFile, RESTORE_FILE_LIMITS } from "./restoreFile.js";
@@ -203,6 +204,15 @@ export class BitLoginAuthElement extends HTMLElement {
   private phraseOfPasskey = false;
   /** When the phrase was last saved as a file, on this page's clock, or null. Whether it arrived, no page can know. */
   private phraseFileAt: number | null = null;
+  /** The step is shown again: its page was closed before the words were saved. */
+  private phraseAgain = false;
+  /** Shown again to somebody who has just proved who they are, not merely opened a page. */
+  private phraseProved = true;
+  /** The step's last press was taken, and the worker hasn't answered yet. */
+  private phraseDone = false;
+  /** Locked, with an account behind it whose 12 words aren't saved: signing out would lose them, so it is asked twice. */
+  private lockedWords = false;
+  private lockedWordsSaid = false;
   /** Lets go of the file's words, held for the browser to save. */
   private dropPhraseFile: (() => void) | null = null;
 
@@ -615,6 +625,17 @@ export class BitLoginAuthElement extends HTMLElement {
     // Said at once, and pressed once (2026-12-08): the worker signs out after what it is already doing, which could
     // take a while with nothing on screen to say so.
     if (this.signingOut) return;
+    // Words not saved yet leave this browser with the sign-out: said first, and the step with them shown.
+    if (this.session && this.recoveryPhrase) {
+      this.goto("confirm-phrase");
+      this.errorMessage = "Save your 12 words first. Signing out would take them off this browser, and nobody can get them back.";
+      return this.render();
+    }
+    if (this.lockedWords && this.screen === "unlock" && !this.lockedWordsSaid) {
+      this.lockedWordsSaid = true;
+      this.errorMessage = "Your 12 words aren't saved yet, and signing out would take them off this browser for good. Unlock it to save them first. If you can't, press sign out again.";
+      return this.render();
+    }
     this.signingOut = true;
     this.render();
     try {
@@ -662,6 +683,8 @@ export class BitLoginAuthElement extends HTMLElement {
     this.stopTakeBackChecks();
     const had = Boolean(this.session);
     this.session = null;
+    this.recoveryPhrase = "";
+    this.phraseAgain = false;
     this.passkeySession = false;
     this.phraseRebuildsIdentity = false;
     this.loginName = "";
@@ -703,7 +726,7 @@ export class BitLoginAuthElement extends HTMLElement {
       return this.refreshAccounts();
     }
     this.endSession();
-    this.takeRestored(result);
+    await this.takeRestored(result);
     void this.refreshAccounts();
   }
 
@@ -1624,7 +1647,12 @@ export class BitLoginAuthElement extends HTMLElement {
       case "account-add":
         return this.addAccount();
       case "account-remove":
-        await this.worker.accountsRemove(target.dataset.pubkey ?? "").catch(() => {});
+        this.errorMessage = "";
+        try {
+          await this.worker.accountsRemove(target.dataset.pubkey ?? "");
+        } catch (err) {
+          this.fail(err);
+        }
         return this.refreshAccounts();
       case "lock-now":
         return this.lockNowPressed();
@@ -1936,6 +1964,7 @@ export class BitLoginAuthElement extends HTMLElement {
       };
       this.sessionWarnings = [result.rollbackWarning, result.relayDisagreementWarning].filter((w): w is string => !!w);
       this.phraseRebuildsIdentity = result.everydayKeyDerived;
+      if (await this.wordsFirst(true)) return void (this.busy = false, this.passkeySession = true, this.render());
       this.busy = false;
       this.passkeySession = true;
       this.noteSignerClaim(this.claimSigner());
@@ -1993,6 +2022,7 @@ export class BitLoginAuthElement extends HTMLElement {
       const result = await this.worker.register({
         loginName: pending.loginName,
         password: pending.password,
+        passkey: true,
         importKey: this.importKey || undefined
       });
       this.importKey = "";
@@ -2000,14 +2030,8 @@ export class BitLoginAuthElement extends HTMLElement {
       this.importAck = false;
       this.pendingPasskey = null;
       this.loginName = pending.loginName;
-      this.registeredByImport = result.imported;
       this.phraseRebuildsIdentity = result.everydayKeyDerived;
-      this.recoveryPhrase = result.recoveryPhrase;
-      this.phraseFileAt = null;
-      this.phraseOfPasskey = true;
-      const words = this.recoveryPhrase.split(" ");
-      const indices = pickRandomIndices(words.length, 3);
-      this.confirmSlots = indices.map((index) => ({ index, value: "" }));
+      this.askWords({ phrase: result.recoveryPhrase, passkey: true, ...(result.imported ? { imported: true } : {}) });
       this.session = {
         publicKey: result.everydayPublicKey,
         npub: encodeNpub(result.everydayPublicKey),
@@ -2088,14 +2112,8 @@ export class BitLoginAuthElement extends HTMLElement {
     this.importKey = "";
     this.importPreviewNpub = "";
     this.importAck = false;
-    this.registeredByImport = result.imported;
     this.phraseRebuildsIdentity = result.everydayKeyDerived;
-    this.recoveryPhrase = result.recoveryPhrase;
-    this.phraseFileAt = null;
-    this.phraseOfPasskey = false;
-    const words = this.recoveryPhrase.split(" ");
-    const indices = pickRandomIndices(words.length, 3);
-    this.confirmSlots = indices.map((index) => ({ index, value: "" }));
+    this.askWords({ phrase: result.recoveryPhrase, loginName: this.loginName, ...(result.imported ? { imported: true } : {}) });
     this.session = { publicKey: result.everydayPublicKey, npub: encodeNpub(result.everydayPublicKey), accountId: result.accountId, method: "bitlogin" };
     this.busy = false;
     this.goto("confirm-phrase");
@@ -2110,6 +2128,34 @@ export class BitLoginAuthElement extends HTMLElement {
       dmRelays: this.vaultRelayUrls
     });
     void this.offerToSaveCredential(this.loginName, password);
+  }
+
+  /** Sets up the step that shows an account's 12 words. */
+  private askWords(words: UnsavedWords): void {
+    this.recoveryPhrase = words.phrase;
+    this.registeredByImport = words.imported === true;
+    this.phraseOfPasskey = words.passkey === true;
+    if (words.loginName) this.loginName = words.loginName;
+    this.phraseFileAt = null;
+    this.phraseAgain = false;
+    this.phraseProved = true;
+    this.phraseDone = false;
+    this.confirmSlots = pickRandomIndices(words.phrase.split(" ").length, 3).map((index) => ({ index, value: "" }));
+  }
+
+  /**
+   * An account made here whose 12 words were never said to be saved: its page was closed at that step. The step comes
+   * before anything else, however the person got in, and the session is granted at its end, as at a sign-up. True where
+   * it is shown now. `proved` is false where a kept sign-in was only taken up.
+   */
+  private async wordsFirst(proved: boolean): Promise<boolean> {
+    const { words } = await this.worker.wordsWaiting();
+    if (!words) return false;
+    this.askWords(words);
+    this.phraseAgain = true;
+    this.phraseProved = proved;
+    this.goto("confirm-phrase");
+    return true;
   }
 
   private async handleVerifyPhraseSubmit(): Promise<void> {
@@ -2130,8 +2176,7 @@ export class BitLoginAuthElement extends HTMLElement {
     if (!this.registeredByImport) {
       // A generated identity is derived from the phrase just saved, so the
       // phrase is a complete backup of it (spec §11.6, §15.7).
-      this.finishRegistration();
-      return;
+      return this.finishRegistration();
     }
     // An imported key is not in the phrase. No session yet: it is granted only
     // once the key is acknowledged as saved (handleSaveKeySubmit).
@@ -2141,25 +2186,38 @@ export class BitLoginAuthElement extends HTMLElement {
     this.goto("save-key");
   }
 
-  private handleSaveKeySubmit(): void {
+  private async handleSaveKeySubmit(): Promise<void> {
     this.keySavedCheckbox = (this.root.querySelector("#key-saved-check") as HTMLInputElement | null)?.checked ?? false;
     if (!this.keySavedCheckbox) {
       this.errorMessage = "Please confirm you saved your private key before continuing.";
       this.render();
       return;
     }
-    this.finishRegistration();
+    await this.finishRegistration();
   }
 
   /** The one place a brand-new account's session is granted. */
-  private finishRegistration(): void {
+  private async finishRegistration(): Promise<void> {
+    if (this.phraseDone) return;
+    this.phraseDone = true;
+    try {
+      // Kept in this browser no longer, before any page is told somebody is signed in.
+      await this.worker.wordsSaved();
+    } catch (err) {
+      this.phraseDone = false;
+      return this.fail(err);
+    }
+    const again = this.phraseAgain;
     this.recoveryPhrase = "";
+    this.phraseAgain = false;
     this.phraseFileAt = null;
     this.dropPhraseFile?.();
     this.sessionWarnings = [];
     this.noteSignerClaim(this.claimSigner());
+    this.takingUpKept = !this.phraseProved;
     this.dispatchLogin();
-    this.flashSuccess("dashboard", "Account created");
+    this.takingUpKept = false;
+    this.flashSuccess("dashboard", again ? "Saved" : "Account created");
   }
 
   /**
@@ -2316,6 +2374,7 @@ export class BitLoginAuthElement extends HTMLElement {
     if (!got.everydayPublicKey) return false;
     this.session = { publicKey: got.everydayPublicKey, npub: encodeNpub(got.everydayPublicKey), accountId: got.accountId, method: "bitlogin" };
     this.phraseRebuildsIdentity = got.everydayKeyDerived ?? false;
+    if (await this.wordsFirst(false)) return true;
     this.noteSignerClaim(this.claimSigner());
     void this.refreshAccounts();
     this.takingUpKept = true;
@@ -2496,6 +2555,9 @@ export class BitLoginAuthElement extends HTMLElement {
   private showLocked(): void {
     const had = Boolean(this.session);
     this.lockAsks = "";
+    this.lockedWords = this.recoveryPhrase !== "";
+    this.lockedWordsSaid = false;
+    this.recoveryPhrase = "";
     this.session = null;
     clearActiveSession(this);
     this.releaseSigner();
@@ -2548,13 +2610,13 @@ export class BitLoginAuthElement extends HTMLElement {
     if (result.ok && chosen && chosen !== result.everydayPublicKey) {
       // It was opened to switch to another account: the lock is open now, so that is done.
       this.lock = await this.worker.lockStatus();
-      if (result.everydayPublicKey) this.takeRestored(result);
+      if (result.everydayPublicKey) await this.takeRestored({ ...result, wordsUnsaved: undefined });
       return this.switchAccount(chosen);
     }
     this.pendingSwitch = "";
     if (result.ok && result.everydayPublicKey) {
       this.lock = await this.worker.lockStatus();
-      this.takeRestored(result);
+      await this.takeRestored(result, true);
       // The PIN or the device's own unlock was just given: that is proof.
       this.provedAt = Date.now();
       return;
@@ -2647,7 +2709,7 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   /** A session taken up from what this browser kept: after a page load, or after an unlock. */
-  private takeRestored(result: { everydayPublicKey?: string; accountId?: string; everydayKeyDerived?: boolean }): void {
+  private async takeRestored(result: { everydayPublicKey?: string; accountId?: string; everydayKeyDerived?: boolean; wordsUnsaved?: true }, proved = false): Promise<void> {
     if (!result.everydayPublicKey) return;
     this.session = {
       publicKey: result.everydayPublicKey,
@@ -2656,6 +2718,7 @@ export class BitLoginAuthElement extends HTMLElement {
       method: "bitlogin"
     };
     this.phraseRebuildsIdentity = result.everydayKeyDerived ?? false;
+    if (result.wordsUnsaved && (await this.wordsFirst(proved))) return;
     this.noteSignerClaim(this.claimSigner());
     this.takingUpKept = true;
     this.dispatchLogin();
@@ -2672,7 +2735,10 @@ export class BitLoginAuthElement extends HTMLElement {
       // own screens are showing. Taking it up as "kept" would put the dashboard over them, and a new account's
       // recovery phrase, shown once and kept nowhere, would never be seen.
       if (this.session) return;
-      if (result.locked) return this.goto("unlock");
+      if (result.locked) {
+        this.lockedWords = result.wordsUnsaved === true;
+        return this.goto("unlock");
+      }
       if (!result.restored || !result.everydayPublicKey) {
         // Nobody signed in here: a browser that still shows someone is put right.
         tellBrowser(null);
@@ -2685,6 +2751,7 @@ export class BitLoginAuthElement extends HTMLElement {
         method: "bitlogin"
       };
       this.phraseRebuildsIdentity = result.everydayKeyDerived ?? false;
+      if (result.wordsUnsaved && (await this.wordsFirst(false))) return;
       this.noteSignerClaim(this.claimSigner());
       this.takingUpKept = true;
       this.dispatchLogin();
@@ -2732,6 +2799,7 @@ export class BitLoginAuthElement extends HTMLElement {
       this.session = { publicKey: result.everydayPublicKey, npub: encodeNpub(result.everydayPublicKey), accountId: result.accountId, method: "bitlogin" };
       this.sessionWarnings = [result.rollbackWarning, result.relayDisagreementWarning].filter((w): w is string => !!w);
       this.phraseRebuildsIdentity = result.everydayKeyDerived;
+      if (await this.wordsFirst(true)) return void (this.busy = false, this.render());
       this.busy = false;
       this.noteSignerClaim(this.claimSigner());
       this.dispatchLogin();
@@ -3714,6 +3782,7 @@ export class BitLoginAuthElement extends HTMLElement {
       case "confirm-phrase":
         return `
           <h2>Save your recovery phrase</h2>
+          ${this.phraseAgain ? `<div class="notice warn" role="status" data-words-first>Save your 12 words first. They're the only way back into your account.</div>` : ""}
           <p class="sub">These 12 words can recover your identity if you forget your password or lose all your devices. We cannot recover these words for you.</p>
           <p class="small">${
             this.registeredByImport

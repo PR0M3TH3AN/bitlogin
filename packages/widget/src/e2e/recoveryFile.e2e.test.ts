@@ -173,6 +173,60 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     expect(await signedIn(page)).toBe(encodeNpub(getPublicKeyHex(key)));
   }, 240_000);
 
+  /** The page as this browser opens it again: loaded afresh, or in a new tab after the last one was closed. */
+  const reopened = async (page: Page, how: "reload" | "new tab") => {
+    if (how === "reload") return void (await page.reload({ waitUntil: "domcontentloaded" })), page;
+    const context = page.context();
+    await page.close();
+    const next = await context.newPage();
+    await next.goto(`${at}/demo.html`, { waitUntil: "domcontentloaded" });
+    return next;
+  };
+  const first = (page: Page) => w(page).locator("[data-words-first]");
+
+  for (const how of ["reload", "new tab"] as const) {
+    it(`closed before the words were saved, the step is there again (${how}), and only once more`, async () => {
+      let page = await open();
+      const name = how === "reload" ? "words-reload" : "words-tab";
+      await act(page, "goto-create").click();
+      await nameAndPassword(page, name);
+      const words = await wordsShown(page);
+      expect(await first(page).count()).toBe(0);
+      page = await reopened(page, how);
+      expect(await wordsShown(page)).toEqual(words);
+      expect((await first(page).textContent())!.trim()).toBe("Save your 12 words first. They're the only way back into your account.");
+      await nobodyYet(page);
+      expect(await page.evaluate(() => (window as any).bitlogin.readCachedSession())).toBeNull();
+      await shoot(page, `again-${how.replace(" ", "-")}`);
+      // Asked to sign out, it says what that would lose, and stays.
+      await page.evaluate(() => (document.querySelector("bitlogin-auth") as any).logout());
+      expect(await w(page).locator(".error").textContent()).toContain("Save your 12 words first.");
+      expect(await wordsShown(page)).toEqual(words);
+      await shoot(page, `again-signout-${how.replace(" ", "-")}`);
+      const text = await save(page);
+      expect(wordsIn(text)).toEqual(words);
+      expect(text).toContain(`Login name:  ${name}`);
+      await readIt(page);
+      const npub = await signedIn(page);
+      page = await reopened(page, how);
+      expect(await signedIn(page)).toBe(npub);
+      expect(await w(page).locator(".phrase-word").count()).toBe(0);
+      expect(await page.evaluate(() => (window as any).bitlogin.readCachedSession())).toMatchObject({ npub });
+    }, 240_000);
+  }
+
+  it("typing three of them after the page was closed finishes too", async () => {
+    let page = await open();
+    await act(page, "goto-create").click();
+    await nameAndPassword(page, "words-typed");
+    const words = await wordsShown(page);
+    page = await reopened(page, "reload");
+    await wordsShown(page);
+    await act(page, "goto-verify-phrase").click();
+    await typeThree(page, words);
+    await signedIn(page);
+  }, 240_000);
+
   it("a passkey's file names the passkey", async () => {
     const page = await open();
     const cdp = await page.context().newCDPSession(page);
@@ -187,6 +241,11 @@ describe.skipIf(!playwright)("the recovery phrase as a text file, at sign-up", (
     expect(wordsIn(text)).toEqual(words);
     expect(text).toContain("You sign in with:  a passkey");
     expect(text).not.toContain("Login name:");
+    // Its page closed here, a passkey's words are there again too, and its file still names the passkey.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    expect(await wordsShown(page)).toEqual(words);
+    expect(await first(page).count()).toBe(1);
+    expect(await save(page)).toContain("You sign in with:  a passkey");
     await readIt(page);
     await signedIn(page);
   }, 240_000);

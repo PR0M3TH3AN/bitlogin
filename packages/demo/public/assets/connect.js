@@ -1607,7 +1607,8 @@ const unlock = (lock, then, words) => {
       if (then) return then();
       // Open. Someone is signed in, or nobody is and one of the accounts kept here is to be chosen.
       who = await readWho();
-      return who ? ask() : choose();
+      // Its 12 words come first, which the sign-in's own widget shows.
+      return who ? ask() : result.wordsUnsaved ? signIn() : choose();
     }
     if (result.removed) {
       $("unlock").hidden = true;
