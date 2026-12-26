@@ -48,7 +48,8 @@ it.skipIf(!existsSync(chromium.executablePath()))("navigates Files without sendi
         hiddenSize: () => 0,
         removedWorlds: () => []
       };
-      const worker = {drive:{
+      // Files asks whose they are: a file still in hand is shown only to the account it was chosen in (26 Dec 2026).
+      const worker = {getPublicKey:async()=>"a1".repeat(32), drive:{
         peek:async()=>null, open:async()=>{}, loadServers:async()=>{}, serversRead:()=>true, servers:()=>["https://example.test"],
         state:()=>({}), drive:()=>drive, usage:()=>[]
       }};

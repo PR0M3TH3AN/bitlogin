@@ -6,6 +6,21 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A purchase paid at an earlier price is finished
+
+- An order whose every part is paid is unlocked whatever its listing asks today. One that is part paid and doesn't match
+  is said to be unchecked, with where to look.
+- Where every part went and the selling service hasn't counted it yet, the window says so.
+
+## Unreleased · Files says why a server didn't take a file
+
+- Where a file server gives a reason a program can read (`X-Reason-Code`), Files says in its own words whether the
+  storage is full, the day's uploads are used up or the file is too large, and what helps. Any other answer is shown with
+  the server's words, as before.
+- With two servers, the one that gave such a reason is told, not the last one asked. Where the other took the file, Files
+  says where it is and why it isn't on both: `put()` tells it to `missed`.
+- A chosen file that no server took stays in hand, with "Try again", until it is saved or let go.
+
 ## Unreleased · A purchase's notes are written one at a time
 
 - What a wallet writes down about a purchase is written by one tab at a time, and no relay is waited for meanwhile. Where
@@ -63,6 +78,20 @@ would plausibly want. Newest first.
 - BitLogin asks each time before a site may open a record of sats being added (kind 7374), as it does for the wallet's other
   records. An application whose Allow names that kind reads it there, and the Allow now says so in words.
 - "Add sats" says that the sats arrive in the browser the invoice was made in.
+
+## Unreleased · A comment can start a new chat with an agent
+
+- A world on BitLogin's list for this sees `starts` beside a computer that can begin a new chat, and sends a comment to it as
+  to a session. The chat's own handle follows in `agentsComments` as `session` (docs/agents-comment.md).
+- The line under "Send your comments to your agents" names this. An earlier yes stays good for comments, with no new question.
+  For a new chat, `starts` then carries `ask: true`: send `agentsAllow` with `start: true` from the press that starts it.
+- `siteYesSet()` of the headless signer takes the number of the line the page showed (`AGENTS_WORDS.version`). Left out, the
+  yes is for comments alone.
+
+## Unreleased · A comment to an agent can carry leave to build
+
+- A world on BitLogin's list for comments to agents can send `build` along with a comment, after the person's own press for it. It
+  goes only to a computer that is there now, and the answer says whether it went (docs/agents-comment.md). Without it nothing changes.
 
 ## Unreleased · A question asked too often says so
 

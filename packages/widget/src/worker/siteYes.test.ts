@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { NostrSigner } from "@bitlogin/core/account";
-import { mergeSiteYeses, NO_YESES, openSiteYeses, readSiteYeses, siteAllowed, siteYesRecord, type Yeses } from "./siteYes.js";
+import { AGENTS_WORDS } from "../embedded/agents.js";
+import { mergeSiteYeses, NO_YESES, openSiteYeses, readSiteYeses, lineRead, siteAllowed, siteYesRecord, type Yeses } from "./siteYes.js";
 
 const FORGE = "https://forge.bitblocks.network";
 const key = () => new NostrSigner(generatePrivateKey());
@@ -45,6 +46,20 @@ describe("a yes kept with the account", () => {
       expect(mergeSiteYeses(no, list({ [FORGE]: { on: true, at: 11 } }))).toEqual(list({ [FORGE]: { on: true, at: 11 } }));
     }
     expect(mergeSiteYeses(agents({ [FORGE]: { on: true, at: 10 } }), files({ [FORGE]: { on: false, at: 99 } }))).toEqual({ agents: { [FORGE]: { on: true, at: 10 } }, files: { [FORGE]: { on: false, at: 99 } } });
+  });
+  it("to an earlier line it counts for what that one named alone, and the number of the line read is never lost to a copy without it", () => {
+    const old = agents({ [FORGE]: { on: true, at: 100 } });
+    const read = agents({ [FORGE]: { on: true, at: 100, words: AGENTS_WORDS.version } });
+    const may = (yeses: Yeses) => [1, AGENTS_WORDS.version].map((words) => siteAllowed(yeses, "agents", FORGE, 0, words));
+    expect([may(old), may(read)]).toEqual([[true, false], [true, true]]);
+    for (const [a, b] of [[old, read], [read, old]] as const) expect(mergeSiteYeses(a, b)).toEqual(read);
+    const no = agents({ [FORGE]: { on: false, at: 100 } });
+    for (const [a, b] of [[no, read], [read, no]] as const) expect(mergeSiteYeses(a, b)).toEqual(no);
+    const me = key();
+    expect(openSiteYeses(me, [siteYesRecord(me, read, 100)], 200)).toMatchObject({ yeses: read });
+    for (const words of ["2", 1.5, -3, null]) expect(readSiteYeses({ v: 1, agents: { [FORGE]: { on: true, at: 100, words } } })).toEqual(old);
+    expect(may(agents({ [FORGE]: { on: false, at: 100, words: AGENTS_WORDS.version } }))).toEqual([false, false]);
+    expect([lineRead("agents", AGENTS_WORDS.version), lineRead("agents", undefined), lineRead("agents", 99), lineRead("files", 2)]).toEqual([{ words: AGENTS_WORDS.version }, {}, {}, {}]);
   });
   it("holds for the exact address alone, only one BitLogin knows for this, and not past a take-back", () => {
     const at = { on: true, at: 100 };

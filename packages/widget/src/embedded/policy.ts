@@ -400,8 +400,8 @@ export type SignerRequest =
    * sessions there are; the yes asked for, on BitLogin's own page; one comment sent; and where comments stand.
    */
   | { t: "agents"; id: string }
-  | { t: "agentsAllow"; id: string }
-  | { t: "agentsSend"; id: string; to: string; comment: object; points?: number }
+  | { t: "agentsAllow"; id: string; /** For starting new chats too, from the press that starts one. */ start?: true }
+  | { t: "agentsSend"; id: string; to: string; comment: object; points?: number; /** Leave to build, read whole by the worker. */ build?: unknown }
   | { t: "agentsComments"; id: string; ids: string[] }
   | { t: "sessionsSeal"; id: string; to: string; text: string; replyTo?: string }
   | { t: "sessionsOpen"; id: string; event: unknown }
@@ -657,10 +657,11 @@ export function readSignerRequest(data: unknown): SignerRequest | null {
   if (d.t === "messagesAuth" && typeof d.relay === "string" && d.relay.length <= 200 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
     return { t: "messagesAuth", id: d.id, relay: d.relay, challenge: d.challenge };
   if (typeof d.t === "string" && d.t.startsWith("own-")) return readOwnRequest(d as Record<string, unknown>, d.id);
-  if (d.t === "agents" || d.t === "agentsAllow") return { t: d.t, id: d.id };
+  if (d.t === "agents") return { t: d.t, id: d.id };
+  if (d.t === "agentsAllow") return { t: d.t, id: d.id, ...(d.start === true ? { start: true as const } : {}) };
   // Read whole by the worker, strictly: here only that there is one, and how many points it had.
   if (d.t === "agentsSend" && typeof d.to === "string" && AGENT_HANDLE.test(d.to) && d.comment && typeof d.comment === "object" && (d.points === undefined || (typeof d.points === "number" && Number.isInteger(d.points) && d.points > 0)))
-    return { t: "agentsSend", id: d.id, to: d.to, comment: d.comment, ...(typeof d.points === "number" ? { points: d.points } : {}) };
+    return { t: "agentsSend", id: d.id, to: d.to, comment: d.comment, ...(typeof d.points === "number" ? { points: d.points } : {}), ...((d as { build?: unknown }).build !== undefined ? { build: (d as { build?: unknown }).build } : {}) };
   if (d.t === "agentsComments" && Array.isArray(d.ids) && d.ids.length >= 1 && d.ids.length <= AGENTS_LIMITS.asked && d.ids.every((c) => typeof c === "string" && COMMENT_ID.test(c))) return { t: "agentsComments", id: d.id, ids: d.ids as string[] };
   if (d.t === "sessionsAuth" && typeof d.relay === "string" && d.relay.length <= 300 && typeof d.challenge === "string" && d.challenge.length >= 1 && d.challenge.length <= 256)
     return { t: "sessionsAuth", id: d.id, relay: d.relay, challenge: d.challenge };

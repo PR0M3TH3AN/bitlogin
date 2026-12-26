@@ -80,21 +80,31 @@ const ORDER = /^order_[A-Za-z0-9_-]{12,80}$/u;
 const sha256Hex = async (text: string): Promise<string> => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
 const newKey = (): string => crypto.randomUUID().replaceAll("-", "");
 
+/** What of these parts the service counts as paid already: with every part paid, there is nothing left to pay. */
+const countedOf = (legs: unknown): "none" | "some" | "all" => {
+  const paid = Array.isArray(legs) ? legs.filter((leg: { status?: unknown } | null) => leg?.status === "settled").length : 0;
+  return paid === 0 ? "none" : paid === (legs as unknown[]).length ? "all" : "some";
+};
+/** A plan that isn't taken. "Nothing was spent" is said only where no part of it is paid. */
+const notTaken = (legs: unknown, unpaid: string): PurchaseError =>
+  new PurchaseError("plan", countedOf(legs) === "none" ? unpaid : "Whether you've already paid for this, or part of it, couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Look under Purchases.");
+
 /**
  * Read a payment plan the service gave. It is believed only as far as it
  * matches what was asked: this listing, this buyer, parts that add up to the
  * total, a total no more than the listed price, and for each part an invoice
- * that asks for exactly that part.
+ * that asks for exactly that part. One whose every part is paid may have cost
+ * more than the listing asks today: nothing is paid on it any more.
  */
 export function readPlan(input: unknown, want: { listing: string; buyer: string; priceSats: number; /** A test service's pretend payments are taken: only ever on a local copy of BitLogin. */ sandbox?: boolean }): Plan {
-  const bad = (): never => {
-    throw new PurchaseError("plan", "The seller's service answered with a payment plan that doesn't match what was asked. Nothing was spent.");
-  };
   const p = input as Record<string, unknown> | null;
+  const bad = (): never => {
+    throw notTaken(p?.legs, "The seller's service answered with a payment plan that doesn't match what was asked. Nothing was spent.");
+  };
   if (!p || typeof p !== "object" || p.productCoordinate !== want.listing || p.buyerPubkey !== want.buyer || p.currency !== "SAT" || p.completionRule !== "all") return bad();
   if (typeof p.orderId !== "string" || !ORDER.test(p.orderId) || !Array.isArray(p.legs) || p.legs.length < 1 || p.legs.length > 16) return bad();
   const total = p.totalSats;
-  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 1 || total > want.priceSats) return bad();
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 1 || (total > want.priceSats && countedOf(p.legs) !== "all")) return bad();
   const hashes = new Set<string>();
   const legs: PlanLeg[] = [];
   for (const raw of p.legs as Record<string, unknown>[]) {
@@ -145,8 +155,10 @@ export interface FeePolicy {
  * plan, and it is held to the service's signed policy.
  */
 export function holdToListing(plan: Plan, listing: Listing, o: { client?: string; buyer?: string; fee?: FeePolicy | null } = {}): void {
+  // Paid in full, at what the listing said then: there is nothing left to hold to what it says now.
+  if (countedOf(plan.legs) === "all") return;
   const bad = (): never => {
-    throw new PurchaseError("plan", "The seller's service answered with a payment plan that isn't what the seller wrote. Nothing was spent.");
+    throw notTaken(plan.legs, "The seller's service answered with a payment plan that isn't what the seller wrote. Nothing was spent.");
   };
   const sellers = plan.legs.filter((leg) => leg.role === "seller");
   const services = plan.legs.filter((leg) => leg.role === "service");
@@ -521,6 +533,7 @@ export async function completePurchase(input: {
   let plan = input.plan;
   const proofs: string[] = (input.paid ?? []).map((part) => part.proof).filter(Boolean);
   let paidSats = 0;
+  const sent = new Set<string>();
   /** Written down at once, with its proof: the page may be closed before the service has counted it. */
   const note = async (leg: PlanLeg, proof: unknown) => {
     await input.notePaid?.({ hash: leg.hash, role: leg.role, to: leg.to ?? "", sats: leg.sats, proof: typeof proof === "string" && HEX64.test(proof) ? proof : "" }).catch(() => {});
@@ -530,6 +543,11 @@ export async function completePurchase(input: {
   } catch (err) {
     // Paid in full with no receipt yet is not "a part was paid": it is said as what it is, and the order is kept.
     if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery")) throw err;
+    // Every part went, and only the count of it is missing: nothing is left that didn't go.
+    const why = err instanceof PurchaseError ? err.code : "";
+    if (paidSats > 0 && why !== "amount" && why !== "withdrawn" && plan.legs.every((leg) => leg.status === "settled" || sent.has(leg.hash))) {
+      throw new PurchaseError("unclear", "This was paid, but the seller's service hasn't counted it yet. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes. What was paid is never charged twice.");
+    }
     if (paidSats > 0) throw new PartPaidError(paidSats, err);
     throw err;
   }
@@ -558,6 +576,7 @@ export async function completePurchase(input: {
       throw notKnown(err) ? unclear() : err;
     });
     paidSats += leg.sats;
+    sent.add(leg.hash);
     if (typeof paid.preimage === "string" && HEX64.test(paid.preimage)) proofs.push(paid.preimage);
     let settled = false;
     for (let attempt = 0; attempt < (input.tries ?? 15) && !settled; attempt++) {

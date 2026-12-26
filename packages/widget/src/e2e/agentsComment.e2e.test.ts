@@ -19,6 +19,7 @@ import { computeEventId, type NostrEvent } from "../../../core/src/nostr/event.j
 import { RelayConnection } from "../../../core/src/nostr/relay.js";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { AGENTS_KIND, AGENTS_WORDS, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
+import { siteYesRecord } from "../worker/siteYes.js";
 import { liveHeaders } from "./liveHeaders.js";
 
 const DIST = fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -42,7 +43,7 @@ try {
 /** A world as the kit makes one: its signer's frame, its own window for a question, and what it heard. */
 const worldPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><title>The Forge, pretend</title>
 <iframe id="signer" src="${signIn}/signer/" style="width:1px;height:1px;border:0"></iframe>
-<button id="in">Sign in</button><button id="phone">Sign In using Phone</button><button id="allow">Allow comments</button>
+<button id="in">Sign in</button><button id="phone">Sign In using Phone</button><button id="allow">Allow comments</button><button id="start">Start a new chat</button>
 <script type="module">
   const SIGNIN = "${signIn}", frame = document.getElementById("signer");
   window.heard = [];
@@ -71,6 +72,7 @@ const worldPage = (signIn: string) => `<!doctype html><meta charset="utf-8"><tit
   document.getElementById("in").onclick = () => open("/connect/", "nswp-connect");
   document.getElementById("phone").onclick = () => open("/headset/", "bitlogin-headset");
   document.getElementById("allow").onclick = () => { window.allowed = window.ask({ t: "agentsAllow" }, true); };
+  document.getElementById("start").onclick = () => { window.allowed = window.ask({ t: "agentsAllow", start: true }, true); };
 </script>`;
 
 describe.skipIf(!playwright)("a comment straight to the person's agents", () => {
@@ -79,7 +81,7 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
   let origin = "";
   let browser: Browser;
   let account: { loginName: string; password: string; me: NostrSigner };
-  let computer: { got: { tags: string[][]; content: string }[]; stop: () => void };
+  let computer: { got: { tags: string[][]; content: string }[]; publish: (event: NostrEvent) => Promise<unknown>; stop: () => void };
 
   beforeAll(async () => {
     relays = await Promise.all([1, 2, 3].map(() => MockRelay.start()));
@@ -123,11 +125,11 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
       if (seal.pubkey !== me.getPublicKey()) return;
       const m = JSON.parse(key.nip44Decrypt(seal.pubkey, seal.content)) as { id: string; tags: string[][]; content: string };
       got.push(m);
-      if (m.tags.some((t) => t[0] === "verb" && t[1] === "list")) return say("state", { host: "laptop", at: now(), sessions: [{ id: SESSION, kind: "claude", title: "Forge work", folder: "/home/secret", preview: "private words", state: "idle", sent: now(), can: ["send"] }] }, m.id);
+      if (m.tags.some((t) => t[0] === "verb" && t[1] === "list")) return say("state", { host: "laptop", at: now(), starts: ["claude"], sessions: [{ id: SESSION, kind: "claude", title: "Forge work", folder: "/home/secret", preview: "private words", state: "idle", sent: now(), can: ["send"] }] }, m.id);
       say("result", { ok: true, comment: (JSON.parse(m.content) as { comment: { id: string } }).comment.id, step: "given" }, m.id);
     };
     await Promise.all(lines.map((l) => l.subscribeLive({ kinds: [1059], "#p": [key.getPublicKey()] }, hear)));
-    return { got, stop: () => lines.forEach((l) => l.close()) };
+    return { got, publish, stop: () => lines.forEach((l) => l.close()) };
   }
 
   /** A browser with the account signed in on BitLogin's own page. */
@@ -163,6 +165,19 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
     }
     if (before) await page.setViewportSize(before);
   };
+  /** Signed in to the world, through BitLogin's window where that is needed. */
+  async function enter(context: BrowserContext, page: Page): Promise<void> {
+    await ask(page, { t: "want", family: FAMILY });
+    if (!(await ask(page, { t: "state" })).unlocked) {
+      const [win] = await Promise.all([context.waitForEvent("page"), page.click("#in")]);
+      await win.locator("#allow-family").waitFor({ state: "visible", timeout: 60_000 });
+      await win.waitForTimeout(1200);
+      await win.locator("#allow-family").click();
+      await heard(page, (m) => m.t === "state" && m.unlocked);
+      // The next question opens a window of the same name: a press while this one is still closing would only reuse it.
+      await expect.poll(() => win.isClosed(), { timeout: 20_000 }).toBe(true);
+    }
+  }
   /** The one session a world is told of, by its handle. */
   async function session(page: Page): Promise<string> {
     let told: any;
@@ -215,16 +230,7 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
     const context = await signedIn();
     try {
       const page = await forge(context);
-      await ask(page, { t: "want", family: FAMILY });
-      if (!(await ask(page, { t: "state" })).unlocked) {
-        const [win] = await Promise.all([context.waitForEvent("page"), page.click("#in")]);
-        await win.locator("#allow-family").waitFor({ state: "visible", timeout: 60_000 });
-        await win.waitForTimeout(1200);
-        await win.locator("#allow-family").click();
-        await heard(page, (m) => m.t === "state" && m.unlocked);
-        // The next question opens a window of the same name: a press while this one is still closing would only reuse it.
-        await expect.poll(() => win.isClosed(), { timeout: 20_000 }).toBe(true);
-      }
+      await enter(context, page);
       expect(await ask(page, { t: "state" })).toMatchObject({ unlocked: true, agents: true, pubkey: account.me.getPublicKey() });
       // Before the yes nothing is told and nothing goes.
       expect(await ask(page, { t: "agents" })).toMatchObject({ t: "refused", why: "not-allowed" });
@@ -275,6 +281,71 @@ describe.skipIf(!playwright)("a comment straight to the person's agents", () => 
       // "slow" where two were put within the minute.
       expect(["asking", "refused"]).toContain((await ask(page, { t: "agentsAllow" })).t);
       expect(await ask(page, { t: "agents" })).toMatchObject({ t: "refused", why: "not-allowed" });
+    } finally {
+      await context.close();
+    }
+  }, 300_000);
+
+  it("a yes from before new chats goes on for comments, and starting one is asked at its own press", async () => {
+    // As it was kept until then: with no number of the line that was read.
+    await computer.publish(siteYesRecord(account.me, { agents: { [FORGE]: { on: true, at: now() - 3600 } }, files: {} }, now() - 3600));
+    const context = await signedIn();
+    try {
+      const page = await forge(context);
+      await enter(context, page);
+      const windows = () => page.evaluate(() => (window as any).windows as number);
+      const before = await windows();
+      const started = () => computer.got.filter((m) => m.tags.some((t) => t[0] === "verb" && t[1] === "comment") && (JSON.parse(m.content) as { session: string }).session === "new");
+      /** What the world is told it can start: one kind, on the one computer. */
+      const start = async () => (await ask(page, { t: "agents" })).computers[0].starts[0] as { id: string; kind: string; ask?: true };
+
+      // Comments go as before, and nobody is asked.
+      await send(page, "c1".repeat(12));
+      expect(await ask(page, { t: "agentsAllow" })).toMatchObject({ t: "agents-allowed" });
+      expect(await windows()).toBe(before);
+      // A new chat isn't in that yes: said beside it, and refused where a world tries all the same.
+      const kind = await start();
+      expect(kind).toMatchObject({ kind: "claude", ask: true });
+      expect(await ask(page, { t: "agentsSend", to: kind.id, comment: commentWith("c2".repeat(12)) })).toMatchObject({ t: "refused", why: "not-allowed" });
+
+      // The press that starts one opens BitLogin's window. "Not now" there leaves everything as it was.
+      const [win] = await Promise.all([context.waitForEvent("page"), page.click("#start")]);
+      await win.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
+      expect(await win.locator("#confirm-title").innerText()).toBe(AGENTS_WORDS.line);
+      expect(await win.locator("#confirm-warning").innerText()).toBe(AGENTS_WORDS.small);
+      await shots(win, "start-window", { width: 460, height: 660 });
+      await win.waitForTimeout(1200);
+      await win.locator("#confirm-no").click();
+      expect(await page.evaluate(() => (window as any).allowed)).toMatchObject({ t: "refused" });
+      await expect.poll(() => win.isClosed(), { timeout: 20_000 }).toBe(true);
+      expect(await windows()).toBe(before + 1);
+      expect(await start()).toMatchObject({ ask: true });
+      expect(await ask(page, { t: "agentsSend", to: await session(page), comment: commentWith("c3".repeat(12)) })).toMatchObject({ t: "agents-sent", comment: { id: "c3".repeat(12) } });
+      expect(started()).toEqual([]);
+
+      // Sites you allowed shows the yes as it was given, and offers the rest.
+      const sites = await context.newPage();
+      await sites.goto(`${origin}/sites/`);
+      const row = sites.locator(`#agents-list li[data-site="${FORGE}"]`);
+      await row.waitFor({ state: "visible", timeout: 60_000 });
+      expect(await sites.locator("#agents-small").innerText()).toBe(AGENTS_WORDS.first);
+      expect(await row.getByText(AGENTS_WORDS.notYet, { exact: true }).isVisible()).toBe(true);
+      await shots(sites, "sites-older-yes", { width: 390, height: 844 }, true);
+      await row.getByRole("button", { name: "Allow this too" }).click();
+      await expect.poll(() => row.getByRole("button", { name: "Allow this too" }).count(), { timeout: 60_000 }).toBe(0);
+      await row.getByRole("button", { name: "Take it back" }).waitFor({ timeout: 60_000 });
+      expect(await sites.locator("#agents-small").innerText()).toBe(AGENTS_WORDS.small);
+
+      // Then the same press asks nothing, and the comment starts one chat, once.
+      expect(await ask(page, { t: "agentsAllow", start: true })).toMatchObject({ t: "agents-allowed" });
+      const free = await start();
+      expect(free).toEqual({ id: kind.id, kind: "claude" });
+      const first = { t: "agentsSend", to: free.id, comment: commentWith("c4".repeat(12)) };
+      expect(await ask(page, first)).toMatchObject({ t: "agents-sent", comment: { id: "c4".repeat(12) } });
+      await expect.poll(() => started().length, { timeout: 30_000 }).toBe(1);
+      expect(await ask(page, first)).toMatchObject({ t: "agents-sent", comment: { id: "c4".repeat(12) } });
+      expect(started().map((m) => JSON.parse(m.content))).toMatchObject([{ session: "new", kind: "claude", comment: { id: "c4".repeat(12) } }]);
+      expect(await windows()).toBe(before + 1);
     } finally {
       await context.close();
     }

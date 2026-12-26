@@ -660,14 +660,14 @@ export class WorkerClient {
   agentsSessions() {
     return this.call("agentsSessions", {});
   }
-  agentsComment(payload: { to: string; comment: unknown; points?: number }) {
+  agentsComment(payload: { to: string; comment: unknown; points?: number; build?: unknown }) {
     return this.call("agentsComment", payload);
   }
   agentsComments(ids: string[]) {
     return this.call("agentsComments", { ids });
   }
-  agentsAllowed(fresh?: boolean) {
-    return this.call("agentsAllowed", fresh ? { fresh } : {});
+  agentsAllowed(fresh?: boolean, start?: boolean) {
+    return this.call("agentsAllowed", { ...(fresh ? { fresh } : {}), ...(start ? { start } : {}) });
   }
   siteYesList(kept?: boolean) {
     return this.call("siteYesList", kept ? { kept: true } : {});
@@ -699,8 +699,8 @@ export class WorkerClient {
   ownRemove(file: string) {
     return this.call("ownRemove", { file });
   }
-  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay = false) {
-    return this.call("siteYesSet", { site, on, ...(what ? { what } : {}), ...(bitrelay ? { bitrelay } : {}) });
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay = false, words?: number) {
+    return this.call("siteYesSet", { site, on, ...(what ? { what } : {}), ...(bitrelay ? { bitrelay } : {}), ...(words ? { words } : {}) });
   }
   sessionsRelayLoad() {
     return this.call("sessionsRelayLoad", {});

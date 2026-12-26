@@ -646,6 +646,17 @@
     </div>
 
     <p id="files-error" class="connect-warning" role="alert" hidden></p>
+    <!-- A file no server took: kept in hand until it is saved or let go. -->
+    <div id="files-unsaved" class="connect-warning" role="alert" hidden>
+      <p id="files-unsaved-what"></p>
+      <p id="files-unsaved-why"></p>
+      <div class="cta-row">
+        <button id="files-unsaved-again" class="btn primary" type="button">Try again</button>
+        <button id="files-unsaved-more" class="btn secondary" type="button">Get more storage</button>
+        <button id="files-unsaved-drop" class="btn secondary" type="button">Don't save it</button>
+      </div>
+    </div>
+    <p id="files-partly" class="connect-small" role="status" hidden></p>
     <p id="files-busy" class="ecash-waiting" role="status" hidden></p>
     <div class="cta-row" id="files-nav"><button id="files-back" class="btn secondary" type="button">Back</button></div>
   </section>

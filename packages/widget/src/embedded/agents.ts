@@ -7,7 +7,7 @@
  */
 import { computeEventId, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { cleanMessageRelay, type MessageKey } from "./messages.js";
-import { readSpatialComment, type SpatialComment } from "./spatialComment.js";
+import { readCommentedWorld, readSpatialComment, type CommentedWorld, type SpatialComment } from "./spatialComment.js";
 
 export const AGENTS_KIND = 24140;
 const SEAL_KIND = 13;
@@ -20,11 +20,24 @@ export const COMPUTERS_D = "bitportal/agents-computers";
 /** The worlds that may ask, by exact address: each is added here by a release, never by asking. */
 export const AGENT_COMMENT_SITES: readonly string[] = ["https://forge.bitblocks.network"];
 export const mayCommentToAgents = (site: string): boolean => AGENT_COMMENT_SITES.includes(site);
+/** Those of them that may let an agent build there: a list of its own, so that a world added above can't by itself. */
+export const AGENT_BUILD_SITES: readonly string[] = ["https://forge.bitblocks.network"];
+export const mayLetAgentsBuild = (site: string): boolean => AGENT_BUILD_SITES.includes(site);
 
+/** And those that may start a new chat with an agent, which builds in that world and does nothing else. */
+export const AGENT_START_SITES: readonly string[] = ["https://forge.bitblocks.network"];
+export const mayStartAgents = (site: string): boolean => AGENT_START_SITES.includes(site);
+
+const FIRST_LINE = "It sees the names of your computers and sessions, but not your chats. An agent can act on what you send, and can build in your world when you let it.";
 /** The one permission, in BitLogin's own words: everywhere it is asked, listed or taken back. */
 export const AGENTS_WORDS = {
   line: "Send your comments to your agents",
-  small: "It sees the names of your computers and sessions, but not your chats. An agent can act on what you send, and can build in your world when you let it."
+  small: `${FIRST_LINE} It can also start a new chat with an agent, which uses your allowance.`,
+  /** For a yes given to the line as it was first: that one, and what it doesn't cover. */
+  first: FIRST_LINE,
+  notYet: "Not allowed yet: starting a new chat with an agent, which uses your allowance.",
+  /** Which line this is. A yes is kept with the number of the one the person read, and goes on for what that one named: starting a new chat needs this one. */
+  version: 2
 } as const;
 
 export const AGENTS_LIMITS = {
@@ -37,6 +50,8 @@ export const AGENTS_LIMITS = {
   wrapBytes: 64_000,
   /** A comment waits this long for a computer that is off. Anything else is good for minutes only. */
   commentSec: 7 * 86_400,
+  /** One that starts a new chat doesn't: nothing begins long after the press. */
+  startSec: 600,
   askSec: 300,
   /** An envelope is dated back by up to this much, so that its date says nothing. */
   backdateSec: 2 * 86_400,
@@ -44,8 +59,12 @@ export const AGENTS_LIMITS = {
   answerChars: 120_000,
   asked: 20
 } as const;
+/** An invitation to build that goes along with a comment: how long it can be, how far ahead it can end, and how lately its computer must have answered. */
+export const BUILD_LIMITS = { chars: 1000, relays: 3, worldChars: 80, aheadSec: 61 * 60, answeredSec: 60 } as const;
 /** Comments sent, for one world: the pace of a person. The helper holds to the same. */
 export const AGENTS_SEND_LIMITS = { burst: 6, perMs: 60_000, hourly: 60 } as const;
+/** New chats started, for one world. The helper holds to the same. */
+export const AGENTS_START_LIMITS = { burst: 2, perMs: 60_000, hourly: 10 } as const;
 /** Looks at the list, for one world. */
 export const AGENTS_LOOK_LIMITS = { burst: 20, perMs: 60_000, hourly: 240 } as const;
 
@@ -97,11 +116,18 @@ export interface AgentSession {
   kind: "claude" | "codex";
   state: "working" | "idle" | "waiting";
   lastUsed: number;
+  /** Whether it has the tools to build in a world, where its computer can tell. */
+  builds?: "yes" | "no";
+  /** The world it was started to build in. Told only to that world's own site. */
+  buildsIn?: CommentedWorld;
 }
+/** The kinds of agent a computer can start as a new chat, one that has the tools to build in a world and no others. */
+export type StartKind = "claude";
 /** A computer's list of its sessions, when it wrote it: only those that take words now. */
 export interface ComputerState {
   name: string;
   at: number;
+  starts: StartKind[];
   sessions: AgentSession[];
 }
 
@@ -115,25 +141,63 @@ export function readComputerState(content: unknown): ComputerState | null {
     const state = s.state === "working" ? "working" : s.state === "asks" ? "waiting" : s.state === "idle" || s.state === "stopped" ? "idle" : null;
     // One whose state can't be told takes nothing; and Codex would take a comment as the answer to what it asks.
     if (!state || (state === "waiting" && s.kind === "codex")) continue;
-    sessions.push({ id: s.id, name: plainLine(s.title, 40), kind: s.kind, state, lastUsed: when(s.sent) || when(s.updated) });
+    const buildsIn = readCommentedWorld(s.buildsIn);
+    sessions.push({ id: s.id, name: plainLine(s.title, 40), kind: s.kind, state, lastUsed: when(s.sent) || when(s.updated), ...(s.builds === "yes" || s.builds === "no" ? { builds: s.builds } : {}), ...(buildsIn ? { buildsIn } : {}) });
   }
-  return { name: plainLine(content.host, 40), at: when(content.at), sessions };
+  return { name: plainLine(content.host, 40), at: when(content.at), starts: Array.isArray(content.starts) && content.starts.includes("claude") ? ["claude"] : [], sessions };
 }
 
 /** What becomes of a comment. The first three are BitLogin's own words, the others the helper's. */
 export const COMMENT_STEPS = ["sent", "unreached", "old", "waiting", "given", "unsure", "gone", "late", "limited", "field"] as const;
 export type CommentStep = (typeof COMMENT_STEPS)[number];
 const HELPER_STEPS: readonly CommentStep[] = ["waiting", "given", "unsure", "gone", "late", "limited", "field"];
+/**
+ * Why a computer takes no more for now, where a person can do something about it: two new chats are at work there, too
+ * many came lately, or an earlier leave to build for the same comment is still good.
+ */
+export const LIMITED_WHY = ["building", "many", "seat"] as const;
+export type LimitedWhy = (typeof LIMITED_WHY)[number];
 /** Nothing went, and nothing will: the same comment may be sent again. */
 export const NOT_GONE: readonly CommentStep[] = ["unreached", "old", "gone", "late", "limited", "field"];
 
+/**
+ * Leave to build in a world, as its page makes it at a press of its own: the page's one-time key and relays, a secret
+ * for one seat, the spot, and when it ends. `of` is the comment this one repeats, sent before without it.
+ */
+export interface BuildInvitation {
+  v: 1;
+  page: string;
+  relays: string[];
+  seat: string;
+  place: { x: number; z: number };
+  world: string;
+  until: number;
+  of?: string;
+}
+const only = (bag: Bag, names: readonly string[]): boolean => Object.keys(bag).every((k) => names.includes(k));
+
+/** An invitation, read whole and never mended: null where any part isn't as it has to be, or where its time is over. */
+export function readBuild(raw: unknown, nowSeconds: number): BuildInvitation | null {
+  if (!isBag(raw) || !only(raw, ["v", "page", "relays", "seat", "place", "world", "until", "of"]) || raw.v !== 1) return null;
+  const { page, relays, seat, place, world, until, of } = raw;
+  if (typeof page !== "string" || !HEX64.test(page) || typeof seat !== "string" || !HEX32.test(seat)) return null;
+  if (!Array.isArray(relays) || relays.length < 1 || relays.length > BUILD_LIMITS.relays || !relays.every((r): r is string => typeof r === "string" && r.startsWith("wss://") && !!cleanMessageRelay(r))) return null;
+  if (!isBag(place) || !only(place, ["x", "z"]) || !Number.isFinite(place.x) || !Number.isFinite(place.z)) return null;
+  if (typeof world !== "string" || world.length > BUILD_LIMITS.worldChars || /[\p{Cc}\u2028\u2029]/u.test(world)) return null;
+  if (typeof until !== "number" || !Number.isSafeInteger(until) || until <= nowSeconds || until > nowSeconds + BUILD_LIMITS.aheadSec) return null;
+  if (of !== undefined && (typeof of !== "string" || !COMMENT_ID.test(of))) return null;
+  const build: BuildInvitation = { v: 1, page, relays: [...relays], seat, place: { x: place.x as number, z: place.z as number }, world, until, ...(of !== undefined ? { of } : {}) };
+  return JSON.stringify(build).length <= BUILD_LIMITS.chars ? build : null;
+}
+
 /** A helper's word on a comment. `unknown verb` is a helper from before comments. Null for any other answer. */
-export function readCommentStep(content: unknown): { comment: string; step: CommentStep; again?: true } | { old: true } | null {
+export function readCommentStep(content: unknown): { comment: string; step: CommentStep; again?: true; /** Where an invitation came along: whether it took. */ build?: boolean; /** The chat it started, by the computer's own id. */ session?: string; /** Only with `limited`. */ why?: LimitedWhy } | { old: true } | null {
   if (!isBag(content)) return null;
   if (content.ok === false && typeof content.why === "string" && content.why.startsWith("unknown verb")) return { old: true };
   if (typeof content.comment !== "string" || !COMMENT_ID.test(content.comment)) return null;
   const step = HELPER_STEPS.find((s) => s === content.step);
-  return step ? { comment: content.comment, step, ...(content.again === true ? { again: true as const } : {}) } : null;
+  const why = step === "limited" ? LIMITED_WHY.find((w) => w === content.why) : undefined;
+  return step ? { comment: content.comment, step, ...(why ? { why } : {}), ...(content.again === true ? { again: true as const } : {}), ...(typeof content.build === "boolean" ? { build: content.build } : {}), ...(typeof content.session === "string" && UUID.test(content.session) ? { session: content.session } : {}) } : null;
 }
 
 export interface AgentMessage {
@@ -168,11 +232,11 @@ const pointsOf = (v: unknown): number | null => (typeof v === "number" && Number
  * The comment as its session's computer takes it. `site` is what the browser said, and `by` is who sealed it: neither
  * is ever the page's word. Null where any part isn't as it has to be: nothing is dropped or cut without a word.
  */
-export function commentCommand(o: { from: string; to: string; session: string; site: string; comment: SpatialComment; points?: unknown; nonce: string; nowSeconds: number }): AgentMessage | null {
-  if (!UUID.test(o.session) || o.comment.site !== o.site) return null;
+export function commentCommand(o: { from: string; to: string; /** A session's id, or the kind of a new chat. */ session: string | { start: StartKind }; site: string; comment: SpatialComment; points?: unknown; /** Read by `readBuild`. */ build?: BuildInvitation; nonce: string; nowSeconds: number }): AgentMessage | null {
+  if ((typeof o.session === "string" && !UUID.test(o.session)) || o.comment.site !== o.site) return null;
   const points = o.points === undefined ? null : pointsOf(o.points);
   if (o.points !== undefined && points === null) return null;
-  const content = JSON.stringify({ session: o.session, comment: o.comment, ...(points !== null ? { points } : {}) });
+  const content = JSON.stringify({ ...(typeof o.session === "string" ? { session: o.session } : { session: "new", kind: o.session.start }), comment: o.comment, ...(points !== null ? { points } : {}), ...(o.build ? { build: o.build } : {}) });
   if (bytes(content) > AGENTS_LIMITS.contentBytes) return null;
   return writeCommand({ from: o.from, to: o.to, verb: "comment", content, nonce: o.nonce, tags: [["site", o.site], ["by", "bitlogin"]], nowSeconds: o.nowSeconds });
 }
@@ -235,15 +299,19 @@ export function openAnswer(key: MessageKey, computers: readonly string[], wrap: 
 export interface SessionsForWorld {
   asOf: number;
   count: number;
-  computers: { name: string; /** When it last answered, in seconds; 0 where it never has. */ heard: number; sessions: { id: string; name: string; kind: "claude" | "codex"; state: AgentSession["state"]; lastUsed: number }[] }[];
+  computers: { name: string; /** When it last answered, in seconds; 0 where it never has. */ heard: number; /** New chats it can start, each sent to like a session. */ starts?: { id: string; kind: StartKind; /** Only once the person has allowed that too: ask first, from the press that starts one. */ ask?: true }[]; sessions: { id: string; name: string; kind: "claude" | "codex"; state: AgentSession["state"]; lastUsed: number; /** Only for a world that may let agents build; absent where it isn't known. */ builds?: "yes" | "no"; /** The world it was started to build in, only where that is on the very site that asks. */ buildsIn?: CommentedWorld }[] }[];
 }
 
+/** What a new chat's handle is made from: never a session's id, which is a UUID. */
+export const startName = (kind: StartKind): string => `new:${kind}`;
+
 /** The newest-used first, each by its handle. A computer that is off stays, with what it last said. */
-export function forWorld(computers: readonly Computer[], states: ReadonlyMap<string, ComputerState>, handle: (computer: string, session: string) => string, nowSeconds: number): SessionsForWorld {
+export function forWorld(computers: readonly Computer[], states: ReadonlyMap<string, ComputerState>, handle: (computer: string, session: string) => string, nowSeconds: number, /** The site that asks, where it may let agents build. */ builder = "", /** Whether it may start new chats, and whether the person has allowed it. */ starting: "" | "ask" | "allowed" = ""): SessionsForWorld {
   const out = computers.map((c) => {
     const state = states.get(c.pubkey);
-    const sessions = (state?.sessions ?? []).map(({ id, ...rest }) => ({ id: handle(c.pubkey, id), ...rest })).sort((a, b) => b.lastUsed - a.lastUsed);
-    return { name: c.name || state?.name || "Computer", heard: Math.min(state?.at ?? 0, Math.floor(nowSeconds)), sessions };
+    const sessions = (state?.sessions ?? []).map(({ id, builds, buildsIn, ...rest }) => ({ id: handle(c.pubkey, id), ...rest, ...(builder && builds ? { builds } : {}), ...(builder && buildsIn?.site === builder ? { buildsIn } : {}) })).sort((a, b) => b.lastUsed - a.lastUsed);
+    const starts = starting ? (state?.starts ?? []).map((kind) => ({ id: handle(c.pubkey, startName(kind)), kind, ...(starting === "ask" ? { ask: true as const } : {}) })) : [];
+    return { name: c.name || state?.name || "Computer", heard: Math.min(state?.at ?? 0, Math.floor(nowSeconds)), ...(starts.length ? { starts } : {}), sessions };
   });
   return { asOf: Math.floor(nowSeconds), count: out.reduce((n, c) => n + c.sessions.length, 0), computers: out };
 }

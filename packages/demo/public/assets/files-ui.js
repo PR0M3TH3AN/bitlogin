@@ -23,6 +23,11 @@ const el = (tag, props = {}, ...children) => {
 
 let lib = null;
 let tries = 0;
+/**
+ * A file chosen here that no server took, with the account it was chosen in: kept while this page is open, also over a
+ * look at My account, so that trying again needs no choosing again.
+ */
+let unsaved = null;
 /** The steps of the opening before this one: they end when Files is opened anew. */
 let lastSteps = null;
 
@@ -85,16 +90,39 @@ export async function openFiles({ worker, resize, request, done, prove = async (
     $("files-busy").hidden = !text;
     for (const control of document.querySelectorAll("#files button, #files input")) control.disabled = !!text;
   };
-  const fail = (err) => error([err?.message || "That didn't work.", err?.reason ? `The server said: ${err.reason}` : ""].filter(Boolean).join(" "));
+  /** Whose files these are: a file in hand is shown only to the account it was chosen in. */
+  let me = "";
+  /** The file in hand that isn't saved, why, and what can be done about it. Never within a site's question. */
+  const drawUnsaved = () => {
+    $("files-unsaved").hidden = !unsaved || unsaved.key !== me || !!request || view === "loading";
+    if ($("files-unsaved").hidden) return;
+    $("files-unsaved-what").textContent = `${unsaved.file.name} wasn't saved. It's still on this device.`;
+    $("files-unsaved-why").textContent = unsaved.why;
+    $("files-unsaved-again").hidden = !unsaved.again;
+    // In BitBrowser's menu there is no account page to go to.
+    $("files-unsaved-more").hidden = !unsaved.more || inOwnMenu;
+  };
+  const partly = (text) => {
+    $("files-partly").textContent = text;
+    $("files-partly").hidden = !text;
+  };
+  /** Where there is more storage to get. In BitBrowser's menu there is no account page to go to: said where it is. */
+  const whereMore = (why, more) => {
+    if (!more || !inOwnMenu) return why;
+    return "Your BitRelay storage is full. Delete something, or get more for free at bitlogin.network.";
+  };
+  const wordsOf = (err) => [err?.message || "That didn't work.", err?.reason && !err.told ? `The server said: ${err.reason}` : ""].filter(Boolean).join(" ");
+  const fail = (err) => error(wordsOf(err));
   /** Do something that takes a moment: say what, and say plainly if it didn't work. */
-  const doing = async (text, work) => {
+  const doing = async (text, work, failed = fail) => {
     error("");
+    partly("");
     working++;
     busy(text);
     try {
       return await sendingUntil(work());
     } catch (err) {
-      fail(err);
+      failed(err);
       return undefined;
     } finally {
       working--;
@@ -121,6 +149,8 @@ export async function openFiles({ worker, resize, request, done, prove = async (
     view = name;
     for (const section of views) section.hidden = section.dataset.files !== name;
     error("");
+    partly("");
+    drawUnsaved();
     $("files-nav").hidden = name === "loading" || (!!request && name === "browse");
     $("files-back").textContent = name === "servers" && files?.servers().length ? "Back to your files" : "Back to your account";
     // In BitBrowser's menu there is no account page behind this one.
@@ -468,15 +498,51 @@ export async function openFiles({ worker, resize, request, done, prove = async (
     const keepPrivate = $("files-private").checked;
     // Public, inside another site's page: said by name, and pressed only after a moment (see `ask`).
     if (!keepPrivate && framedBySite && !(await ask(`Make "${chosen.name}" public? Anyone with its link will be able to open it.`, undefined, true))) return;
-    await doing(`Saving ${chosen.name}${keepPrivate ? ", sealed" : ""}.`, async () => files.put(at, { name: chosen.name, type: chosen.type, bytes: new Uint8Array(await chosen.arrayBuffer()) }, { private: keepPrivate }));
+    await saveChosen(chosen, at, keepPrivate);
+  };
+  const saveChosen = async (file, folder, keepPrivate) => {
+    let missed = null;
+    const saved = await doing(
+      `Saving ${file.name}${keepPrivate ? ", sealed" : ""}.`,
+      async () => files.put(folder, { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) }, { private: keepPrivate, missed: (at) => (missed = at) }),
+      (err) => {
+        // Only a server's no, or its silence: anything else says for itself what became of the file. Never after a payment,
+        // which trying again could make twice.
+        if (err?.name !== "BlossomError" || err.code === "payment") return fail(err);
+        unsaved = { key: me, file, folder, private: keepPrivate, why: whereMore(wordsOf(err), err.more), again: err.code !== "too-large" && err.code !== "kind", more: err.more === true };
+        drawUnsaved();
+        $("files-unsaved").scrollIntoView({ block: "nearest" });
+      }
+    );
+    if (!saved) return;
+    if (unsaved?.file === file) unsaved = null;
+    drawUnsaved();
+    if (missed) partly(`${file.name} is saved on ${missed.held.join(" and ")}, but not on ${missed.server}. ${whereMore(missed.why, missed.more)}`);
+  };
+  $("files-unsaved-again").onclick = () => {
+    const { file, folder, private: keepPrivate } = unsaved;
+    let into = at;
+    try {
+      into = files.drive().folder(folder).id;
+    } catch {
+      /* deleted since: into the one on screen */
+    }
+    return saveChosen(file, into, keepPrivate);
+  };
+  $("files-unsaved-more").onclick = () => finish(undefined);
+  $("files-unsaved-drop").onclick = () => {
+    unsaved = null;
+    drawUnsaved();
   };
 
   /** A site offered a file: saved where the person is now, under the name they see, public or private as they choose. */
   $("files-save").onsubmit = async (e) => {
     e.preventDefault();
     const keepPrivate = $("files-save-private").checked;
-    const saved = await doing(`Saving ${$("files-save-name").value}${keepPrivate ? ", sealed" : ""}.`, () =>
-      files.put(at, { name: $("files-save-name").value, type: request.save.type, bytes: request.save.bytes }, { private: keepPrivate })
+    const saved = await doing(
+      `Saving ${$("files-save-name").value}${keepPrivate ? ", sealed" : ""}.`,
+      () => files.put(at, { name: $("files-save-name").value, type: request.save.type, bytes: request.save.bytes }, { private: keepPrivate }),
+      (err) => error(`${wordsOf(err)}${err?.told ? " This file wasn't saved." : ""}`)
     );
     if (saved) finish({ saved: { name: saved.name, size: request.save.bytes.length, private: keepPrivate, ...(keepPrivate ? {} : { url: files.link(saved.id) }) } });
   };
@@ -615,6 +681,15 @@ export async function openFiles({ worker, resize, request, done, prove = async (
   $("files").hidden = false;
   show("loading");
   resize("tall");
+  void worker.getPublicKey().then(
+    (key) => {
+      if (unsaved && unsaved.key !== key) unsaved = null;
+      if (finished) return;
+      me = key;
+      drawUnsaved();
+    },
+    () => undefined
+  );
   try {
     // Given up on after 20 seconds, and after a failure asked for anew (2026-12-22).
     lib ??= await Promise.race([
