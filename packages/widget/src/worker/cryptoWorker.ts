@@ -50,7 +50,8 @@ import {
   buildNostrconnectUri,
   listenForNostrconnect,
   type NostrEvent,
-  isAllowedRelayUrl
+  isAllowedRelayUrl,
+  type RelayQueryOutcome
 } from "@bitlogin/core/nostr";
 import { hmacSha256, getPublicKeyHex, base64urlToBytes, wipe, generatePrivateKey, randomBytes, bytesToHex, getConversationKey } from "@bitlogin/core/crypto";
 import {
@@ -172,7 +173,7 @@ import { LaneQueue } from "./serialQueue.js";
 import { publicFields, editedProfile, type ProfileDraft } from "./profileEdit.js";
 import { RelayKeeper } from "./relayKeeper.js";
 import { BitRelayRoom } from "./bitRelayRoom.js";
-import { bytesOf, neverSent, WorldSends, type RelaySent } from "./worldSends.js";
+import { bytesOf, neverSent, stillStands, WorldSends, type RelaySent } from "./worldSends.js";
 import type { VaultConnectionSummary, WorkerNotification } from "./protocol.js";
 import { errorResponse } from "./protocol.js";
 import { laneFor, outsideQueue } from "./lanes.js";
@@ -668,6 +669,9 @@ function requireWorld(): { signer: NostrSigner; everydayPrivateKey: Uint8Array; 
  * them; where nothing can be kept, a grant ends with the page too, so the count in memory is enough.
  */
 const WORLD_COUNTS = "bitlogin:world-counts:v1:";
+/** A world's own save from before its page was loaded, sent to BitRelay again: the same one, and all of a world's. */
+const EARLIER_SAME: CountLimits = { burst: 3, perMs: 3_600_000, hourly: 3 };
+const EARLIER_ALL: CountLimits = { burst: 60, perMs: 60_000, hourly: 60 };
 /** The time of the newest follow list of an account that this signer has signed, been handed or found: by public key. */
 const FOLLOWS_SEEN = "bitlogin:follows-seen:v1:";
 /** The newest bag of an account that this signer has signed or found, whole: by public key. A world may not have published the last one. */
@@ -1512,6 +1516,25 @@ const worldSends = new WorldSends({
     try {
       const said = (await pool.queryQuorum({ kinds: [event.kind], authors: [event.pubkey], ...(addressed ? { "#d": [d] } : {}), limit: 1 })).outcomes[0];
       return said?.responded ? Math.max(0, ...said.events.map(bytesOf)) : null;
+    } finally {
+      pool.closeAll();
+    }
+  },
+  stands: async (event) => {
+    const d = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+    const from = { authors: [event.pubkey], limit: 20 };
+    const pool = readPool([...new Set([BITRELAY_KEEPS, ...cleanRelays(session.relays), ...vaultRelayUrls])].slice(0, 12));
+    try {
+      const [there, byId, byAddress] = (
+        await Promise.all([
+          pool.queryQuorum({ ...from, kinds: [event.kind], "#d": [d] }),
+          pool.queryQuorum({ ...from, kinds: [5], "#e": [event.id] }),
+          pool.queryQuorum({ ...from, kinds: [5], "#a": [`${event.kind}:${event.pubkey}:${d}`] })
+        ])
+      ).map((found) => found.outcomes) as [RelayQueryOutcome[], RelayQueryOutcome[], RelayQueryOutcome[]];
+      // BitRelay alone can't say: a newer one, or its deletion, may never have reached it.
+      if (![there, byId, byAddress].every((answers) => answers.some((o) => o.responded && o.relayUrl !== BITRELAY_KEEPS))) return null;
+      return stillStands(event, there.flatMap((o) => o.events), [...byId, ...byAddress].flatMap((o) => o.events));
     } finally {
       pool.closeAll();
     }
@@ -3871,11 +3894,22 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 
     // A record this frame signed for its world a moment ago (embedded/signer.ts holds it to that), sent to BitRelay.
     case "relayPublish": {
-      const { signer } = requireWorld();
+      const { signer, everydayPrivateKey, site } = requireWorld();
       if (session.guest || session.deviceGrant) throw new Error("refused");
-      const event = (payload as RelayPublishPayload).event;
+      const { event, earlier } = payload as RelayPublishPayload;
       if (!verifyNostrEvent(event) || event.pubkey !== signer.getPublicKey() || neverSent(event.kind)) return { ok: false, why: "not-ours" } satisfies RelaySent;
-      return worldSends.send(event);
+      if (!earlier) return worldSends.send(event);
+      // From before this page was loaded: only a save, and only one that says inside, sealed, that it is this world's.
+      const conversationKey = getConversationKey(everydayPrivateKey, signer.getPublicKey());
+      try {
+        if (!openSave(event, { conversationKey, pubkey: signer.getPublicKey(), world: site })) return { ok: false, why: "not-ours" } satisfies RelaySent;
+      } finally {
+        wipe(conversationKey);
+      }
+      // Counted where loading the page again doesn't start it anew: all of them first, so that no more than those sixty
+      // leave a count of their own in the browser, each until its hour has passed.
+      if (!(await takeWorldCount("earlier", site, EARLIER_ALL)) || !(await takeWorldCount(`earlier-${event.id}`, site, EARLIER_SAME))) return { ok: false, said: "rate-limited: too many older saves this hour" } satisfies RelaySent;
+      return worldSends.send(event, true);
     }
 
     case "worldFind": {
