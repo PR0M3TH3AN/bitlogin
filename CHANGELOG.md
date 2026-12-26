@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A question asked right after another one stands
+
+- A site that asks its next question while BitLogin's window still shows how the last one ended gets that question put,
+  also where the page is slow to load.
+
 ## Unreleased · Computers are listed by their own names
 
 - In the list a site shows of the person's own agents, a computer that was added without a name stands under the name it

@@ -651,6 +651,15 @@ const showEnd = (end, { again = null, close = null, after = null } = {}) => {
     if (turn === endTurn && !$("ended").hidden) leave(true);
   });
 };
+/**
+ * This window is on its way to the site's next question, asked while the end of the last one stood: that end closes
+ * nothing any more. A window that stays after all has a Close to press.
+ */
+addEventListener("beforeunload", () => {
+  if (finished || $("ended").hidden) return;
+  endTurn++;
+  $("ended-buttons").hidden = false;
+});
 /** A button that was pressed: it says what is going on, at once, where the person is looking. */
 const busyNow = (button, words) => {
   button.dataset.busy = "";

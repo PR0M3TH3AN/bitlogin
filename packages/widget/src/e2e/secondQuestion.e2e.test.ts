@@ -153,6 +153,19 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
     }
   };
 
+  /** A tip of 12 sats to somebody made up, asked by a press on the page. Counted apart from its payments (ASK_LIMITS). */
+  const tipAnn = async (context: BrowserContext, page: Page, mint: MockMint) => {
+    const key = generateSecretKey();
+    const profile = finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify({ name: "Ann", lud16: "ann@tips.example" }) }, key);
+    for (const relay of relays) await publishTo(relay.url, profile);
+    const cors = { "access-control-allow-origin": "*" };
+    await context.route("https://tips.example/**", (route) => route.fulfill({ headers: cors, json: route.request().url().includes("lnurlp") ? { tag: "payRequest", callback: "https://tips.example/pay", minSendable: 1000, maxSendable: 1_000_000, metadata: "[]" } : { pr: mint.invoice(12), routes: [] } }));
+    await page.evaluate((to) => { (window as any).next = { tip: { sats: 12, to } }; }, getPublicKey(key));
+    const [win] = await Promise.all([context.waitForEvent("page"), page.click("#tip")]);
+    await win.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
+    return win;
+  };
+
   /** The mint pays, and its answer is held on the way until `go`. */
   const slowly = async (context: BrowserContext) => {
     let go = () => {};
@@ -389,6 +402,67 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       expect(await heard("one")).toMatchObject({ answer: { preimage: "00".repeat(32) } });
     }), 240_000);
 
+  it("the next question, asked while the end of the last one stands, is put in that window, however slowly it loads", () =>
+    run(async ({ context, page, mint, ask, heard, first, one, two }) => {
+      const win = await first();
+      // From here on BitLogin's page takes longer to come than the end of a payment stands.
+      await context.route(`${home.origin}/connect/`, async (route) => {
+        await new Promise((done) => setTimeout(done, 5000));
+        await route.continue();
+      });
+      await win.locator("#ecash-pay-yes").click();
+      await win.locator("#ended-tick").waitFor({ state: "visible", timeout: 60_000 });
+      await expect.poll(async () => !!(await heard("one"))?.answer, { timeout: 20_000 }).toBe(true);
+      // A press in the very frame the next question is first seen: meant for what stood there before.
+      await context.addInitScript(() => {
+        const look = () => {
+          const yes = document.getElementById("ecash-pay-yes");
+          if (location.pathname !== "/connect/" || !yes?.checkVisibility() || !("held" in yes.dataset)) return void requestAnimationFrame(look);
+          yes.click();
+          (window as any).pressedEarly = true;
+        };
+        requestAnimationFrame(look);
+      });
+      await ask("two", two);
+      await win.locator("#ecash-pay-amount", { hasText: "30" }).waitFor({ state: "visible", timeout: 60_000 });
+      await win.waitForFunction(() => (window as any).pressedEarly, null, { timeout: 20_000 });
+      await win.waitForTimeout(1300);
+      expect(mint.paid, "pressed too soon to have been read").toEqual([one]);
+      expect(await win.locator("#ecash-pay-yes").isVisible(), "it still stands").toBe(true);
+      expect(await heard("two"), "nobody said no to it").toBeUndefined();
+      await win.locator("#ecash-pay-yes").click();
+      await expect.poll(async () => !!(await heard("two"))?.answer, { timeout: 60_000 }).toBe(true);
+      expect(mint.paid).toEqual([one, two]);
+      await expect.poll(() => win.isClosed(), { timeout: 20_000 }).toBe(true);
+    }), 180_000);
+
+  it("that window closed before the next question was on screen: nobody said no, and the page can ask again at once", () =>
+    run(async ({ context, page, mint, ask, heard, why, first, one, two }) => {
+      const win = await first();
+      const slow = async (route: import("playwright").Route) => {
+        await new Promise((done) => setTimeout(done, 5000));
+        await route.continue().catch(() => undefined);
+      };
+      await context.route(`${home.origin}/connect/`, slow);
+      await win.locator("#ecash-pay-yes").click();
+      await win.locator("#ended-tick").waitFor({ state: "visible", timeout: 60_000 });
+      await expect.poll(async () => !!(await heard("one"))?.answer, { timeout: 20_000 }).toBe(true);
+      const sent = context.waitForEvent("request", (r) => r.url() === `${home.origin}/connect/`);
+      await ask("two", two);
+      await sent;
+      await win.close();
+      // Longer than the page's signer takes to see a window closed on a question that was shown in it.
+      await page.waitForTimeout(2000);
+      expect(await why("two")).not.toBe("declined");
+      await context.unroute(`${home.origin}/connect/`, slow);
+      const again = await tipAnn(context, page, mint);
+      expect(await why("two")).not.toBe("declined");
+      await again.waitForTimeout(1300);
+      await again.locator("#ecash-pay-yes").click();
+      await expect.poll(async () => !!(await heard("tip"))?.answer, { timeout: 60_000 }).toBe(true);
+      expect(mint.paid).not.toContain(two);
+    }), 240_000);
+
   it("a browser that won't close the window: it says how to go back, and shows no button that can't work", () =>
     run(async ({ first, heard, why }) => {
       const win = await first();
@@ -495,14 +569,7 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
 
   it("a tip holds up the next question as a payment does", () =>
     run(async ({ context, page, mint, ask, heard, why, two }) => {
-      const key = generateSecretKey();
-      const profile = finalizeEvent({ kind: 0, created_at: Math.floor(Date.now() / 1000), tags: [], content: JSON.stringify({ name: "Ann", lud16: "ann@tips.example" }) }, key);
-      for (const relay of relays) await publishTo(relay.url, profile);
-      const cors = { "access-control-allow-origin": "*" };
-      await context.route("https://tips.example/**", (route) => route.fulfill({ headers: cors, json: route.request().url().includes("lnurlp") ? { tag: "payRequest", callback: "https://tips.example/pay", minSendable: 1000, maxSendable: 1_000_000, metadata: "[]" } : { pr: mint.invoice(12), routes: [] } }));
-      await page.evaluate((to) => { (window as any).next = { tip: { sats: 12, to } }; }, getPublicKey(key));
-      const [win] = await Promise.all([context.waitForEvent("page"), page.click("#tip")]);
-      await win.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
+      const win = await tipAnn(context, page, mint);
       await win.waitForTimeout(1300);
       await ask("two", two);
       await expect.poll(() => heard("two"), { timeout: 10_000 }).toMatchObject({ answer: null });
