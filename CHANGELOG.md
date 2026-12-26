@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Computers are listed by their own names
+
+- In the list a site shows of the person's own agents, a computer that was added without a name stands under the name it
+  gives itself, and no longer as "A computer". A name the person gave stays.
+
 ## Unreleased · BitLogin's name can be read in the dark
 
 - On a device set to dark, the name at the top of "Sites you allowed" and of the speed page was black on nearly black. It

@@ -109,6 +109,20 @@ describe("the sessions a world may name", () => {
     for (const secret of [t.helper.key.getPublicKey(), SESSION, "secret", "private words", RELAY]) expect(all).not.toContain(secret);
   });
 
+  it("stand under the name the person gave their computer, and under its own where it was added without one", async () => {
+    const named = async (name: string, on = true) => {
+      const t = setUp({ on });
+      t.set([{ pubkey: t.helper.key.getPublicKey(), name, relays: [RELAY] }]);
+      return (await t.line().sessions(SITE))!.computers.map((c) => c.name);
+    };
+    expect(await named("Studio")).toEqual(["Studio"]);
+    // BitPortal's word for one with no name (its src/shared/agent-hosts.ts): several of those would look alike.
+    expect(await named("A computer")).toEqual(["laptop"]);
+    expect(await named("")).toEqual(["laptop"]);
+    // It never answered, so its own name isn't known.
+    expect(await named("A computer", false)).toEqual(["A computer"]);
+  });
+
   it("say whether they can build, to a world that may let them, and nothing where it isn't known", async () => {
     const t = setUp();
     const plain = t.helper.state;
