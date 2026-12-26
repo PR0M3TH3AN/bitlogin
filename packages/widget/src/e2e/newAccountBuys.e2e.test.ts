@@ -1222,8 +1222,9 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       expect(await view.locator("#shop").isVisible(), "no button is left to press twice").toBe(false);
       await expect.poll(() => view.isClosed(), { timeout: 15_000 }).toBe(true);
       expect(ended.filter(cards), "no second card").toEqual([]);
-      await expect.poll(() => heard("s1").then((all) => all.length), { timeout: 20_000 }).toBe(1);
-      expect((await heard("s1"))[0]!.why).not.toBe("declined");
+      // The window's word was lost here for good. A closed window alone is no answer once Pay was pressed: never "no".
+      await world.waitForTimeout(3000);
+      expect(await heard("s1"), "nothing is guessed").toEqual([]);
 
       // ---- Every part is paid by now. Asked again, it can be finished, and says where it stays. Escape is no "no".
       await asleep(false);
@@ -1232,6 +1233,8 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       for (const leg of order.legs) leg.status = "settled";
       const paid = [...mint.paid];
       await world.evaluate((l) => (window as any).ask("s2", { t: "buy", listing: l }), buying.listing.coordinate);
+      // The next question ends the one before, with what is known of it.
+      await expect.poll(() => heard("s1"), { timeout: 20_000 }).toMatchObject([{ t: "refused", why: "unclear" }]);
       const opened = context.waitForEvent("page");
       await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
       const again = await opened;
@@ -1245,6 +1248,16 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await expect.poll(() => again.isClosed(), { timeout: 15_000 }).toBe(true);
       expect(endedAgain.filter(cards), "no second card").toEqual([]);
       expect(mint.paid, "nothing more was paid").toEqual(paid);
+
+      // ---- Under Purchases it is finished by itself: the same order, once, and nothing more is paid.
+      const later = await context.newPage();
+      await later.goto(`${signIn}/connect/#purchases`);
+      await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor({ timeout: 60_000 });
+      await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
+      const all = [...shop.orders.values()].filter((o) => o.productCoordinate === buying.listing.coordinate);
+      expect(all.map((o) => [o.orderId, o.state]), "one order").toEqual([[order.orderId, "fulfilled"]]);
+      expect(shop.requests.filter((r) => r === "POST /v1/quotes"), "no second one was asked for").toHaveLength(1);
+      expect(mint.paid, "no second payment").toEqual(paid);
     } finally {
       selling = unlock;
       await browser.close();
