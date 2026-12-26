@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Files says why a server didn't take a file
+
+- Where a file server gives a reason a program can read (`X-Reason-Code`), Files says in its own words whether the
+  storage is full, the day's uploads are used up or the file is too large, and what helps. Any other answer is shown with
+  the server's words, as before.
+- With two servers, the one that gave such a reason is told, not the last one asked. Where the other took the file, Files
+  says where it is and why it isn't on both: `put()` tells it to `missed`.
+- A chosen file that no server took stays in hand, with "Try again", until it is saved or let go.
+
 ## Unreleased · Raising a payment limit asks who it is
 
 - Raising the limit on payments without a receipt, or what a file server may charge without a question, asks for the
