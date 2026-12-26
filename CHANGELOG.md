@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A purchase paid at an earlier price is finished
+
+- An order whose every part is paid is unlocked whatever its listing asks today. One that is part paid and doesn't match
+  is said to be unchecked, with where to look.
+- Where every part went and the selling service hasn't counted it yet, the window says so.
+
 ## Unreleased · Files says why a server didn't take a file
 
 - Where a file server gives a reason a program can read (`X-Reason-Code`), Files says in its own words whether the
