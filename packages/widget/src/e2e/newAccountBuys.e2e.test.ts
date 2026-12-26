@@ -518,18 +518,25 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         await view.waitForTimeout(1200);
         await view.locator(id).click();
       };
-      // An earlier payment that hasn't ended holds some of the 2,000.
+      // An earlier payment that hasn't ended holds 7 of the 2,000: the shop's own part is paid first, 5 sats and 2 for sending.
       mint.nextMelt = "cut";
       const first = await asks("a-lamp-on-its-way", 500);
       await press(first.view, "#shop-yes");
       await first.view.locator("#shop-done").filter({ hasText: "Your mint didn't say whether this was paid." }).waitFor({ timeout: 120_000 });
       await press(first.view, "#shop-close");
+      // The purchase stopped there: the seller's part was never asked of the mint, and what it holds is all that waits.
+      expect(mint.requests.filter((r) => r === "POST /v1/melt/bolt11")).toHaveLength(1);
+      const holds = mint.heldSats();
+      expect(holds).toBe(7);
 
-      // So a thing for 1,800 can't be paid yet, though 2,000 are there: the purchase opens the whole wallet.
-      const second = await asks("a-lamp-for-more", 1800);
+      // So a thing for 1,975 can't be paid yet, though 2,000 are there and it needs 1,997 with sending: the purchase opens the whole wallet.
+      const second = await asks("a-lamp-for-more", 1975);
       const view = second.view;
       const open = view.locator("#shop-wallet");
-      await open.filter({ hasText: "Open my wallet" }).waitFor({ state: "visible", timeout: 60_000 });
+      await view.locator("#shop-yes, #shop-wallet").filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+      if (SHOTS) await view.screenshot({ path: join(SHOTS, "raised-limit-asked.png"), fullPage: true });
+      expect(await view.locator("#shop-short").textContent()).toBe(`This needs up to 1,997 sats. Of the 2,000 you hold, ${holds} wait on an earlier payment. Ask again once that is settled.`);
+      await open.filter({ hasText: "Open my wallet" }).waitFor({ state: "visible", timeout: 5000 });
       await press(view, "#shop-wallet");
       await view.locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
       expect(await view.locator("#ecash-back").textContent()).toBe("Back to what you're buying");
@@ -552,7 +559,7 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await view.locator("#ecash-note").filter({ hasText: "Added 1,500 sats" }).waitFor({ timeout: 60_000 });
       expect(await view.locator("#ecash-back").textContent()).toBe("Back to what you're buying");
       await view.locator("#ecash-back").click();
-      await view.locator("#shop-yes").filter({ hasText: "Pay 1,800 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+      await view.locator("#shop-yes").filter({ hasText: "Pay 1,975 sats" }).waitFor({ state: "visible", timeout: 60_000 });
       expect(await second.answers()).toEqual([]);
       expect(mint.paid, "nothing is paid without the press").toEqual([]);
       await press(view, "#shop-yes");

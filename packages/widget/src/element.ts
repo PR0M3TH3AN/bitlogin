@@ -673,7 +673,8 @@ export class BitLoginAuthElement extends HTMLElement {
       if (this.leaveSaidAt === null) {
         if (atStep) this.goto("confirm-phrase");
         this.leaveSaidAt = performance.now();
-        return this.render();
+        this.render();
+        return this.inSight();
       }
     }
     if (await this.askAboutSites()) return;
@@ -695,6 +696,7 @@ export class BitLoginAuthElement extends HTMLElement {
     this.leftSites = known.filter((site) => left.includes(site.site));
     if (this.leftSites.length === 0) return false;
     this.goto("sign-out-sites");
+    this.inSight();
     this.leftSaidAt = performance.now();
     return true;
   }
@@ -737,6 +739,7 @@ export class BitLoginAuthElement extends HTMLElement {
     if (tell.length === 0) {
       this.dispatchEvent(new CustomEvent("bitlogin-logout"));
       this.goto("welcome");
+      this.inSight();
       void this.refreshAccounts();
       return;
     }
@@ -746,11 +749,14 @@ export class BitLoginAuthElement extends HTMLElement {
     const sent = this.worker.signOutTold().then((r) => r.ok, () => false);
     this.dispatchEvent(new CustomEvent("bitlogin-logout", { detail: { read, sent } }));
     this.goto("signed-out");
+    this.inSight();
     void this.refreshAccounts();
     const told = await sent;
     if (told) this.signOutSites?.told(tell, me);
     this.leftTold = told ? "told" : "not-told";
-    if (this.screen === "signed-out") this.render();
+    if (this.screen !== "signed-out") return;
+    this.render();
+    this.inSight();
   }
 
   /** Read: on to the first screen, and the host may let the panel go. */
@@ -3411,6 +3417,22 @@ export class BitLoginAuthElement extends HTMLElement {
     this.exposeParts();
     const offer = this.screen === "phone" ? this.phoneOffer : null;
     this.sayCode(!!offer && (!offer.scanned || offer.number !== undefined));
+  }
+
+  /**
+   * What a press on "Sign out" brings, seen and heard by whoever pressed it: that button is at the foot of a long view,
+   * what takes its place begins above it, and the button that had the focus is gone.
+   */
+  private inSight(): void {
+    const card = this.root.querySelector(".card");
+    if (!card) return;
+    const heading = card.querySelector<HTMLElement>("h2");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+    // Clear of a bar the page keeps at its top, too (scroll-margin-top in styles.ts).
+    if (card.getBoundingClientRect().top < (parseFloat(getComputedStyle(card).scrollMarginTop) || 0)) card.scrollIntoView({ block: "start" });
   }
 
   private codeSaid = false;
