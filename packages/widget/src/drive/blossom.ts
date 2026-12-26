@@ -49,7 +49,9 @@ export class BlossomError extends Error {
     /** Whether the server failed, rather than said no: it may take the file another time. */
     readonly failed = false,
     /** Whether the message already says why, and what helps: then the server's own words add nothing. */
-    readonly told = false
+    readonly told = false,
+    /** Whether the person can get more storage at that server for free. */
+    readonly more = false
   ) {
     super(message);
     this.name = "BlossomError";
@@ -172,10 +174,10 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
     response = await send(proof);
   }
   const says = saysIn(response.headers);
-  const words = response.ok ? null : refusalWords(server, says, bytes.length);
-  if (words) {
+  const no = response.ok ? null : refusalWords(server, says, bytes.length);
+  if (no) {
     const code = says.code === "room-full" || says.code === "pool-full" ? "full" : says.code === "file-size" ? "too-large" : says.code === "busy" ? "refused" : "quota";
-    throw new BlossomError(code, words, reasonOf(response), says, response.status >= 500, true);
+    throw new BlossomError(code, no.words, reasonOf(response), says, response.status >= 500, true, !!no.more);
   }
   if (response.status === 413) throw new BlossomError("too-large", "That file is larger than the server takes.", reasonOf(response), says);
   if (response.status === 415) throw new BlossomError("kind", "That server takes only some kinds of file, often pictures and video. A private file is sealed, so a server can't see what kind it is: it needs a server that takes any file.", reasonOf(response));

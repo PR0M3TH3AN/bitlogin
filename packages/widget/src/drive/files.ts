@@ -4,6 +4,7 @@
  * (worker/driveStore.ts), brought together. Runs on a page of BitLogin's own.
  */
 import { BlossomError, checkUpload, deleteBlob, downloadBlob, lacksBlob, openFile, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type UploadCheck } from "./blossom.js";
+import { serverName } from "./refusalWords.js";
 import { cleanServer, createDrive, DRIVE_LIMITS, DriveError, ROOT, type Drive, type DriveFile, type DriveFolder } from "./tree.js";
 import type { DriveSave, DriveState, RankedServer } from "../worker/driveStore.js";
 
@@ -242,7 +243,7 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
      * one. The folder by its id, or found (or made) in the Drive as it is when the file is added: asked before the
      * upload too, so that one that can't be used is refused first.
      */
-    async put(into: string | ((drive: Drive) => string), file: { name: string; type: string; bytes: Uint8Array }, how: { private: boolean }): Promise<DriveFile> {
+    async put(into: string | ((drive: Drive) => string), file: { name: string; type: string; bytes: Uint8Array }, how: { private: boolean; /** Told where a server said no while another took the file: which have it, which doesn't, and why. */ missed?: (at: { held: string[]; server: string; why: string }) => void }): Promise<DriveFile> {
       if (servers.length === 0) throw new DriveError("Choose a file server first.");
       if (file.bytes.length > DRIVE_LIMITS.fileBytes) throw new DriveError("That file is larger than 50 MB, which is the most this can save.");
       const folderIn = (): string => (typeof into === "string" ? into : into(drive));
@@ -252,9 +253,11 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
       const sha256 = await sha256Hex(body);
       // To a server a private file is bytes of no kind: its type would say what it is.
       const sentAs = sealed ? "application/octet-stream" : file.type || "application/octet-stream";
+      const missed: { held: string[]; server: string; why: string }[] = [];
       const send = async (): Promise<string[]> => {
         const held: string[] = [];
         let last: unknown = null;
+        let no = "";
         for (const server of servers) {
           if (held.length >= 2) break;
           try {
@@ -262,13 +265,18 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
             held.push(server);
           } catch (err) {
             // One server is enough: a second copy is a kindness. Where none takes it, the one that said what helps is told.
-            if (!(last instanceof BlossomError && last.told)) last = err;
+            if (last instanceof BlossomError && last.told) continue;
+            last = err;
+            no = server;
           }
         }
         if (held.length === 0) throw last instanceof Error ? last : new BlossomError("refused", "No server would take the file.");
+        if (last instanceof BlossomError && last.told) missed.push({ held: held.map(serverName), server: serverName(no), why: last.message });
         return held;
       };
-      return sendAndName(sha256, !!sealed, send, (held) => drive.addFile(folderIn(), { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) }));
+      const saved = await sendAndName(sha256, !!sealed, send, (held) => drive.addFile(folderIn(), { name: file.name, sha256, size: body.length, type: file.type || "application/octet-stream", servers: held, ...(sealed ? { key: sealed.key } : {}) }));
+      if (missed[0]) how.missed?.(missed[0]);
+      return saved;
     },
     /** A file's bytes, as its owner saved them: fetched from whichever of its servers still has it, checked, and opened. */
     async get(fileId: string): Promise<{ name: string; type: string; bytes: Uint8Array }> {

@@ -262,6 +262,7 @@ describe("the menu's address", () => {
 
   it("changes how the page is laid out, and nothing that is decided", () => {
     // Every place that reads it, whole. A new line here is a decision: it may lay out, and never allow or ask less.
+    // "Get more storage" isn't shown in the menu, which has no account page for it to lead to (2026-12-25).
     const uses = readdirSync(ASSETS).filter((name) => name.endsWith(".js") && name !== "in-menu.js").flatMap((name) =>
       read(name).split("\n").filter((line) => /\binMenu\b|\binOwnMenu\b|in-menu["')]/u.test(line) && !/^\s*(\/\/|\*|\/\*)/u.test(line)).map((line) => `${name}: ${line.trim()}`));
     expect(uses).toMatchInlineSnapshot(`
@@ -274,6 +275,7 @@ describe("the menu's address", () => {
         "files-ui.js: export async function openFiles({ worker, resize, request, done, prove = async () => false, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {",
         "files-ui.js: const inOwnMenu = inMenu && !request && !framedBySite;",
         "files-ui.js: const steps = (lastSteps = inOwnMenu",
+        "files-ui.js: $("files-unsaved-more").hidden = !unsaved.more || inOwnMenu;",
         "files-ui.js: if (inOwnMenu) $("files-nav").hidden = name !== "servers" || !files?.servers().length;",
         "files-ui.js: if (!inOwnMenu) return;",
         "files-ui.js: if (inOwnMenu) return location.reload();",
