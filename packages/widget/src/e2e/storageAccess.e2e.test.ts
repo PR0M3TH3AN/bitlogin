@@ -455,7 +455,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       expect((await askWorld(other, { t: "state" })).reply).toMatchObject({ unlocked: true, pubkey: second });
       // Switched back from Accounts: the first notification must already see the newly active slot.
       const beforeSwitch = await other.evaluate(() => (window as any).replies.length as number);
-      await w.locator('[data-action="goto-accounts"]').click();
+      await w.locator('button.link[data-action="goto-accounts"]').click();
       await w.locator(`[data-action="account-switch"][data-pubkey="${first}"]`).click({ timeout: 30_000 });
       await expect.poll(async () => (await told())?.pubkey, { timeout: 60_000 }).toBe(first);
       const update = await other.evaluate((from) => (window as any).replies.slice(from).find((r: { t: string; id?: string }) => r.t === "state" && !r.id), beforeSwitch);
@@ -768,8 +768,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       await own.goto(`${signIn}/connect/`);
       const w = own.locator("#account-slot bitlogin-auth");
       await w.locator(".pubkey").waitFor({ timeout: 30_000 });
-      await expect.poll(() => w.locator('[data-action="goto-accounts"]').textContent(), { timeout: 30_000 }).toBe("Switch account");
-      await w.locator('[data-action="goto-accounts"]').click();
+      await expect.poll(() => w.locator('button.link[data-action="goto-accounts"]').textContent(), { timeout: 30_000 }).toBe("Switch account");
+      await w.locator('button.link[data-action="goto-accounts"]').click();
       await w.locator(`[data-action="account-switch"][data-pubkey="${before}"]`).waitFor({ timeout: 30_000 });
       await own.close();
       const portal = await headset.newPage();

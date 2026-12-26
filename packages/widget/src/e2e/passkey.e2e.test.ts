@@ -2014,6 +2014,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await page.waitForFunction(() => (window as any).said.some((m: any) => m.t === "gone"), null, { timeout: 30_000 });
         expect((await page.evaluate(() => (window as any).said)).filter((m: any) => m.t === "gone")).toEqual([{ bitlogin: "bitlogin-panel", v: 1, t: "gone", why: "signed-out" }]);
 
+        // The world in this same storage is signed out with it, and hears so.
+        await expect.poll(async () => (await ask({ t: "state" })).unlocked, { timeout: 30_000 }).toBe(false);
+
         // Signed in again in a panel made anew, with the passkey, for what follows.
         await page.evaluate(() => (window as any).showPanel({ mode: "account" }));
         await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
@@ -2026,6 +2029,13 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           await box.locator(".who .pubkey").waitFor({ timeout: 60_000 });
           expect(await box.locator(".who .pubkey").textContent()).toBe(me);
         }
+        // And the world is allowed again.
+        await page.evaluate((w) => (window as any).showPanel({ world: w }), world);
+        await shownLongEnough(page); // a press in the panel's first 0.9 s after it is shown is ignored (§SW19.8)
+        await panel.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
+        await page.waitForTimeout(1000);
+        await panel.locator("#allow").click();
+        await expect.poll(async () => (await ask({ t: "state" })).unlocked, { timeout: 30_000 }).toBe(true);
 
         // ---- This browser's BitLogin data cleared under it (2026-12-03, the owner: "Yes, sign it out for bitlogin clear
         // data"), with a world's question showing in the panel and the world signed in. Nothing is handed over from
@@ -3697,8 +3707,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await widget.locator('[data-action="goto-accounts"]').click();
         await widget.locator('[data-action="account-add"]').click();
         await create();
-        await widget.locator('[data-action="goto-accounts"]', { hasText: "Switch account" }).waitFor({ timeout: 30_000 });
-        await widget.locator('[data-action="goto-accounts"]').click();
+        await widget.locator('button.link[data-action="goto-accounts"]', { hasText: "Switch account" }).waitFor({ timeout: 30_000 });
+        await widget.locator('button.link[data-action="goto-accounts"]').click();
 
         await byMouse(`button.account-row[data-account="${first}"]`);
         await widget.locator(".who .pubkey", { hasText: encodeNpub(first) }).waitFor({ timeout: 30_000 });
@@ -3802,8 +3812,8 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         // The second account, made the ordinary way. Both are kept now.
         const second = await create();
         expect(second).not.toBe(first);
-        await widget.locator('[data-action="goto-accounts"]', { hasText: "Switch account" }).waitFor({ timeout: 30_000 });
-        await widget.locator('[data-action="goto-accounts"]').click();
+        await widget.locator('button.link[data-action="goto-accounts"]', { hasText: "Switch account" }).waitFor({ timeout: 30_000 });
+        await widget.locator('button.link[data-action="goto-accounts"]').click();
         expect(await widget.locator(".account-row").count()).toBe(2);
         expect(await widget.locator(`.account-row.current[data-account="${second}"]`).count()).toBe(1);
 
@@ -3891,7 +3901,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await widget.locator('form[data-form="lock-open"] input[name="lockPin"]').fill("246810");
         await widget.locator('form[data-form="lock-open"] button[type="submit"]').click();
         await widget.locator(".who .pubkey", { hasText: encodeNpub(first) }).waitFor({ timeout: 60_000 });
-        await widget.locator('[data-action="goto-accounts"]').click();
+        await widget.locator('button.link[data-action="goto-accounts"]').click();
         await widget.locator(`button.account-row[data-account="${second}"]`).click();
         await widget.locator(".who .pubkey", { hasText: encodeNpub(second) }).waitFor({ timeout: 30_000 });
         expect(await signedInAs()).toBe(second);

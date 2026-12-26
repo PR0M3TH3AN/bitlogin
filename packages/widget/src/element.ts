@@ -4162,7 +4162,7 @@ export class BitLoginAuthElement extends HTMLElement {
           <div class="divider"></div>
           ${accountActions}
           ${method === "bitlogin" ? this.renderLockButtons() : ""}
-          ${method === "bitlogin" ? `<p class="small">Only changing accounts? <button class="link-inline" type="button" data-action="goto-accounts">Switch account</button> keeps both here.</p>` : ""}
+          ${method === "bitlogin" && this.accounts.length > 1 ? `<p class="small">Only changing accounts? <button class="link-inline" type="button" data-action="goto-accounts">Switch account</button> keeps both here.</p>` : ""}
           <button class="secondary" type="button" data-action="logout" ${this.signingOut ? "disabled" : ""}>${this.signingOut ? `<span class="spinner"></span>${this.signingOutWords()}` : "Sign out"}</button>
         `;
       }
