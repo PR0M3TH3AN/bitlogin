@@ -476,6 +476,25 @@ describe("a person's files on Blossom servers (docs/files.md)", () => {
     await expect(files.get(file.id)).rejects.toBeInstanceOf(BlossomError);
   });
 
+  it("tells full storage from a day used up, and names the server that said so where the next can't be reached", async () => {
+    const put = (files: Awaited<ReturnType<typeof open>>["files"], name: string) => files.put(files.ROOT, { name, type: "text/plain", bytes: text(name) }, { private: false }).catch((err) => err);
+    const host = new URL(one.url).host;
+    const { files } = await open();
+    try {
+      one.room = 5;
+      expect(await put(files, "longer than five")).toMatchObject({ code: "full", told: true, message: `Your ${host} storage is full. Delete something, then try again.` });
+      const both = (await open([one.url, "http://127.0.0.1:9"])).files;
+      expect(await put(both, "longer than five")).toMatchObject({ code: "full", told: true });
+      one.room = null;
+      one.daily = 0;
+      expect(await put(files, "one more")).toMatchObject({ code: "quota", told: true, message: `${host} takes no more files from you today. Try again in an hour.` });
+      expect(files.drive().folder(files.ROOT).files).toEqual([]);
+    } finally {
+      one.room = null;
+      one.daily = null;
+    }
+  });
+
   it("says when a server is full, closed or too small, in the server's own words, and keeps no entry for a file that was not saved", async () => {
     const { files } = await open();
     one.maxBytes = 5;

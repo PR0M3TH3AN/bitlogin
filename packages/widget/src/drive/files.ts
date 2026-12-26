@@ -261,9 +261,8 @@ export function createFiles(store: FilesStore, options: FilesOptions = {}) {
             await uploadBlob(server, body, sentAs, sha256, store.auth, pay(server));
             held.push(server);
           } catch (err) {
-            last = err;
-            // The first server is the one that must have it. A second copy is a kindness.
-            if (held.length === 0 && server === servers[servers.length - 1]) throw err;
+            // One server is enough: a second copy is a kindness. Where none takes it, the one that said what helps is told.
+            if (!(last instanceof BlossomError && last.told)) last = err;
           }
         }
         if (held.length === 0) throw last instanceof Error ? last : new BlossomError("refused", "No server would take the file.");

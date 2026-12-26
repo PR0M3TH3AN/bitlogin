@@ -85,7 +85,7 @@ export async function openFiles({ worker, resize, request, done, prove = async (
     $("files-busy").hidden = !text;
     for (const control of document.querySelectorAll("#files button, #files input")) control.disabled = !!text;
   };
-  const fail = (err) => error([err?.message || "That didn't work.", err?.reason ? `The server said: ${err.reason}` : ""].filter(Boolean).join(" "));
+  const fail = (err) => error([err?.message || "That didn't work.", err?.reason && !err.told ? `The server said: ${err.reason}` : ""].filter(Boolean).join(" "));
   /** Do something that takes a moment: say what, and say plainly if it didn't work. */
   const doing = async (text, work) => {
     error("");

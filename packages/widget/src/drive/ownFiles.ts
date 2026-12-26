@@ -1,7 +1,8 @@
 import { BlossomError, checkUpload, deleteBlob, downloadBlob, hasBlob, openFile, sealFile, sha256Hex, uploadBlob, type BlossomSigner, type ServerSays } from "./blossom.js";
 import { BUSY, inTurn } from "./files.js";
 import { deviceDay, FILE_ID, isListed, judge, makeRoom, mayDelete, newestOf, nextToFree, OWN_LIMITS, OWN_TYPE, ownFiles, versionsOf, WORLD_KEY, type OwnFile } from "./ownVersions.js";
-import { cleanFileName, createDrive, DRIVE_LIMITS, DriveError, SUGGESTED_SERVER, type Drive } from "./tree.js";
+import { serverName } from "./refusalWords.js";
+import { cleanFileName, createDrive, DRIVE_LIMITS, DriveError, type Drive } from "./tree.js";
 import type { OwnPace, OwnToday } from "./ownPace.js";
 import type { DriveSave, DriveState } from "../worker/driveStore.js";
 
@@ -89,7 +90,6 @@ export interface OwnVersion {
   checkpoint?: string;
 }
 
-const serverName = (server: string): string => (server === SUGGESTED_SERVER ? "BitRelay" : new URL(server).host);
 
 export function createOwnFiles(deps: OwnDeps, site: string) {
   const now = (): number => (deps.now ? deps.now() : Math.floor(Date.now() / 1000));

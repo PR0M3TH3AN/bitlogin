@@ -10,6 +10,8 @@
  * the worker, one file and one server at a time.
  */
 
+import { refusalWords } from "./refusalWords.js";
+
 export type BlossomVerb = "upload" | "delete" | "get";
 /** Asks the worker for a permission note: the `Authorization` header's token. */
 export type BlossomSigner = (verb: BlossomVerb, server: string, sha256: string) => Promise<string>;
@@ -38,14 +40,16 @@ export function saysIn(headers: Headers): ServerSays {
 
 export class BlossomError extends Error {
   constructor(
-    readonly code: "refused" | "too-large" | "payment" | "not-found" | "network" | "mismatch" | "quota" | "kind",
+    readonly code: "refused" | "too-large" | "payment" | "not-found" | "network" | "mismatch" | "quota" | "kind" | "full",
     message: string,
     /** What the server said, where it said anything. For a person to read: never acted on. */
     readonly reason = "",
     /** What it said for a program to read, where it did. */
     readonly says: ServerSays = {},
     /** Whether the server failed, rather than said no: it may take the file another time. */
-    readonly failed = false
+    readonly failed = false,
+    /** Whether the message already says why, and what helps: then the server's own words add nothing. */
+    readonly told = false
   ) {
     super(message);
     this.name = "BlossomError";
@@ -167,11 +171,17 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
     if (!proof) throw new BlossomError("payment", "That server wants paying first, and it wasn't paid. Nothing was uploaded.", reasonOf(response));
     response = await send(proof);
   }
-  if (response.status === 413) throw new BlossomError("too-large", "That file is larger than the server takes.", reasonOf(response), saysIn(response.headers));
+  const says = saysIn(response.headers);
+  const words = response.ok ? null : refusalWords(server, says, bytes.length);
+  if (words) {
+    const code = says.code === "room-full" || says.code === "pool-full" ? "full" : says.code === "file-size" ? "too-large" : says.code === "busy" ? "refused" : "quota";
+    throw new BlossomError(code, words, reasonOf(response), says, response.status >= 500, true);
+  }
+  if (response.status === 413) throw new BlossomError("too-large", "That file is larger than the server takes.", reasonOf(response), says);
   if (response.status === 415) throw new BlossomError("kind", "That server takes only some kinds of file, often pictures and video. A private file is sealed, so a server can't see what kind it is: it needs a server that takes any file.", reasonOf(response));
-  if (response.status === 429) throw new BlossomError("quota", "That server won't take more from you just now: a limit was reached.", reasonOf(response), saysIn(response.headers));
+  if (response.status === 429) throw new BlossomError("quota", "That server won't take more from you just now: a limit was reached.", reasonOf(response), says);
   if (response.status === 402) throw new BlossomError("payment", "The server did not accept the payment.", reasonOf(response));
-  if (!response.ok) throw new BlossomError("refused", "The server would not take the file.", reasonOf(response), saysIn(response.headers), response.status >= 500);
+  if (!response.ok) throw new BlossomError("refused", "The server would not take the file.", reasonOf(response), says, response.status >= 500);
   let descriptor: { sha256?: unknown; url?: unknown };
   try {
     descriptor = (await response.json()) as typeof descriptor;
@@ -180,7 +190,7 @@ export async function uploadBlob(server: string, bytes: Uint8Array, type: string
   }
   // The server must store exactly the bytes it was sent (BUD-02). One that says otherwise is not trusted with them.
   if (descriptor.sha256 !== sha256) throw new BlossomError("mismatch", "The server stored something other than what was sent.");
-  return { url: typeof descriptor.url === "string" && descriptor.url.startsWith(`${server}/`) ? descriptor.url : `${server}/${sha256}`, says: saysIn(response.headers) };
+  return { url: typeof descriptor.url === "string" && descriptor.url.startsWith(`${server}/`) ? descriptor.url : `${server}/${sha256}`, says };
 }
 
 /** Fetch a blob by its hash (BUD-01), and check it is the blob: a server is believed only as far as the hash goes. */
