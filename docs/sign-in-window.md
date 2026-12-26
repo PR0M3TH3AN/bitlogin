@@ -1645,7 +1645,8 @@ is over: a tick or none, the words, the buttons, and when it closes. `connect.js
   sooner. It stays only where there is something left for the person
   to do or to read, such as a receipt that couldn't be kept.
 - **The site's next question may come while an ending stands.** It is put in the same window: from the moment that window
-  sets out for it (`beforeunload`), the ending closes nothing any more. The question then has its own time to be read. A
+  sets out for it (`beforeunload`), the ending closes nothing any more. The question then has its own time to be read. After
+  a payment it gets a window of its own instead: a window that Pay was pressed in goes by another name, so nothing is loaded over it. A
   window closed before the question was on screen says nothing of the person: the site isn't told that they said no.
 - **BitLogin names a result only where it did the thing itself.** A follow, a post, a deletion and a world's list are signed
   here and sent out by the site: they end in "Sent to BitPortal.", by the name BitLogin knows that address by, or the

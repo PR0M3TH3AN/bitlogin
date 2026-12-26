@@ -402,7 +402,9 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       expect(await heard("one")).toMatchObject({ answer: { preimage: "00".repeat(32) } });
     }), 240_000);
 
-  it("the next question, asked while the end of the last one stands, is put in that window, however slowly it loads", () =>
+  // Once Pay is pressed its window goes by another name, so that nothing is opened over a payment (window.ts). The next
+  // question has a window of its own from then on, also while "Paid" still stands. After a sign-in: ownFolder.e2e.
+  it("the next question, asked while a payment's end still stands, is put in a window of its own, however slowly that loads", () =>
     run(async ({ context, page, mint, ask, heard, first, one, two }) => {
       const win = await first();
       // From here on BitLogin's page takes longer to come than the end of a payment stands.
@@ -413,7 +415,7 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       await win.locator("#ecash-pay-yes").click();
       await win.locator("#ended-tick").waitFor({ state: "visible", timeout: 60_000 });
       await expect.poll(async () => !!(await heard("one"))?.answer, { timeout: 20_000 }).toBe(true);
-      // A press in the very frame the next question is first seen: meant for what stood there before.
+      // A press in the very frame the next question is first seen: too soon to have read it.
       await context.addInitScript(() => {
         const look = () => {
           const yes = document.getElementById("ecash-pay-yes");
@@ -423,43 +425,44 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         };
         requestAnimationFrame(look);
       });
-      await ask("two", two);
-      await win.locator("#ecash-pay-amount", { hasText: "30" }).waitFor({ state: "visible", timeout: 60_000 });
-      await win.waitForFunction(() => (window as any).pressedEarly, null, { timeout: 20_000 });
-      await win.waitForTimeout(1300);
+      const [next] = await Promise.all([context.waitForEvent("page"), ask("two", two)]);
+      await next.locator("#ecash-pay-amount", { hasText: "30" }).waitFor({ state: "visible", timeout: 60_000 });
+      expect(win.isClosed(), "the first closed by itself, and took nothing with it").toBe(true);
+      await next.waitForFunction(() => (window as any).pressedEarly, null, { timeout: 20_000 });
+      await next.waitForTimeout(1300);
       expect(mint.paid, "pressed too soon to have been read").toEqual([one]);
-      expect(await win.locator("#ecash-pay-yes").isVisible(), "it still stands").toBe(true);
+      expect(await next.locator("#ecash-pay-yes").isVisible(), "it still stands").toBe(true);
       expect(await heard("two"), "nobody said no to it").toBeUndefined();
-      await win.locator("#ecash-pay-yes").click();
+      await next.locator("#ecash-pay-yes").click();
       await expect.poll(async () => !!(await heard("two"))?.answer, { timeout: 60_000 }).toBe(true);
-      expect(mint.paid).toEqual([one, two]);
-      await expect.poll(() => win.isClosed(), { timeout: 20_000 }).toBe(true);
-    }), 180_000);
+      expect(mint.paid, "each once").toEqual([one, two]);
+      await expect.poll(() => next.isClosed(), { timeout: 20_000 }).toBe(true);
+    }), 240_000);
 
-  it("that window closed before the next question was on screen: nobody said no, and the page can ask again at once", () =>
+  it("a window closed before its question was on screen: nobody said no, and the page can ask again at once", () =>
     run(async ({ context, page, mint, ask, heard, why, first, one, two }) => {
       const win = await first();
+      await win.locator("#ecash-pay-yes").click();
+      await expect.poll(async () => !!(await heard("one"))?.answer, { timeout: 20_000 }).toBe(true);
+      // Its page is there, and what draws the question isn't yet.
       const slow = async (route: import("playwright").Route) => {
         await new Promise((done) => setTimeout(done, 5000));
         await route.continue().catch(() => undefined);
       };
-      await context.route(`${home.origin}/connect/`, slow);
-      await win.locator("#ecash-pay-yes").click();
-      await win.locator("#ended-tick").waitFor({ state: "visible", timeout: 60_000 });
-      await expect.poll(async () => !!(await heard("one"))?.answer, { timeout: 20_000 }).toBe(true);
-      const sent = context.waitForEvent("request", (r) => r.url() === `${home.origin}/connect/`);
-      await ask("two", two);
-      await sent;
-      await win.close();
+      await context.route(`${home.origin}/assets/connect.js`, slow);
+      const [next] = await Promise.all([context.waitForEvent("page"), ask("two", two)]);
+      expect(await next.locator("#ecash-pay-yes").isVisible()).toBe(false);
+      await next.close();
       // Longer than the page's signer takes to see a window closed on a question that was shown in it.
       await page.waitForTimeout(2000);
       expect(await why("two")).not.toBe("declined");
-      await context.unroute(`${home.origin}/connect/`, slow);
+      await context.unroute(`${home.origin}/assets/connect.js`, slow);
       const again = await tipAnn(context, page, mint);
       expect(await why("two")).not.toBe("declined");
       await again.waitForTimeout(1300);
       await again.locator("#ecash-pay-yes").click();
       await expect.poll(async () => !!(await heard("tip"))?.answer, { timeout: 60_000 }).toBe(true);
+      expect(mint.paid).toContain(one);
       expect(mint.paid).not.toContain(two);
     }), 240_000);
 
