@@ -34,6 +34,8 @@ export interface MockMint {
   failPending(): void;
   /** How many payments are on their way now: begun, and not settled. */
   onItsWay(): number;
+  /** The sats it was handed for those payments, and holds. */
+  heldSats(): number;
   /** An invoice made elsewhere, which this mint can pay too. */
   takes(invoice: string, sats: number): void;
   /** Every invoice the mint paid. */
@@ -119,6 +121,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
   const melts = new Map<string, { request: string; amount: number; fee_reserve: number; state: "UNPAID" | "PENDING" | "PAID" }>();
   /** Payments on their way, by quote: the ecash given for each, held until they arrive. */
   const onTheWay = new Map<string, string[]>();
+  const handed = new Map<string, number>();
   const held = (secret: string): boolean => [...onTheWay.values()].some((secrets) => secrets.includes(secret));
   /** Every output it has signed, by its blinded message: what restore hands back. */
   const signed = new Map<string, { amount: number; id: string; C_: string }>();
@@ -192,6 +195,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
       for (const q of funding.values()) if (q.state === "UNPAID") q.state = "PAID";
     },
     onItsWay: () => onTheWay.size,
+    heldSats: () => [...onTheWay.values()].flat().reduce((sum, secret) => sum + handed.get(secret)!, 0),
     takes: (invoice, sats) => void invoices.set(invoice, sats),
     settlePending() {
       for (const [quote, secrets] of onTheWay) {
@@ -291,6 +295,7 @@ export async function startMockMint(options: MockMintOptions = {}): Promise<Mock
       if (given < q.amount + q.fee_reserve + feeOf(body.inputs)) throw new Error("not enough inputs");
       if (how === "silent" || how === "cut") {
         if (body.inputs.some((i: any) => held(i.secret) || spent.has(i.secret))) throw new Error("Proofs are pending.");
+        for (const i of body.inputs) handed.set(i.secret, Number(i.amount));
         onTheWay.set(body.quote, body.inputs.map((i: any) => i.secret));
         q.state = "PENDING";
         throw Object.assign(new Error("no answer"), { silence: how });

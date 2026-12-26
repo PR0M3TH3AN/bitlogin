@@ -76,6 +76,8 @@ export const WIDGET_STYLES = /* css */ `
 * { box-sizing: border-box; }
 .card {
   position: relative;
+  /* Scrolled to, it stays clear of a bar the page keeps at its top. */
+  scroll-margin-top: 5rem;
   width: 100%;
   background: var(--bl-bg);
   color: var(--bl-fg);

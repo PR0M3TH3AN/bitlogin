@@ -253,14 +253,24 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
         const page = await forge(context);
         await ask(page, { t: "want", family: FAMILY });
         await ask(page, { t: "want", more: ["own-files"] });
-        // The yes is the account's: the second time the card has nothing to ask about the folder.
-        await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible()).toBe(first));
+        // Each round is a brand-new browser, which knows of no yes and asks no relay for one: the line stands in the one Allow
+        // that has to come anyway (decided 25 December 2026).
+        await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible()).toBe(true));
         await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
         const saved = await page.evaluate(() => (window as any).save({}, 3000));
         expect(saved).toMatchObject({ t: "own-saved", listed: true, size: 3000 });
         // Only the sign-in's own window was opened, and it is closed: nobody was asked who they are.
         expect(await page.evaluate(() => (window as any).windows)).toBe(1);
         expect(context.pages()).toEqual([page]);
+        // Signed out of the site and in again in this same browser, which knows the yes: the card says nothing of it.
+        if (first) {
+          expect(await ask(page, { t: "lock" })).toMatchObject({ t: "state", unlocked: false });
+          await ask(page, { t: "want", family: FAMILY });
+          await ask(page, { t: "want", more: ["own-files"] });
+          await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible(), "asked once is asked once").toBe(false));
+          await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
+          expect(await page.evaluate(() => (window as any).save({}, 2000))).toMatchObject({ t: "own-saved", listed: true, size: 2000 });
+        }
       } finally {
         await context.close();
       }

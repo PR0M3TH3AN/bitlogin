@@ -39,6 +39,7 @@ would plausibly want. Newest first.
   sign out of them on every device. The sign-out here waits for no relay.
 - `bitlogin-logout` can carry `detail: { read, sent }`: two promises, for a host that keeps the page until the person has
   read how it went. The button is called "Sign out".
+- What a press on "Sign out" opens is scrolled into sight, where the button was at the foot of a longer view.
 
 ## Unreleased · Files inside BitBrowser's menu
 

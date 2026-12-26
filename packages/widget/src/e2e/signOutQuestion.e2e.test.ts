@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { ALLOWED_KEY } from "../embedded/allowed.js";
 import { SIGN_LIMITS } from "../embedded/policy.js";
@@ -47,7 +47,7 @@ describe.skipIf(!playwright)("signing out where sites are left", () => {
       const file = join(DIST, path);
       if (!existsSync(file)) return void res.writeHead(404).end();
       let body: Buffer | string = await readFile(file);
-      if (path === "/connect/index.html") body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${list}" data-discovery-relays="${list}">`);
+      if (path.endsWith(".html")) body = body.toString("utf8").replace('<html lang="en">', `<html lang="en" data-vault-relays="${list}" data-discovery-relays="${list}">`);
       res.writeHead(200, { ...liveHeaders(url.pathname), "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -117,12 +117,20 @@ describe.skipIf(!playwright)("signing out where sites are left", () => {
     await shell.goto(`http://localhost:${(client.address() as { port: number }).port}/`);
     return { shell, client, slot: shell.frameLocator("#panel").locator("#account-slot bitlogin-auth") };
   };
+  /** On screen without scrolling, and not under the panel's own bar. */
+  const inSight = (what: Locator) =>
+    expect
+      .poll(() => what.evaluate((el) => ((box) => box.top >= (document.querySelector("body.panel .nav")?.getBoundingClientRect().bottom ?? 0) && box.bottom <= innerHeight)(el.getBoundingClientRect())), { timeout: 5000 })
+      .toBe(true);
+  /** The view's heading has the focus, so that a screen reader begins there. */
+  const headed = (slot: Locator) => expect.poll(() => slot.evaluate((widget) => widget.shadowRoot?.activeElement?.tagName ?? ""), { timeout: 5000 }).toBe("H2");
   const listed = (page: Page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length as number, ALLOWED_KEY);
   const notesOf = (me: string) => relays.flatMap((r) => r.sent).filter((e) => e.pubkey === me && e.kind === TAKE_BACK_KIND).length;
 
   it("names them, can be cancelled, and leaves them signed in where that is chosen", async () => {
     const { page, me } = await signedIn();
-    await act(page, "logout").scrollIntoViewIfNeeded();
+    // At once, on the button there is now: the view is drawn again as the profile arrives.
+    await act(page, "logout").evaluate((button) => button.scrollIntoView({ block: "center" }));
     await shoot(page, "account");
     await act(page, "logout").click();
     await w(page).locator("h2", { hasText: "Two sites here may still be signed in as you" }).waitFor({ timeout: 30_000 });
@@ -227,14 +235,23 @@ describe.skipIf(!playwright)("signing out where sites are left", () => {
         const press = (action: string) => slot.locator(`[data-action="${action}"]`).first();
         await press("logout").waitFor({ timeout: 60_000 });
         await pastTheDoublePress(shell);
+        await press("logout").evaluate((button) => button.scrollIntoView({ block: "center" }));
+        await shoot(shell, `panel-before-${size.width}`);
         await press("logout").click();
-        await slot.locator("h2", { hasText: "Two sites here may still be signed in as you" }).waitFor({ timeout: 30_000 });
+        const question = slot.locator("h2", { hasText: "Two sites here may still be signed in as you" });
+        await question.waitFor({ timeout: 30_000 });
+        // At the narrow size the first button; at the wide one all of them.
+        for (const what of [question, press("sign-out-all"), ...(size.width > 700 ? [press("sign-out-here"), press("sign-out-cancel")] : [])]) await inSight(what);
+        await headed(slot);
         await shoot(shell, `panel-question-${size.width}`);
         await press("sign-out-cancel").scrollIntoViewIfNeeded();
         await shoot(shell, `panel-question-${size.width}-end`);
         await pastTheDoublePress(shell);
         await press("sign-out-all").click();
-        await slot.getByText("Close the tabs of Forge and world.example, then you can go.").waitFor({ timeout: 60_000 });
+        const told = slot.getByText("Close the tabs of Forge and world.example, then you can go.");
+        await told.waitFor({ timeout: 60_000 });
+        await inSight(told);
+        await headed(slot);
         await shoot(shell, `panel-told-${size.width}`);
         const said = () => shell.evaluate(() => (window as unknown as { said: string[] }).said);
         expect(await said()).not.toContain("gone");
