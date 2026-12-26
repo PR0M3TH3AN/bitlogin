@@ -106,6 +106,11 @@ export async function openFiles({ worker, resize, request, done, prove = async (
     $("files-partly").textContent = text;
     $("files-partly").hidden = !text;
   };
+  /** Where there is more storage to get. In BitBrowser's menu there is no account page to go to: said where it is. */
+  const whereMore = (why, more) => {
+    if (!more || !inOwnMenu) return why;
+    return "Your BitRelay storage is full. Delete something, or get more for free at bitlogin.network.";
+  };
   const wordsOf = (err) => [err?.message || "That didn't work.", err?.reason && !err.told ? `The server said: ${err.reason}` : ""].filter(Boolean).join(" ");
   const fail = (err) => error(wordsOf(err));
   /** Do something that takes a moment: say what, and say plainly if it didn't work. */
@@ -504,7 +509,7 @@ export async function openFiles({ worker, resize, request, done, prove = async (
         // Only a server's no, or its silence: anything else says for itself what became of the file. Never after a payment,
         // which trying again could make twice.
         if (err?.name !== "BlossomError" || err.code === "payment") return fail(err);
-        unsaved = { key: me, file, folder, private: keepPrivate, why: wordsOf(err), again: err.code !== "too-large" && err.code !== "kind", more: err.more === true };
+        unsaved = { key: me, file, folder, private: keepPrivate, why: whereMore(wordsOf(err), err.more), again: err.code !== "too-large" && err.code !== "kind", more: err.more === true };
         drawUnsaved();
         $("files-unsaved").scrollIntoView({ block: "nearest" });
       }
@@ -512,7 +517,7 @@ export async function openFiles({ worker, resize, request, done, prove = async (
     if (!saved) return;
     if (unsaved?.file === file) unsaved = null;
     drawUnsaved();
-    if (missed) partly(`${file.name} is saved on ${missed.held.join(" and ")}, but not on ${missed.server}. ${missed.why}`);
+    if (missed) partly(`${file.name} is saved on ${missed.held.join(" and ")}, but not on ${missed.server}. ${whereMore(missed.why, missed.more)}`);
   };
   $("files-unsaved-again").onclick = () => {
     const { file, folder, private: keepPrivate } = unsaved;
