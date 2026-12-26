@@ -325,6 +325,8 @@ export interface WorldFindPayload {
 export interface RelayPublishPayload {
   /** A record this session signed for its site, as the page handed it back. Checked whole by the worker. */
   event: unknown;
+  /** Not handed over by this frame lately: taken only where it is this world's own save. */
+  earlier?: boolean;
 }
 
 export interface WorldOpenPayload {

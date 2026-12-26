@@ -335,7 +335,7 @@ export interface HeadlessSigner {
   worldFind(slot: string): Promise<string>;
   worldOpen(event: unknown): Promise<{ slot: string; data: string; at: number }>;
   /** In the same kind of session: a record signed for that world a moment ago, sent to BitRelay, signed in there as the person. */
-  relayPublish(event: unknown): Promise<RelaySent>;
+  relayPublish(event: unknown, earlier?: boolean): Promise<RelaySent>;
   /**
    * In the same kind of session, for a world the user let change who they
    * follow (NSWP-14): their follow list with one person added or taken out,
@@ -894,8 +894,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async worldOpen(event) {
       return client.worldOpen({ event });
     },
-    async relayPublish(event) {
-      return client.relayPublish({ event });
+    async relayPublish(event, earlier) {
+      return client.relayPublish({ event, ...(earlier ? { earlier } : {}) });
     },
     async worldFollow(list, change) {
       return client.worldFollow({ list, ...change });
