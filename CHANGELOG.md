@@ -15,6 +15,15 @@ would plausibly want. Newest first.
   says where it is and why it isn't on both: `put()` tells it to `missed`.
 - A chosen file that no server took stays in hand, with "Try again", until it is saved or let go.
 
+## Unreleased · The wallet reads its copy again, and notes sats before they are added
+
+- The wallet asks the browser again for its copy where a read fails. Where it still can't be read, the wallet says so and
+  changes nothing. A copy that is there and can't be opened is put aside and tried again at every opening.
+- Sats being added are written down before the mint is asked for them, as a payment is. Where that can't be done the paid
+  invoice waits at the mint, and the wallet asks again when it is next opened.
+- Sats being added belong to the account that asked for them: `EcashStore.canKeep(of?)` is told whose they are and may
+  also answer `"cleared"` or `"other"`, and `SeedWorker.as(of)` names the account whose seed is meant.
+
 ## Unreleased · Raising a payment limit asks who it is
 
 - Raising the limit on payments without a receipt, or what a file server may charge without a question, asks for the

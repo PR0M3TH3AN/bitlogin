@@ -122,32 +122,73 @@ function onceEach(events: readonly unknown[]): NostrEvent[] {
   return [...byId.values()];
 }
 
+export const COPY_UNREAD = "This browser's copy of your wallet couldn't be read just now, so nothing was changed. Try again.";
+/**
+ * Copies that couldn't be opened, each as it was, by account. Every opening of the wallet tries them again (`loadEcash`),
+ * and one goes from here only once what it held is written into the wallet. Nothing else removes them.
+ */
+const ASIDE_KEY = "bitlogin:ecash-aside:v1:";
+async function readAside(store: KeyValueStore, me: string): Promise<string[]> {
+  const kept = await store.get(ASIDE_KEY + me);
+  if (!kept) return [];
+  try {
+    const list: unknown = JSON.parse(kept);
+    if (Array.isArray(list)) return list.filter((one): one is string => typeof one === "string");
+  } catch {
+    // Not a list: kept as one of them, whatever it is.
+  }
+  return [kept];
+}
+/** A read that fails is tried again after these waits. */
+const READ_AGAIN_MS = [150, 600];
+
+/**
+ * This browser's copy. Where the browser doesn't give it, asked three times over, this throws, and nothing is written.
+ */
 async function readLocal(store: KeyValueStore, signer: NostrSigner): Promise<LocalCopy> {
   const me = signer.getPublicKey();
+  const read = (again: number): Promise<string | undefined | null> =>
+    store.get(LOCAL_KEY + me).catch(async () => {
+      if (again >= READ_AGAIN_MS.length) throw new Error(COPY_UNREAD);
+      await new Promise((done) => setTimeout(done, READ_AGAIN_MS[again]));
+      return read(again + 1);
+    });
+  const sealed = await read(0);
+  if (!sealed) return { wallet: null, tokens: [] };
   try {
-    const sealed = await store.get(LOCAL_KEY + me);
-    if (!sealed) return { wallet: null, tokens: [] };
-    const parsed = JSON.parse(signer.nip44Decrypt(me, sealed)) as { wallet?: unknown; tokens?: unknown; walletAt?: unknown; walletUnsent?: unknown; gone?: unknown; readAt?: unknown };
-    const wallet = typeof parsed.wallet === "string" ? readWallet(parsed.wallet) : null;
-    const tokens: EcashToken[] = [];
-    for (const item of Array.isArray(parsed.tokens) ? parsed.tokens : []) {
-      const t = item as { event?: unknown; mint?: unknown; proofs?: unknown };
-      const proofs = cleanProofs(t.proofs);
-      if (typeof t.event === "string" && t.event.length <= 80 && cleanMint(t.mint) && proofs?.length) tokens.push({ event: t.event, mint: cleanMint(t.mint), proofs });
-    }
-    const gone = Array.isArray(parsed.gone) ? parsed.gone.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{64}$/u.test(id)).slice(-GONE_KEPT) : [];
-    return {
-      wallet,
-      tokens,
-      ...(Number.isSafeInteger(parsed.walletAt) ? { walletAt: parsed.walletAt as number } : {}),
-      ...(parsed.walletUnsent === true ? { walletUnsent: true } : {}),
-      ...(gone.length ? { gone } : {}),
-      ...(Number.isSafeInteger(parsed.readAt) && (parsed.readAt as number) > 0 ? { readAt: parsed.readAt as number } : {})
-    };
+    return openCopy(signer, sealed);
   } catch {
-    // A copy that can't be read is not a reason to lose what relays hold. It is left in place, untouched.
+    // Given, and not to be opened: the same the next time, so the wallet goes on with what relays hold. This one is put
+    // aside as it is before anything takes its place, and where that can't be done, nothing does.
+    try {
+      const aside = await readAside(store, me);
+      if (!aside.includes(sealed)) await store.set(ASIDE_KEY + me, JSON.stringify([...aside, sealed]));
+    } catch {
+      throw new Error(COPY_UNREAD);
+    }
     return { wallet: null, tokens: [] };
   }
+}
+
+/** Open a sealed copy. Throws where it can't be. */
+function openCopy(signer: NostrSigner, sealed: string): LocalCopy {
+  const parsed = JSON.parse(signer.nip44Decrypt(signer.getPublicKey(), sealed)) as { wallet?: unknown; tokens?: unknown; walletAt?: unknown; walletUnsent?: unknown; gone?: unknown; readAt?: unknown };
+  const wallet = typeof parsed.wallet === "string" ? readWallet(parsed.wallet) : null;
+  const tokens: EcashToken[] = [];
+  for (const item of Array.isArray(parsed.tokens) ? parsed.tokens : []) {
+    const t = item as { event?: unknown; mint?: unknown; proofs?: unknown };
+    const proofs = cleanProofs(t.proofs);
+    if (typeof t.event === "string" && t.event.length <= 80 && cleanMint(t.mint) && proofs?.length) tokens.push({ event: t.event, mint: cleanMint(t.mint), proofs });
+  }
+  const gone = Array.isArray(parsed.gone) ? parsed.gone.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{64}$/u.test(id)).slice(-GONE_KEPT) : [];
+  return {
+    wallet,
+    tokens,
+    ...(Number.isSafeInteger(parsed.walletAt) ? { walletAt: parsed.walletAt as number } : {}),
+    ...(parsed.walletUnsent === true ? { walletUnsent: true } : {}),
+    ...(gone.length ? { gone } : {}),
+    ...(Number.isSafeInteger(parsed.readAt) && (parsed.readAt as number) > 0 ? { readAt: parsed.readAt as number } : {})
+  };
 }
 
 async function writeLocal(store: KeyValueStore, signer: NostrSigner, copy: LocalCopy): Promise<void> {
@@ -298,6 +339,17 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
   const { signer, store, relays } = deps;
   const me = signer.getPublicKey();
   const local = await readLocal(store, signer);
+  // One put aside before that opens now: its sats join what is held here. Any of them spent since, the mint says so at
+  // the wallet's check, as for any other record.
+  const back = (await withLocal(signer, () => readAside(store, me)).catch(() => [])).flatMap((sealed) => {
+    try {
+      return [{ sealed, copy: openCopy(signer, sealed) }];
+    } catch {
+      return [];
+    }
+  });
+  const heldHere = new Set(local.tokens.map((token) => token.event));
+  for (const { copy } of back) for (const token of copy.tokens) if (!heldHere.has(token.event)) (heldHere.add(token.event), local.tokens.push(token));
   const nowSec = Math.floor(deps.now ?? Date.now() / 1000);
   const fullRead = !local.readAt || nowSec - local.readAt >= DAY || nowSec < local.readAt;
   const [wallets, tokens, deletions] = await Promise.all([
@@ -429,6 +481,14 @@ export async function loadEcash(deps: { signer: NostrSigner; store: KeyValueStor
       for (const p of proofs) have.add(p.secret);
     }
     await writeLocal(store, signer, next);
+    // In the wallet now: only then does it go from what was put aside. Where that fails it is tried at the next opening.
+    if (back.length) {
+      const opened = new Set(back.map((one) => one.sealed));
+      await readAside(store, me)
+        .then((aside) => aside.filter((one) => !opened.has(one)))
+        .then((left) => (left.length ? store.set(ASIDE_KEY + me, JSON.stringify(left)) : store.delete(ASIDE_KEY + me)))
+        .catch(() => {});
+    }
     return next;
   });
   return state(merged, false, me);
@@ -507,7 +567,7 @@ export interface EcashRoll {
 
 /** One account's ecash is never written into another's wallet: the account may have been changed since it was read. */
 export function sameAccount(signer: NostrSigner, of: unknown): void {
-  if (of !== undefined && of !== signer.getPublicKey()) throw new Error("Another account is signed in now, so nothing was changed.");
+  if (of !== undefined && of !== signer.getPublicKey()) throw Object.assign(new Error("Another account is signed in now, so nothing was changed."), { code: "other-account" });
 }
 
 /**
@@ -579,14 +639,15 @@ export async function rollEcash(
     Promise.all(signed.map(async (event) => accepted(await relays.publishAll(event, 6000).catch(() => []), relays.relayUrls.length))),
     history ? relays.publishAll(history, 6000).then((o) => accepted(o, relays.relayUrls.length)).catch(() => false) : Promise.resolve(false)
   ]);
-  // The records relays took get their names, in the copy as it is now, read again under the lock.
+  // The records relays took get their names, in the copy as it is now, read again under the lock. Kept already, above:
+  // where this can't be done just now they stay unnamed, and the next opening finds them on relays.
   const next = await withLocal(signer, async () => {
     const now_ = await readLocal(store, signer);
     const named = new Map(added.flatMap((token, i) => (took[i] ? [[token.event, signed[i]!.id] as const] : [])));
     for (const token of now_.tokens) if (named.has(token.event)) token.event = named.get(token.event)!;
     await writeLocal(store, signer, now_);
     return now_;
-  });
+  }).catch(() => first.next);
   const allSaved = took.every(Boolean);
   // The line of history names records that must be on relays. Where one isn't, it is sent again later under another
   // name, so the line is taken back: no history names a record that relays don't have.
@@ -601,7 +662,7 @@ export async function rollEcash(
   }
   // Where this browser's lanes have gone further than the wallet record says (sats just added by the seed), the record
   // is sent again with the counters, so restore elsewhere follows each lane that far (finding 2).
-  const sent = await sendCounters(deps, now);
+  const sent = await sendCounters(deps, now).catch(() => null);
   return state(sent ? { ...next, wallet: sent.wallet, ...(sent.walletAt ? { walletAt: sent.walletAt } : {}), walletUnsent: !!sent.walletUnsent } : next, false, signer.getPublicKey());
 }
 

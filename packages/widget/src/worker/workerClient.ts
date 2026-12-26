@@ -916,8 +916,8 @@ export class WorkerClient {
   ecashPeek() {
     return this.call("ecashPeek", {});
   }
-  ecashCanKeep() {
-    return this.call("ecashCanKeep", {});
+  ecashCanKeep(of?: string) {
+    return this.call("ecashCanKeep", of ? { of } : {});
   }
   drivePeek() {
     return this.call("drivePeek", {});
@@ -1009,29 +1009,29 @@ export class WorkerClient {
   ecashKeepTrial(trial: WorkerActionMap["ecashKeepTrial"][0]["trial"]) {
     return this.call("ecashKeepTrial", { trial });
   }
-  ecashLaneGet(keysetId: string) {
-    return this.call("ecashLaneGet", { keysetId });
+  ecashLaneGet(keysetId: string, of?: string) {
+    return this.call("ecashLaneGet", { keysetId, ...(of ? { of } : {}) });
   }
-  ecashDraw(keysetId: string, lane: number) {
-    return this.call("ecashDraw", { keysetId, lane });
+  ecashDraw(keysetId: string, lane: number, of?: string) {
+    return this.call("ecashDraw", { keysetId, lane, ...(of ? { of } : {}) });
   }
-  ecashReserve(keysetId: string, amounts: number[], keyset: WorkerActionMap["ecashUnblind"][0]["keyset"]) {
-    return this.call("ecashReserve", { keysetId, amounts, keyset });
+  ecashReserve(keysetId: string, amounts: number[], keyset: WorkerActionMap["ecashUnblind"][0]["keyset"], of?: string) {
+    return this.call("ecashReserve", { keysetId, amounts, keyset, ...(of ? { of } : {}) });
   }
-  ecashForward(keysetId: string, next: number) {
-    return this.call("ecashForward", { keysetId, next });
+  ecashForward(keysetId: string, next: number, of?: string) {
+    return this.call("ecashForward", { keysetId, next, ...(of ? { of } : {}) });
   }
-  ecashBlinded(keysetId: string, from: number, count: number) {
-    return this.call("ecashBlinded", { keysetId, from, count });
+  ecashBlinded(keysetId: string, from: number, count: number, of?: string) {
+    return this.call("ecashBlinded", { keysetId, from, count, ...(of ? { of } : {}) });
   }
-  ecashUnblind(keysetId: string, keyset: WorkerActionMap["ecashUnblind"][0]["keyset"], found: WorkerActionMap["ecashUnblind"][0]["found"]) {
-    return this.call("ecashUnblind", { keysetId, keyset, found });
+  ecashUnblind(keysetId: string, keyset: WorkerActionMap["ecashUnblind"][0]["keyset"], found: WorkerActionMap["ecashUnblind"][0]["found"], of?: string) {
+    return this.call("ecashUnblind", { keysetId, keyset, found, ...(of ? { of } : {}) });
   }
-  ecashTrialOutput(keysetId: string, keyset: WorkerActionMap["ecashUnblind"][0]["keyset"]) {
-    return this.call("ecashTrialOutput", { keysetId, keyset });
+  ecashTrialOutput(keysetId: string, keyset: WorkerActionMap["ecashUnblind"][0]["keyset"], of?: string) {
+    return this.call("ecashTrialOutput", { keysetId, keyset, ...(of ? { of } : {}) });
   }
-  ecashRepin(keysetId: string, keyset: WorkerActionMap["ecashUnblind"][0]["keyset"]) {
-    return this.call("ecashRepin", { keysetId, keyset });
+  ecashRepin(keysetId: string, keyset: WorkerActionMap["ecashUnblind"][0]["keyset"], of?: string) {
+    return this.call("ecashRepin", { keysetId, keyset, ...(of ? { of } : {}) });
   }
   ecashSetMints(mints: string[]) {
     return this.call("ecashSetMints", { mints });

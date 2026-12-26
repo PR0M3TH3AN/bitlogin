@@ -8,6 +8,28 @@ import type { EcashRoll } from "./ecashStore.js";
 
 export const CLEARED_KEEP_REFUSED = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
 
+/**
+ * Whether what a mint is about to give `of` can be kept: `here` in the session in hand, `cleared` for the account let go
+ * by clearing, within its time; `other` where somebody else is signed in, and `no` where nobody is. An older caller that
+ * doesn't say whose it is is answered for whoever is there.
+ */
+export function mayKeep(signedIn: string | null, cleared: string | null, of: unknown): "here" | "cleared" | "other" | "no" {
+  if (signedIn !== null && (of === undefined || of === signedIn)) return "here";
+  if (cleared !== null && (of === undefined || of === cleared)) return "cleared";
+  return signedIn !== null ? "other" : "no";
+}
+
+/**
+ * Whether a roll is a keep for the account let go by clearing. `signedIn`: the account in hand now, null where there is
+ * none or it is that one, on its way out. Sats asked for by the cleared account are its own also where another has
+ * signed in since; sats asked for by any other are never written to it.
+ */
+export function forCleared(cleared: string, signedIn: string | null, of: unknown): boolean {
+  if (signedIn !== null && !(of === cleared && signedIn !== cleared)) return false;
+  if (of !== undefined && of !== cleared) throw new Error("Another account is signed in now, so nothing was changed.");
+  return true;
+}
+
 /** The keep of a roll, alone. Throws where there is nothing to keep (a deletion, a line of history, or nothing). */
 export function keptPart(roll: unknown): Pick<EcashRoll, "keep" | "destroy"> {
   const keep = (roll as Partial<EcashRoll> | null)?.keep;

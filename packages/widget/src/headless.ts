@@ -277,7 +277,7 @@ export interface HeadlessSigner {
     /** `sealed` is called once the new proofs are sealed in this browser, before any relay is asked. */
     roll(roll: EcashRoll, sealed?: () => void): Promise<EcashState>;
     /** Whether what a mint is about to issue can be kept now: no, after a sign-out by clearing, past its grace. */
-    canKeep(): Promise<boolean>;
+    canKeep(of?: string): Promise<boolean | "cleared" | "other">;
     /** The mints people recommend (NIP-87), the user's own follows first. */
     recommended(): Promise<RankedMint[]>;
     /** The browser's own copy of the wallet, asking no relay: to show at once, marked as being checked. */
@@ -532,6 +532,46 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     pubkey = status.everydayPublicKey;
     return pubkey;
   };
+
+  /** The wallet's seed in the worker: of one account alone where it is named, and refused where another is signed in. */
+  const seedOf = (of?: string): SeedWorker => ({
+    async lane(keysetId) {
+      await requirePubkey();
+      return (await client.ecashLaneGet(keysetId, of)).state;
+    },
+    async shared(keysetId) {
+      await requirePubkey();
+      return (await client.ecashLaneGet(keysetId, of)).shared;
+    },
+    async draw(keysetId, lane) {
+      await requirePubkey();
+      return (await client.ecashDraw(keysetId, lane, of)).state;
+    },
+    async reserve(keysetId, amounts, keyset) {
+      await requirePubkey();
+      return client.ecashReserve(keysetId, amounts, keyset, of);
+    },
+    async forward(keysetId, next) {
+      await requirePubkey();
+      return (await client.ecashForward(keysetId, next, of)).state;
+    },
+    async blinded(keysetId, from, count) {
+      await requirePubkey();
+      return (await client.ecashBlinded(keysetId, from, count, of)).blinded;
+    },
+    async unblind(keysetId, keyset, found) {
+      await requirePubkey();
+      return (await client.ecashUnblind(keysetId, keyset, found, of)).proofs as never;
+    },
+    async trialOutput(keysetId, keyset) {
+      await requirePubkey();
+      return (await client.ecashTrialOutput(keysetId, keyset, of)).output;
+    },
+    async repin(keysetId, keyset) {
+      await requirePubkey();
+      await client.ecashRepin(keysetId, keyset, of);
+    }
+  });
 
   return {
     async restore() {
@@ -806,8 +846,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         await requirePubkey();
         return client.ecashSetMints(mints);
       },
-      async canKeep() {
-        return (await client.ecashCanKeep()).keep;
+      async canKeep(of) {
+        const may = await client.ecashCanKeep(of);
+        return may.cleared ? "cleared" : may.other ? "other" : may.keep;
       },
       async roll(roll, sealed) {
         // The worker decides, not this page's note of who is signed in: after a sign-out by clearing it still keeps
@@ -828,44 +869,7 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       async funding(change) {
         return (await client.ecashFunding(change)).funding;
       },
-      seed: {
-        async lane(keysetId) {
-          await requirePubkey();
-          return (await client.ecashLaneGet(keysetId)).state;
-        },
-        async shared(keysetId) {
-          await requirePubkey();
-          return (await client.ecashLaneGet(keysetId)).shared;
-        },
-        async draw(keysetId, lane) {
-          await requirePubkey();
-          return (await client.ecashDraw(keysetId, lane)).state;
-        },
-        async reserve(keysetId, amounts, keyset) {
-          await requirePubkey();
-          return client.ecashReserve(keysetId, amounts, keyset);
-        },
-        async forward(keysetId, next) {
-          await requirePubkey();
-          return (await client.ecashForward(keysetId, next)).state;
-        },
-        async blinded(keysetId, from, count) {
-          await requirePubkey();
-          return (await client.ecashBlinded(keysetId, from, count)).blinded;
-        },
-        async unblind(keysetId, keyset, found) {
-          await requirePubkey();
-          return (await client.ecashUnblind(keysetId, keyset, found)).proofs as never;
-        },
-        async trialOutput(keysetId, keyset) {
-          await requirePubkey();
-          return (await client.ecashTrialOutput(keysetId, keyset)).output;
-        },
-        async repin(keysetId, keyset) {
-          await requirePubkey();
-          await client.ecashRepin(keysetId, keyset);
-        }
-      },
+      seed: { ...seedOf(), as: (of) => seedOf(of) },
       async noteLists(seen) {
         await requirePubkey();
         return client.ecashNoteLists(seen);
