@@ -298,6 +298,53 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(await client.resume(now)).toBeNull();
   });
 
+  it("an order of theirs that cost more than today: paid in full it is unlocked, part paid it is never called unpaid", async () => {
+    const services = [localService(service.named)!];
+    const made = service.listing({ d: "was-dearer", priceSats: 300 });
+    const keys = buyerKeys(new NostrSigner(generatePrivateKey()));
+    const dear = readListing(made.event, made.coordinate, services)!;
+    const plan = await createUnlockClient(services[0]!, keys).quote(dear);
+    const now = readListing(service.listing({ d: "was-dearer", priceSats: 200, seller: made.seller }).event, made.coordinate, services)!;
+    // The service hands a buyer their own open order back where they ask for a quote.
+    const back = createUnlockClient(services[0]!, keys, {
+      fetch: async (url, init) => {
+        if (!url.endsWith("/v1/quotes")) return fetch(url, init);
+        const auth = await keys.auth({ url: `${services[0]!.endpoint}/v1/orders/${plan.order}`, method: "GET" });
+        const order = (await (await fetch(`${services[0]!.endpoint}/v1/orders/${plan.order}`, { headers: { authorization: auth } })).json()) as { paymentPlan: unknown };
+        return new Response(JSON.stringify(order.paymentPlan), { status: 200 });
+      }
+    });
+    await expect(back.quote(now)).rejects.toMatchObject({ code: "plan", message: expect.stringContaining("Nothing was spent.") });
+    paid.add(plan.legs[0]!.invoice);
+    await createUnlockClient(services[0]!, keys).refresh(dear, plan.order);
+    const unsure = { code: "plan", message: expect.stringMatching(/couldn't be checked\. Nothing was paid just now, .* Look under Purchases\.$/u) };
+    await expect(back.quote(now)).rejects.toMatchObject(unsure);
+    await expect(back.resume(now)).rejects.toMatchObject(unsure);
+    paid.add(plan.legs[1]!.invoice);
+    await createUnlockClient(services[0]!, keys).refresh(dear, plan.order);
+    const whole = await back.quote(now);
+    expect([whole.order, whole.totalSats, whole.legs.every((leg) => leg.status === "settled")]).toEqual([plan.order, 300, true]);
+    expect(() => holdToListing(whole, now)).not.toThrow();
+    const pay = async () => { throw new Error("nothing is paid any more"); };
+    expect((await completePurchase({ client: back, listing: now, plan: whole, pay })).receipt.order).toBe(plan.order);
+    // Not what the seller wrote, with a part of it paid: held to the listing, that is said the same way.
+    const other = { ...plan, legs: plan.legs.map((leg, at) => ({ ...leg, role: "other" as const, status: at ? ("pending" as const) : ("settled" as const) })) };
+    expect(() => holdToListing(other, dear)).toThrow(/Look under Purchases\.$/u);
+  });
+
+  it("every part went and isn't counted yet: that is what is said, and the order is kept", async () => {
+    const services = [localService(service.named)!];
+    const made = service.listing({ d: "all-went", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(new NostrSigner(generatePrivateKey())));
+    const plan = await client.quote(listing);
+    let calls = 0;
+    // The first is counted. The second went, and never arrives.
+    const stopped = completePurchase({ client, listing, plan, wait: async () => {}, tries: 2, pay: async (leg) => (++calls === 1 && paid.add(leg.invoice), {}) });
+    await expect(stopped).rejects.toMatchObject({ name: "PurchaseError", code: "unclear", message: expect.stringMatching(/^This was paid, .*hasn't counted it yet\. Don't pay for it again now\./u) });
+    expect(calls).toBe(plan.legs.length);
+  });
+
   it("offers nothing to pay from an order whose check failed: its invoice may have been replaced already", async () => {
     const services = [localService(service.named)!];
     const buyer = new NostrSigner(generatePrivateKey());
