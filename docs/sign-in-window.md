@@ -211,7 +211,7 @@ that uses it.
 
 On the window's page, a press on Allow in the first second is ignored: a
 key meant for the site, pressed as the window came up, must not land on it.
-For that time the button stands slightly faded, and comes up to full when a
+For that time the button stands clearly faded, and comes up to full when a
 press counts (assets/press-guard.js). It is for the eye alone: nothing moves,
 no word changes, and such a press is never carried out later.
 
@@ -1654,7 +1654,8 @@ is over: a tick or none, the words, the buttons, and when it closes. `connect.js
 - **A look or an item that no relay has confirmed** is sent again as the same signed note (`lookSave`, `itemSave` take a
   note that is signed already, check that it is this account's own and unchanged, and publish it as it is).
 - **Nobody knows:** the line says so and says where to look. No "Try again". After a payment nobody is sure of, "Open
-  wallet" stands beside Close: it opens the wallet, and offers nothing to be paid again.
+  wallet" stands beside Close: it opens the wallet, and offers nothing to be paid again. Close on a purchase's own card
+  tells the site and closes the window: there is no second card.
 - **Money** keeps its own rules (`paying.md`); only the end of it looks like the others.
 - **The way out** reads "Not now" on every question ("Don't pay" where money is asked for, "Keep it" where something would be deleted), and "Close" at
   the top. Those, Escape, and the browser's own X all mean "not now". Escape does nothing while a payment is on its way or

@@ -242,6 +242,11 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // Nobody knows whether it was paid: the wallet will, and nothing is offered there to be paid again.
     $("shop-look").hidden = !unsure || !request.site;
   };
+  /** Money went toward this: however the card is closed, the site hears that and the order, never the person's own no. */
+  const moneyWent = (order, paidSats) => {
+    moneyMoved = { order, paidSats };
+    if (request.site) paying(false, moneyMoved);
+  };
   $("shop-look").onclick = openWalletPage;
   $("shop-again").onclick = () => {
     if (finished) return;
@@ -307,7 +312,8 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const askedAt = performance.now();
     const went = { order: begun.order, paidSats: paid.sats };
     // Paid already, so a site is told that, never "no".
-    moneyMoved = went;
+    moneyWent(went.order, went.paidSats);
+    $("shop-collect-stays").hidden = !request.site;
     showHeld(askedAt, $("shop-collect-yes"));
     $("shop-collect-no").onclick = () => finish({ unconfirmed: went });
     $("shop-collect-yes").onclick = async () => {
@@ -397,7 +403,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     listing = lib.readListing(found.event, request.listing, services);
     if (notAsked && (!listing || lib.underFloor(listing))) {
       const went = (begunHere.paid ?? []).reduce((sum, part) => sum + part.sats, 0);
-      if (went) moneyMoved = { order: begunHere.order, paidSats: went };
+      if (went) moneyWent(begunHere.order, went);
       return stop(`${host(begunHere.service)} didn't answer, so this couldn't be finished just now. Anything you paid still counts, and it stays under Purchases.`, true);
     }
     if (!listing) return stop(found.event ? "This site asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This site asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so what is for sale couldn't be looked up. Nothing was spent.", !found.event && !found.answered);
@@ -590,6 +596,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const tagged = lib.deliveryModeOf(found.event, listing.coordinate);
     $("shop-finish-words").hidden = owed > 0;
     $("shop-finish-words").textContent = owed > 0 ? "" : lib.finishWords(lib.finishing(tagged, tagged), Date.now() / 1000);
+    $("shop-stays").hidden = owed > 0 || !request.site;
     $("shop-yes").hidden = short;
     $("shop-yes").disabled = false;
     $("shop-no").disabled = false;
@@ -697,7 +704,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
           else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
           if (err?.name === "PartPaidError" && err.cause_?.code === "amount") return stop(err.cause_.message);
-          if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
+          if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller. It stays under Purchases.`);
           if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
           // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
           if (err?.code === "receipt" || err?.code === "delivery") return stop(`${err.message} It is kept under Purchases as not finished.`);
@@ -718,16 +725,18 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
   } catch (err) {
     if (err?.code === "amount") {
       // How much came in isn't said. The site hears only the order, and that it isn't confirmed.
-      moneyMoved = { order: err.order, paidSats: listing?.priceSats || 1 };
+      if (err.order) moneyWent(err.order, listing?.priceSats || 1);
+      else paidBefore?.();
       return stop(err.message);
     }
     if (err?.code === "uncounted") {
       // Money went toward it, or may have: the site hears that, never "no". And there is somebody to turn to.
-      moneyMoved = { order: begunOrder, paidSats: err.sats };
+      moneyWent(begunOrder, err.sats);
       const npub = lib.encodeNpub(lib.sellerOf(request.listing));
       const seller = (await sellerSoon)?.name || `${npub.slice(0, 11)}…${npub.slice(-6)}`;
       return stop(`${err.message} If it stays like this, write to the seller, ${seller}.`, true);
     }
+    if (begunBefore) paidBefore?.();
     const known = err?.code === "sold" || err?.code === "plan" || err?.code === "service";
     stop(known ? err.message : begunBefore ? "The purchase couldn't be opened. Nothing was spent just now, and anything you paid before still counts." : "The purchase couldn't be opened. Nothing was spent.", !known || err.code === "service");
   }

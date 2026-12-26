@@ -99,6 +99,24 @@ describe("the page ends every question there", () => {
     expect(page.match(/setTimeout\(\(\) => leave/gu)).toBeNull();
     expect(page).not.toMatch(/Close this \$\{here\}|status\(["`]Done\./u);
   });
+  it("has no second card after a purchase nobody is sure of, once its own card was read and closed", () => {
+    const from = page.indexOf("if (result.unconfirmed) {");
+    expect(from).toBeGreaterThan(page.indexOf("const answerTo = async"));
+    const part = page.slice(from, page.indexOf("const ok = await giving;", from));
+    // The site is given its time to take it; then the window closes, whatever the site said.
+    expect(part.indexOf("await giving;")).toBeGreaterThan(0);
+    expect(part.indexOf("leave(false)")).toBeGreaterThan(part.indexOf("await giving;"));
+    expect(part).not.toContain("showEnd(");
+    expect(page).not.toContain("The site knows this was paid");
+  });
+  it("never tells the site of a no once money went, by whichever way its card is closed", () => {
+    const shop = readFileSync(new URL("../../../demo/public/assets/shop-ui.js", import.meta.url), "utf8");
+    expect(page).toContain("if (instead?.ended || instead?.unconfirmed) return void answerTo(found, instead);");
+    // Paid in full and not finished, not counted, a sum that differs, and a service that doesn't answer.
+    expect(shop.match(/moneyWent\(/gu)).toHaveLength(4);
+    expect(shop).toContain("if (request.site) paying(false, moneyMoved);");
+    expect(html.match(/hidden>Not now\? It stays under Purchases\.</gu)).toHaveLength(2);
+  });
   it("sends the same signed note again, never a new one", () => {
     for (const save of ["lookSave", "itemSave"]) expect(page).toContain(`if ((await session.${save}(signed)).accepted)`);
   });

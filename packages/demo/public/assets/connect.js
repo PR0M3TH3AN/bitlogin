@@ -692,7 +692,7 @@ const notNow = () => {
   if (found?.ask && !finished && !over.has(found) && !moneyOut.has(found) && !insteadOfNo.has(found) && !neverKnown.has(found)) return void answerTo(found, DECLINED);
   // Pressed already, or paid in part before: told as it is, never as their "no".
   const instead = found?.ask && !finished && !over.has(found) && !moneyOut.has(found) ? insteadOfNo.get(found) : null;
-  if (instead?.ended) return void answerTo(found, instead);
+  if (instead?.ended || instead?.unconfirmed) return void answerTo(found, instead);
   leave(false);
 };
 addEventListener("keydown", (e) => {
@@ -904,6 +904,15 @@ const answerTo = async (question, result, end = {}) => {
   // No, or closed after it failed: the site has it by now, and the person isn't kept waiting for it to say so.
   if (result === null || result === DECLINED || result.failed || result.ended) {
     await Promise.race([giving, new Promise((done) => setTimeout(done, 1000))]);
+    if (found === question) leave(false);
+    return;
+  }
+  // Nobody knows, or no receipt yet: they have read so on the purchase's own card, and closed that. The site is given its
+  // time to take the answer, and then this closes: no second card, with a second Close.
+  if (result.unconfirmed) {
+    const slow = setTimeout(() => found === question && status("One moment…"), 1000);
+    await giving;
+    clearTimeout(slow);
     if (found === question) leave(false);
     return;
   }
@@ -1576,9 +1585,7 @@ const askBuy = async () => {
           .then((held) => held.length && question.hold(held))
           .catch(() => {})
           .finally(() => moneyOver(question));
-      else void (result?.unconfirmed
-        ? answered({ unconfirmed: result.unconfirmed }, { how: "unsure", said: "The site knows this was paid, and that you have no receipt yet.", small: "It won't ask you to pay again. You find it under Purchases." })
-        : answered(result?.declined ? DECLINED : result ? { bought: result } : null, how));
+      else void answered(result?.unconfirmed ? { unconfirmed: result.unconfirmed } : result?.declined ? DECLINED : result ? { bought: result } : null, how);
     }
   });
 };
