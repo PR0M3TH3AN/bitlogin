@@ -2,7 +2,8 @@
 // is bitlogin-ecash.js, loaded only when a wallet is opened, and the worker keeps what it holds.
 //
 // Nothing a mint, a token or an invoice says is ever put on the page as markup: every word is written as text.
-import { showHeld, TOO_SOON_MS } from "./press-guard.js";
+import { openWalletPage } from "./endings.js";
+import { pressCounts, showHeld } from "./press-guard.js";
 
 const $ = (id) => document.getElementById(id);
 const sats = (n) => `${Number(n).toLocaleString()} ${n === 1 ? "sat" : "sats"}`;
@@ -63,11 +64,13 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     polling = null;
     funding = null;
   };
+  let current = "loading";
   const error = (text) => {
     $("ecash-error").textContent = text || "";
     $("ecash-error").hidden = !text;
+    // On a low window it stands below what is in sight, and the buttons lie over the foot of the page.
+    if (text && current === "confirm") $("ecash-error").scrollIntoView({ block: "center" });
   };
-  let current = "loading";
   /** The screens that lead back to a purchase in one press. */
   const LEAVES = buying?.parts ? ["home", "setup", "fund"] : ["home", "setup"];
   /** When the person last pressed to go to another screen of the wallet: an add finishing behind leaves them there. */
@@ -138,13 +141,13 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
   const busy = (form, on) => {
     for (const el of form.querySelectorAll("button, input, select, textarea")) el.disabled = on;
   };
-  const finish = (result) => {
+  const finish = (result, how) => {
     if (finished) return;
     finished = true;
     document.removeEventListener("visibilitychange", cameBack);
     stopPolling();
     if (active()) $("ecash").hidden = true;
-    done(result);
+    done(result, how);
   };
 
   $("ecash-for").hidden = !request;
@@ -328,7 +331,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
       repin.textContent = "I trust this mint: use its keys now";
       let shownAt = performance.now();
       repin.onclick = async () => {
-        if (performance.now() - shownAt < TOO_SOON_MS) return;
+        if (!pressCounts(shownAt)) return;
         repin.disabled = true;
         try {
           await wallet.repinMint(mint);
@@ -377,7 +380,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
   let trialMint = "";
   let trialAt = 0;
   $("ecash-trial-yes").onclick = async () => {
-    if (!trialMint || performance.now() - trialAt < TOO_SOON_MS) return;
+    if (!trialMint || !pressCounts(trialAt)) return;
     $("ecash-trial-yes").disabled = true;
     $("ecash-trial-yes").textContent = "Testing…";
     let begun = false;
@@ -440,7 +443,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
         remove.setAttribute("aria-label", `Remove ${named(mint)}`);
         remove.disabled = there > 0;
         remove.onclick = async () => {
-          if (performance.now() - shownAt < TOO_SOON_MS) return;
+          if (!pressCounts(shownAt)) return;
           for (const button of $("ecash-restore-mints").querySelectorAll("button")) button.disabled = true;
           try {
             await wallet.removeMint(mint);
@@ -584,7 +587,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     $("ecash-note-name-row").hidden = !ownName;
     $("ecash-note-name").checked = tipTo?.named !== false;
     $("ecash-note-name").disabled = false;
-    $("ecash-pay-no").textContent = request?.tip ? "Don't send" : "Don't pay";
+    $("ecash-pay-no").textContent = "Don't pay";
     $("ecash-pay-no").disabled = false;
     $("ecash-pay-amount").textContent = quoted.amount.toLocaleString();
     $("ecash-pay-fee").textContent = sats(quoted.feeReserve);
@@ -598,6 +601,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     $("ecash-pay-yes").disabled = false;
     $("ecash-pay-yes").textContent = `${request?.tip ? "Send" : "Pay"} ${sats(quoted.amount)}`;
     $("ecash-pay-fund").hidden = !short;
+    $("ecash-look").hidden = true;
     show("confirm");
     resize("menu");
     askedAt = performance.now();
@@ -605,7 +609,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
   };
 
   $("ecash-pay-yes").onclick = async () => {
-    if (!quoted || performance.now() - askedAt < TOO_SOON_MS) return;
+    if (!quoted || !pressCounts(askedAt)) return;
     $("ecash-pay-yes").disabled = true;
     $("ecash-pay-yes").textContent = "Paying…";
     // Not refused, and no other invoice asked for, from here on.
@@ -640,11 +644,14 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     const showPaid = (result) => {
       show("done");
       $("ecash-done-text").textContent = `Paid ${sats(result.paid)}${result.fee > 0 ? `, and ${sats(result.fee)} in fees` : ""}. You have ${sats(wallet.balance())} left.`;
-      if (request) return setTimeout(() => finish(answer(result)), 1200);
+      // A site's question ends as every other does: the tick, and what it came to.
+      if (request) return finish(answer(result), { paid: result.paid, fee: result.fee });
       $("ecash-nav").hidden = false;
     };
     /** Over, with nothing left to press but Close. */
-    const ended = (title, words, close) => {
+    const ended = (title, words, close, unsure = false) => {
+      // Only to look: nothing is offered there to be paid again. In the wallet itself, Close leads to it.
+      $("ecash-look").hidden = !unsure || !request;
       $("ecash-confirm-title").textContent = title;
       sayHeld(mine.mint);
       $("ecash-pay-yes").hidden = true;
@@ -706,11 +713,13 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
                 finished = true;
                 $("ecash").hidden = true;
                 closed();
-              }
+              },
+          true
         );
       work.then((result) => late(result), (after) => late(null, after));
     }
   };
+  $("ecash-look").onclick = openWalletPage;
   $("ecash-pay-no").onclick = () => (closing ? closing() : request ? finish({ declined: true }) : home());
 
   /** Add a mint, once it has answered as one, and go on to what the person came for. */

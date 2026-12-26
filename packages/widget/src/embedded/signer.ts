@@ -27,7 +27,7 @@
  * in is worked out here, from the address the browser gave, by the Public
  * Suffix List: never by the site, and never by the window.
  */
-import { askedTooOften, asksOf, firstOf, heldUpWords, holdsUp, mayBegin, payBy, THERE_MS, unclear, waitsOn } from "./openAsk.js";
+import { askedTooOften, asksOf, closedOn, CLOSED_LOOK_MS, firstOf, heldUpWords, holdsUp, mayBegin, putAwayOn, payBy, THERE_MS, endedAs, unclear, waitsOn } from "./openAsk.js";
 import { HandedOver } from "./handedOver.js";
 import { SAVE_KIND } from "./saves.js";
 import { encodeNpub, verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
@@ -57,7 +57,7 @@ import {
   heldReceipts,
   answerHave,
   prepareAsked,
-  type Asked, type HowItStands,
+  type Asked, type HowItStands, type PutAway,
   type LookRefusal,
   type ItemNote,
   createSignGate,
@@ -82,7 +82,7 @@ import type { AgentsRefusal } from "../worker/protocol.js";
 import { mayHaveOwnFolder } from "./ownFolder.js";
 import { createOwnFrame, OWN_FILES } from "./ownFrame.js";
 import { offeredWith, type BagRefusal } from "./bag.js";
-import { grantedStorageHandle } from "../storageAccess.js";
+import { canKeepHere, grantedStorageHandle } from "../storageAccess.js";
 import { SIGNER_CHANNEL } from "../publicSession.js";
 import { createHelloKeys } from "./helloKey.js";
 
@@ -184,7 +184,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; /** `agents`: for starting new chats too. */ start?: true; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; /** `agents`: for starting new chats too. */ start?: true; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; ownWindow?: boolean; seenOpen?: boolean; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), files: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
@@ -195,15 +195,22 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   const sealedIn = async (note: { kind: number; tags: string[][]; content: string }): Promise<boolean> =>
     !headless || (await headless.sealedInside({ kind: note.kind, tags: note.tags, content: note.content }).catch(() => true));
   /** The question is over, unanswered: the site is told "refused", like every other no. */
-  const dropPending = () => {
+  const dropPending = (byPerson = false) => {
     if (!pending) return;
     clearTimeout(pending.timer);
     const { id, begun, ask } = pending;
     pending = null;
     // Pressed already: how it ended isn't known here, and "no" may not be true.
-    if (site) window.parent.postMessage(signerMessage({ t: "refused", id, ...(begun ? unclear(ask.what) : {}) }), site);
+    if (site) window.parent.postMessage(signerMessage({ t: "refused", id, ...(begun ? unclear(ask.what) : byPerson ? { why: "declined" as const } : {}) }), site);
   };
-  const standing = () => pending && { what: pending.ask.what, at: pending.at, begun: pending.begun === true, shownIn: (pending.shownIn ?? null) as { closed?: boolean } | null };
+  const standing = () => pending && { what: pending.ask.what, at: pending.at, begun: pending.begun === true, ownWindow: pending.ownWindow === true, seenOpen: pending.seenOpen === true, shownIn: (pending.shownIn ?? null) as { closed?: boolean } | null };
+  /** BitLogin's window closed on its question: "not now", told at once and not after the whole wait. */
+  let closedBefore: string | null = null;
+  const lookClosed = setInterval(() => {
+    const said = closedOn(standing(), closedBefore === pending?.id);
+    closedBefore = said === "look again" ? pending!.id : null;
+    if (said === "no") dropPending(true);
+  }, CLOSED_LOOK_MS);
   /** Nobody answered in time. One that was pressed is waited for as long as its window is there. */
   const timeUp = (id: string): void => {
     if (pending?.id !== id) return;
@@ -216,8 +223,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   };
   /** Asked of the window itself: a browser calls a crashed one open, and a panel put away is kept by its client. Null: no answer. */
   const listening = new Set<(source: MessageEventSource, nonce: string, how: HowItStands) => void>();
-  const howItStands = (): Promise<HowItStands | null> => firstOf(() => asksOf(standing()), askedOnce);
-  const askedOnce = (): Promise<HowItStands | null> =>
+  const howItStands = (): Promise<HowItStands | null> => firstOf(() => asksOf(standing()), () => askedOnce());
+  const askedOnce = (away = false): Promise<HowItStands | null> =>
     new Promise((done) => {
       const [shownIn, nonce] = [pending?.shownIn as Window | undefined, pending?.shownAs];
       if (!shownIn || !nonce) return done(null);
@@ -229,8 +236,18 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const heard = (source: MessageEventSource, said: string, how: HowItStands) => void (source === shownIn && said === nonce && end(how));
       const timer = setTimeout(() => end(null), THERE_MS);
       listening.add(heard);
-      shownIn.postMessage(handoffMessage({ t: "there", nonce }), me);
+      shownIn.postMessage(handoffMessage({ t: "there", nonce, ...(away ? { away: true as const } : {}) }), me);
     });
+  /** The page's own "Not now" for its question. The window answers the question first, and then this. */
+  const putAway = async (): Promise<PutAway> => {
+    const was = pending;
+    const how = was ? await askedOnce(true) : null;
+    // Answered meanwhile, by the window or by the person: it is over.
+    if (was && pending !== was) return "closed";
+    const { how: said, drop } = putAwayOn(standing(), how);
+    if (drop) dropPending(drop === "no");
+    return said;
+  };
   /** What the next question is told where a payment or a note holds it up: null where nothing does. */
   const stands = async (): Promise<string | null> => {
     if (!holdsUp(standing())) return null;
@@ -674,6 +691,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     own.look();
     if (ask.t === "state") return say(state(ask.id));
     if (ask.t === "standing") return say({ t: "standing", id: ask.id, open: (await stands()) !== null });
+    if (ask.t === "notNow") return say({ t: "putAway", id: ask.id, how: await putAway() });
     if (ask.t === "lock") {
       // A payment this frame is making is finished first (paymentGate.ts).
       await vrHandler.paymentsOver();
@@ -1312,6 +1330,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (kept && got.beside && wanted) await again(true);
   };
 
+  /** Whether this browser gives this frame anything to keep a yes in: said to BitLogin's window, which says it before Allow. */
+  let keepsHere: Promise<boolean> | null = null;
   const fromWindow = async (e: MessageEvent) => {
     const msg = readHandoffMessage(e.data);
     if (!msg || !e.source) return;
@@ -1322,6 +1342,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       await remember();
       try {
         const recipient = await helloKeys.for(msg.nonce, e.source);
+        const visit = !(await (keepsHere ??= canKeepHere()));
         // Signed in here now, or signed out here by the person's own press: the window puts its whole question.
         const full = (!!pubkey && !guest) || (await (await load()).signedOutOf(site, familyOf(site) || undefined).catch(() => true));
         // A suspended frame can miss its timer. Never reconfirm expired consent to a waiting window.
@@ -1334,8 +1355,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           const was = pending;
           void howItStands().then((how) => how === null && pending === was && dropPending());
         }
-        if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, shownAs: msg.nonce });
-        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(ownWanted && folderHere() && !own.on() ? { own: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey, ...(payBy(standing()) ? { payBy: payBy(standing())! } : {}) } : {}) });
+        if (pending && pubkey && !pending.begun) Object.assign(pending, { shownIn: e.source, ownWindow: (e.source as Window | null)?.top === e.source, seenOpen: (e.source as Window | null)?.closed === false, shownAs: msg.nonce });
+        back({ t: "frame", nonce: msg.nonce, world: site, recipient, begins: true, ...(visit ? { visit: true as const } : {}), ...(guest && pubkey ? { guest: true as const } : {}), ...(full ? { full: true as const } : {}), ...(vr && pubkey ? { vr: true as const } : {}), ...(wanted ? { wants: wanted } : {}), ...(turnedDown ? { turnedDown: true } : {}), ...(!wanted && wantedMore.length ? { more: wantedMore } : {}), ...(!wanted && pubkey && !app && more.length ? { has: more } : {}), ...(familyAsked && !wantedMore.length ? { family: true as const } : {}), ...(ownWanted && folderHere() && !own.on() ? { own: true as const } : {}), ...(pubkey && pending && !pending.begun ? { ask: pending.ask, pubkey, ...(payBy(standing()) ? { payBy: payBy(standing())! } : {}) } : {}) });
       } catch {
         /* no worker: the window finds no signer, and offers nothing */
       }
@@ -1360,7 +1381,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (!was || !pubkey || msg.review !== (was.ask.what === "backlog" ? was.ask.review : undefined)) return back({ t: "done", nonce: msg.nonce, ok: false });
       clearTimeout(was.timer);
       pending = null;
-      let reply: SignerReply = { t: "refused", id: was.id, ...(msg.declined ? { why: "declined" as const } : was.begun ? unclear(was.ask.what) : {}) };
+      let reply: SignerReply = { t: "refused", id: was.id, ...(msg.declined ? { why: "declined" as const } : was.begun ? unclear(was.ask.what) : endedAs(was.ask.what, msg.ended)) };
       if (was.ask.what === "backlog" && msg.backlog && was.ask.request.owner === pubkey && Date.now()/1000 < until) {
         const result = checkedBacklogResult(was.ask.request, msg.backlog);
         if (result) reply = { t: "backlog-result", id: was.id, result };
@@ -1519,6 +1540,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     embedded: true,
     stop() {
       clearInterval(watch);
+      clearInterval(lookClosed);
       window.removeEventListener("message", onMessage);
       void lock();
     }

@@ -20,7 +20,7 @@ const theShop = async () => {
   };
   let source = readFileSync(new URL("shop-ui.js", ASSETS), "utf8");
   source = swap(source, "let lib = null;", "let lib = globalThis.shopLibrary;");
-  source = swap(source, '"./press-guard.js"', JSON.stringify(new URL("press-guard.js", ASSETS).href));
+  for (const part of ["press-guard.js", "endings.js"]) source = swap(source, `"./${part}"`, JSON.stringify(new URL(part, ASSETS).href));
   return import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 };
 
@@ -82,11 +82,11 @@ it("shows what the person has where its receipt can't be written down in this br
     pubkey: keys.pubkey, request: { listing: item.coordinate, site: "https://shop.example" }, resize() {}, done
   });
   // The window looks once more by itself after what it found at the service.
-  await vi.waitFor(() => expect(page.element("shop-done").textContent).not.toBe(""), { timeout: 10_000 });
-  expect(page.element("shop-done").textContent).toMatch(/^You already have this\. .*Nothing was charged\.$/u);
+  await vi.waitFor(() => expect(`${done.mock.calls.length}${page.element("shop-done").textContent}`).not.toBe("0"), { timeout: 10_000 });
+  expect(page.element("shop-done").textContent).toBe("");
   await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1), { timeout: 10_000 });
   expect(keep).toHaveBeenCalled();
-  expect(done).toHaveBeenCalledWith({ receipt: bought.receipt.event });
+  expect(done).toHaveBeenCalledWith({ receipt: bought.receipt.event }, expect.objectContaining({ said: "You already have this.", small: expect.stringMatching(/ Nothing was charged\.$/u) }));
   expect(page.shown()).not.toContain("confirm");
   expect(wallet).not.toHaveBeenCalled();
   expect(service.orders.size).toBe(1);

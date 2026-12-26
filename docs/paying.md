@@ -537,10 +537,10 @@ page with a local BitLogin; the real address ignores it.
 ## PY17. What for, how much, to whom and from whom, always in sight (2026-12-23)
 
 The question about a purchase ends in a foot that stays at the bottom of the frame while the rest scrolls behind it: the
-sum that leaves the wallet now, with the most that routing may add, the item's title as the seller wrote it, who gets it, who pays, and "Don't buy" beside "Pay".
+sum that leaves the wallet now, with the most that routing may add, the item's title as the seller wrote it, who gets it, who pays, and "Don't pay" beside "Pay".
 
 - **A purchase begun before** shows what is left of it as the sum, and beside it the whole price and what was paid
-  already. With every part paid it says "Paid already", no sum, and "Not now" in place of "Don't buy".
+  already. With every part paid it says "Paid already", no sum, and "Not now" in place of "Don't pay".
 - **Who pays** is the account as BitLogin itself knows it: picture, name and shortened key. Never a site's word for it.
   With no name, the key stands alone.
 - The same sum is the first row of the list of parts too, "You pay". A page that gives BitLogin's frame its full height has the

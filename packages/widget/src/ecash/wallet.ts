@@ -1213,7 +1213,7 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         } catch (err) {
           // Paid or not, nobody knows from here. Nothing is dropped: the mint is asked what is spent.
           await reconcile().catch(() => {});
-          if (await neverTaken(err, quoted, quoteId)) throw new EcashError("refused", `The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. ${send.some((proof) => isWaiting(mint, proof)) ? "Try again: the wallet leaves those out now." : "Try again in a few minutes."}`);
+          if (await neverTaken(err, quoted, quoteId)) throw new EcashError("refused", `Nothing was paid. Your wallet's mint said no. Some of your sats there are waiting on an earlier payment. ${send.some((proof) => isWaiting(mint, proof)) ? "Try again: the wallet leaves those out now." : "Try again in a few minutes."}`);
           throw mintError(err);
         }
         const { MeltQuoteState } = await lib();

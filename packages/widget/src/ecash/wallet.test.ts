@@ -136,7 +136,7 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
         return reached(input, init);
       }) as typeof fetch;
       try {
-        await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again in a few minutes." });
+        await expect(wallet.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "Nothing was paid. Your wallet's mint said no. Some of your sats there are waiting on an earlier payment. Try again in a few minutes." });
       } finally {
         globalThis.fetch = reached;
       }
@@ -354,7 +354,7 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       for (const event of events.values()) second.events.set(event.id, event);
       const other = await unasked(second.store);
       const quoted = await other.quote(first.invoice(10));
-      await expect(other.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "The mint didn't take this payment, so nothing was paid. Some of your sats there are waiting on an earlier payment. Try again: the wallet leaves those out now." });
+      await expect(other.pay(quoted)).rejects.toMatchObject({ code: "refused", message: "Nothing was paid. Your wallet's mint said no. Some of your sats there are waiting on an earlier payment. Try again: the wallet leaves those out now." });
       expect([other.balance(), other.waiting()]).toEqual([20, 12]);
       first.settlePending();
       await other.check();

@@ -211,7 +211,7 @@ that uses it.
 
 On the window's page, a press on Allow in the first second is ignored: a
 key meant for the site, pressed as the window came up, must not land on it.
-For that time the button stands slightly faded, and comes up to full when a
+For that time the button stands clearly faded, and comes up to full when a
 press counts (assets/press-guard.js). It is for the eye alone: nothing moves,
 no word changes, and such a press is never carried out later.
 
@@ -332,7 +332,7 @@ On Allow, the approved set travels inside the sealed hand-off (§SW4), from
 one of BitLogin's workers to the other, and is kept with the grant
 (§SW11). Nothing between the two workers can widen it.
 
-**All or nothing, for now.** The window offers Allow and Don't allow. Ticking
+**All or nothing, for now.** The window offers Allow and Not now. Ticking
 some permissions and not others is not offered: an application that got
 half of what it asked for fails in ways its user cannot see.
 
@@ -1627,3 +1627,69 @@ that can't show a window in VR.
 
 **Tried:** `e2e/headsetWindow.e2e.test.ts`, a browser saying it is BitBrowser at 480 by 760, with the platform
 answering no passkey, then yes. **Not yet tried:** BitBrowser itself on a Quest (its windows build is under way).
+
+---
+
+# SW22. How a question ends (2026-12-25)
+
+**Asked** (the owner, 2026-12-25): a window that closes by itself once it has done what it was opened for, says that it
+worked, and always shows a way out.
+
+**What is built.** One table, `packages/demo/public/assets/endings.js`, says for every question what the person sees when it
+is over: a tick or none, the words, the buttons, and when it closes. `connect.js` shows it in one place (`#ended`).
+
+- **The press is answered on the button.** It says what is going on ("Posting…"). The card stays until the site has said
+  that it took the answer: never an empty window.
+- **It worked:** a tick, a few words ("Allowed.", "Signed in as Ada."), and the window closes by itself: after 1.2 s, 2 s in
+  a headset, 2.5 s for a payment and 3 s for one in a headset, counted from when it is in sight. A press on it closes it
+  sooner. It stays only where there is something left for the person
+  to do or to read, such as a receipt that couldn't be kept.
+- **BitLogin names a result only where it did the thing itself.** A follow, a post, a deletion and a world's list are signed
+  here and sent out by the site: they end in "Sent to BitPortal.", by the name BitLogin knows that address by, or the
+  address. What came of them is the site's to say.
+- **Done here, and the site didn't get it:** a look that is changed, an item that is out and a file that is saved are said
+  to be so, whether the site refused the answer or is only silent ("Published. This site doesn't know it yet.").
+- **It didn't:** the line says what did not happen, and stays. "Try again" is there only where a second try can't do it
+  twice. Until they press Close the site is still waiting, so a second try can still answer it.
+- **A look or an item that no relay has confirmed** is sent again as the same signed note (`lookSave`, `itemSave` take a
+  note that is signed already, check that it is this account's own and unchanged, and publish it as it is).
+- **Nobody knows:** the line says so and says where to look. No "Try again". After a payment nobody is sure of, "Open
+  wallet" stands beside Close: it opens the wallet, and offers nothing to be paid again. Close on a purchase's own card
+  tells the site and closes the window: there is no second card.
+- **Money** keeps its own rules (`paying.md`); only the end of it looks like the others.
+- **The way out** reads "Not now" on every question ("Don't pay" where money is asked for, "Keep it" where something would be deleted), and "Close" at
+  the top. Those, Escape, and the browser's own X all mean "not now". Escape does nothing while a payment is on its way or
+  over something they have typed.
+- **The site hears it at once.** A page that is closed by the browser often gets no word out, so the site's signer looks
+  every 0.4 s whether the window its question was shown in is closed, and after the second look, where that window had read as open when it was shown the question, answers `refused` with
+  `why: "declined"` (`closedOn`, `embedded/openAsk.ts`). Never once a payment has begun: that is told as "unclear", as
+  before. Never for a panel, which a client may take out of its page and put back.
+- **A yes that came to nothing is never told as their "no".** The page's answer carries `ended`: "failed", where nothing was
+  done, or "unsure", where nobody knows; the site hears `refused` with `why: "failed"` or `"unclear"`, and the client's
+  `options.why` says the same. Of a payment neither is said: only `"declined"`, and `"slow"` as a first answer, are certain
+  that nothing was paid. A client or a frame from before this passes over the new word and answers as it always has.
+- **Allow for agents and for a site's own folder** ends as every question does. Where relays took the yes and none confirmed
+  it, it may be sent again: the same yes counts once.
+- **Opened by nobody**, the panel says so and shows "Go to your account".
+- **"Not now" in the page's own menu** (`client.notNow()`; `{ t: "notNow", id }`, answered `{ t: "putAway", id, how }`): the
+  window is asked to close, and it decides, since only it knows whether Pay was just pressed. "closed": the question is
+  answered under its own id, as at the window's own "Not now". "paying": it stays, since money may be on its way. "none":
+  nothing stood. A window that gives no word in time is over all the same: the site hears "unclear", and no payment can
+  begin for it any more, however late it wakes. It says nothing the page couldn't learn from its own question.
+- **A press counts only if it also began** after the 0.9 s (`pressCounts`, `assets/press-guard.js`): a trigger held from
+  the world behind and let go late was meant for that world. A press by keyboard or screen reader, where nothing goes
+  down first, counts by its own time. One that is too early is answered by a small shake of the button, and forgotten.
+- **Something typed:** the panel tells its client `{ t: "typed", typed: true }` once the person has typed into a field that
+  still holds something, and `false` when it is empty or its screen has gone: never what, or in which. What a browser or
+  BitLogin filled in isn't typed. For a client that would close the panel at a press beside it.
+- **A browser that won't let the page close its window** leaves "All done. Close this window yourself, and go back to
+  where you were." (without "All done." where nothing was), and no button: closing was tried.
+- **A browser that gives the site's frame nothing to keep a yes in** is told of before the yes: the signer says so with
+  its `frame` message (`visit: true`), and the window says "This browser won't keep it. You'll be asked again next time."
+  Where that is learnt only afterwards, the same words stand under the tick.
+
+**Not changed:** what is asked, what a yes allows, how long the 0.9 s are, or any limit. The headset's
+own page (`/headset/`) and `/sites/` end as they did.
+
+**Known:** a look or an item that went out and was not confirmed, and is then closed, is told to the site as "unclear":
+a relay may have it.

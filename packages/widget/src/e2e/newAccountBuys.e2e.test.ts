@@ -17,6 +17,7 @@ import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { askedToPay } from "./askedToPay.js";
+import { endingSaid } from "./endingSaid.js";
 import { readQr, squaresOf } from "./readQr.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
@@ -1188,6 +1189,83 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     return { page, signOut, finishing: page.getByText(FINISHING).first(), out: page.locator('bitlogin-auth [data-action="goto-login"]').first() };
   };
 
+  it("closed after a payment nobody is sure of, with a site that says nothing: the window closes at that one press; and \"Finish this purchase?\" put away is never told as a no", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      await fundWallet(context, mint);
+      // In every page before its own code: a site's frame can be made to hear nothing from BitLogin's window.
+      await context.addInitScript(() => {
+        window.addEventListener("message", (e) => {
+          if ((window as any).asleep && e.origin === location.origin) e.stopImmediatePropagation();
+        });
+      });
+      /** But for the line a window shows that its browser is slow to close. */
+      const cards = (end: { said: string }) => !end.said.startsWith("Close this window yourself");
+      const buying = await beginsPaying(context, shop, "a-lamp-silent");
+      const { world, view } = buying;
+      const heard = async (id: string) => (await world.evaluate((i) => (window as any).heard.filter((m: any) => m.id === i && m.t !== "asking"), id)) as Record<string, any>[];
+      const asleep = (on: boolean) => world.frames().find((f) => f.url().includes("/signer/"))!.evaluate((o) => void ((window as any).asleep = o), on);
+      mint.nextMelt = "cut";
+      buying.answer();
+      await buying.pay();
+      await view.locator("#shop-done").filter({ hasText: "Your mint didn't say whether this was paid." }).waitFor({ timeout: 120_000 });
+      const ended = await endingSaid(view);
+      await asleep(true);
+      await view.waitForTimeout(1200);
+      await view.locator("#shop-close").click();
+      await view.locator("#status").filter({ hasText: "One moment…" }).waitFor({ state: "visible", timeout: 7000 });
+      expect(await view.locator("#shop").isVisible(), "no button is left to press twice").toBe(false);
+      await expect.poll(() => view.isClosed(), { timeout: 15_000 }).toBe(true);
+      expect(ended.filter(cards), "no second card").toEqual([]);
+      // The window's word was lost here for good. A closed window alone is no answer once Pay was pressed: never "no".
+      await world.waitForTimeout(3000);
+      expect(await heard("s1"), "nothing is guessed").toEqual([]);
+
+      // ---- Every part is paid by now. Asked again, it can be finished, and says where it stays. Escape is no "no".
+      await asleep(false);
+      mint.settlePending();
+      const order = [...shop.orders.values()].find((o) => o.productCoordinate === buying.listing.coordinate)!;
+      for (const leg of order.legs) leg.status = "settled";
+      const paid = [...mint.paid];
+      await world.evaluate((l) => (window as any).ask("s2", { t: "buy", listing: l }), buying.listing.coordinate);
+      // The next question ends the one before, with what is known of it.
+      await expect.poll(() => heard("s1"), { timeout: 20_000 }).toMatchObject([{ t: "refused", why: "unclear" }]);
+      const opened = context.waitForEvent("page");
+      await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
+      const again = await opened;
+      await again.locator("#shop-collect-yes").waitFor({ state: "visible", timeout: 60_000 });
+      expect(await again.locator("#shop-collect-stays").innerText()).toBe("Not now? It stays under Purchases.");
+      if (SHOTS) await again.screenshot({ path: join(SHOTS, "finish-not-now.png") });
+      const endedAgain = await endingSaid(again);
+      await again.waitForTimeout(1200);
+      await again.keyboard.press("Escape");
+      await expect.poll(() => heard("s2"), { timeout: 20_000 }).toMatchObject([{ t: "unconfirmed", order: order.orderId }]);
+      await expect.poll(() => again.isClosed(), { timeout: 15_000 }).toBe(true);
+      expect(endedAgain.filter(cards), "no second card").toEqual([]);
+      expect(mint.paid, "nothing more was paid").toEqual(paid);
+
+      // ---- Under Purchases it is finished by itself: the same order, once, and nothing more is paid.
+      const later = await context.newPage();
+      await later.goto(`${signIn}/connect/#purchases`);
+      await later.locator("#library-list li").filter({ hasText: "A lamp" }).waitFor({ timeout: 60_000 });
+      await expect.poll(() => later.locator("#library-open li").count(), { timeout: 30_000 }).toBe(0);
+      const all = [...shop.orders.values()].filter((o) => o.productCoordinate === buying.listing.coordinate);
+      expect(all.map((o) => [o.orderId, o.state]), "one order").toEqual([[order.orderId, "fulfilled"]]);
+      expect(shop.requests.filter((r) => r === "POST /v1/quotes"), "no second one was asked for").toHaveLength(1);
+      expect(mint.paid, "no second payment").toEqual(paid);
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   it("signing out in another tab while a purchase is being paid: it is finished first, then signed out; the window asks before it is closed, only then", async () => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
@@ -1792,7 +1870,7 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
         await unclear.waitFor({ timeout: 30_000 });
         await stillGoing();
         letThrough();
-        await panel.locator("#ecash-done-text").filter({ hasText: /^Paid 40 sats/u }).waitFor({ timeout: 30_000 });
+        await panel.locator("#ended-said").filter({ hasText: /^Paid 40 sats(, and \d+ in fees)?\.$/u }).waitFor({ timeout: 30_000 });
         await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "paid"]);
         await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
         await putAway();

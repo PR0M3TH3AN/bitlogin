@@ -1504,6 +1504,20 @@ function tellFolderTakenBack(site: string): void {
 /** An item's description (NSWP-17). */
 const ITEM_NOTE_KIND = 37303;
 
+/** A note about to be signed is dated now. One signed before keeps its date, however long its page stood open. */
+const nearNow = (note: { created_at: number }): boolean => Math.abs(note.created_at - Date.now() / 1000) <= 600;
+/**
+ * The page hands back a note it was given signed, to be sent again: sent as it is, so trying again never makes a second
+ * one. Null where nothing was signed yet. One that isn't this account's own, or not this very note, is refused.
+ */
+function signedBefore(given: object, unsigned: { kind: number; tags: string[][]; content: string; created_at: number }, me: string): NostrEvent | null {
+  const { id, sig, pubkey } = given as { id?: unknown; sig?: unknown; pubkey?: unknown };
+  if (sig === undefined) return null;
+  const event = { ...unsigned, id, sig, pubkey } as NostrEvent;
+  if (typeof id !== "string" || typeof sig !== "string" || pubkey !== me || !verifyNostrEvent(event)) throw new Error("refused");
+  return event;
+}
+
 /**
  * A note of the person's own, signed at their press on BitLogin's page (a look, an item): published to their own write
  * relays and BitLogin's, so it follows them even if the world that asked drops it.
@@ -1513,12 +1527,17 @@ async function publishOwn(event: NostrEvent, me: string): Promise<{ event: Nostr
   const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
   try {
     mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+  } catch {
+    mine = [];
   } finally {
     finder.closeAll();
   }
   const pool = readPool([...new Set([...mine, ...session.relays, ...vaultRelayUrls])].slice(0, 16));
   try {
     return { event, accepted: countAcknowledgements(await pool.publishAll(event, 6000)) };
+  } catch {
+    // Signed, and perhaps sent: the page is given the note, so what it tries again is this one and no other.
+    return { event, accepted: 0 };
   } finally {
     pool.closeAll();
   }
@@ -5409,8 +5428,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!p || !Array.isArray(p.tags) || typeof p.content !== "string" || typeof p.kind !== "number" || typeof p.created_at !== "number") throw new Error("refused");
       const unsigned = { kind: p.kind, tags: p.tags as string[][], content: p.content, created_at: Math.floor(p.created_at) };
       // The floor: exactly a look BitLogin builds, and dated near now (later than their newest is the page's to set).
-      if (!isLookNote(unsigned) || Math.abs(unsigned.created_at - Date.now() / 1000) > 600) throw new Error("refused");
-      return publishOwn(signer.signEvent(unsigned), signer.getPublicKey());
+      if (!isLookNote(unsigned)) throw new Error("refused");
+      const before = signedBefore(p, unsigned, signer.getPublicKey());
+      if (!before && !nearNow(unsigned)) throw new Error("refused");
+      return publishOwn(before ?? signer.signEvent(unsigned), signer.getPublicKey());
     }
     // An item the person makes (the Forge): theirs, found by its name, so the page can say what a new one replaces.
     case "itemCurrent": {
@@ -5442,8 +5463,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const d = typed.find((t) => t[0] === "d")?.[1] ?? "";
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(d) || typed.some((t) => t.some((v) => v.startsWith(UPLOAD_STANDIN)))) throw new Error("refused");
       const unsigned = { kind: ITEM_NOTE_KIND, tags: typed, content: "", created_at: Math.floor(p.created_at) };
-      if (Math.abs(unsigned.created_at - Date.now() / 1000) > 600) throw new Error("refused");
-      return publishOwn(signer.signEvent(unsigned), signer.getPublicKey());
+      const before = signedBefore(p, unsigned, signer.getPublicKey());
+      if (!before && !nearNow(unsigned)) throw new Error("refused");
+      return publishOwn(before ?? signer.signEvent(unsigned), signer.getPublicKey());
     }
 
     case "publicProfileRead":

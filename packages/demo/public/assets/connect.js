@@ -13,7 +13,7 @@ import { answerHolds, paysWhile } from "./holds.js";
 // the client's frames, not the opener's, and tells the client when it is done instead of closing a window. The client
 // is told nothing else: no key, no name, no account.
 import { followReviewDetails, showPermissions } from "./approval.js";
-import { showHeld, TOO_SOON_MS } from "./press-guard.js";
+import { pressCounts, showHeld } from "./press-guard.js";
 import { wordsBox } from "./words-box.js";
 import {
   ACCOUNT_NAME,
@@ -75,6 +75,8 @@ import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 /** Who is signed in: on BitLogin's own storage where this frame was given it (docs/storage-access.md), else this page's. */
 const readWho = async () => readCachedSession({ indexedDB: (await grantedStorageHandle().catch(() => null))?.indexedDB });
+
+import { endingOf, heardAs, toldOf } from "./endings.js";
 
 const $ = (id) => document.getElementById(id);
 followReviewDetails(document);
@@ -204,8 +206,6 @@ if (inPanel && typeof ResizeObserver === "function") {
   });
   for (const part of ["main", "#shop-foot"]) heights.observe(document.querySelector(part));
 }
-/** What a press that ends the question says to the person: a window they close, or a panel. */
-const here = inPanel ? "panel" : "window";
 // Keep live announcements when switching views without repeating the visible question.
 const announce = (text) => {
   status(text);
@@ -361,6 +361,31 @@ const sayBusy = () => {
   }, BUSY_OVER_MS);
 };
 /**
+ * The client is told that something typed stands in a field here, and when it no longer does, so a press beside the
+ * panel doesn't put it away: yes or no, never what, or in which. What BitLogin or the browser filled in wasn't typed.
+ */
+const typedIn = new Set();
+let saidTyped = null;
+const lookTyped = () => {
+  for (const field of typedIn) if (!field.isConnected || !field.value || !field.getClientRects().length) typedIn.delete(field);
+  const typed = typedIn.size > 0;
+  if (typed === !!saidTyped) return;
+  clearInterval(saidTyped);
+  // Its screen may go, or be emptied, with nothing pressed: looked at for as long as it stands.
+  saidTyped = typed ? setInterval(lookTyped, 500) : null;
+  toClient({ t: "typed", typed });
+};
+if (inPanel)
+  addEventListener(
+    "input",
+    (e) => {
+      const field = e.composedPath()[0];
+      if (e.inputType && typeof field?.value === "string") typedIn.add(field);
+      lookTyped();
+    },
+    true
+  );
+/**
  * Held from before money goes until a moment after it is over, so a sign-out in any of BitLogin's pages waits for it
  * (paymentGate.ts). One hold for this page, however many payments. False where a sign-out is waiting: nothing is paid.
  */
@@ -437,10 +462,10 @@ const afterMoney = () => {
  * The question on screen is put away with no press on it: "no", unless money may have gone, which is never "no". A
  * tip or an invoice being paid has nothing true to say yet: it is left to hear how it ends.
  */
-const putAside = () => {
+const putAside = (no = null) => {
   if (!found?.ask || finished || over.has(found)) return;
-  const said = insteadOfNo.get(found) ?? null;
-  if ((moneyOut.has(found) || neverKnown.has(found)) && !said) return;
+  const said = insteadOfNo.get(found) ?? no;
+  if ((moneyOut.has(found) || neverKnown.has(found)) && !insteadOfNo.has(found)) return;
   over.add(found);
   void found.answer(said).catch(() => false);
 };
@@ -449,7 +474,15 @@ const putAside = () => {
  * its way; or put away, and over or not known, where it holds nothing up.
  */
 const saysHowItStands = (question) => {
-  question?.onHowItStands(() => (found === question && !finished ? "shown" : moneyOut.has(question) ? "paying" : "gone"));
+  question?.onHowItStands(
+    () => (found === question && !finished ? "shown" : moneyOut.has(question) ? "paying" : "gone"),
+    // "Not now", pressed in the page's own menu: as pressed here, and Escape's one exception holds for it too.
+    () => {
+      if (moneyOut.size) return false;
+      if (found === question && !finished) notNow();
+      return true;
+    }
+  );
   return question;
 };
 /** The workers still starting: one that never does is ended too, with whatever it holds. */
@@ -551,24 +584,127 @@ const paintWho = () => {
 /** How long Allow waits for relays to answer about the profile. Without one, the site is told the key alone. */
 const PROFILE_WAIT_MS = 2500;
 
+/** Every screen of this page: what stands is one of them, or the end of a question. */
+const SCREENS = ["no-storage", "passkey", "unlock", "ask", "ask-app", "look", "item", "confirm", "guests", "wallet", "prove", "ecash", "shop", "library", "files", "choose", "signin", "public-profile", "account", "ended"];
 const leave = (allowed = false) => {
   finished = true;
   if (inPanel) {
-    $("ask").hidden = true;
-    $("ask-app").hidden = true;
-    $("signin").hidden = true;
-    $("choose").hidden = true;
+    for (const id of ["ask", "ask-app", "signin", "choose"]) $(id).hidden = true;
     toClient({ t: "close", allowed: allowed === true });
     return;
   }
   window.close();
-  // A window the browser won't close for us says what to do.
-  $("ask").hidden = true;
-  $("ask-app").hidden = true;
-  $("signin").hidden = true;
-  status("You can close this window.");
+  // A browser that won't close it for us: what stood there stays, with a Close to press.
+  setTimeout(() => {
+    if (moneyOut.size) return;
+    for (const id of SCREENS) $(id).hidden = true;
+    $("ended-tick").toggleAttribute("hidden", !allowed);
+    const how = "Close this window yourself, and go back to where you were.";
+    $("ended-said").textContent = allowed ? "All done." : how;
+    $("ended-small").textContent = allowed ? how : "";
+    // Closing was tried: no button here could do more.
+    $("ended-buttons").hidden = true;
+    $("close").hidden = true;
+    $("ended").hidden = false;
+    announce(allowed ? `All done. ${how}` : how);
+  }, 300);
 };
+/** What was asked for, as its ending names it (endings.js). */
+let endTurn = 0;
+let closeEnd = null;
+/** Once this page is drawn in front of somebody. One never looked at again waits ten seconds, and no longer. */
+const inSight = () =>
+  Promise.race([
+    new Promise((done) => {
+      const look = () => document.visibilityState === "visible" && requestAnimationFrame(() => done());
+      document.addEventListener("visibilitychange", look);
+      look();
+    }),
+    new Promise((done) => setTimeout(done, 10_000))
+  ]);
+/**
+ * How it ended, on screen (endings.js says what that is). `again`: does it once more, from the button that is handed to
+ * it. `close`: what Close does; else it leaves. `after`: a tick stands at least until this is over.
+ */
+const showEnd = (end, { again = null, close = null, after = null } = {}) => {
+  const turn = ++endTurn;
+  const it = endingOf({ headset: inHeadset, again: !!again, ...end });
+  for (const id of SCREENS) $(id).hidden = true;
+  $("ended-tick").toggleAttribute("hidden", !it.tick);
+  $("ended-said").textContent = it.said;
+  $("ended-small").textContent = it.small;
+  $("ended-buttons").hidden = it.closeMs !== null;
+  const more = $("ended-again");
+  more.hidden = !it.again;
+  notBusy(more, it.again || "Try again");
+  more.onclick = () => again?.(more);
+  closeEnd = close ?? (() => leave(it.tick));
+  $("ended-close").onclick = () => closeEnd();
+  announce(`${it.said} ${it.small}`.trim());
+  $("ended").hidden = false;
+  toClient({ t: "size", size: "menu" });
+  $("ended").onclick = null;
+  if (it.closeMs === null) return;
+  const shown = performance.now();
+  // Counted from when it is in sight, and closed sooner by a press on it: one that began on what stood there before isn't.
+  void Promise.all([after, Promise.race([inSight().then(() => new Promise((done) => setTimeout(done, it.closeMs))), new Promise((done) => ($("ended").onclick = () => pressCounts(shown) && done()))])]).then(() => {
+    if (turn === endTurn && !$("ended").hidden) leave(true);
+  });
+};
+/** A button that was pressed: it says what is going on, at once, where the person is looking. */
+const busyNow = (button, words) => {
+  button.dataset.busy = "";
+  button.disabled = true;
+  button.textContent = words;
+  announce(words);
+};
+const notBusy = (button, words) => {
+  delete button.dataset.busy;
+  button.disabled = false;
+  if (words) button.textContent = words;
+};
+/** The whole question put again from its start: this page loaded anew, as the site's signer is asked anew too. */
+let shownFor = null;
+const askAnew = () => {
+  if (!inPanel) return location.reload();
+  if (shownFor) bringUpToDate(shownFor.mode, shownFor.world);
+};
+/**
+ * It didn't work, and the site has not been told yet: it may still be tried again. Close, or this window closed, tells
+ * the site. `result`: what it is told then, where that is more than nothing.
+ */
+const failed = (question, end, again = null, result = null) => {
+  if (found !== question || finished || over.has(question)) return;
+  // A worker that couldn't be made ready is not the one the next try is given.
+  preparing = null;
+  clearBacklogReview();
+  // They said yes, so it is never told as their "no", however this is closed: by Close, or by shutting the window.
+  const told = result ?? toldOf(question.ask?.what, end.how);
+  if (told) insteadOfNo.set(question, told);
+  const anew = again && ((button) => (insteadOfNo.delete(question), again(button)));
+  showEnd({ how: "failed", ...end }, { again: anew, close: () => void answerTo(question, insteadOfNo.get(question) ?? told) });
+};
+/** The way out, the same everywhere (§SW22): Close, and Escape. The site hears "not now" at once, and nothing changes. */
+const notNow = () => {
+  if (!$("ended").hidden && closeEnd) return closeEnd();
+  // Money may be on its way: a window's browser asks first, and the site is told what is true, never "no".
+  if (moneyOut.size && !inPanel) return window.close();
+  if (found?.ask && !finished && !over.has(found) && !moneyOut.has(found) && !insteadOfNo.has(found) && !neverKnown.has(found)) return void answerTo(found, DECLINED);
+  // Pressed already, or paid in part before: told as it is, never as their "no".
+  const instead = found?.ask && !finished && !over.has(found) && !moneyOut.has(found) ? insteadOfNo.get(found) : null;
+  if (instead?.ended || instead?.unconfirmed) return void answerTo(found, instead);
+  leave(false);
+};
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || atOwnAddress || moneyOut.size) return;
+  // Only at a question or its end; and never what they have begun to type.
+  if (!found && $("ended").hidden) return;
+  if (e.composedPath().some((el) => el instanceof HTMLElement && el.matches("input:not([type=checkbox]):not([type=radio]), textarea, select") && el.value)) return;
+  notNow();
+});
 
+/** Said before the yes, where the site's frame knows by then that it is given nothing to keep it in. */
+const WONT_KEEP = "This browser won't keep it. You'll be asked again next time.";
 /** Some browsers let go of what a site's frames keep once its last tab is closed, and no page can tell beforehand. */
 const NOT_KEPT = "If your browser doesn't keep it, the site asks you again.";
 /** The same at the family question, wherever that is put. */
@@ -584,13 +720,15 @@ const lasting = (what, row, box, label, line, after) => {
       $("app-visit").hidden = !lockOn && $(box).checked;
       $("app-visit").textContent = (lockOn ? "Your lock is on. " : "") + "Access ends when the app page is closed or reloaded.";
     }
-    $(line).textContent = lockOn
+    $(line).textContent = !lockOn && found?.visit
+      ? WONT_KEEP
+      : lockOn
       ? `It lasts for this visit: until that ${what}'s page is closed or loaded again. Your lock is on, so nothing is kept for any site. A new tab asks again too.`
       : $(box).checked
         ? `It lasts on this device until you sign out of that ${what}, or take it back on Sites you allowed. ${NOT_KEPT}`
         : `It lasts for this visit: until that ${what}'s page is closed or loaded again. Then you are asked again. A new tab asks again too.`;
   };
-  $(row).hidden = lockOn;
+  $(row).hidden = lockOn || found?.visit === true;
   $(label).textContent = "Remember on this device";
   $(box).checked = !lockOn;
   $(box).onchange = () => {
@@ -733,10 +871,9 @@ const askApp = () => {
  */
 const sameAccount = () => {
   if (who.pubkey === found.askedAs) return true;
-  status("That site is signed in as a different account from the one signed in here. Sign out of it there, or sign in here as that account, and ask again.");
   over.add(found);
   void found.answer(null);
-  toClient({ t: "size", size: "menu" });
+  showEnd({ how: "failed", said: "This site knows you by another account.", small: "Use that account here, or sign out there. Then ask again from the site." });
   return false;
 };
 // The Portal panel stays mounted between requests. Release the snapshot, including its text and handlers.
@@ -754,28 +891,36 @@ const clearBacklogReview = () => {
  */
 /** The person's own no, and nothing paid: the one answer a site may read as "it didn't go". */
 const DECLINED = { declined: true };
-const answerTo = async (question, result, done) => {
+/** What BitLogin knows a site by, from its address and never from what it says of itself. */
+const siteName = (site) => nameOfAddress(site) || (/^https?:/u.test(site ?? "") ? new URL(site).host : "");
+const answerTo = async (question, result, end = {}) => {
   if (over.has(question)) return moneyOver(question);
   over.add(question);
   // Over only once the answer is given: the client may let this frame go when it hears so.
-  const giving = question.answer(result).catch(() => false).finally(() => moneyOver(question));
+  const giving = question.answer(result).catch(() => null).finally(() => moneyOver(question));
   // Put away meanwhile: answered with nothing drawn.
   if (found !== question) return void (await giving);
   clearBacklogReview();
-  $("confirm").hidden = true;
-  $("look").hidden = true;
-  $("item").hidden = true;
-  $("wallet").hidden = true;
-  $("files").hidden = true;
-  $("shop").hidden = true;
-  $("guests").hidden = true;
+  // No, or closed after it failed: the site has it by now, and the person isn't kept waiting for it to say so.
+  if (result === null || result === DECLINED || result.failed || result.ended) {
+    await Promise.race([giving, new Promise((done) => setTimeout(done, 1000))]);
+    if (found === question) leave(false);
+    return;
+  }
+  // Nobody knows, or no receipt yet: they have read so on the purchase's own card, and closed that. The site is given its
+  // time to take the answer, and then this closes: no second card, with a second Close.
+  if (result.unconfirmed) {
+    const slow = setTimeout(() => found === question && status("One moment…"), 1000);
+    await giving;
+    clearTimeout(slow);
+    if (found === question) leave(false);
+    return;
+  }
+  // The card stays, with its button at work, until the site has said whether it took it: never an empty panel.
   const ok = await giving;
   if (found !== question) return;
-  const no = result === null || result === DECLINED;
-  // Paid, and the site can't be told: signed out there meanwhile, or gone. It stays up, so nobody pays twice.
-  if (!ok && (result?.paid || result?.tipped || result?.bought)) return status("This was paid, but the site couldn't be told. Don't pay again: your wallet shows it.");
-  status(no ? "Nothing was signed or shared." : ok ? done : "That didn't work, and nothing reached the site. Ask again from the site.");
-  setTimeout(() => { if (found === question) leave(ok && !no); }, no ? 0 : 700);
+  const money = result.paid || result.tipped || result.bought;
+  showEnd({ what: question.ask?.what, ...end, to: siteName(question.site), how: ok ? (end.how ?? "done") : heardAs(question.ask?.what, ok), ...(ok ? {} : { said: "", small: "" }) });
 };
 /**
  * A figure in a look, drawn by BitLogin's own code from the parts, never a picture a world sent (docs/look-signed-once.md):
@@ -798,6 +943,10 @@ const lookFigure = (parts) => {
   const width = parts.build === "slight" ? 20 : parts.build === "broad" ? 34 : 27;
   return `<svg viewBox="0 0 80 110" width="80" height="110" role="img" aria-label="A figure in this look"><g fill="${main}" stroke="${trim}" stroke-width="2">${head}<rect x="${40 - width / 2}" y="44" width="${width}" height="44" rx="6"/></g><circle cx="35" cy="26" r="2.5" fill="${light}"/><circle cx="45" cy="26" r="2.5" fill="${light}"/><rect x="${40 - width / 2 + 3}" y="60" width="${width - 6}" height="3" fill="${light}"/></svg>`;
 };
+/** Said where a note went out and no relay has confirmed it. The same note again is the same note, however often. */
+const SEND_AGAIN = "You can send it again: it won't appear twice.";
+/** A call that ran out of time may still have done its work. */
+const notCertain = (error) => failedAs(error) === "timeout";
 /**
  * A world asked to change the person's look (docs/look-signed-once.md): BitLogin built the note from parts only. Shown
  * here in a figure and in words against their newest look, every colour as its six digits; signed by BitLogin's own
@@ -806,10 +955,10 @@ const lookFigure = (parts) => {
 const askLook = async () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const event = found.ask.event;
   const next = readLookNote(event);
-  if (!next) return void answered(null);
+  if (!next) return failed(question, { what: "look", said: "This look can't be read, so nothing was changed." });
   status("Reading your look as it is now.");
   const read = await Promise.race([prepare().then((session) => session.lookCurrent()), new Promise((done) => setTimeout(() => done(null), 5000))]).catch(() => null);
   if (finished) return;
@@ -834,36 +983,55 @@ const askLook = async () => {
   askedAt = performance.now();
   showHeld(askedAt, $("look-yes"));
   $("look-no").onclick = () => void answered(DECLINED);
-  $("look-yes").onclick = async () => {
-    if (performance.now() - askedAt < TOO_SOON_MS) return;
-    // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
-    const shownAtPress = !$("look-server").hidden;
-    $("look-yes").disabled = true;
+  // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
+  let shownAtPress = false;
+  /** Once signed, this very note is what goes out again: never a second one. */
+  let signed = null;
+  const go = async (button) => {
+    busyNow(button, "Changing your look…");
     let session = null;
     try {
       session = await prepare();
+      if (signed) {
+        if ((await session.lookSave(signed)).accepted) return void (await answered({ event: signed }));
+        return failed(question, { what: "look", how: "unheard", small: SEND_AGAIN }, go);
+      }
       // Later than their newest look, so it replaces it; BitLogin's own clock otherwise.
       const newestAt = read?.event?.created_at ?? 0;
       const created_at = Math.max(Math.floor(Date.now() / 1000), newestAt + 1);
       // The model's file, where the world gave its bytes: saved first, at this same press, and named in the note.
       let tags = event.tags;
       if (found.ask.files?.length) {
-        status("Saving the model to your file servers.");
+        // The card again, where a server may ask to be paid for it.
+        $("ended").hidden = true;
+        $("look").hidden = false;
+        busyNow($("look-yes"), "Saving the model…");
         const { saveForPress, NoHost } = await import("./press-files.js");
         const where = await saveForPress(session, found.site, found.ask.files, askToPay("look"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null));
-        if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take the model, so nothing was changed."));
+        if (where === "host") return failed(question, { what: "look", small: "There was no room for the model, or your storage didn't answer." }, go, { failed: "host" });
         tags = where && fillStandins(event.tags, where);
         if (!tags) throw new Error("not saved");
+        busyNow($("look-yes"), "Changing your look…");
       }
       // Signed by BitLogin's own session, exactly as it was shown, and published to their relays (the worker's floor
       // takes only a look it builds). The site's signer checks it is the note that was asked.
+      // From here a relay may have it, whatever is said back.
+      insteadOfNo.set(question, { ended: "unsure" });
       const saved = await session.lookSave({ kind: event.kind, tags, content: event.content, created_at });
-      await answered({ event: saved.event }, "Done. Your look is changed in every world.");
-    } catch {
-      await answered(null);
+      signed = saved.event;
+      if (!saved.accepted) return failed(question, { what: "look", how: "unheard", small: SEND_AGAIN }, go);
+      await answered({ event: signed });
+    } catch (error) {
+      if (signed) failed(question, { what: "look", how: "unheard", small: SEND_AGAIN }, go);
+      else failed(question, { what: "look", how: notCertain(error) ? "unsure" : "failed" }, go);
     } finally {
       endWorker(session);
     }
+  };
+  $("look-yes").onclick = () => {
+    if (!pressCounts(askedAt)) return;
+    shownAtPress = !$("look-server").hidden;
+    void go($("look-yes"));
   };
 };
 /**
@@ -916,7 +1084,7 @@ const offerServer = (card, files) => {
 const askItem = async () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const asked = found.ask;
   const words = describeItem(asked.event.tags, asked.files);
   const d = asked.event.tags.find((t) => t[0] === "d")?.[1] ?? "";
@@ -927,7 +1095,7 @@ const askItem = async () => {
   fill("item-lines", words.lines);
   $("item-replaces").hidden = true;
   void offerServer("item", asked.files);
-  $("item-yes").disabled = false;
+  notBusy($("item-yes"), "Publish it");
   announce("A site is asking to publish an item you made. Read it first.");
   toClient({ t: "size", size: "menu" });
   $("item").hidden = false;
@@ -944,28 +1112,47 @@ const askItem = async () => {
     })
     .catch(() => {});
   $("item-no").onclick = () => void answered(DECLINED);
-  $("item-yes").onclick = async () => {
-    if (performance.now() - askedAt < TOO_SOON_MS) return;
-    // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
-    const shownAtPress = !$("item-server").hidden;
-    $("item-yes").disabled = true;
+  // BitBlocks' server is made theirs only where the line offering it was on the card when they pressed.
+  let shownAtPress = false;
+  /** Once signed, this very item is what goes out again: never a second one. */
+  let signed = null;
+  const go = async (button) => {
+    busyNow(button, "Publishing…");
     let session = null;
     try {
       session = await prepare();
-      status(asked.files.length ? "Saving its files to your file servers." : "Publishing it.");
+      if (signed) {
+        if ((await session.itemSave(signed)).accepted) return void (await answered({ event: signed }));
+        return failed(question, { what: "item", how: "unheard", small: SEND_AGAIN }, go);
+      }
+      if (asked.files.length) {
+        // The card again, where a server may ask to be paid for them.
+        $("ended").hidden = true;
+        $("item").hidden = false;
+        busyNow($("item-yes"), "Saving its files…");
+      }
       const { saveForPress, NoHost } = await import("./press-files.js");
       const where = asked.files.length ? await saveForPress(session, found.site, asked.files, askToPay("item"), shownAtPress).catch((err) => (err instanceof NoHost ? "host" : null)) : {};
-      if (where === "host") return void (await answered({ failed: "host" }, "Your file servers didn't take its files, so nothing was published."));
+      if (where === "host") return failed(question, { what: "item", small: "There was no room for its files, or your storage didn't answer." }, go, { failed: "host" });
       const tags = where && fillStandins(asked.event.tags, where);
       if (!tags) throw new Error("not saved");
-      status("Publishing it.");
+      if (asked.files.length) busyNow($("item-yes"), "Publishing…");
+      insteadOfNo.set(question, { ended: "unsure" });
       const saved = await session.itemSave({ kind: asked.event.kind, tags, content: "", created_at: Math.floor(Date.now() / 1000) });
-      await answered({ event: saved.event }, "Done. Your item is published.");
-    } catch {
-      await answered(null);
+      signed = saved.event;
+      if (!saved.accepted) return failed(question, { what: "item", how: "unheard", small: SEND_AGAIN }, go);
+      await answered({ event: signed });
+    } catch (error) {
+      if (signed) failed(question, { what: "item", how: "unheard", small: SEND_AGAIN }, go);
+      else failed(question, { what: "item", how: notCertain(error) ? "unsure" : "failed" }, go);
     } finally {
       endWorker(session);
     }
+  };
+  $("item-yes").onclick = () => {
+    if (!pressCounts(askedAt)) return;
+    shownAtPress = !$("item-server").hidden;
+    void go($("item-yes"));
   };
 };
 /**
@@ -976,7 +1163,7 @@ const askItem = async () => {
 const askPostOrFollow = () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const asked = found.ask;
   const words = asked.what === "post" ? describeAsked(asked.event) : describeFollow(asked, (hex) => encodeNpub(hex));
   $("confirm-title").textContent = words.title;
@@ -988,25 +1175,29 @@ const askPostOrFollow = () => {
   fill("confirm-lines", words.lines);
   $("confirm-standing").hidden = false;
   $("confirm-yes").textContent = asked.what === "post" ? "Post it" : asked.add ? "Follow" : "Stop following";
-  $("confirm-no").textContent = "No";
+  $("confirm-no").textContent = "Not now";
   announce(asked.what === "post" ? "A world wants to post a note as you." : "A world wants to change who you follow.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
   askedAt = performance.now();
   showHeld(askedAt, $("confirm-yes"));
   $("confirm-no").onclick = () => void answered(DECLINED);
-  $("confirm-yes").onclick = async () => {
-    if (performance.now() - askedAt < TOO_SOON_MS) return;
-    $("confirm-yes").disabled = true;
-    if (asked.what === "follow") return void answered({ confirmed: true }, asked.add ? "Done. You follow them now." : "Done. You don't follow them now.");
+  $("confirm-yes").onclick = () => pressCounts(askedAt) && void go($("confirm-yes"));
+  const go = async (button) => {
+    if (asked.what === "follow") {
+      busyNow(button, asked.add ? "Following…" : "One moment…");
+      return void answered({ confirmed: true }, { what: asked.add ? "follow" : "unfollow" });
+    }
+    busyNow(button, "Posting…");
     let session = null;
     try {
       session = await prepare();
       // Signed here, by BitLogin's own session, exactly as it was shown. The world's signer checks it is.
       const signed = await signAsked(session, asked.event);
-      await answered({ event: signed }, "Done. It was posted.");
+      await answered({ event: signed });
     } catch {
-      await answered(null);
+      // Nothing has left this page yet.
+      failed(question, { what: "post", small: session ? "" : NOT_OPENED }, go);
     } finally {
       endWorker(session);
     }
@@ -1025,7 +1216,7 @@ const askStanding = (what) => {
   if (!sameAccount()) return;
   const { words, said } = STANDING[what];
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   $("confirm-title").textContent = words.line;
   $("confirm-site").textContent = found.site;
   $("confirm-each").textContent = "This site is asking. You are asked once, and it counts on all your devices.";
@@ -1060,21 +1251,33 @@ const askStanding = (what) => {
     $("confirm-yes").disabled = true;
     void prepare().then(lookForServers).catch(() => "unread").then(tellServers);
   } else void prepare().catch(() => {});
-  $("confirm-no").onclick = () => void answered(DECLINED);
-  $("confirm-yes").onclick = async () => {
-    if (performance.now() - askedAt < TOO_SOON_MS) return;
-    $("confirm-yes").disabled = true;
-    status("Keeping this with your account.");
+  $("confirm-no").onclick = () => void answered(insteadOfNo.get(question) ?? DECLINED);
+  $("confirm-yes").onclick = () => pressCounts(askedAt) && void go($("confirm-yes"));
+  /** What the site hears of the last try, if this is left before the next one has ended: never their "no". */
+  let before = null;
+  const go = async (button) => {
+    busyNow(button, "Allowing…");
+    if (before) insteadOfNo.set(question, before);
     const session = await prepare().catch(() => null);
     // Their relay list first, for a moment: the yes goes to their own relays too, where a headset reads.
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
     const kept = await session?.siteYesSet(question.site, true, what, !$("confirm-server").hidden, words.version).catch(() => null);
     endWorker(session);
-    if (kept?.ok) return void answered({ confirmed: true }, "Done. You can take it back in your sites list.");
-    if (kept?.servers) return tellServers(kept.servers);
-    // The question stays open: nothing was allowed, and another press tries again.
-    $("confirm-yes").disabled = false;
-    status(kept?.unsure ? "Your relays haven't confirmed it, so it may or may not count. Try again." : "Your relays didn't take it, so nothing was allowed. Try again.");
+    if (kept?.ok) return void answered({ confirmed: true });
+    if (found !== question || finished || over.has(question)) return;
+    // The question stays open: nothing was allowed, and another press tries again. Left now, it isn't their "no".
+    before = before?.ended === "unsure" ? before : { ended: kept?.unsure ? "unsure" : "failed" };
+    if (kept?.servers) {
+      // Something new to read before the yes: back to the question.
+      insteadOfNo.set(question, before);
+      endTurn++;
+      $("ended").hidden = true;
+      $("confirm").hidden = false;
+      notBusy($("confirm-yes"), "Allow");
+      return tellServers(kept.servers);
+    }
+    status("");
+    failed(question, kept?.unsure ? { what, how: "unheard", small: "You can send it again: it counts once." } : { what, small: session ? "It couldn't be saved to your account." : NOT_OPENED }, go, before);
   };
 };
 /**
@@ -1091,7 +1294,7 @@ const UNSEAL_WORDS = {
 const askUnseal = () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const asked = found.ask;
   const [title, warning] = UNSEAL_WORDS[asked.kind];
   $("confirm-title").textContent = title;
@@ -1103,7 +1306,7 @@ const askUnseal = () => {
   fill("confirm-lines", [asked.created ? `Saved ${new Date(asked.created * 1000).toLocaleString()}` : "When it was saved isn't known."]);
   $("confirm-standing").hidden = true;
   $("confirm-yes").textContent = "Open it";
-  $("confirm-no").textContent = "Don't open";
+  $("confirm-no").textContent = "Not now";
   announce("A site wants to open a record of your money.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
@@ -1111,16 +1314,16 @@ const askUnseal = () => {
   showHeld(askedAt, $("confirm-yes"));
   $("confirm-no").onclick = () => void answered(DECLINED);
   $("confirm-yes").onclick = () => {
-    if (performance.now() - askedAt < TOO_SOON_MS) return;
-    $("confirm-yes").disabled = true;
-    void answered({ confirmed: true }, "Done. It was opened for the site.");
+    if (!pressCounts(askedAt)) return;
+    busyNow($("confirm-yes"), "Opening…");
+    void answered({ confirmed: true });
   };
 };
 // Review a frozen request on BitLogin's own page. No checkbox or standing grant.
 const askBacklog = async () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const frame = found;
   const req = frame.ask.request;
   const active = () => !finished && frame === found && who?.pubkey === req.owner;
@@ -1139,8 +1342,7 @@ const askBacklog = async () => {
       lines.push(req.name + " · " + req.bytes.length.toLocaleString() + " bytes", "Agents folder inside this site's Drive folder", ...plan.servers);
     } catch {
       if (active()) {
-        await answered(null);
-        status("Check your Drive servers and available space. BitRelay accepts up to 1,999,972 bytes per private file.");
+        failed(question, { what: "backlog", said: "It can't be saved there.", small: "Check your Drive servers and available space. BitRelay accepts up to 1,999,972 bytes per private file." });
       }
       return;
     }
@@ -1151,7 +1353,7 @@ const askBacklog = async () => {
         items = await (await prepare()).previewBacklogImport(req);
         lines.push("Publish to https://relay.bitblocks.network/v1/me/import");
       } catch {
-        if (active()) await answered(null);
+        if (active()) failed(question, { what: "backlog", said: "These proposals can't be published. Nothing was sent." });
         return;
       }
     }
@@ -1203,7 +1405,7 @@ const askBacklog = async () => {
   yes.disabled = no.disabled = false;
   $("confirm").classList.add("backlog-review");
   yes.textContent = exporting ? "Save privately" : replacing ? "Sign roster" : importing ? "Publish to BitRelay" : "Sign proposals";
-  no.textContent = "Cancel";
+  no.textContent = "Not now";
   announce("Review the details below.");
   toClient({ t: "size", size: "menu" });
   $("confirm").hidden = false;
@@ -1211,26 +1413,24 @@ const askBacklog = async () => {
   showHeld(askedAt, $("confirm-yes"));
   no.onclick = () => void answered(DECLINED);
   yes.onclick = async () => {
-    if (yes.disabled || performance.now() - askedAt < TOO_SOON_MS || document.visibilityState !== "visible" || !active()) return;
-    yes.disabled = no.disabled = true;
+    if (yes.disabled || !pressCounts(askedAt) || document.visibilityState !== "visible" || !active()) return;
+    no.disabled = true;
+    busyNow(yes, exporting ? "Saving…" : importing ? "Publishing…" : "Signing…");
     try {
       const session = await prepare();
       const pending = async () => active() && await frame.backlogPending() && (await session.getPublicKey()) === req.owner && active();
       if (importing) {
-        status("Publishing the reviewed records to BitRelay…");
         const backlog = await session.importBacklog(req, pending);
         const count = backlog.results.filter(r => r.status === "stored" || r.status === "duplicate").length;
-        if (active()) await answered({ backlog }, "BitRelay confirmed " + count + " of " + req.events.length + ". Refresh the backlog before retrying.");
+        if (active()) await answered({ backlog }, { said: "BitRelay confirmed " + count + " of " + req.events.length + ".", ...(count < req.events.length ? { small: "Refresh the backlog before you try again.", stays: true } : {}) });
         return;
       }
       if (!(await pending())) throw new Error();
       const backlog = exporting ? await save() : { events: await session.signBacklog(req) };
-      if (active()) await answered({ backlog }, exporting ? "Saved privately." : "Signed and handed to the site.");
+      if (active()) await answered({ backlog }, exporting ? { said: "Saved privately." } : {});
     } catch {
-      if (active()) {
-        await answered(null);
-        if (exporting) status("Save unconfirmed. Check Files before retrying.");
-      }
+      // Never offered again here: some of it may have been taken. The site puts it anew.
+      if (active()) failed(question, exporting ? { what: "backlog", how: "unsure", said: "We can't tell whether it was saved.", small: "Look in Files before you try again." } : importing ? { what: "backlog", how: "unsure", said: "We can't tell how much was published.", small: "Refresh the backlog before you try again." } : { what: "backlog", said: "Nothing was signed." });
     }
   };
 };
@@ -1238,7 +1438,7 @@ const askBacklog = async () => {
 const askSign = async () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const event = found.ask.event;
   // A profile is replaced whole, so what is shown is what would change, against the one relays hold now. Where
   // that can't be read in a few seconds, the whole new one is shown, and a line says so.
@@ -1252,8 +1452,8 @@ const askSign = async () => {
   const words = describeAsked(event, current);
   $("confirm-each").textContent = "You’re asked each time.";
   $("confirm-standing").hidden = true;
-  $("confirm-yes").textContent = "Sign it";
-  $("confirm-no").textContent = "Don't sign";
+  $("confirm-yes").textContent = event.kind === 5 ? "Delete it" : "Sign it";
+  $("confirm-no").textContent = event.kind === 5 ? "Keep it" : "Not now";
   $("confirm-title").textContent = words.title;
   $("confirm-site").textContent = found.site;
   $("confirm-who").textContent = who.name || "An account with no name";
@@ -1266,17 +1466,18 @@ const askSign = async () => {
   askedAt = performance.now();
   showHeld(askedAt, $("confirm-yes"));
   $("confirm-no").onclick = () => void answered(DECLINED);
-  $("confirm-yes").onclick = async () => {
-    if (performance.now() - askedAt < TOO_SOON_MS) return;
-    $("confirm-yes").disabled = true;
+  $("confirm-yes").onclick = () => pressCounts(askedAt) && void go($("confirm-yes"));
+  const go = async (button) => {
+    busyNow(button, event.kind === 5 ? "One moment…" : "Signing…");
     let session = null;
     try {
       session = await prepare();
       // Signed here, by BitLogin's own session, exactly as it was shown. The site's signer checks it is.
       const signed = await signAsked(session, event);
-      await answered({ event: signed }, "Done. It was signed, and handed to the site.");
+      await answered({ event: signed }, event.kind === 5 ? { what: "remove" } : {});
     } catch {
-      await answered(null);
+      // Nothing has left this page yet.
+      failed(question, { what: event.kind === 5 ? "remove" : "sign", small: session ? "" : NOT_OPENED }, go);
     } finally {
       endWorker(session);
     }
@@ -1286,10 +1487,12 @@ const askSign = async () => {
  * A site asked to be paid (docs/ecash.md): the person's own ecash wallet pays the invoice, if they press Pay. The
  * site hears that it was paid, and nothing about the wallet: not what it holds, not which mint, not a token.
  */
+const NOT_OPENED = "Your account couldn't be opened just now.";
 const askPay = async () => {
+  $("ended").hidden = true;
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   // A tip (docs/paying.md): the site named who it is for and how much, and no invoice. The wallet's screens find
   // the lightning address, show who it is for, and pay only an invoice for exactly that amount.
   const tip = question.ask.what === "tip" ? { sats: question.ask.sats, ...(question.ask.to ? { to: question.ask.to } : {}) } : null;
@@ -1297,7 +1500,7 @@ const askPay = async () => {
   const { openEcash } = await walletCode(asking, asking);
   // The wallet is the signed-in account's: its session is taken up first.
   const session = await prepare().catch(() => null);
-  if (!session) return void answered(null);
+  if (!session) return failed(question, { what: question.ask.what, small: NOT_OPENED }, () => void askPay());
   // Their own name goes in the note with a tip, where they have one: relays are given a moment to say.
   if (tip) await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
   if (found !== question) return;
@@ -1319,7 +1522,7 @@ const askPay = async () => {
     },
     // Nobody knows whether it was paid: its site hears nothing, since "no" may not be true.
     closed: () => leave(),
-    done: (paid) => void answered(!paid ? null : paid.declined ? DECLINED : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, tip ? "Sent." : "Paid.")
+    done: (paid, how) => void answered(!paid ? null : paid.declined ? DECLINED : tip ? { tipped: { sats: tip.sats, ...(paid.preimage ? { preimage: paid.preimage } : {}) } } : { paid }, how)
   });
 };
 /** Who pays, for the question about a purchase: as this page itself knows them, never in a site's words (PY17). */
@@ -1329,13 +1532,15 @@ const payer = () => ({ now: () => ({ npub: who.npub, name: profile?.name || who.
  * named a listing and nothing else, and learns the receipt.
  */
 const askBuy = async () => {
+  $("ended").hidden = true;
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const asking = "A site is asking you to buy something.";
+  let partPaid = false;
   const { openShop } = await shopCode("this purchase", asking, asking);
   const session = await prepare().catch(() => null);
-  if (!session) return void answered(null);
+  if (!session) return failed(question, { what: "buy", small: NOT_OPENED }, () => void askBuy());
   if (found !== question) return;
   const buyer = who.pubkey;
   await openShop({
@@ -1362,11 +1567,17 @@ const askBuy = async () => {
     // question left open would be answered "no" by the next one this site asks.
     paying: (on, order) => {
       if (order) insteadOfNo.set(question, { unconfirmed: order });
+      else if (partPaid && !on) insteadOfNo.set(question, { ended: "unsure" });
       else insteadOfNo.delete(question);
       if (on) moneyGoes(question);
       else moneyOver(question);
     },
-    done: (result) => {
+    // Something of it was paid before: closed now, the site never hears that nothing was.
+    paidBefore: () => {
+      partPaid = true;
+      insteadOfNo.set(question, { ended: "unsure" });
+    },
+    done: (result, how) => {
       // Told "unconfirmed" when it was put away, and bought after all: its signer is handed the receipt, for `have`.
       if (over.has(question) && result?.receipt)
         void codeOf(CODE.shop)
@@ -1374,9 +1585,7 @@ const askBuy = async () => {
           .then((held) => held.length && question.hold(held))
           .catch(() => {})
           .finally(() => moneyOver(question));
-      else void (result?.unconfirmed
-        ? answered({ unconfirmed: result.unconfirmed }, "The site was told this was paid and has no receipt yet, so it won't ask you to pay again.")
-        : answered(result?.declined ? DECLINED : result ? { bought: result } : null, "Done. The site has your receipt."));
+      else void answered(result?.unconfirmed ? { unconfirmed: result.unconfirmed } : result?.declined ? DECLINED : result ? { bought: result } : null, how);
     }
   });
 };
@@ -1389,7 +1598,7 @@ const askBuy = async () => {
 const askGuests = async () => {
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const { world, list, change, key } = found.ask;
   const scope = scopeOf(change);
   const error = (text) => {
@@ -1403,8 +1612,9 @@ const askGuests = async () => {
   $("guests-error").hidden = true;
   $("guests-checking").hidden = true;
   $("guests-yes").hidden = false;
+  notBusy($("guests-yes"), "Yes");
   $("guests-yes").disabled = true;
-  $("guests-no").textContent = "No";
+  $("guests-no").textContent = "Not now";
   $("guests-no").onclick = () => void answered(DECLINED);
   $("guests-new-row").hidden = true;
   $("guests-title").textContent = "Reading the list.";
@@ -1452,17 +1662,21 @@ const askGuests = async () => {
   const askedNow = performance.now();
   showHeld(askedNow, $("guests-yes"));
   $("guests-yes").onclick = async () => {
-    if (performance.now() - askedNow < TOO_SOON_MS || (starting && !$("guests-new").checked)) return;
-    $("guests-yes").disabled = true;
+    if (!pressCounts(askedNow) || (starting && !$("guests-new").checked)) return;
+    void go($("guests-yes"));
+  };
+  const go = async (button) => {
+    busyNow(button, "Changing your list…");
     // The relays are asked for the list once more before it is signed: a few seconds where they are slow.
     $("guests-checking").hidden = false;
     try {
       const signed = await session.guests.sign(world, scope, after, list ? { id: list.id, created_at: list.created_at } : null);
-      await answered({ listed: signed }, "Done. The world has the new list, and sends it to relays.");
+      await answered({ listed: signed });
     } catch (err) {
-      // Changed on another device while this stood open: said here, and the world hears no once it is closed.
-      if (err?.name === "ListChangedError" && found === question) return error(err.message);
-      await answered(null);
+      // Changed on another device while this stood open: said here, and the world hears that nothing was done.
+      if (err?.name === "ListChangedError" && found === question) return failed(question, { what: "guests", said: "This list was just changed on another device.", small: "Nothing was changed here. Ask again from the world." });
+      // Signed here and handed to nobody yet.
+      failed(question, { what: "guests" }, go);
     }
   };
 };
@@ -1551,20 +1765,21 @@ const showLibrary = async () => {
  * site learns the name a saved file was given, or is handed the one file they chose, and nothing else of what they keep.
  */
 const askFile = async () => {
+  $("ended").hidden = true;
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   const saving = found.ask.what === "save";
   const asking = saving ? "A site wants to save a file to your files." : "A site is asking you for a file.";
   const { openFiles } = await filesCode(asking, asking);
   const session = await prepare().catch(() => null);
-  if (!session) return void answered(null);
+  if (!session) return failed(question, { what: found.ask.what, small: NOT_OPENED }, () => void askFile());
   if (found !== question) return;
   await openFiles({
     worker: session,
     resize: (size) => toClient({ t: "size", size }),
     request: saving ? { site: found.site, save: { name: found.ask.name, type: found.ask.type, bytes: found.ask.bytes, private: found.ask.private } } : { site: found.site, pick: true },
-    done: (result) => void answered(result ?? null, saving ? "Saved." : "Sent.")
+    done: (result) => void answered(result ?? DECLINED)
   });
 };
 /** The file browser opened on its own, from the account page. */
@@ -1606,9 +1821,10 @@ const showEcash = async (back, buying) => {
 };
 
 const askWallet = () => {
+  $("ended").hidden = true;
   if (!sameAccount()) return;
   const question = found;
-  const answered = (result, done) => answerTo(question, result, done);
+  const answered = (result, end) => answerTo(question, result, end);
   $("wallet-site").textContent = found.site;
   announce("A site is asking to use a wallet.");
   toClient({ t: "size", size: "tall" });
@@ -1621,8 +1837,8 @@ const askWallet = () => {
   customElements
     .whenDefined("bitlogin-auth")
     .then(() => widget.requestNwcConnection({ appName: new URL(found.site).host, forSite: found.site }))
-    .then((uri) => answered(uri ? { wallet: uri } : null, "Done. That site can use the wallet you chose."))
-    .catch(() => answered(null));
+    .then((uri) => (uri ? answered({ wallet: uri }) : failed(question, { what: "wallet" }, () => askWallet())))
+    .catch(() => failed(question, { what: "wallet" }, () => askWallet()));
 };
 
 /**
@@ -1690,12 +1906,9 @@ const allowedAlready = async (knownAs = "") => {
     // What the site's frame held of theirs went with its sign-in, a first purchase there too.
     const bought = boughtHere(session, true);
     const ok = await found.grant(session, who.name, true, stands.family, false, stands.at);
-    status(ok ? `${said} You're signed in as ${forWhom()} at ${found.site} again.` : `That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
-    // The site is signed in already. Long enough to read, while what they bought is handed over.
-    if (ok) {
-      await Promise.all([handOverBought(bought), new Promise((done) => setTimeout(done, 2500))]);
-      leave(true);
-    }
+    // The site is signed in already, and what they bought is handed over behind the tick.
+    if (ok) showEnd({ what: "signin", how: "done", name: forWhom() }, { after: handOverBought(bought) });
+    else showEnd({ what: "signin", how: "failed" }, { again: askAnew });
     return true;
   } catch {
     over = true;
@@ -1710,7 +1923,8 @@ const YES_BUTTONS = ["allow", "allow-family", "allow-more", "allow-app", "allow-
 
 const ask = () => {
   if (!found || !who || finished) return;
-  for (const id of YES_BUTTONS) $(id).disabled = false;
+  for (const id of YES_BUTTONS) notBusy($(id));
+  $("ended").hidden = true;
   // Said of a folder in their files alone: never left beside the next question on that card.
   for (const id of ["confirm-server", "confirm-files"]) $(id).hidden = true;
   $("signin").hidden = true;
@@ -2034,11 +2248,11 @@ const bringFrom = async () => {
         $("account").hidden = true;
       }
       say({ t: "sealed", sealed }, e.origin);
-      status(sealed ? "Done. Your account is at BitPortal now. This window closes." : "There was nothing to bring: no account is kept here.");
-      setTimeout(() => window.close(), 1500);
+      if (sealed) showEnd({ what: "bring", how: "done" });
+      else showEnd({ what: "bring", how: "failed", said: "There was nothing to bring.", small: "No account is kept here." });
     } catch {
       say({ t: "failed" }, e.origin);
-      status("That didn't work, and nothing changed. Close this window and try again from BitPortal.");
+      showEnd({ what: "bring", how: "failed", small: "Close this window, and press it again at BitPortal." });
     }
   });
   // Said until it is answered: the panel may not be listening yet.
@@ -2149,7 +2363,7 @@ const showAccount = () => {
   closeEditor = null;
   void drawSessionsRelay();
   endProof?.();
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove"]) $(id).hidden = true;
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "look", "item", "ended"]) $(id).hidden = true;
   void offerAcross();
   void offerBring();
   // One widget at a time.
@@ -2342,21 +2556,24 @@ const addAccount = async () => {
   try {
     await (await theWorker()).addAccount(() => status("Finishing your payment, then switching you."));
   } catch {
-    return status(`That didn't work. Close this ${here} and try again.`);
+    return showEnd({ what: "signin", how: "failed", said: "The account couldn't be changed just now." }, { again: () => void addAccount() });
   }
+  $("ended").hidden = true;
   who = null;
   startOver();
   signIn();
   status("Sign in as the account you want to use at this site.");
 };
 
+/** Signed in at the site: the tick. It stays only where something is left for the person to do. */
+const signedIn = (folderSaid, after, visitOnly = false) =>
+  showEnd({ what: "signin", how: "done", name: profile?.name || who?.name || "", stays: !!folderSaid, small: folderSaid.trim() || (visitOnly && !found?.visit ? WONT_KEEP : "") }, { after });
 const allow = async (button, forFamily = false, withMore = false) => {
-  if (!found || !who || performance.now() - askedAt < TOO_SOON_MS) return;
-  button.disabled = true;
+  if (!found || !who || !pressCounts(askedAt)) return;
+  busyNow(button, "Allowing…");
   // Both answers to the family question are kept: "Just this one" stops it being asked again for thirty days.
   const asFamily = forFamily && familyShown();
   if (!forFamily && familyShown()) declineFamily(found.family);
-  status(found.wants ? "Handing over a key that can do only what you just read." : "Handing over a key that can only sign.");
   let session = null;
   try {
     session = await prepare();
@@ -2369,10 +2586,9 @@ const allow = async (button, forFamily = false, withMore = false) => {
     const kept = found.own && folder.shown ? session.siteYesSet(found.site, true, "files", folder.bitrelay).catch(() => ({ ok: false, unsure: true })) : Promise.resolve({ ok: true });
     await Promise.race([kept, new Promise((done) => setTimeout(done, FOLDER_KEEP_MS))]);
     const ok = await found.grant(session, who.name, asked, asFamily, withMore);
-    $("ask").hidden = true;
-    $("ask-app").hidden = true;
-    if (!ok) return status(`That didn't work, and nothing was handed over. Close this ${here} and try again from the site that opened it.`);
-    await handOverBought(bought);
+    // Asked again from its start: a key is handed over once, and a new try makes a new one.
+    if (!ok) return showEnd({ what: "signin", how: "failed" }, { again: askAnew });
+    const handedOver = handOverBought(bought);
     const folderKept = await Promise.race([kept, new Promise((done) => setTimeout(() => done({ ok: false, unsure: true }), 9000))]);
     const folderSaid = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed, or choose a place yourself under Files first." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
@@ -2385,21 +2601,14 @@ const allow = async (button, forFamily = false, withMore = false) => {
       recordAllowed({ site: found.family, members: [found.site, ...(offer ? [offer.site] : [])], pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true });
       // An application allowed with its family keeps its own grant too, with its set: listed as its own.
       if (found.wants) recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: SIGN_LIMITS.openUntil, remembered: true, wants: found.wants });
-      status(`Done. Every ${familyDomain(found.family)} site can sign notes as you until you sign out of one of them.${folderSaid}`);
-      setTimeout(() => leave(true), folderSaid ? 4000 : 700);
-      return;
+      return signedIn(folderSaid, handedOver);
     }
     // A site let read private messages is kept seven days at most, as the signer keeps it.
     const messages = [...found.has, ...(withMore ? found.more : [])].includes("messages");
     recordAllowed({ site: found.site, pubkey: who.pubkey, at, until: remember ? (messages ? at + SIGN_LIMITS.messagesSec : SIGN_LIMITS.openUntil) : at + SIGN_LIMITS.visitSec, remembered: remember, ...(found.wants ? { wants: found.wants } : {}) });
-    const how = remember ? "until you sign out of it" : visitOnly ? "for this visit. This browser won't keep it: you'll be asked again next time" : "for this visit";
-    status(found.wants ? `Done. That application can act as you, as you allowed, ${how}.` : withMore ? `Done. That site can sign notes as you, and do what you just allowed, ${how}.${folderSaid}` : `Done. That site can sign notes as you ${how}.${folderSaid}`);
-    // Long enough to read where there is something new to read. The site is signed in already.
-    setTimeout(() => leave(true), visitOnly || folderSaid ? 4000 : 700);
+    signedIn(folderSaid, handedOver, visitOnly && !found.visit);
   } catch {
-    $("ask").hidden = true;
-    $("ask-app").hidden = true;
-    status("That didn't work, and nothing was handed over. If you signed in with a browser extension or a phone, this isn't offered for it yet.");
+    showEnd({ what: "signin", how: "failed", small: "If you signed in with a browser extension or a phone, this isn't offered for it yet." }, { again: askAnew });
   } finally {
     endWorker(session);
   }
@@ -2409,13 +2618,13 @@ $("allow-family").addEventListener("click", () => allow($("allow-family"), true)
 $("allow-more").addEventListener("click", () => allow($("allow-more"), false, true));
 $("allow-app").addEventListener("click", () => allow($("allow-app")));
 $("allow-app-family").addEventListener("click", () => allow($("allow-app-family"), true));
-$("deny-app").addEventListener("click", () => leave(false));
+$("deny-app").addEventListener("click", notNow);
 $("switch").addEventListener("click", choose);
 $("switch-app").addEventListener("click", choose);
 $("add-account").addEventListener("click", addAccount);
-$("deny-3").addEventListener("click", () => leave(false));
-$("deny").addEventListener("click", () => leave(false));
-$("deny-2").addEventListener("click", () => leave(false));
+$("deny-3").addEventListener("click", notNow);
+$("deny").addEventListener("click", notNow);
+$("deny-2").addEventListener("click", notNow);
 $("advanced").addEventListener("click", showAccount);
 /** What the person's own pages say when nobody is signed in, and when this browser is locked. */
 const OWN_PAGES = {
@@ -2532,7 +2741,7 @@ const openOwnPage = async (mode, again = false) => {
   clearTimeout(slow);
   if (lock?.locked) {
     endProof?.();
-    for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account"]) $(id).hidden = true;
+    for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "ended"]) $(id).hidden = true;
     toClient({ t: "size", size: "tall" });
     return unlock(
       lock,
@@ -2560,7 +2769,7 @@ $("open-files").addEventListener("click", () => void openFromButton("files"));
 $("open-ecash").addEventListener("click", () => void openFromButton("wallet"));
 $("open-library").addEventListener("click", () => void openFromButton("library"));
 $("account-back").addEventListener("click", () => void leaveAccount());
-$("close").addEventListener("click", () => leave(false));
+$("close").addEventListener("click", notNow);
 
 /** What the person is asked first, once the signer is found: as the window has always done it. */
 const begin = async (wantsSwitch) => {
@@ -2630,7 +2839,7 @@ const windowFor = (mode, world) => {
  */
 const noStorage = (mode, world) => {
   endProof?.();
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account"]) $(id).hidden = true;
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "ended"]) $(id).hidden = true;
   status("");
   $("no-storage-blocked").hidden = true;
   $("no-storage-refused").hidden = true;
@@ -2661,7 +2870,15 @@ const noStorage = (mode, world) => {
 };
 
 /** Open the panel for what it is shown for: the account, a file browser, a wallet, purchases, or a world's question. */
+/** Opened by nobody: the one thing there is to do from here. */
+const toAccount = () => {
+  $("go-account").target = window.parent === window ? "" : "_blank";
+  $("go-account").hidden = false;
+};
+const nothingAsks = () =>
+  showEnd({ how: "failed", said: "We lost the site that opened this.", small: "Go back to it and press again there." }, { again: askAnew });
 const route = async (mode, world) => {
+  shownFor = { mode, world };
   if (inPanel && keepsNothing) return noStorage(mode, world);
   if (mode === "account") return showAccount();
   // From a press at the client: straight to "Secure this account" where this browser keeps a guest for its family;
@@ -2686,7 +2903,7 @@ const route = async (mode, world) => {
   if (mode === "files" || mode === "wallet" || mode === "library") return openOwnPage(mode);
   status("Looking for the world that asked.");
   found = saysHowItStands(await findEmbeddedSigner({ inClient: true, world }));
-  if (!found) status("BitLogin's signer wasn't found in that world, so there is nothing to allow. The world may not support it yet.");
+  if (!found) nothingAsks();
   else await begin(mode === "switch");
 };
 
@@ -2721,6 +2938,9 @@ const hide = () => {
   putAwayNow?.();
   putAwayNow = null;
   codeTurn++;
+  // What was typed goes with its screen, and is said before a showing begins anew.
+  typedIn.clear();
+  lookTyped();
   // A hold taken at a showing ends with it: its end, still to come, says nothing.
   showing++;
   holdingSizes = false;
@@ -2728,7 +2948,8 @@ const hide = () => {
   finished = true;
   found = null;
   endProof?.();
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "no-storage"]) $(id).hidden = true;
+  for (const id of SCREENS) $(id).hidden = true;
+  endTurn++;
   status("");
   clearTimeout(release);
   release = setTimeout(letWorkerGo, HIDDEN_RELEASE_MS);
@@ -2737,7 +2958,7 @@ if (inPanel) {
   document.addEventListener(
     "click",
     (e) => {
-      if (performance.now() - shownAt < TOO_SOON_MS) {
+      if (!pressCounts(shownAt)) {
         e.stopPropagation();
         e.preventDefault();
       }
@@ -2827,9 +3048,15 @@ const helloFromClient = () =>
     }, 10_000);
   });
 
+if (window.opener && !inPanel) {
+  // Opened by a site, or by BitLogin's panel: a window of its own, with its way out in sight on every screen.
+  document.body.classList.add("asked");
+  $("close").hidden = false;
+}
 if (inPanel) {
   document.body.classList.add("panel");
   for (const element of document.querySelectorAll("[data-panel-only]")) element.hidden = false;
+  $("close").hidden = false;
   $("panel-me").textContent = location.host;
   // Reloaded by itself to be up to date: what it was asked comes back, from the address already checked.
   const resumed = window.parent === window ? null : resumeAfterReload();
@@ -2837,6 +3064,7 @@ if (inPanel) {
   if (!hello) {
     for (const element of document.querySelectorAll(".panel-foot, .panel-close")) element.hidden = true;
     status(`This panel is shown inside ${PANEL_CLIENTS.map((origin) => new URL(origin).host).join(" or ")}, where a world asks to sign you in. There is nothing to do here on its own.`);
+    toAccount();
   } else {
     client = hello.client;
     $("panel-client").textContent = `shown by ${new URL(client).host}`;
@@ -2944,17 +3172,18 @@ if (inPanel) {
   });
 } else if (!window.opener) {
   status("This window is opened by a site, when you ask it to sign in with BitLogin. There is nothing to do here on its own.");
+  toAccount();
 } else if (/^#panel(-switch)?=/u.test(location.hash) && openedByOwnPanel()) {
   // Opened by BitLogin's own panel, where its browser keeps nothing (D3): the world's signer is beside that panel,
   // in its client's page, and only the world the panel was shown for is answered.
   const world = decodeURIComponent(location.hash.slice(location.hash.indexOf("=") + 1));
   found = saysHowItStands(await findEmbeddedSigner({ viaPanel: true, world }));
-  if (!found) status("BitLogin's signer wasn't found in that world, so there is nothing to allow. The world may not support it yet.");
+  if (!found) nothingAsks();
   else await begin(location.hash.startsWith("#panel-switch="));
 } else {
   found = saysHowItStands(await findEmbeddedSigner());
   if (!found) {
-    status("No BitLogin signer was found in the page that opened this window, so there is nothing to allow. The site may not support this, or your browser kept the two apart.");
+    nothingAsks();
   } else {
     await begin(location.hash === "#switch");
   }
