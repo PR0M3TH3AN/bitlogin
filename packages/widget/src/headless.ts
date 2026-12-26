@@ -277,7 +277,7 @@ export interface HeadlessSigner {
     /** `sealed` is called once the new proofs are sealed in this browser, before any relay is asked. */
     roll(roll: EcashRoll, sealed?: () => void): Promise<EcashState>;
     /** Whether what a mint is about to issue can be kept now: no, after a sign-out by clearing, past its grace. */
-    canKeep(): Promise<boolean>;
+    canKeep(): Promise<boolean | "cleared">;
     /** The mints people recommend (NIP-87), the user's own follows first. */
     recommended(): Promise<RankedMint[]>;
     /** The browser's own copy of the wallet, asking no relay: to show at once, marked as being checked. */
@@ -807,7 +807,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         return client.ecashSetMints(mints);
       },
       async canKeep() {
-        return (await client.ecashCanKeep()).keep;
+        const may = await client.ecashCanKeep();
+        return may.cleared ? "cleared" : may.keep;
       },
       async roll(roll, sealed) {
         // The worker decides, not this page's note of who is signed in: after a sign-out by clearing it still keeps

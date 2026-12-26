@@ -972,8 +972,8 @@ export type WorkerActionMap = {
   ecashLoad: [Record<string, never>, EcashState];
   /** The browser's own copies, asking no relay and writing nothing: to show at once while the careful read runs. */
   ecashPeek: [Record<string, never>, EcashState];
-  /** Whether what a mint is about to issue can be kept here now (a sign-out by clearing, past its grace: no). */
-  ecashCanKeep: [Record<string, never>, { keep: boolean }];
+  /** Whether what a mint is about to issue can be kept here now (a sign-out by clearing, past its grace: no). `cleared`: within it, and only on relays. */
+  ecashCanKeep: [Record<string, never>, { keep: boolean; cleared?: true }];
   drivePeek: [Record<string, never>, DriveState];
   receiptsPeek: [Record<string, never>, ReceiptsState];
   ecashSetMints: [{ mints: string[] }, EcashState];

@@ -32,8 +32,11 @@ export interface EcashStore {
   setMints(mints: string[]): Promise<EcashState>;
   /** `sealed`, where the store can say: called once the new proofs are sealed in this browser, before relays. */
   roll(roll: EcashRoll, sealed?: () => void): Promise<EcashState>;
-  /** Whether what a mint is about to issue can be kept now. Absent: always. Asked by a claim before the mint is. */
-  canKeep?(): Promise<boolean>;
+  /**
+   * Whether what a mint is about to issue can be kept now. Absent: always. Asked by a claim before the mint is.
+   * "cleared": signed out by clearing a moment ago. It is still kept, on relays alone, and nothing is written here any more.
+   */
+  canKeep?(): Promise<boolean | "cleared">;
   /**
    * The seed's half in the worker (docs/ecash-seed-counter.md). Where a store has none of these, nothing is ever
    * added by the seed, and every mint stays relay-kept, as before.
@@ -253,19 +256,18 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
   /**
    * Write down what a mint is about to be asked to make, ask it, and keep the answer; only then is the note let go.
    * Where it can't be written nothing is asked, so nothing is spent: `unwritten` says so. `quote`: the mint's id for a
-   * payment. `run` is told whose wallet to write to. Without a note that isn't said, so what a mint made is kept
-   * wherever it can be, and not refused with nothing to find it by. `tell`, before a line of history is written for it:
-   * true once the note is marked so, or where there is none, and only then may the line be written.
+   * payment. `run` is always told whose wallet to write to: never the one that happens to be signed in by then.
+   * `evenSo`: asked where the note can't be written, whether to go on without one. `tell`, before a line of history is
+   * written for it: true once the note is marked so, or where there is none, and only then may the line be written.
    */
   async function writtenFirst<T>(
     mint: string,
     outputs: readonly OutputDataLike[],
-    run: (account: { of?: string }, tell: () => Promise<boolean>) => Promise<T>,
-    o: { quote?: string; sent?: number; of?: string; unwritten?: string | null } = {}
+    run: (account: { of?: string }, tell: () => Promise<boolean>, written: boolean) => Promise<T>,
+    o: { quote?: string; sent?: number; of?: string; unwritten?: string; evenSo?: () => Promise<boolean> } = {}
   ): Promise<T> {
     const account = forAccount(o.of ?? state.of);
-    if (outputs.length === 0) return run(account, async () => true);
-    if (!store.begun) return run({}, async () => true);
+    if (outputs.length === 0 || !store.begun) return run(account, async () => true, false);
     const { OutputData } = await lib();
     const id = crypto.randomUUID();
     const all = async () => {
@@ -275,8 +277,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           () => true,
           () => false
         );
-        if (!written && o.unwritten !== null) throw new EcashError("mint", o.unwritten ?? "This payment couldn't be written down first, so nothing was paid.");
-        const done = await run(written ? account : {}, async () => !written || soon(mark(id, account)));
+        if (!written && !(await o.evenSo?.().catch(() => false))) throw new EcashError("mint", o.unwritten ?? "This payment couldn't be written down first, so nothing was paid.");
+        const done = await run(account, async () => !written || soon(mark(id, account)), written);
         // Kept by now. Left behind, the note is only asked about once more.
         if (written) await soon(store.begun!({ ...account, done: [id] }).then(() => true, () => false));
         return done;
@@ -532,22 +534,30 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
           if (code !== "no-lane" && code !== "no-seed-here" && code !== "pin-mismatch" && code !== "part-taken" && code !== "parts-unread") throw err;
         }
       }
-      const keep = async (made: Parameters<typeof plain>[0], account: { of?: string }) => {
+      /** `found`: a note or the seed brings these back, so where they can't be kept now they are at the next opening. */
+      const keep = async (made: Parameters<typeof plain>[0], account: { of?: string }, found: boolean) => {
         const proofs = plain(made);
         // Sealed in this browser: shown as held from then on, marked as not on a relay yet, until the roll's answer.
         const sealed = () => {
           state = { ...state, tokens: [...state.tokens, { event: "local:sealed", mint: funding.mint, proofs }], unsaved: true };
           added?.();
         };
-        state = await store.roll({ ...account, destroy: [], keep: [{ mint: funding.mint, proofs }], history: { direction: "in", amount: sumProofs(proofs) } }, sealed);
+        state = await store.roll({ ...account, destroy: [], keep: [{ mint: funding.mint, proofs }], history: { direction: "in", amount: sumProofs(proofs) } }, sealed).catch((err: unknown) => {
+          throw found ? new EcashError("mint", "Your mint gave these sats, but they couldn't be written into your wallet just now. Open your wallet again in a minute to add them.") : err;
+        });
         return "added" as const;
       };
       // Made by the seed: where another account is signed in by now they are left, and its own finds them from it.
-      if (minted) return await keep(minted, mine);
-      // Written down first, as a payment is. Where it can't be (signed out by clearing, a moment ago), it is asked for
-      // all the same: the invoice is paid, and what the mint makes is kept as it was before.
+      if (minted) return await keep(minted, mine, true);
+      // Written down first, as a payment is. Where it can't be, the mint isn't asked: the invoice stays paid there, and
+      // is asked about again. Signed out by clearing a moment ago, its id is gone from here too, so then it is asked for
+      // all the same, and what the mint makes is kept on relays.
       const asked = await wallet.prepareMint("bolt11", funding.amount, checked);
-      return await writtenFirst(funding.mint, asked.outputData, async (account) => keep(await wallet.completeMint(asked), account), { unwritten: null });
+      return await writtenFirst(funding.mint, asked.outputData, async (account, _, written) => keep(await wallet.completeMint(asked), account, written), {
+        ...mine,
+        unwritten: "Your sats are paid for and waiting at the mint. They couldn't be written down here first, so they weren't taken yet. Open your wallet again in a minute to add them.",
+        evenSo: async () => (await store.canKeep?.()) === "cleared"
+      });
     } catch (err) {
       // Signed without a proof: said in the worker's own words, which say where the sats are.
       if ((err as { code?: string })?.code === "no-dleq") throw new EcashError("mint", (err as Error).message);

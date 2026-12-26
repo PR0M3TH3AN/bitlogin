@@ -1011,7 +1011,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     if (/No identity is unlocked|can only sign/iu.test(said)) return "BitLogin is locked or signed out on this page. Sign in again, then open the wallet.";
     if (/dynamically imported module|Importing a module script failed|error loading dynamically imported/iu.test(said))
       return "Part of BitLogin's page couldn't be loaded, perhaps because BitLogin was just updated. Try again, or reload the page.";
-    if (/quota|indexeddb|storage/iu.test(said)) return "This browser wouldn't let BitLogin read or keep its copy of your wallet.";
+    if (/quota|indexeddb|storage|copy of your wallet/iu.test(said)) return "This browser wouldn't let BitLogin read or keep its copy of your wallet.";
     return `Something went wrong: ${err?.message || "no reason was given"}.`;
   };
   const troubleNote = () => `${trouble} This is what this browser held last time, and it is still yours. Nothing was changed.`;

@@ -66,7 +66,7 @@ import {
 import { WorkerStore } from "../storage/pageStore.js";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
-import { keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
+import { forCleared, keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
 import type { SignerRestoreResult } from "./protocol.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, readKept, saveKept, type KeptAccount } from "./keptAccounts.js";
@@ -5561,7 +5561,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // sign-out by clearing, past the grace, a paid invoice is left at the mint rather than made into proofs that
     // nothing would keep.
     case "ecashCanKeep": {
-      if ((session.signer && !leaving()) || keepOnly) return { keep: true };
+      if (session.signer && !leaving()) return { keep: true };
+      if (keepOnly) return { keep: true, cleared: true };
       // Signed in again in this browser since, as the same account (the account box below, say): taken up here, so an
       // invoice paid meanwhile is claimed for the account it was made for, and for no other.
       if (!session.signer && clearedFrom && parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey === clearedFrom) {
@@ -5592,7 +5593,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "ecashNoteLists":
     case "ecashRoll": {
       // Signed out here by clearing, with sats already in hand from a mint: those are kept, and only those.
-      if ((!session.signer || leaving()) && keepOnly && action === "ecashRoll") return keepAfterClearing(payload);
+      // Sats asked for by that account are its own, also where another has signed in here since.
+      if (keepOnly && action === "ecashRoll" && forCleared(keepOnly.signer.getPublicKey(), session.signer && !leaving() ? session.signer.getPublicKey() : null, (payload as { of?: unknown } | null)?.of)) return keepAfterClearing(payload);
       const { signer } = requireUnlocked();
       const me = signer.getPublicKey();
       // Their own write relays, and BitLogin's: the same place a take-back is kept. The list is read again each time

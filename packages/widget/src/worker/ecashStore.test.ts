@@ -3,7 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
-import { keepEcashTrial, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRelays } from "./ecashStore.js";
+import { COPY_UNREAD, keepEcashTrial, loadEcash, noteEcashLists, peekEcash, rollEcash, setEcashMints, type EcashRelays } from "./ecashStore.js";
 import { balances, readToken, TOKEN_KIND, WALLET_KIND, writeWallet } from "../ecash/nip60.js";
 
 const MINT = "https://mint.example";
@@ -37,6 +37,102 @@ const setup = () => {
   const signer = new NostrSigner(generatePrivateKey());
   return { signer, store: new InMemoryKeyValueStore(), relays: fakeRelays(), newKey: () => "cd".repeat(32) };
 };
+
+describe("this browser's copy of the wallet, where the browser doesn't give it", () => {
+  /** A wallet with 8 sats that only this browser holds, and a store whose reads of it can be made to fail. */
+  const onlyHere = async () => {
+    const deps = setup();
+    await setEcashMints(deps, [MINT]);
+    await loadEcash(deps);
+    deps.relays.up = false;
+    await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("only-here", 8)] }] });
+    deps.relays.up = true;
+    const key = `bitlogin:ecash:v1:${deps.signer.getPublicKey()}`;
+    const fails = { reads: 0, writes: 0 };
+    const store = {
+      get: (k: string) => (k === key && fails.reads > 0 ? (fails.reads--, Promise.reject(new Error("read failed"))) : deps.store.get(k)),
+      set: (k: string, v: string) => (k === key && fails.writes++, deps.store.set(k, v)),
+      delete: (k: string) => deps.store.delete(k)
+    };
+    return { deps: { ...deps, store }, under: deps.store, key, fails };
+  };
+  type Deps = Awaited<ReturnType<typeof onlyHere>>["deps"];
+  const ways: [string, (deps: Deps) => Promise<unknown>][] = [
+    ["opening", (deps) => loadEcash(deps)],
+    ["choosing mints", (deps) => setEcashMints(deps, [MINT, "https://second.example"])],
+    ["noting keysets", (deps) => noteEcashLists(deps, [{ mint: MINT, ids: ["00ad268c4d1f5826"] }])],
+    ["keeping a trial", (deps) => keepEcashTrial(deps, { mint: MINT, keysetId: "00ad268c4d1f5826", outcome: "passed" })],
+    ["keeping sats", (deps) => rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("new", 4)] }] })]
+  ];
+
+  it.each(ways)("%s writes nothing and says so, and works the next time", async (_, act) => {
+    const { deps, under, key, fails } = await onlyHere();
+    const before = await under.get(key);
+    fails.reads = Infinity;
+    await expect(act(deps)).rejects.toThrow(COPY_UNREAD);
+    expect([await under.get(key), fails.writes]).toEqual([before, 0]);
+    fails.reads = 0;
+    await act(deps);
+    expect((await peekEcash(deps)).tokens.flatMap((t) => t.proofs.map((p) => p.secret))).toContain("only-here");
+  });
+
+  it.each(ways)("%s asks again after one read that failed, and loses nothing", async (_, act) => {
+    const { deps, fails } = await onlyHere();
+    fails.reads = 1;
+    await act(deps);
+    expect(fails.reads).toBe(0);
+    expect((await peekEcash(deps)).tokens.flatMap((t) => t.proofs.map((p) => p.secret))).toContain("only-here");
+  });
+
+  it("is never shown as an empty wallet", async () => {
+    const { deps, fails } = await onlyHere();
+    fails.reads = Infinity;
+    await expect(peekEcash(deps)).rejects.toThrow(COPY_UNREAD);
+  });
+
+  it("sats kept a moment before stay kept where only the later read of it fails", async () => {
+    const { deps, fails } = await onlyHere();
+    const publish = deps.relays.publishAll.bind(deps.relays);
+    deps.relays.publishAll = async (event: NostrEvent) => ((fails.reads = Infinity), publish(event));
+    const after = await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("new", 4)] }] });
+    expect(after.tokens.flatMap((t) => t.proofs.map((p) => p.secret)).sort()).toEqual(["new", "only-here"]);
+    fails.reads = 0;
+    deps.relays.publishAll = publish;
+    expect((await loadEcash(deps)).tokens.flatMap((t) => t.proofs.map((p) => p.secret)).sort()).toEqual(["new", "only-here"]);
+  });
+
+  it("one that is given but can't be opened is put aside as it is, and the wallet opens from relays", async () => {
+    const deps = setup();
+    await setEcashMints(deps, [MINT]);
+    await rollEcash(deps, { destroy: [], keep: [{ mint: MINT, proofs: [proof("on-relays", 8)] }] });
+    const me = deps.signer.getPublicKey();
+    await deps.store.set(`bitlogin:ecash:v1:${me}`, "damaged");
+    expect(balances((await loadEcash(deps)).tokens)).toEqual({ [MINT]: 8 });
+    const aside = async () => JSON.parse((await deps.store.get(`bitlogin:ecash-aside:v1:${me}`)) ?? "[]");
+    expect(await aside()).toEqual(["damaged"]);
+    await deps.store.set(`bitlogin:ecash:v1:${me}`, "damaged again");
+    await loadEcash(deps);
+    await loadEcash(deps);
+    expect(await aside()).toEqual(["damaged", "damaged again"]);
+  });
+
+  it("one put aside that opens later gives its sats back, and only then goes; one that doesn't stays", async () => {
+    const { deps, under, key } = await onlyHere();
+    const asideKey = `bitlogin:ecash-aside:v1:${deps.signer.getPublicKey()}`;
+    const copy = (await under.get(key))!;
+    await under.set(asideKey, JSON.stringify(["never opens", copy]));
+    await under.delete(key);
+    const secrets = async (state: ReturnType<typeof loadEcash>) => (await state).tokens.flatMap((t) => t.proofs.map((p) => p.secret));
+    // Relays silent: shown, and nothing is written or let go yet.
+    deps.relays.up = false;
+    expect(await secrets(loadEcash(deps))).toEqual(["only-here"]);
+    expect(JSON.parse((await under.get(asideKey))!)).toEqual(["never opens", copy]);
+    deps.relays.up = true;
+    expect(await secrets(loadEcash(deps))).toEqual(["only-here"]);
+    expect(JSON.parse((await under.get(asideKey))!)).toEqual(["never opens"]);
+    expect(await secrets(loadEcash(deps))).toEqual(["only-here"]);
+  });
+});
 
 describe("where an ecash wallet is kept (docs/ecash.md)", () => {
   it.each([true, false])("says whose it is in every answer, relays answering: %s", async (up) => {

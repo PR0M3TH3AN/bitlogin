@@ -6,6 +6,14 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The wallet reads its copy again, and notes sats before they are added
+
+- The wallet asks the browser again for its copy where a read fails. Where it still can't be read, the wallet says so and
+  changes nothing. A copy that is there and can't be opened is put aside and tried again at every opening.
+- Sats being added are written down before the mint is asked for them, as a payment is. Where that can't be done the paid
+  invoice waits at the mint, and the wallet asks again when it is next opened.
+- `EcashStore.canKeep()` may also answer `"cleared"`.
+
 ## Unreleased · Raising a payment limit asks who it is
 
 - Raising the limit on payments without a receipt, or what a file server may charge without a question, asks for the
