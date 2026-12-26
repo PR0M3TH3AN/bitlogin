@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A view from the account's list begins at its top
+
+- "Export identity", "Lock settings" and the others open scrolled to their heading, with Back beside it instead of at the
+  foot. In BitPortal's panel such a view stands alone, without Files, Purchases and the wallet under it.
+
 ## Unreleased · A page's own "Not now"
 
 - `client.notNow()`: asks BitLogin's window, opened by this page, to close. "closed", "paying" (it stays: say that it is

@@ -79,6 +79,9 @@ body.panel {
 /* The widget fills the panel's width: a narrow card with half the panel empty beside it reads as a page inside a page. */
 body.panel bitlogin-auth { --bl-max-width: 100%; display: block; }
 body.panel #widget-slot { margin: .6rem 0 0; }
+/* A view from the account's list, or a question of its own, stands alone: no doors under it, no headline above. Its own Back leads out. */
+body.panel #account:has(> #account-slot > bitlogin-auth[data-alone]) > :not(#account-slot),
+body.panel .connect-main:has(#account:not([hidden]) > #account-slot > bitlogin-auth[data-alone]) > .panel-foot { display: none; }
 body.panel .connect-warning { font-size: .9rem; padding: 8px 12px; margin: 8px 0; }
 body.panel .connect-warning p { margin: 0; }
 body.panel .connect-card > p { margin: .3rem 0 .5rem; }
