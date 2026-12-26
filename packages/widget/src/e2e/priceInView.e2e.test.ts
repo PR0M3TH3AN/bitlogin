@@ -576,7 +576,8 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       const { first, pressed, later } = await frame.evaluate(() => (window as any).seen);
       expect(first.held).toBe(true);
       for (const one of first.opacity) expect(one).toBeLessThan(0.9);
-      for (const one of first.opacity) expect(one).toBeGreaterThanOrEqual(0.7);
+      // Faded far enough to be seen (0.62 since 2026-12-25: not ready must look not ready), and still to be read.
+      for (const one of first.opacity) expect(one).toBeGreaterThanOrEqual(0.6);
       expect(later).toMatchObject({ held: false, opacity: [1, 1, 1], open: true });
       // Nothing moved, no word changed, and a screen reader is told nothing new.
       expect(later.boxes).toEqual(first.boxes);

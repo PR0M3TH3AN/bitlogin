@@ -1,5 +1,5 @@
 // A press sooner than a person could have read a question was meant for the page behind it, and doesn't count
-// (docs/sign-in-window.md). Until it does, the buttons it is about stand slightly faded (connect.css): a press that
+// (docs/sign-in-window.md). Until it does, the buttons it is about stand faded (connect.css): a press that
 // comes too early is seen to be early, and is never kept and carried out later.
 export const TOO_SOON_MS = 900;
 
