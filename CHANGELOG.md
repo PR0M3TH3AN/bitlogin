@@ -12,7 +12,8 @@ would plausibly want. Newest first.
   changes nothing. A copy that is there and can't be opened is put aside and tried again at every opening.
 - Sats being added are written down before the mint is asked for them, as a payment is. Where that can't be done the paid
   invoice waits at the mint, and the wallet asks again when it is next opened.
-- `EcashStore.canKeep()` may also answer `"cleared"`.
+- Sats being added belong to the account that asked for them: `EcashStore.canKeep(of?)` is told whose they are and may
+  also answer `"cleared"` or `"other"`, and `SeedWorker.as(of)` names the account whose seed is meant.
 
 ## Unreleased · Raising a payment limit asks who it is
 

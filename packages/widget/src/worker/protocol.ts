@@ -972,29 +972,30 @@ export type WorkerActionMap = {
   ecashLoad: [Record<string, never>, EcashState];
   /** The browser's own copies, asking no relay and writing nothing: to show at once while the careful read runs. */
   ecashPeek: [Record<string, never>, EcashState];
-  /** Whether what a mint is about to issue can be kept here now (a sign-out by clearing, past its grace: no). `cleared`: within it, and only on relays. */
-  ecashCanKeep: [Record<string, never>, { keep: boolean; cleared?: true }];
+  /** Whether what a mint is about to issue can be kept here now (a sign-out by clearing, past its grace: no). `of`: whose. `cleared`: within it, and only on relays. `other`: somebody else is signed in. */
+  ecashCanKeep: [{ of?: string }, { keep: boolean; cleared?: true; other?: true }];
   drivePeek: [Record<string, never>, DriveState];
   receiptsPeek: [Record<string, never>, ReceiptsState];
   ecashSetMints: [{ mints: string[] }, EcashState];
   /**
    * The wallet's seed (docs/ecash-seed-counter.md, rule 7). The worker keeps the seed and the counters: an output's
-   * secret is handed over only for counters it reserves itself, for one operation (the review's finding 3).
+   * secret is handed over only for counters it reserves itself, for one operation (the review's finding 3). `of`: whose
+   * seed is meant; refused where another account is signed in.
    */
-  ecashLaneGet: [{ keysetId: string }, { state: LaneState | null; shared: boolean }];
+  ecashLaneGet: [{ of?: string; keysetId: string }, { state: LaneState | null; shared: boolean }];
   /** Take a lane the mint shows as empty, where this browser has none; the lane kept is returned. */
-  ecashDraw: [{ keysetId: string; lane: number }, { state: LaneState }];
+  ecashDraw: [{ of?: string; keysetId: string; lane: number }, { state: LaneState }];
   /** Outputs for one operation, at counters reserved from this browser's lane and written down first. */
-  ecashReserve: [{ keysetId: string; amounts: number[]; keyset: KeysetGiven }, { outputs: SeededOutput[]; from: number; next: number }];
+  ecashReserve: [{ of?: string; keysetId: string; amounts: number[]; keyset: KeysetGiven }, { outputs: SeededOutput[]; from: number; next: number }];
   /** Move this browser's lane forward, never back. */
-  ecashForward: [{ keysetId: string; next: number }, { state: LaneState | null }];
+  ecashForward: [{ of?: string; keysetId: string; next: number }, { state: LaneState | null }];
   /** Blinded messages at any counters, for restore and the check before use: nothing that unblinds them. */
-  ecashBlinded: [{ keysetId: string; from: number; count: number }, { blinded: BlindedAt[] }];
+  ecashBlinded: [{ of?: string; keysetId: string; from: number; count: number }, { blinded: BlindedAt[] }];
   /** Finished proofs for what a mint signed at this seed's counters, unblinded here. */
-  ecashUnblind: [{ keysetId: string; keyset: KeysetGiven; found: FoundAt[] }, { proofs: { id: string; amount: number; secret: string; C: string }[] }];
+  ecashUnblind: [{ of?: string; keysetId: string; keyset: KeysetGiven; found: FoundAt[] }, { proofs: { id: string; amount: number; secret: string; C: string }[] }];
   /** One output for a trial, at the next trial counter not yet handed out. */
-  ecashTrialOutput: [{ keysetId: string; keyset: KeysetGiven }, { output: SeededOutput }];
-  ecashRepin: [{ keysetId: string; keyset: KeysetGiven }, { hash: string; at: number }];
+  ecashTrialOutput: [{ of?: string; keysetId: string; keyset: KeysetGiven }, { output: SeededOutput }];
+  ecashRepin: [{ of?: string; keysetId: string; keyset: KeysetGiven }, { hash: string; at: number }];
   /** Keep a mint keyset's trial with the wallet record (docs/ecash-seed-counter.md, rule 4). */
   /** The keysets its mints were seen to list, written down for a later restore. */
   ecashNoteLists: [{ seen: { mint: string; ids: string[] }[] }, EcashState];

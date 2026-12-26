@@ -34,9 +34,10 @@ export interface EcashStore {
   roll(roll: EcashRoll, sealed?: () => void): Promise<EcashState>;
   /**
    * Whether what a mint is about to issue can be kept now. Absent: always. Asked by a claim before the mint is.
-   * "cleared": signed out by clearing a moment ago. It is still kept, on relays alone, and nothing is written here any more.
+   * `of`: for whom. "cleared": signed out by clearing a moment ago. It is still kept, on relays alone, and nothing is
+   * written here any more. "other": another account is signed in, so it can't be.
    */
-  canKeep?(): Promise<boolean | "cleared">;
+  canKeep?(of?: string): Promise<boolean | "cleared" | "other">;
   /**
    * The seed's half in the worker (docs/ecash-seed-counter.md). Where a store has none of these, nothing is ever
    * added by the seed, and every mint stays relay-kept, as before.
@@ -60,6 +61,7 @@ type SerializedOutputData = import("@cashu/cashu-ts").SerializedOutputData;
 type CashuWallet = InstanceType<Cashu["Wallet"]>;
 
 let cashu: Promise<Cashu> | null = null;
+const OTHER_HERE = "Another account is signed in here now, so nothing was added. This invoice is paid, and its sats are waiting at the mint. Keep this page open and sign in again as the account that asked for it.";
 const lib = (): Promise<Cashu> => (cashu ??= import("@cashu/cashu-ts"));
 
 /** A quote to pay an invoice: what it costs at most, before anything is spent. */
@@ -178,7 +180,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
   const freeAt = (mint: string): EcashProof[] => proofsAt(mint).filter((proof) => !isWaiting(mint, proof));
   const mintError = (err: unknown): EcashError => (err instanceof EcashError ? err : new EcashError("mint", `The mint did not do that: ${(err as Error)?.message ?? "no answer"}`));
   /** The worker's seed actions, where the store has them. */
-  const seedParts = (): SeedWorker | null => store.seed ?? null;
+  /** The seed of the account this wallet is, or of the one named: never of another that is signed in by now. */
+  const seedParts = (of = state.of): SeedWorker | null => (of && store.seed?.as ? store.seed.as(of) : (store.seed ?? null));
   /**
    * Whether this browser can keep two tabs apart (rule 3a): the worker takes the lock for every change to a lane, and
    * where the page has none, nor has the worker. A test stands one in.
@@ -195,8 +198,8 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
    * The seeded minter for a mint, or null where the seed isn't used for it: no passed trial for its keyset, no seed
    * in the store, or a browser that can't keep two tabs apart (rule 3a).
    */
-  async function seededAt(mint: string, wallet: CashuWallet) {
-    const parts = seedParts();
+  async function seededAt(mint: string, wallet: CashuWallet, of = state.of) {
+    const parts = seedParts(of);
     if (!parts || !passed(mint, wallet.keysetId)) return null;
     if (!locksHere()) return null;
     if ((await whose())(mint, wallet.keysetId) !== "own") return null;
@@ -496,7 +499,9 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
         // Taken already, in another tab or before a reload: what isn't held yet was written down first (`mend`).
         const left = ((await store.funding?.({})) ?? []).find((one) => one.quote === funding.quote);
         await mend();
-        state = await store.load();
+        const newest = await store.load();
+        if (mine.of && newest.of && newest.of !== mine.of) throw new EcashError("signed-out", OTHER_HERE);
+        state = newest;
         const parts = seedParts();
         // Still open here, though the mint has given its sats: they were never kept. Made by the seed, they had no note,
         // and are found from it. It is this top-up being finished, and looks no further than its amount.
@@ -516,11 +521,14 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       if (checked.state !== MintQuoteState.PAID) return "unpaid";
       // Signed out here by clearing, past the moment sats in hand are still kept (2026-12-03): the mint is not asked
       // to issue what nothing would keep. The invoice stays paid at the mint, to be claimed after signing in again.
-      if (store.canKeep && !(await store.canKeep())) throw new EcashError("signed-out", "This browser's BitLogin data was cleared, so you're signed out here. Your invoice is paid and its sats are waiting at the mint: sign in again and open your wallet to add them.");
+      const may = store.canKeep ? await store.canKeep(mine.of) : true;
+      if (may === "other") throw new EcashError("signed-out", OTHER_HERE);
+      if (!may) throw new EcashError("signed-out", "This browser's BitLogin data was cleared, so you're signed out here. Your invoice is paid and its sats are waiting at the mint: sign in again and open your wallet to add them.");
       over = await begins?.();
       // By the seed where this mint has passed the trial (rule 4), so the key alone can bring these sats back;
       // otherwise as before. A mint with every lane in use stays unseeded: nothing was asked of it yet.
-      const seeded = await seededAt(funding.mint, wallet);
+      // Signed out by clearing: this browser has no seed of that account any more, and another's is never used.
+      const seeded = may === "cleared" ? null : await seededAt(funding.mint, wallet, mine.of);
       let minted: Awaited<ReturnType<CashuWallet["mintProofsBolt11"]>> | null = null;
       if (seeded) {
         try {
@@ -556,9 +564,11 @@ export function createEcashWallet(store: EcashStore, options: { locks?: boolean;
       return await writtenFirst(funding.mint, asked.outputData, async (account, _, written) => keep(await wallet.completeMint(asked), account, written), {
         ...mine,
         unwritten: "Your sats are paid for and waiting at the mint. They couldn't be written down here first, so they weren't taken yet. Open your wallet again in a minute to add them.",
-        evenSo: async () => (await store.canKeep?.()) === "cleared"
+        evenSo: async () => (await store.canKeep?.(mine.of)) === "cleared"
       });
     } catch (err) {
+      // Another account signed in since the look above: its seed isn't used, nor its wallet written to.
+      if ((err as { code?: string })?.code === "other-account") throw new EcashError("signed-out", OTHER_HERE);
       // Signed without a proof: said in the worker's own words, which say where the sats are.
       if ((err as { code?: string })?.code === "no-dleq") throw new EcashError("mint", (err as Error).message);
       throw mintError(err);

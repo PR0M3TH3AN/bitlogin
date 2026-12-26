@@ -66,7 +66,7 @@ import {
 import { WorkerStore } from "../storage/pageStore.js";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { hereKey, stillHere, stillHereOnceKnown } from "./stillHere.js";
-import { forCleared, keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
+import { forCleared, keptPart, keptSats, mayKeep, notKeptWords } from "./clearedKeep.js";
 import type { SignerRestoreResult } from "./protocol.js";
 import { saveCachedSession, loadCachedSession, clearCachedSession, cachedSessionState, clearSessionSlot, keptSlot } from "./sessionCache.js";
 import { describe as describeKept, forget as forgetKept, keep as keepKept, loadKept, readKept, saveKept, type KeptAccount } from "./keptAccounts.js";
@@ -116,7 +116,7 @@ import { cleanType } from "../drive/tree.js";
 import { blossomAuth, loadDrive, peekDrive, rankServers, saveDrive, SERVER_LIST_KIND, serversIn, type DriveSave, type DriveState } from "./driveStore.js";
 import { SUGGESTED_SERVER } from "../drive/tree.js";
 import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
-import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
+import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, sameAccount, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantFromCarry, grantKey, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
@@ -5536,6 +5536,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if ((!session.signer || leaving()) && keepOnly) throw clearedNoSeed();
       const { signer, everydayPrivateKey } = requireUnlocked();
       const deps = { signer, store, seed: () => ecashSeed(everydayPrivateKey), lock: workerLock() };
+      // Whose seed is meant is said by the wallet: another account's is never used for it.
+      sameAccount(signer, (payload as { of?: unknown } | null)?.of);
       const p = payload as { keysetId?: unknown; lane?: unknown; amounts?: unknown; next?: unknown; keyset?: unknown };
       // The owner's press (the fourth review's 2): the keys checked against the id, then pinned in place of the pin.
       if (action === "ecashRepin") return await repinKeyset(deps, p.keysetId, p.keyset);
@@ -5552,6 +5554,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if ((!session.signer || leaving()) && keepOnly) throw clearedNoSeed();
       const { signer, everydayPrivateKey } = requireUnlocked();
       const deps = { signer, store, seed: () => ecashSeed(everydayPrivateKey), lock: workerLock() };
+      sameAccount(signer, (payload as { of?: unknown } | null)?.of);
       const p = payload as { keysetId?: unknown; from?: unknown; count?: unknown; keyset?: unknown; found?: unknown };
       if (action === "ecashBlinded") return { blinded: await seedBlinded(deps, p.keysetId, p.from, p.count) };
       return { proofs: (await seedUnblind(deps, p.keysetId, p.keyset, p.found)).map((proof) => ({ id: proof.id, amount: Number(proof.amount), secret: proof.secret, C: proof.C })) };
@@ -5561,11 +5564,14 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // sign-out by clearing, past the grace, a paid invoice is left at the mint rather than made into proofs that
     // nothing would keep.
     case "ecashCanKeep": {
-      if (session.signer && !leaving()) return { keep: true };
-      if (keepOnly) return { keep: true, cleared: true };
+      const { of } = (payload ?? {}) as { of?: unknown };
+      const may = mayKeep(session.signer && !leaving() ? session.signer.getPublicKey() : null, keepOnly ? keepOnly.signer.getPublicKey() : null, of);
+      if (may === "here") return { keep: true };
+      if (may === "cleared") return { keep: true, cleared: true };
+      if (may === "other") return { keep: false, other: true };
       // Signed in again in this browser since, as the same account (the account box below, say): taken up here, so an
       // invoice paid meanwhile is claimed for the account it was made for, and for no other.
-      if (!session.signer && clearedFrom && parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey === clearedFrom) {
+      if (!session.signer && clearedFrom && (of === undefined || of === clearedFrom) && parsePublicSession(await store.get(PUBLIC_SESSION_KEY).catch(() => undefined))?.pubkey === clearedFrom) {
         const taken = await restoreFromCache();
         if (taken.restored && taken.everydayPublicKey === clearedFrom) return { keep: true };
       }

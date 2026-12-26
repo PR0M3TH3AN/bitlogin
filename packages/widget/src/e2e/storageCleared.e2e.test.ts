@@ -327,6 +327,7 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
         let probes: Record<string, unknown> = {};
         let afterGrace: Record<string, unknown> = {};
         let notKept: Record<string, unknown> = {};
+        let another: Record<string, unknown> = {};
         const panelText = async () => (await panelFrame().evaluate(() => document.body.innerText.replace(/\s+/gu, " "))) as string;
         const panelSays = async (re: RegExp, ms: number) => {
           for (const until = Date.now() + ms; Date.now() < until; await sleep(200)) if (re.test(await panelText())) return true;
@@ -422,6 +423,25 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
           results.push(notKept);
           await signInAgain();
           await door("signed in again after no relay took the keep");
+
+          // 5. Another account signs in below while the first one's invoice is open, and then it is paid: nothing of it
+          // goes to the other account, and the mint isn't asked for it.
+          const three = await invoiceThenClear();
+          await press("account");
+          await pressable();
+          await makeAccount();
+          const theirs = decodeNpub(((await widget().locator(".who .pubkey").textContent()) ?? "").trim());
+          await sleep(Math.max(0, three.at + 11_000 - Date.now()));
+          const signedBeforeAnother = mint.signedCount();
+          mint.payAllFunding();
+          await sleep(6000);
+          const to = (who: string) => relays.flatMap((r) => r.storedEvents()).filter((e) => e.pubkey === who && (e.kind === 7375 || e.kind === 7376)).length;
+          another = { step: "an invoice paid with another account signed in below", differs: theirs !== me, toTheOther: to(theirs), signed: mint.signedCount() - signedBeforeAnother, saidAdded: /Added 20 sats/u.test(await panelText()) };
+          results.push(another);
+          await clearPanelStorage();
+          await freshBoxBelow();
+          await signInBelow(first);
+          await door("signed in again as the first account");
           if (OUT) await writeFile(OUT, JSON.stringify(results, null, 2));
         } finally {
           await mint.close();
@@ -496,6 +516,7 @@ describe.skipIf(!playwright)("a kept panel whose site storage is cleared under i
           expect(afterGrace).toMatchObject({ waiting: true, signedWhileOut: 0, claimedAfter: true });
           expect(String(afterGrace.total)).toMatch(/\b40\b/u);
           expect(notKept).toMatchObject({ told: true, restore: true, saidSaved: false });
+          expect(another).toMatchObject({ differs: true, toTheOther: 0, signed: 0, saidAdded: false });
           expect(rotation).toMatchObject({ sessionWrittenBack: false, signedInBelow: 0 });
           expect(String(walletKept.total)).toMatch(/\b20\b/u);
           expect(walletDead.status).toBe("");

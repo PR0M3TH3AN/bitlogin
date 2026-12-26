@@ -567,7 +567,7 @@ export interface EcashRoll {
 
 /** One account's ecash is never written into another's wallet: the account may have been changed since it was read. */
 export function sameAccount(signer: NostrSigner, of: unknown): void {
-  if (of !== undefined && of !== signer.getPublicKey()) throw new Error("Another account is signed in now, so nothing was changed.");
+  if (of !== undefined && of !== signer.getPublicKey()) throw Object.assign(new Error("Another account is signed in now, so nothing was changed."), { code: "other-account" });
 }
 
 /**

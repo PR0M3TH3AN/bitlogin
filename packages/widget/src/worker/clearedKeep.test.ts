@@ -1,6 +1,6 @@
 /** What still passes after a sign-out by clearing: the keep of a roll, alone (2026-12-03, the owner: "Yes, save them first"). */
 import { describe, expect, it } from "vitest";
-import { CLEARED_KEEP_REFUSED, forCleared, keptPart, keptSats, notKeptWords } from "./clearedKeep.js";
+import { CLEARED_KEEP_REFUSED, forCleared, keptPart, keptSats, mayKeep, notKeptWords } from "./clearedKeep.js";
 
 const proof = (amount: number) => ({ id: "00ad268c4d1f5826", amount, secret: `s${amount}`, C: `02${"c".repeat(64)}` });
 const keep = [{ mint: "https://mint.example", proofs: [proof(16), proof(4)] }];
@@ -43,5 +43,15 @@ describe("whose sats are kept after a sign-out by clearing", () => {
     expect(forCleared(mine, other, other)).toBe(false);
     expect(forCleared(mine, other, undefined)).toBe(false);
     expect(forCleared(mine, mine, mine)).toBe(false);
+  });
+  it("a claim is answered for the account it is for", () => {
+    // In hand; let go by clearing, within its time, with nobody and with another signed in; and neither.
+    expect(mayKeep(mine, null, mine)).toBe("here");
+    expect(mayKeep(null, mine, mine)).toBe("cleared");
+    expect(mayKeep(other, mine, mine)).toBe("cleared");
+    expect(mayKeep(other, null, mine)).toBe("other");
+    expect(mayKeep(other, mine, "c".repeat(64))).toBe("other");
+    expect(mayKeep(null, null, mine)).toBe("no");
+    expect(mayKeep(mine, null, undefined)).toBe("here");
   });
 });
