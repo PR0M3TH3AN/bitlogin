@@ -28,10 +28,11 @@
   & .nav .links { display: none; }
   & .nav .brand::before { content: ""; background: center / contain no-repeat url("./mark.svg"); width: 32px; height: 32px; margin-right: 4px; }
   & .nav .lockup { content: url("./wordmark.svg"); height: 21px; }
+  /* The plain word is one colour, so it can be turned white. The seal beside it is a picture of its own. */
+  @media (prefers-color-scheme: dark) {
+    & .nav .lockup { filter: brightness(0) invert(1); }
+  }
   & .connect-main { width: 100%; padding: 0 12px 1rem; max-width: 522px; }
-}
-@media (prefers-color-scheme: dark) {
-  .connect .nav .lockup { filter: brightness(0) invert(1); }
 }
 .connect .connect-card:is(.approval, .approval-chooser, :has(.approval:not([hidden]), .approval-transaction:not([hidden]), #files-for:not([hidden]))) {
   padding: var(--review-pad);
