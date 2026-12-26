@@ -355,6 +355,28 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       await expect.poll(() => win.isClosed(), { timeout: 5000 }).toBe(true);
     }), 240_000);
 
+  it("asked and closed twice within a minute: a third question opens nothing, and says why", () =>
+    run(async ({ context, page, ask, heard, why, first, one, two, mint }) => {
+      await (await first()).close();
+      await expect.poll(() => heard("one"), { timeout: 5000 }).toMatchObject({ answer: null });
+      const [again] = await Promise.all([context.waitForEvent("page"), ask("again", one)]);
+      await again.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
+      await again.close();
+      await expect.poll(() => heard("again"), { timeout: 5000 }).toMatchObject({ answer: null });
+      const opened: string[] = [];
+      context.on("page", (p) => opened.push(p.url()));
+      await ask("third", two);
+      await expect.poll(() => heard("third"), { timeout: 10_000 }).toMatchObject({ answer: null });
+      expect(await why("third")).toBe("slow");
+      // The words a world's kit gets with it.
+      await page.evaluate((n) => { (window as any).next = n; }, { name: "third", invoice: two });
+      await page.click("#kit");
+      await expect.poll(() => page.evaluate(() => (window as any).heardByKit.at(-1)), { timeout: 10_000 }).toEqual({ nswp: "nswp-signer", v: 1, t: "refused", id: "kitthird", why: "slow", words: "This was asked too often just now. Nothing was paid. Try again in a minute." });
+      await page.waitForTimeout(1000);
+      expect(opened).toEqual([]);
+      expect(mint.paid).toEqual([]);
+    }), 240_000);
+
   it("paid: a tick and the sum, long enough to read, and the window closes by itself", () =>
     run(async ({ first, heard }) => {
       const win = await first();
