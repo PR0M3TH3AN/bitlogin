@@ -228,11 +228,13 @@ const drawYes = (id, list) => {
   if (!sites.length || (!means(list) && !sites.some((s) => s.at > 0))) return;
   const saying = (text) => sayYes(id, text);
   $(`${id}-title`).textContent = words.line;
-  $(`${id}-small`).textContent = words.small;
+  // A yes to the first line goes on for what that one named: it is shown as it was, and what was added since is offered beside it.
+  const some = id === "agents" && sites.some((s) => s.on && s.starts === false);
+  $(`${id}-small`).textContent = some ? words.first : words.small;
   $(id).hidden = false;
   if (!list.read) saying("Your relays can't be read right now, so this may not be the latest.");
   $(`${id}-list`).replaceChildren(
-    ...sites.map(({ site, on, at }) => {
+    ...sites.map(({ site, on, at, starts }) => {
       const item = el("li");
       item.dataset.site = site;
       item.append(el("p", site, "connect-site"));
@@ -241,11 +243,11 @@ const drawYes = (id, list) => {
       press.type = "button";
       // Whether they read here that BitRelay goes on their empty list of file servers: only then does it.
       let told = false;
-      press.addEventListener("click", async () => {
+      const say = async (press, yes) => {
         press.disabled = true;
-        saying(on ? "Taking it back." : "Keeping this with your account.");
+        saying(yes ? "Keeping this with your account." : "Taking it back.");
         const next = await withAccount(async (session) => {
-          const kept = await session.siteYesSet(site, !on, what, told);
+          const kept = await session.siteYesSet(site, yes, what, told, words.version);
           return { kept, list: kept.ok ? await session.siteYesList().catch(() => null) : null };
         });
         press.disabled = false;
@@ -258,20 +260,28 @@ const drawYes = (id, list) => {
         if (!next.kept.ok) return saying("Your relays didn't take it, so nothing changed. Try again.");
         // As it was said just now, where the list couldn't be read again.
         const at = Math.floor(Date.now() / 1000);
-        drawYes(id, next.list?.read ? next.list : { ...list, read: true, [what === "files" ? "files" : "sites"]: sites.map((s) => (s.site === site ? { site, on: !on, at } : s)) });
+        drawYes(id, next.list?.read ? next.list : { ...list, read: true, [what === "files" ? "files" : "sites"]: sites.map((s) => (s.site === site ? { site, on: yes, at } : s)) });
         const few = next.kept.accepted < 2 && next.kept.of > 1;
         saying(
           few
-            ? on
-              ? "Taken back, but only one of your relays confirmed it. A device that can't reach that one may go on for now. Open this page again later, and BitLogin passes it on."
-              : "Allowed, but only one of your relays confirmed it. Another device may not see it yet. Open this page again later, and BitLogin passes it on."
-            : on
-              ? "Taken back. It stops on every device within five minutes."
-              : "Allowed. A device that is already signed in there can use it in a few seconds."
+            ? yes
+              ? "Allowed, but only one of your relays confirmed it. Another device may not see it yet. Open this page again later, and BitLogin passes it on."
+              : "Taken back, but only one of your relays confirmed it. A device that can't reach that one may go on for now. Open this page again later, and BitLogin passes it on."
+            : yes
+              ? "Allowed. A device that is already signed in there can use it in a few seconds."
+              : "Taken back. It stops on every device within five minutes."
         );
-      });
+      };
+      press.addEventListener("click", () => void say(press, !on));
       const row = el("div", "", "cta-row");
       row.append(press);
+      if (on && starts === false) {
+        item.append(el("p", words.notYet, "connect-small"));
+        const too = el("button", "Allow this too", "btn secondary");
+        too.type = "button";
+        too.addEventListener("click", () => void say(too, true));
+        row.append(too);
+      }
       item.append(row);
       return item;
     })

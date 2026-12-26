@@ -1068,7 +1068,7 @@ const askStanding = (what) => {
     const session = await prepare().catch(() => null);
     // Their relay list first, for a moment: the yes goes to their own relays too, where a headset reads.
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
-    const kept = await session?.siteYesSet(question.site, true, what, !$("confirm-server").hidden).catch(() => null);
+    const kept = await session?.siteYesSet(question.site, true, what, !$("confirm-server").hidden, words.version).catch(() => null);
     endWorker(session);
     if (kept?.ok) return void answered({ confirmed: true }, "Done. You can take it back in your sites list.");
     if (kept?.servers) return tellServers(kept.servers);

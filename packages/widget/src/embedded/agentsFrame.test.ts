@@ -25,7 +25,7 @@ vi.mock("../headless.js", () => ({
         if (name === "onAgentsChanged") return (on: () => void) => void (changed = on);
         if (name === "restoreSignerGrant") return async () => ({ pubkey: PERSON, until: Date.now() / 1000 + 86400, ...(guest ? { guest: true } : {}) });
         if (name === "beginHandoff") return async () => "d".repeat(64);
-        if (name === "agentsAllowed") return async () => (slowly ? slowly : allowed);
+        if (name === "agentsAllowed") return async (_fresh?: boolean, start?: boolean) => (slowly ? slowly : start ? starts : allowed);
         if (name === "agentsSessions") return async () => (allowed ? { asOf: 1, count: 0, computers: [] } : { refused: allowed === null ? "unread" : "not-allowed" });
         if (name === "agentsComment") return async (a: unknown) => (allowed ? (sent.push(a), { id: COMMENT, step: "sent" }) : { refused: "not-allowed" });
         if (name === "agentsComments") return async () => ({ comments: [{ id: COMMENT, step: "given" }] });
@@ -34,6 +34,8 @@ vi.mock("../headless.js", () => ({
     })
 }));
 
+/** Whether that yes covers starting new chats. */
+let starts: boolean | null = false;
 /** The account's record, where a relay is slow with it. */
 let slowly: Promise<boolean | null> | null = null;
 let heard: Record<string, unknown>[];
@@ -71,6 +73,7 @@ const start = async (at = FORGE) => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   allowed = false;
+  starts = false;
   guest = false;
   sent = [];
   changed = null;
@@ -114,6 +117,32 @@ describe("a world asking for the person's agents", () => {
     }
     // Allowed already: no window, no question.
     expect((await ask({ t: "agentsAllow" })).answer).toMatchObject({ t: "agents-allowed" });
+  });
+
+  it("with a yes to comments alone, only the press that starts a new chat asks, and a no there leaves comments as they are", async () => {
+    allowed = true;
+    await start();
+    expect((await ask({ t: "agentsAllow" })).answer).toMatchObject({ t: "agents-allowed" });
+    expect((await ask({ t: "agentsSend", to: "e".repeat(32), comment: {} })).answer).toMatchObject({ t: "agents-sent" });
+    for (const yes of [false, true]) {
+      const { id, answer } = await ask({ t: "agentsAllow", start: true });
+      expect(answer).toMatchObject({ t: "asking" });
+      await fromWindow({ t: "hello" });
+      expect(readHandoffMessage(toWindow.filter((m) => m.t === "frame").at(-1)!)).toMatchObject({ world: FORGE, ask: { what: "agents" } });
+      starts = yes;
+      await fromWindow({ t: "answer", world: FORGE, ...(yes ? { confirmed: true } : { declined: true }) });
+      expect(last(id)).toMatchObject(yes ? { t: "agents-allowed" } : { t: "refused", why: "declined" });
+      expect((await ask({ t: "agentsAllow" })).answer).toMatchObject({ t: "agents-allowed" });
+    }
+    expect((await ask({ t: "agentsAllow", start: true })).answer).toMatchObject({ t: "agents-allowed" });
+    // A window's word alone isn't enough here either: the yes for comments doesn't answer for this.
+    starts = false;
+    const { id } = await ask({ t: "agentsAllow", start: true });
+    if (last(id)?.t === "asking") {
+      await fromWindow({ t: "hello" });
+      await fromWindow({ t: "answer", world: FORGE, confirmed: true });
+    }
+    expect(last(id)).toMatchObject({ t: "refused" });
   });
 
   it("puts the question within a second where a relay is slow, and a yes found late answers it, unless a window has it", async () => {

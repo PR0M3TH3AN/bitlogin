@@ -662,7 +662,7 @@ export interface Nip46NostrconnectAwaitResult {
  * the middle of a still-pending connect call.
  */
 /** Why nothing was done for a world's comment. "unread": what it needs couldn't be read now, which is never a no. */
-export type AgentsRefusal = SendRefusal | "not-allowed" | "slow";
+export type AgentsRefusal = SendRefusal;
 
 /** Why nothing was done with a site's own worlds. No word: a plain no. */
 export interface OwnRefused {
@@ -925,7 +925,7 @@ export type WorkerActionMap = {
   agentsComment: [{ to: string; comment: unknown; points?: number; build?: unknown }, CommentState | { refused: AgentsRefusal }];
   agentsComments: [{ ids: string[] }, { comments: CommentState[] } | { refused: AgentsRefusal }];
   /** Whether that yes stands. `fresh`: relays are asked now. */
-  agentsAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
+  agentsAllowed: [{ fresh?: boolean; /** To start new chats too. */ start?: boolean }, { allowed: boolean | null }];
   /** A site's own worlds in the person's files (docs/own-files.md): the same, for a yes of its own. */
   ownAllowed: [{ fresh?: boolean }, { allowed: boolean | null }];
   /** `put`: a name for this call, given back with each step. */
@@ -936,8 +936,8 @@ export type WorkerActionMap = {
   ownName: [{ file: string; name: string }, { done: true } | OwnRefused];
   ownRemove: [{ file: string }, { done: true } | OwnRefused];
   /** BitLogin's own page only: the sites that can hold that yes and what was said of each, and saying it. */
-  siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; /** The same for a folder of its own in their files. */ files: { site: string; on: boolean; at: number }[] }];
-  siteYesSet: [{ site: string; on: boolean; /** What for. Left out: comments to their agents. */ what?: "agents" | "files"; /** The person read that BitRelay goes on their empty list of file servers with this. */ bitrelay?: boolean }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true; /** Why a folder wasn't allowed: they have no file server and weren't told of BitRelay, or their list couldn't be read. */ servers?: "none" | "unread" }];
+  siteYesList: [{ /** Only what this browser knows from before, with no relay asked. */ kept?: true }, { read: boolean; /** Whether the person has a computer for agents on their list; null where that couldn't be read. */ computers: boolean | null; sites: { site: string; on: boolean; at: number; /** Whether that yes covers starting new chats; only where the site can. */ starts?: boolean }[]; /** The same for a folder of its own in their files. */ files: { site: string; on: boolean; at: number }[] }];
+  siteYesSet: [{ site: string; on: boolean; /** What for. Left out: comments to their agents. */ what?: "agents" | "files"; /** The person read that BitRelay goes on their empty list of file servers with this. */ bitrelay?: boolean; /** The number of the line the page showed: left out, the first. */ words?: number }, { ok: boolean; accepted: number; of: number; /** Not known: a relay gave no answer. */ unsure?: true; /** Why a folder wasn't allowed: they have no file server and weren't told of BitRelay, or their list couldn't be read. */ servers?: "none" | "unread" }];
   sessionsRelayLoad: [Record<string, never>, SessionsRelaySetting];
   sessionsRelaySave: [{ relay?: string; on?: boolean }, SessionsRelaySetting & { saved: boolean }];
   driveLoad: [Record<string, never>, DriveState];

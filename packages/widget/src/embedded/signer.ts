@@ -76,7 +76,7 @@ import {
   DRIVE_HASHES_MOST
 } from "./policy.js";
 import { WORLD_MORE, type WorldMore } from "./follows.js";
-import { mayCommentToAgents } from "./agents.js";
+import { mayCommentToAgents, mayStartAgents } from "./agents.js";
 import type { AgentsRefusal } from "../worker/protocol.js";
 import { mayHaveOwnFolder } from "./ownFolder.js";
 import { createOwnFrame, OWN_FILES } from "./ownFrame.js";
@@ -183,7 +183,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
    * it and shows none of it. BitLogin's panel or window shows it, and brings back the answer.
    */
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
-  let pending: { id: string; ask: Asked; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
+  let pending: { id: string; ask: Asked; /** `agents`: for starting new chats too. */ start?: true; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
   const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), files: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
@@ -1126,9 +1126,11 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const no = (why: AgentsRefusal) => say({ t: "refused", id, why });
       try {
         if (ask.t === "agentsAllow") {
+          const start = ask.start === true;
+          if (start && !mayStartAgents(site)) return refuse();
           // A browser lets one press open a window for only a few seconds, so a slow relay isn't waited for: the
           // question stands meanwhile, and a yes found late answers it, where no window has taken it up yet.
-          const reading = headless.agentsAllowed(true).catch(() => null);
+          const reading = headless.agentsAllowed(true, start).catch(() => null);
           const may = await Promise.race([reading, new Promise<null>((soon) => setTimeout(() => soon(null), YES_WAIT_MS))]);
           if (may) return say({ t: "agents-allowed", id });
           // Asked on BitLogin's own page, never on a card the world draws.
@@ -1136,7 +1138,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
           const heldUp = await stands();
           if (heldUp) return isOpen(id, heldUp);
           dropPending();
-          pending = { id, ask: { what: "agents" }, at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
+          pending = { id, ask: { what: "agents" }, ...(start ? { start: true as const } : {}), at: Date.now(), timer: setTimeout(() => timeUp(id), ASK_WAIT_MS) };
           say({ t: "asking", id });
           const late = await reading;
           if (!late || pending?.id !== id || pending.shownAs !== undefined) return;
@@ -1438,7 +1440,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
         return back({ t: "done", nonce: msg.nonce, ok: ok || !msg.confirmed });
       }
       // BitLogin's page kept the yes with the account: read there again, and never taken from the page's word.
-      if (was.ask.what === "agents" && msg.confirmed && headless && (await headless.agentsAllowed(true).catch(() => null))) reply = { t: "agents-allowed", id: was.id };
+      if (was.ask.what === "agents" && msg.confirmed && headless && (await headless.agentsAllowed(true, was.start === true).catch(() => null))) reply = { t: "agents-allowed", id: was.id };
       if (was.ask.what === "sign" && msg.event) {
         // BitLogin's own page signed it, with the person's say. It is passed on only if it is exactly what was
         // put to them: signed by the account this site is signed in as, the same kind, words and tags, and now.

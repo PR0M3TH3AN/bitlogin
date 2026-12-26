@@ -14,14 +14,27 @@ signed in, not a guest.
 
 | Ask | Answer |
 | --- | --- |
-| `{ t: "agents", id }` | `{ t: "agents", id, asOf, count, computers: [{ name, heard, sessions: [{ id, name, kind, state, lastUsed, builds? }] }] }` |
-| `{ t: "agentsAllow", id }` | `{ t: "agents-allowed", id }`, or `{ t: "asking", id }` first, within about a second, then BitLogin's window. `agents-allowed` can still follow `asking` where the account's yes was read late and no window was open yet |
-| `{ t: "agentsSend", id, to, comment, points?, build? }` | `{ t: "agents-sent", id, comment: { id, step, again?, build? } }` |
-| `{ t: "agentsComments", id, ids }` (at most 20) | `{ t: "agents-comments", id, comments: [{ id, step, again?, build? }] }` |
+| `{ t: "agents", id }` | `{ t: "agents", id, asOf, count, computers: [{ name, heard, starts?, sessions: [{ id, name, kind, state, lastUsed, builds?, buildsIn? }] }] }` |
+| `{ t: "agentsAllow", id, start? }` | `{ t: "agents-allowed", id }`, or `{ t: "asking", id }` first, within about a second, then BitLogin's window. `agents-allowed` can still follow `asking` where the account's yes was read late and no window was open yet |
+| `{ t: "agentsSend", id, to, comment, points?, build? }` | `{ t: "agents-sent", id, comment: { id, step, why?, again?, build?, session? } }` |
+| `{ t: "agentsComments", id, ids }` (at most 20) | `{ t: "agents-comments", id, comments: [{ id, step, why?, again?, build?, session? }] }` |
 
 `{ t: "agents-changed" }` comes by itself when the list or a comment's step has changed. It says nothing else: ask again.
 
+`why` comes only with `limited`: `"building"` where two new chats are at work on that computer already, `"many"` where too much came lately,
+`"seat"` where an earlier leave to build for the same comment is still good.
+Without it the reason isn't known.
+
 - `id` of a session is a handle made for that site. It is the same each time there, and different at any other site.
+- `starts` is there where that computer can start a new chat for this site: `[{ id, kind: "claude", ask? }]`. Its `id` goes into `to` like a session's.
+  - `ask: true`: the person allowed comments, and not this yet. The press that starts a chat then sends `agentsAllow` with `start: true` first and
+    opens BitLogin's window; without it the comment is refused with `not-allowed`. Never at a comment to a session: that yes stands.
+  - Only for a world on `AGENT_START_SITES`, a list of its own. The chat it starts can build in that world and has no other tools.
+  - It starts now or not at all: the comment goes only to a computer that answered within the last minute, else the step is
+    `unreached`; ten minutes later it is `late`. `build` can go with this very first comment.
+  - One comment starts one chat, however often it is pressed. Two a minute and 10 an hour (`slow`), besides the limits below.
+  - Once the chat stands in the list, `agentsComments` gives its handle as `session`, and further comments go to it as to any other.
+- `buildsIn` is the world that session was started to build in, `{ site, name, id?, address? }`. It is told only to that very site.
 - `builds` is `"yes"` or `"no"` where the computer can tell whether that session has the tools to build in a world, and absent where it can't. It is told only to a
   world on `AGENT_BUILD_SITES`, the list `build` below is held to as well.
 - `agents` answers at once with what is known, then `agents-changed` follows as computers answer.
@@ -62,8 +75,15 @@ The phone and Sites you allowed show it only to a person who has a computer for 
 something on it before. The phone waits a second at most to learn that, and then goes on without it; three seconds where
 it knows from before that it does.
 
-In a headset, where no window can open, a world doesn't send `agentsAllow`: `agents`, refused with `not-allowed`, is
+In a headset's own browser, where no window can open over a world, a world doesn't send `agentsAllow`: `agents`, refused with `not-allowed`, is
 enough, and the world says "Allow this on your phone, under Sites you allowed." Asked again, `agents` finds the yes
 within seconds.
 
-It covers a comment and what the person lets go with it, and nothing else: the verb is fixed in the worker.
+It covers a comment, what the person lets go with it, and a new chat begun with one: nothing else, as the verb is fixed in
+the worker. The line says so: "It can also start a new chat with an agent, which uses your allowance."
+
+**A yes is for the line it was given to.** It is kept with that line's number (`words`; left out for the first). One given
+to the first line, before that last sentence, goes on for comments and building, and nobody is asked again for those. It
+starts no new chat: that is asked at the press that starts one. After that there is one yes, for all of it. "Not now"
+there changes nothing, and taking it back ends both. Sites you allowed says which of the two it is, and offers the rest
+with "Allow this too".

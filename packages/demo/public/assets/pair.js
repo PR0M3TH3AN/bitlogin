@@ -476,7 +476,7 @@ const answer = async (asFamily) => {
     }
     const { device, deviceKey, account } = sent;
     // Kept with the account, beside the sign-in and never in its way: said at the end only where it didn't work.
-    const agents = agentsShown ? worker.siteYesSet(offer.site, true).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
+    const agents = agentsShown ? worker.siteYesSet(offer.site, true, "agents", false, AGENTS_WORDS.version).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
     // After it, never beside it: both are in the one record, and each writes it whole.
     const folder = folderShown ? agents.then(() => worker.siteYesSet(offer.site, true, "files", folderBitrelay)).catch(() => ({ unsure: true })) : Promise.resolve({ ok: true });
     const agentsNote = async () => {

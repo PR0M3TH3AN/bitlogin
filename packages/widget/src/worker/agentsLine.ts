@@ -9,8 +9,8 @@ import type { NostrEvent, NostrFilter, PublishResult } from "@bitlogin/core/nost
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import type { MessageKey } from "../embedded/messages.js";
 import {
-  AGENTS_LABEL, AGENTS_LIMITS, AGENTS_WRAP_KIND, BUILD_LIMITS, COMMENT_ID, commentCommand, commentFrom, forWorld, isAgentsWrap, listCommand, mayLetAgentsBuild, NOT_GONE, openAnswer, readBuild, readCommentStep, readComputerState, sealCommand,
-  type AgentMessage, type CommentStep, type Computer, type ComputerState, type SessionsForWorld
+  AGENTS_LABEL, AGENTS_LIMITS, AGENTS_WRAP_KIND, BUILD_LIMITS, COMMENT_ID, commentCommand, commentFrom, forWorld, isAgentsWrap, listCommand, mayLetAgentsBuild, NOT_GONE, openAnswer, readBuild, readCommentStep, readComputerState, sealCommand, startName,
+  type AgentMessage, type CommentStep, type Computer, type ComputerState, type LimitedWhy, type SessionsForWorld, type StartKind
 } from "../embedded/agents.js";
 
 /** A connection to one relay that signs in as the person where it is asked to, and asks again once it has. */
@@ -31,6 +31,11 @@ export interface AgentsLineDeps {
   /** BitLogin's own name for a session, the same each time for one site, and no use to another. */
   handle: (site: string, computer: string, session: string) => string;
   store: KeyValueStore;
+  /**
+   * Which sites may start new chats; whether the person allowed it, by what is known (`known`) or read again; and one more, counted where it may.
+   * Without it no site is told of new chats, and none can start one.
+   */
+  start?: { may: (site: string) => boolean; allowed: (site: string, known?: boolean) => Promise<boolean | null>; take: (site: string) => Promise<boolean> };
   /** Something a world was told has changed. */
   changed?: () => void;
   /** The line is closed: keys it was given can be wiped. */
@@ -53,14 +58,22 @@ interface SentComment {
   heard?: number;
   /** Only where the site gave an invitation to build: whether it went along, then whether its computer could use it. Never the invitation itself. */
   build?: boolean;
+  /** The chat it started, by its computer's id. A site is told its handle. */
+  session?: string;
+  /** Only with `limited`. */
+  why?: LimitedWhy;
 }
 export interface CommentState {
   id: string;
   step: CommentStep;
   again?: true;
   build?: boolean;
+  /** The handle of the chat it started, once that stands in the list. */
+  session?: string;
+  /** Only with `limited`, and only where its computer gave a reason known here. */
+  why?: LimitedWhy;
 }
-export type SendRefusal = "unreadable" | "build" | "no-session" | "unread";
+export type SendRefusal = "unreadable" | "slow" | "build" | "no-session" | "unread" | "not-allowed";
 
 const SENT_PREFIX = "bitlogin:agent-comments:v1:";
 const SENT_MOST = 60;
@@ -91,6 +104,8 @@ export class AgentsLine {
   private readonly reading = new Map<string, Promise<Map<string, SentComment>>>();
   private turn: Promise<unknown> = Promise.resolve();
   private idle: ReturnType<typeof setTimeout> | null = null;
+  /** A computer to be asked for its list as soon as it may be asked again. */
+  private readonly soon = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
 
   constructor(private readonly deps: AgentsLineDeps) {}
@@ -108,6 +123,8 @@ export class AgentsLine {
   private letGo(): void {
     for (const c of this.connections.values()) c.close();
     this.connections.clear();
+    for (const timer of this.soon.values()) clearTimeout(timer);
+    this.soon.clear();
     this.asked.clear();
   }
 
@@ -197,9 +214,20 @@ export class AgentsLine {
         // About the invitation only its computer knows; where nothing went, that didn't either.
         const build = one.build === undefined ? undefined : NOT_GONE.includes(step) ? false : "build" in said ? said.build : undefined;
         // Times are whole seconds: said in the same one, waiting came first, and what a session has stays.
-        if (one.step === step || (at === one.heard && (step === "waiting" || one.step === "given"))) continue;
+        // The same word again can bring the new chat's id, which the first didn't have yet.
+        if (!one.session && "session" in said && said.session) {
+          one.session = said.session;
+          const at = this.computers.find((c) => c.pubkey === from);
+          if (at && !this.startedBy(site, one)) this.askSoon(at);
+          await this.keep(site, kept);
+          this.deps.changed?.();
+        }
+        const why = "why" in said ? said.why : undefined;
+        if ((one.step === step && one.why === why) || (at === one.heard && (step === "waiting" || one.step === "given"))) continue;
         one.heard = at;
         one.step = step;
+        if (why) one.why = why;
+        else delete one.why;
         if ("again" in said && said.again) one.again = true;
         if (build !== undefined) one.build = build;
         await this.keep(site, kept);
@@ -269,6 +297,14 @@ export class AgentsLine {
     if (message) void this.send(computer, message, AGENTS_LIMITS.askSec, false).catch(() => {});
   }
 
+  /** Asked for its list now, or as soon as that isn't too often: its answer is what a site is waiting for. */
+  private askSoon(computer: Computer): void {
+    if (this.closed || this.soon.has(computer.pubkey)) return;
+    const wait = (this.asked.get(computer.pubkey)?.at ?? 0) + ASK_AGAIN_SEC - this.now();
+    if (wait <= 0) return this.ask(computer);
+    this.soon.set(computer.pubkey, setTimeout(() => (this.soon.delete(computer.pubkey), this.ask(computer)), Math.min(wait, ASK_AGAIN_SEC) * 1000 + 50));
+  }
+
   /** The person's computers and their sessions: as fresh as they answer within a moment, else as they last were. Null where the list couldn't be read. */
   async sessions(site: string): Promise<SessionsForWorld | null> {
     // First what was sent from here: the line, once open, hears what became of it.
@@ -279,7 +315,8 @@ export class AgentsLine {
     // A clock some seconds behind ours still counts as an answer to this asking.
     const fresh = () => this.computers.every((c) => (this.states.get(c.pubkey)?.at ?? 0) >= from - ASK_AGAIN_SEC);
     await this.until(fresh);
-    return this.closed ? null : forWorld(this.computers, this.states, (c, s) => this.deps.handle(site, c, s), this.now(), mayLetAgentsBuild(site));
+    const starting = !this.mayStart(site) ? "" : (await this.deps.start!.allowed(site, true)) ? "allowed" : "ask";
+    return this.closed ? null : forWorld(this.computers, this.states, (c, s) => this.deps.handle(site, c, s), this.now(), mayLetAgentsBuild(site) ? site : "", starting);
   }
 
   /** Wait for computers' answers until it is so, a moment at most. */
@@ -306,9 +343,12 @@ export class AgentsLine {
     return !this.closed && there();
   }
 
-  /** The session a handle names, among those known; asked for where none are known yet (a page just loaded). */
-  private async find(site: string, handle: string): Promise<{ computer: Computer; session: string } | null> {
+  private mayStart = (site: string): boolean => mayLetAgentsBuild(site) && (this.deps.start?.may(site) ?? false);
+
+  /** The session or new chat a handle names, among those known; asked for where none are known yet (a page just loaded). */
+  private async find(site: string, handle: string): Promise<{ computer: Computer; session: string | { start: StartKind } } | null> {
     const look = () => {
+      if (this.mayStart(site)) for (const computer of this.computers) for (const start of this.states.get(computer.pubkey)?.starts ?? []) if (this.deps.handle(site, computer.pubkey, startName(start)) === handle) return { computer, session: { start } };
       for (const computer of this.computers) for (const s of this.states.get(computer.pubkey)?.sessions ?? []) if (this.deps.handle(site, computer.pubkey, s.id) === handle) return { computer, session: s.id };
       return null;
     };
@@ -329,7 +369,7 @@ export class AgentsLine {
     const build = o.build === undefined ? null : readBuild(o.build, this.now());
     if (o.build !== undefined && (!build || !mayLetAgentsBuild(site))) return { refused: "build" };
     // Pressed again where nothing goes now: this invitation is with it only if one went along before.
-    const stands = (was: SentComment): CommentState => ({ ...this.tell(was), ...(build ? { build: was.build === true } : {}) });
+    const stands = (was: SentComment): CommentState => ({ ...this.tell(site, was), ...(build ? { build: was.build === true } : {}) });
     const kept = await this.sentFrom(site);
     if (!(await this.ready())) return { refused: "unread" };
     const before = kept.get(comment.id);
@@ -338,9 +378,17 @@ export class AgentsLine {
     const to = await this.find(site, o.to);
     if (!to) return { refused: "no-session" };
     const stays = (was: SentComment): boolean => !mayGo(was) || (was.step === "sent" && was.computer !== to.computer.pubkey);
-    const along = !!build && (await this.isThere(to.computer));
+    const starting = typeof to.session !== "string";
+    // A yes to comments alone starts nothing: the person is asked first, at a press.
+    const allowed = starting ? await this.deps.start!.allowed(site) : true;
+    if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
+    const there = (build || starting) && (await this.isThere(to.computer));
+    const along = !!build && there;
     // Its time may have ended while its computer was asked.
     if (build && !readBuild(build, this.now())) return { refused: "build" };
+    // A new chat starts now or not at all: nothing is sent to a computer that isn't there. What was sent before stays as it stands.
+    if (starting && !there) return before?.step === "sent" ? stands(before) : { id: comment.id, step: "unreached", ...(build ? { build: false } : {}) };
+    if (starting && !(await this.deps.start?.take(site))) return { refused: "slow" };
     const message = commentCommand({
       from: this.deps.key.getPublicKey(), to: to.computer.pubkey, session: to.session, site, comment, ...(o.points !== undefined ? { points: o.points } : {}), ...(build && along ? { build } : {}), nonce: hex(this.deps.random(16)), nowSeconds: this.now()
     });
@@ -359,17 +407,20 @@ export class AgentsLine {
       return null;
     });
     if (again) return stands(again);
-    const went = await this.send(to.computer, message, AGENTS_LIMITS.commentSec, true).catch(() => false);
+    const went = await this.send(to.computer, message, starting ? AGENTS_LIMITS.startSec : AGENTS_LIMITS.commentSec, true).catch(() => false);
     // Its computer may have answered already: only what still stands as sent is said to have gone nowhere.
     if (!went && !maybeThere && one.step === "sent") {
       one.step = "unreached";
       if (one.build) one.build = false;
       await this.inTurn(() => this.keep(site, kept));
     }
-    return this.tell(one);
+    return this.tell(site, one);
   }
 
-  private tell = (one: SentComment): CommentState => ({ id: one.id, step: one.step, ...(one.again ? { again: true as const } : {}), ...(one.build !== undefined ? { build: one.build } : {}) });
+  /** The new chat's handle is told once it can be sent to. */
+  private startedBy = (site: string, one: SentComment): string => (one.session && this.states.get(one.computer)?.sessions.some((s) => s.id === one.session) ? this.deps.handle(site, one.computer, one.session) : "");
+
+  private tell = (site: string, one: SentComment): CommentState => ({ id: one.id, step: one.step, ...(one.why ? { why: one.why } : {}), ...(one.again ? { again: true as const } : {}), ...(one.build !== undefined ? { build: one.build } : {}), ...(this.startedBy(site, one) ? { session: this.startedBy(site, one) } : {}) });
 
   /** Where comments stand, among those this site sent from this browser. Another site's, or an unknown one, isn't in it. */
   async comments(site: string, ids: readonly string[]): Promise<CommentState[]> {
@@ -377,6 +428,9 @@ export class AgentsLine {
     const mine = ids.slice(0, AGENTS_LIMITS.asked).flatMap((id) => kept.get(id) ?? []);
     // Their computers' answers are heard on the line: opened again where a page was loaded since.
     if (mine.some((one) => one.step === "sent" || one.step === "waiting")) await this.ready();
-    return mine.map(this.tell);
+    // A chat that was started is told of once its computer lists it: asked for that here, without waiting.
+    const unlisted = new Set(mine.flatMap((one) => (one.session && !this.startedBy(site, one) ? [one.computer] : [])));
+    if (unlisted.size && (await this.ready())) for (const c of this.computers) if (unlisted.has(c.pubkey)) this.askSoon(c);
+    return mine.map((one) => this.tell(site, one));
   }
 }
