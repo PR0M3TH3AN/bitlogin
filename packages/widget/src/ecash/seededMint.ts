@@ -17,6 +17,8 @@ import type { BlindedAt, FoundAt, KeysetGiven, ReservedOutput, SeededOutput } fr
 
 /** The worker's seed actions, as the page has them (headless.ts): none hands out what unblinds a counter it names. */
 export interface SeedWorker {
+  /** The same, for this account alone: refused where another is signed in. Absent: whoever is signed in. */
+  as?(of: string): SeedWorker;
   /** This browser's lane for a keyset, or null. */
   lane(keysetId: string): Promise<LaneState | null>;
   /** Take a lane the mint shows as empty, where this browser has none; the lane kept is returned. */

@@ -886,9 +886,61 @@ describe("the ecash wallet at a mint (docs/ecash.md)", () => {
       expect((await openedAfter(store, 3600)).balance()).toBe(1000);
     });
 
-    it("a paid invoice is claimed even where it can't be written down first, and says when it begins and ends", async () => {
+    // Decided 2026-12-25: nothing is asked of a mint before it is written down.
+    it("a paid invoice that can't be written down first waits at the mint, and is claimed once it can be", async () => {
       const { store } = await funded(100);
-      const wallet = createEcashWallet({ ...store, begun: (change) => (change.add ? Promise.reject(new Error("full")) : store.begun!(change)) });
+      let room = false;
+      const wallet = createEcashWallet({ ...store, begun: (change) => (change.add && !room ? Promise.reject(new Error("full")) : store.begun!(change)) });
+      await wallet.open();
+      const funding = await wallet.fund(mint.url, 30);
+      mint.payFunding(funding.quote);
+      const asked = mint.requests.length;
+      await expect(wallet.claim(funding)).rejects.toThrow("waiting at the mint");
+      expect(mint.requests.slice(asked).filter((r) => r.startsWith("POST /v1/mint/bolt11"))).toEqual([]);
+      expect(wallet.balance()).toBe(100);
+      // The invoice is still written down as open.
+      expect((await store.funding!({})).map((one) => one.quote)).toContain(funding.quote);
+      room = true;
+      expect(await wallet.claim(funding)).toBe(true);
+      expect((await openedAfter(store, 3600)).balance()).toBe(130);
+    });
+
+    it.each([true, false])("sats being added go to the account they were asked for, or to none, with a note: %s", async (noted) => {
+      const first = await funded(100);
+      const second = storeFor(new NostrSigner(generatePrivateKey())).store;
+      let signedIn = first.store;
+      // Signed out by clearing where there is no note: the one case that goes on without it.
+      const page: EcashStore = {
+        load: () => signedIn.load(),
+        setMints: (mints) => signedIn.setMints(mints),
+        roll: (roll) => signedIn.roll(roll),
+        begun: (change) => (noted || !change.add ? signedIn.begun!(change) : Promise.reject(new Error("signed out"))),
+        funding: (change) => signedIn.funding!(change),
+        canKeep: async () => (noted ? true : "cleared")
+      };
+      const wallet = createEcashWallet(page);
+      await wallet.open();
+      const funding = await wallet.fund(mint.url, 30);
+      mint.payFunding(funding.quote);
+      const reached = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const answer = await reached(input, init);
+        if (new URL(String(input instanceof Request ? input.url : input)).pathname === "/v1/mint/bolt11") signedIn = second;
+        return answer;
+      }) as typeof fetch;
+      try {
+        await expect(wallet.claim(funding)).rejects.toThrow();
+      } finally {
+        globalThis.fetch = reached;
+      }
+      expect(signedIn).toBe(second);
+      expect((await second.load()).tokens).toEqual([]);
+      if (noted) expect((await openedAfter(first.store, 3600)).balance()).toBe(130);
+    });
+
+    it("signed out by clearing, a paid invoice is claimed without a note, and says when it begins and ends", async () => {
+      const { store } = await funded(100);
+      const wallet = createEcashWallet({ ...store, canKeep: async () => "cleared", begun: (change) => (change.add ? Promise.reject(new Error("full")) : store.begun!(change)) });
       await wallet.open();
       const funding = await wallet.fund(mint.url, 30);
       const said: string[] = [];

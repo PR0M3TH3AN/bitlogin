@@ -223,6 +223,75 @@ describe("the wallet adds by the seed only at a mint that passed the trial", { t
     expect(other.balance()).toBe(25);
   });
 
+  describe("sats asked for by one account, with another signed in when they are taken", () => {
+    /** One page, whose worker answers for whoever is signed in; a seeded mint, and an invoice of the first account's, paid. */
+    const paidThenAnother = async (may: "cleared" | "other") => {
+      const mint = await mintWith();
+      const [first, second] = [account(), account()];
+      for (const one of [first, second]) {
+        const wallet = createEcashWallet(one.store, LOCKS);
+        await wallet.open();
+        await wallet.addMint(mint.url);
+        await add(wallet, mint, 4);
+        expect(await wallet.tryMint(mint.url)).toMatchObject({ outcome: "passed" });
+      }
+      const mine = (await first.store.load()).of!;
+      let signedIn = first.store;
+      const asked: unknown[] = [];
+      const kept: unknown[] = [];
+      const other = () => Object.assign(new Error("Another account is signed in now, so nothing was changed."), { code: "other-account" });
+      const page: EcashStore = {
+        load: () => signedIn.load(),
+        setMints: (m) => signedIn.setMints(m),
+        funding: (change) => signedIn.funding!(change),
+        begun: (change) => (change.of !== undefined && signedIn !== first.store ? Promise.reject(other()) : signedIn.begun!(change)),
+        // Within the hour after clearing, the worker still keeps for the first account, whoever is signed in.
+        roll: (roll) => (may === "cleared" && roll.of === mine ? (kept.push(roll), first.store.roll(roll)) : signedIn.roll(roll)),
+        canKeep: async (of) => (asked.push(of), signedIn === first.store ? true : may),
+        seed: { ...first.store.seed!, as: (of) => (signedIn === first.store ? first.store.seed! : of === mine ? (new Proxy({}, { get: () => () => Promise.reject(other()) }) as NonNullable<EcashStore["seed"]>) : second.store.seed!) }
+      };
+      const wallet = createEcashWallet(page, LOCKS);
+      await wallet.open();
+      expect(await wallet.seededMint(mint.url)).toBe(true);
+      const funding = await wallet.fund(mint.url, 32);
+      mint.payFunding(funding.quote);
+      return { mint, first, second, mine, asked, kept, wallet, funding, page, change: () => void (signedIn = second.store) };
+    };
+    const has = async (one: ReturnType<typeof account>) => (await one.store.load()).tokens.flatMap((t) => t.proofs).reduce((n, p) => n + p.amount, 0);
+
+    it("cleared within the hour: kept for the account that asked, and no seed is used", async () => {
+      const on = await paidThenAnother("cleared");
+      const seeds = [await restorable(on.mint, on.first.seed), await restorable(on.mint, on.second.seed)];
+      on.change();
+      expect(await on.wallet.claim(on.funding)).toBe(true);
+      expect(new Set(on.asked)).toEqual(new Set([on.mine]));
+      expect([await has(on.first), await has(on.second)]).toEqual([36, 4]);
+      expect([await restorable(on.mint, on.first.seed), await restorable(on.mint, on.second.seed)]).toEqual(seeds);
+    });
+
+    it("otherwise: the mint isn't asked, it is said, and it is claimed once that account is back", async () => {
+      const on = await paidThenAnother("other");
+      on.change();
+      const signed = on.mint.signedCount();
+      await expect(on.wallet.claim(on.funding)).rejects.toMatchObject({ code: "signed-out", message: expect.stringMatching(/^Another account is signed in here now, so nothing was added/u) });
+      expect(on.mint.signedCount()).toBe(signed);
+      expect([await has(on.first), await has(on.second)]).toEqual([4, 4]);
+      const back = createEcashWallet(on.first.store, LOCKS);
+      await back.open();
+      await back.collect();
+      expect([await has(on.first), await has(on.second)]).toEqual([36, 4]);
+    });
+
+    it("signed in between the look and the seed: that account's seed isn't used", async () => {
+      const on = await paidThenAnother("other");
+      const signed = on.mint.signedCount();
+      // `begins` runs after the look, and before anything is asked of the seed or the mint.
+      await expect(on.wallet.claim(on.funding, undefined, async () => (on.change(), () => {}))).rejects.toMatchObject({ code: "signed-out" });
+      expect(on.mint.signedCount()).toBe(signed);
+      expect(await has(on.second)).toBe(4);
+    });
+  });
+
   it("fails a mint that signs again, at the cost of exactly one sat, and goes on adding as before", async () => {
     const mint = await mintWith({ signsAgain: true });
     const { store, seed, lanesUsed } = account();
