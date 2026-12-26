@@ -1460,6 +1460,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       if (was.ask.what === "files") {
         // The site learns it from its state, as it would where the yes was given on the phone.
         const ok = msg.confirmed === true && (await own.again());
+        // Their own "Not now" is said first, under the question's id: else the site can't tell a no from nobody answering.
+        if (msg.declined) say(reply);
         say(state());
         return back({ t: "done", nonce: msg.nonce, ok: ok || !msg.confirmed });
       }

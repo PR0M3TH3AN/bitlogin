@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readHandoffMessage, readSignerRequest } from "./policy.js";
+import { ASK_WAIT_MS, readHandoffMessage, readSignerRequest } from "./policy.js";
 
 /**
  * A site's own worlds in the person's files, as its page asks for them (ownFrame.ts, signer.ts), with the real frame code,
@@ -288,14 +288,39 @@ describe("the question for a folder", () => {
     expect(frame.own).toBeUndefined();
   });
 
+  it("ended with no answer of theirs, the site hears its state and no refusal of theirs", async () => {
+    await start();
+    for (const answer of [{}, { ended: "failed" }]) {
+      await ask({ t: "want", more: ["own-files"] });
+      expect(await hello()).toMatchObject({ ask: { what: "files" } });
+      await fromWindow({ t: "answer", world: FORGE, ...answer });
+      expect(heard.at(-1)).toMatchObject({ t: "state" });
+    }
+    expect(JSON.stringify(heard)).not.toContain("declined");
+  });
+
+  it("nobody answers in time: said without a reason, as for a closed window, and never as their no", async () => {
+    await start();
+    const { id } = await ask({ t: "want", more: ["own-files"] });
+    await hello();
+    await vi.advanceTimersByTimeAsync(ASK_WAIT_MS + 1000);
+    const said = heard.filter((m) => m.id === id && m.t === "refused");
+    expect(said).toHaveLength(1);
+    expect(said[0]).not.toHaveProperty("why");
+  });
+
   it("answered no, nothing changes, and it can be asked again from a press", async () => {
     await start();
-    await ask({ t: "want", more: ["own-files"] });
+    const { id } = await ask({ t: "want", more: ["own-files"] });
     await hello();
     await fromWindow({ t: "answer", world: FORGE, declined: true });
     expect(states().at(-1)!.more).toBeUndefined();
+    // Said as their no, under the question's own id, and before the state.
+    expect(heard.slice(-2)).toMatchObject([{ t: "refused", id, why: "declined" }, { t: "state" }]);
+    // Nothing of it is remembered here: the site may ask again, and the no was said once.
     await ask({ t: "want", more: ["own-files"] });
     expect(await hello()).toMatchObject({ ask: { what: "files" } });
+    expect(heard.filter((m) => m.why === "declined")).toHaveLength(1);
   });
 
   it("goes with the first Allow for a guest, and leaves the family's ask and the others as they were", async () => {

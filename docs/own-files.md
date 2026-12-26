@@ -19,6 +19,8 @@ The list is `OWN_FOLDER_SITES`: exact addresses. Another address, or other words
   BitLogin's window or on the phone, and its Allow gives both. Asked for later, from a press, BitLogin's window asks it alone.
 - It is kept sealed with the account, for that exact address, so it counts on every device. It is given and taken back on Sites you
   allowed, and a device that is already signed in stops within five minutes.
+- "Not now" is told as `{ t: "refused", id, why: "declined" }` with the id of that `want`, and then the state. A window that is
+  closed, or a question nobody answers, is never told as `declined`: the site may ask again at the person's next press.
 - `state` then carries `"own-files"` in `more`. A guest, an application's client and a headset signed in with a key of its own can't
   have it.
 

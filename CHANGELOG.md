@@ -10,6 +10,8 @@ would plausibly want. Newest first.
 
 - A site that asks its next question while BitLogin's window still shows how the last one ended gets that question put,
   also where the page is slow to load.
+- A site that asks for a folder of its own hears "Not now" as `refused` with `why: "declined"`, and so can tell it from a
+  question nobody answered.
 
 ## Unreleased · Computers are listed by their own names
 
