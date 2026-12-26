@@ -64,19 +64,25 @@ BitLogin a record that was signed for it, and BitLogin's worker sends it to BitR
 
 - **Where:** `state` says `supportsRelayPublish: true`. Never for a guest, a headset's own key or an application's set,
   nor from a local copy of BitLogin.
-- **Ask:** `{ t: "relayPublish", id, event }`. Only a record BitLogin signed for that page in the last ten minutes, and
-  never a sealed private message (1059) or a live kind (20000 to 29999).
+- **Ask:** `{ t: "relayPublish", id, event }`. Only a record BitLogin signed for that page in the last ten minutes, or
+  a save from before (below), and never a sealed private message (1059) or a live kind (20000 to 29999).
 - **Answer:** `{ t: "relayPublished", id, ok: true }` once BitRelay says that it has the record, or a newer one at the
   same address. Else `ok: false` with BitRelay's words in `said` (160 characters at most), a `why`, or both:
 
   | `why` | |
   |---|---|
-  | `offline` | BitRelay didn't answer, its count couldn't be read, or the person doesn't use it |
-  | `full` | no room for a record that adds to what is stored; one that replaces another and doesn't grow still goes |
-  | `limited` | no more of the day's records for worlds, or this record was asked for more than three times |
+  | `offline` | BitRelay didn't answer or has no space left itself, its count couldn't be read, or the person doesn't use it |
+  | `full` | no room of the person's own for a record that adds to what is stored; one that replaces another and doesn't grow still goes |
+  | `limited` | no more of the day's records for worlds, or for BitRelay itself today, or this record was asked for more than three times |
   | `unclaimed` | the person hasn't claimed a larger room |
-  | `not-ours` | not a record BitLogin signed for this page lately |
+  | `not-ours` | not a record BitLogin signed for this page lately, nor a save of this world's that still stands |
 
+- **A save from before.** One left behind when the page closed is taken at any age, if it is a save (37304) signed by
+  the person that opens with their key and names this world's own address inside. It isn't sent if the person's relays
+  have a newer one at its address or a deletion of it; at least one relay besides BitRelay must answer that, else
+  `offline`. Only what those relays answer counts: one that is down may know of a newer one, and readers take the newest
+  anyway. BitRelay itself refuses a record older than its deletion. The same one goes three times an hour at most, and
+  sixty of a world's in all, counted over reloads; past that `said` is `rate-limited: too many older saves this hour`.
 - **What stays free** for BitLogin's own records: the last 1 MB of the storage, and a fifth of the day's records. A "no"
   for either rests on BitRelay's own count (`GET /v1/me/usage`), read afresh.
 - **One after another.** A connection that drops is opened again and the record sent again, three connections at most.
