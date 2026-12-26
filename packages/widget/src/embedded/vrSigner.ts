@@ -9,7 +9,7 @@ import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import type { HeadlessSigner } from "../headless.js";
 import type { PayQuote } from "../ecash/wallet.js";
 import type { Listing, UnlockService } from "../pay/listing.js";
-import { type PaidPart, triedPart, whatBecame } from "../pay/paidPart.js";
+import { begunOf, type PaidPart, triedPart, whatBecame } from "../pay/paidPart.js";
 import type { Plan, UnlockClient } from "../pay/unlock.js";
 import { overPayLimit, PAY_LIMIT } from "../pay/lightning.js";
 import { isLocalAddress } from "./permissions.js";
@@ -323,7 +323,7 @@ export function createVrHandler(deps: {
     const begunHere = settings.orders?.some((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? true;
     if (tooDear(listing.priceSats, begunHere)) return;
     if (!settings.orders) throw settings.err;
-    let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
+    let open = begunOf(settings.orders, listing.coordinate, listing.service.endpoint);
     let plan: Plan | null = null;
     let known: Awaited<ReturnType<typeof whatBecame>> = { paid: [], open: [] };
     try {
@@ -339,6 +339,7 @@ export function createVrHandler(deps: {
       // One begun elsewhere, with money in it, is finished here and never paid for twice.
       plan ??= await client.resume(listing);
     } catch (err) {
+      if ((err as { code?: string })?.code === "amount") return refuse(id, (err as Error).message);
       if ((err as { code?: string })?.code !== "withdrawn") throw err;
       if (open) await h.pay.dropOrder(open.order).catch(() => null);
       return refuse(id, `${open?.title || listing.title} was withdrawn by its seller, and can't be finished. Anything you paid toward it went to the seller or to ${host(listing.service.endpoint)}, and can't be taken back from here: ask the seller.`);
@@ -475,7 +476,8 @@ export function createVrHandler(deps: {
       tellPhone(h, spent);
       // What was noted as paid goes to the account's relays now, for another device.
       void h.pay.settings().catch(() => null);
-      const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string } };
+      const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string; message?: string } };
+      if (e?.name === "PartPaidError" && e.cause_?.code === "amount") return refuse(id, String(e.cause_.message));
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
       if (e?.name === "PartPaidError" && e.cause_?.code === "withdrawn") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
       if (e?.name === "PartPaidError") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases on BitLogin's own page as not finished: finish it there, or ask again. What was paid is counted, and never charged twice.`);

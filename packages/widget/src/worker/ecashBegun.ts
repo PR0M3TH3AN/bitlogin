@@ -12,7 +12,7 @@ import type { NostrSigner } from "@bitlogin/core/account";
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { cleanMint } from "../ecash/nip60.js";
 import { sameAccount } from "./ecashStore.js";
-import { workerLock } from "./ecashLanes.js";
+import { oneAtATime, readNotes } from "./keptHere.js";
 
 export interface EcashBegun {
   /** A name for this one request, random. */
@@ -46,6 +46,8 @@ export interface BegunChange {
 }
 
 const KEY = "bitlogin:ecash-begun:v1:";
+/** Lists that weren't understood, each as it was. */
+const ASIDE = "bitlogin:ecash-begun-aside:v1:";
 /** From here on, one the mint has nothing for makes room. */
 export const BEGUN_ROOM = 60;
 /** And here one more isn't taken: far beyond what failed payments leave, as those make room. */
@@ -81,14 +83,8 @@ export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueSto
   sameAccount(signer, c.of);
   const run = async (): Promise<EcashBegun[]> => {
     // Each sealed by itself: one that can't be read takes no other with it, and none is too long to seal.
-    const raw = await store.get(KEY + me);
-    let kept: Kept[] = [];
-    try {
-      const read: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(read)) kept = (read as Kept[]).filter((one) => typeof one?.id === "string" && typeof one.sealed === "string");
-    } catch {
-      kept = [];
-    }
+    const { notes, keep } = await readNotes<Kept>(store, signer, KEY, ASIDE, (one) => typeof one?.id === "string" && typeof one.sealed === "string");
+    let kept = notes;
     const done = new Set(Array.isArray(c.done) ? c.done : []);
     if (done.size) kept = kept.filter((one) => !done.has(one.id));
     const told = new Set(Array.isArray(c.told) ? c.told : []);
@@ -111,7 +107,10 @@ export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueSto
       if (kept.length >= BEGUN_MOST) throw new Error("Too many payments are still being looked into.");
       kept.push({ id: one.id, sealed: signer.nip44Encrypt(me, JSON.stringify(one)) });
     }
-    if (c.add !== undefined || done.size || told.size || c.looked !== undefined) await store.set(KEY + me, JSON.stringify(kept));
+    if (c.add !== undefined || done.size || told.size || c.looked !== undefined) {
+      await keep();
+      await store.set(KEY + me, JSON.stringify(kept));
+    }
     return kept.flatMap(({ sealed, asked, told: said }) => {
       try {
         const one = clean(JSON.parse(signer.nip44Decrypt(me, sealed)));
@@ -121,6 +120,5 @@ export async function ecashBegun(deps: { signer: NostrSigner; store: KeyValueSto
       }
     });
   };
-  const lock = workerLock();
-  return lock ? lock(`bitlogin:ecash-begun:${me}`, run) : run();
+  return oneAtATime(`bitlogin:ecash-begun:${me}`, run);
 }

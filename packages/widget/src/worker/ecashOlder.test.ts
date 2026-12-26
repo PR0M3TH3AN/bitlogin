@@ -3,12 +3,14 @@
  * written by that build's own code, for a throwaway key.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { ecashBegun } from "./ecashBegun.js";
 import { ecashFunding } from "./ecashFunding.js";
-import { loadEcash, peekEcash, rollEcash, type EcashRelays } from "./ecashStore.js";
+import { startMockMint } from "../ecash/mockMint.js";
+import { createEcashWallet } from "../ecash/wallet.js";
+import { loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRelays } from "./ecashStore.js";
 
 const kept = JSON.parse(readFileSync(new URL("./fixtures/wallet-9140765865d1735f.json", import.meta.url), "utf8")) as Record<string, string>;
 const MINT = "https://mint.example";
@@ -38,5 +40,32 @@ describe("what the build before this one kept in this browser", () => {
     expect(after.tokens.flatMap((t) => t.proofs.map((p) => p.secret)).sort()).toEqual(["kept-by-an-older-version", "new"]);
     expect(await ecashFunding(deps, {})).toHaveLength(1);
     expect(await ecashBegun(deps, {})).toHaveLength(1);
+  });
+
+  it("its open top-up is claimed to the end, once it is paid", async () => {
+    // Relays that answer, and hold nothing: with none answering, a wallet asks no mint.
+    const deps = { ...(await browser()), relays: { relayUrls: ["wss://a.example"], queryQuorum: async () => ({ outcomes: [{ events: [] }], respondedCount: 1 }), publishAll: async () => [{ relayUrl: "wss://a.example", result: { ok: true, message: "" } }] } as unknown as EcashRelays };
+    const mint = await startMockMint();
+    // The pretend mint under the address and the invoice's id the older build wrote down.
+    const made = (await (await fetch(`${mint.url}/v1/mint/quote/bolt11`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount: 50, unit: "sat" }) })).json()) as { quote: string };
+    mint.payFunding(made.quote);
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      const to = String(url).replace(MINT, mint.url).replace("open-top-up", made.quote);
+      const answer = await real(to, { ...init, ...(typeof init?.body === "string" ? { body: init.body.replace("open-top-up", made.quote) } : {}) });
+      return new Response((await answer.text()).replaceAll(made.quote, "open-top-up"), { status: answer.status, headers: { "content-type": "application/json" } });
+    });
+    try {
+      const wallet = createEcashWallet({ load: () => loadEcash(deps), setMints: (m) => setEcashMints({ ...deps, newKey: () => "cd".repeat(32) }, m), roll: (roll) => rollEcash(deps, roll), funding: (change) => ecashFunding(deps, change), begun: (change) => ecashBegun(deps, change) }, { locks: true });
+      await wallet.open();
+      await wallet.mended();
+      expect(await ecashFunding(deps, {})).toEqual([]);
+      const added = (await loadEcash(deps)).tokens.flatMap((t) => t.proofs).filter((p) => p.secret !== "kept-by-an-older-version");
+      expect(added.reduce((sum, p) => sum + p.amount, 0)).toBe(50);
+      expect(mint.signedCount()).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+      await mint.close();
+    }
   });
 });

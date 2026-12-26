@@ -12,7 +12,7 @@ import type { NostrSigner } from "@bitlogin/core/account";
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { cleanMint } from "../ecash/nip60.js";
 import { sameAccount } from "./ecashStore.js";
-import { workerLock } from "./ecashLanes.js";
+import { oneAtATime, readNotes } from "./keptHere.js";
 
 export interface EcashFunding {
   mint: string;
@@ -39,6 +39,8 @@ export interface FundingChange {
 }
 
 const KEY = "bitlogin:ecash-funding:v1:";
+/** Lists that weren't understood, each as it was. */
+const ASIDE = "bitlogin:ecash-funding-aside:v1:";
 /** Far beyond what anybody leaves open: more are refused, and none is dropped for another. */
 export const FUNDING_MOST = 200;
 
@@ -65,15 +67,8 @@ export async function ecashFunding(deps: { signer: NostrSigner; store: KeyValueS
   const c = (change ?? {}) as { of?: unknown; add?: unknown; done?: unknown; asked?: unknown };
   sameAccount(signer, c.of);
   const run = async (): Promise<EcashFunding[]> => {
-    const raw = await store.get(KEY + me);
-    let kept: Kept[] = [];
-    try {
-      const read: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(read)) kept = (read as Kept[]).filter((one) => typeof one?.sealed === "string");
-    } catch {
-      kept = [];
-    }
-    let held = kept.map((one) => {
+    const { notes, keep } = await readNotes<Kept>(store, signer, KEY, ASIDE, (one) => typeof one?.sealed === "string");
+    let held = notes.map((one) => {
       let open: EcashFunding | null = null;
       try {
         open = clean(JSON.parse(signer.nip44Decrypt(me, one.sealed)));
@@ -96,9 +91,11 @@ export async function ecashFunding(deps: { signer: NostrSigner; store: KeyValueS
       if (held.length >= FUNDING_MOST) throw new Error("Too many invoices are still open.");
       held.push({ one: { sealed: signer.nip44Encrypt(me, JSON.stringify(open)) }, open });
     }
-    if (c.add !== undefined || done.size || c.asked !== undefined) await store.set(KEY + me, JSON.stringify(held.map(({ one }) => one)));
+    if (c.add !== undefined || done.size || c.asked !== undefined) {
+      await keep();
+      await store.set(KEY + me, JSON.stringify(held.map(({ one }) => one)));
+    }
     return held.flatMap(({ one, open }) => (open ? [{ ...open, ...(typeof one.silent === "number" ? { silent: one.silent } : {}), of: me }] : []));
   };
-  const lock = workerLock();
-  return lock ? lock(`bitlogin:ecash-funding:${me}`, run) : run();
+  return oneAtATime(`bitlogin:ecash-funding:${me}`, run);
 }

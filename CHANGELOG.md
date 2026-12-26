@@ -15,6 +15,15 @@ would plausibly want. Newest first.
   says where it is and why it isn't on both: `put()` tells it to `missed`.
 - A chosen file that no server took stays in hand, with "Try again", until it is saved or let go.
 
+## Unreleased · A purchase's notes are written one at a time
+
+- What a wallet writes down about a purchase is written by one tab at a time, and no relay is waited for meanwhile. Where
+  the browser doesn't give what was written, nothing is sold and nothing is changed.
+- Notes that can't be opened or understood are kept as they are beside the new ones.
+- A listing's older order stays beside a newer one where a part of it was paid or tried, and is taken up first.
+- Once Pay is pressed, "Don't buy" is out of reach until the window says that nothing was paid.
+- `payment_amount_differs` from BitUnlock is said for what it is, with the order's number.
+
 ## Unreleased · The wallet reads its copy again, and notes sats before they are added
 
 - The wallet asks the browser again for its copy where a read fails. Where it still can't be read, the wallet says so and

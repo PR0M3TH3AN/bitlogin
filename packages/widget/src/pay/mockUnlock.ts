@@ -71,6 +71,8 @@ export interface MockUnlock {
   cheat: "" | "amount" | "who" | "drop" | "extra";
   /** Receipts taken back, by order. */
   revoked: Set<string>;
+  /** Orders a payment of another amount came in for: a refresh is refused, and nothing else of the answers says so. */
+  differs: Set<string>;
   orders: Map<string, Order>;
   /** Every request, as "METHOD path". */
   requests: string[];
@@ -117,6 +119,7 @@ export async function startMockUnlock(
     payees: new Set(),
     cheat: "",
     revoked: new Set(),
+    differs: new Set(),
     orders: new Map(),
     requests: [],
     auths: [],
@@ -291,6 +294,7 @@ export async function startMockUnlock(
     const order = m ? self.orders.get(m[1]!) : undefined;
     if (method !== "POST" || !m || !order || order.buyerPubkey !== buyer) return fail(404, "order_not_found");
     if (m[2] === "refresh" && withdrawn.has(order.productCoordinate) && order.state !== "fulfilled") return fail(409, "product_revoked");
+    if (m[2] === "refresh" && self.differs.has(order.orderId)) return fail(409, "payment_amount_differs");
     look(order, m[2] === "refresh");
     if (m[2] === "refresh") return plan(order);
     if (order.legs.some((leg) => leg.status !== "settled")) return fail(409, "payment_incomplete");
