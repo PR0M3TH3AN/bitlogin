@@ -46,6 +46,20 @@ would plausibly want. Newest first.
   records. An application whose Allow names that kind reads it there, and the Allow now says so in words.
 - "Add sats" says that the sats arrive in the browser the invoice was made in.
 
+## Unreleased · A comment can start a new chat with an agent
+
+- A world on BitLogin's list for this sees `starts` beside a computer that can begin a new chat, and sends a comment to it as
+  to a session. The chat's own handle follows in `agentsComments` as `session` (docs/agents-comment.md).
+- The line under "Send your comments to your agents" names this. An earlier yes stays good for comments, with no new question.
+  For a new chat, `starts` then carries `ask: true`: send `agentsAllow` with `start: true` from the press that starts it.
+- `siteYesSet()` of the headless signer takes the number of the line the page showed (`AGENTS_WORDS.version`). Left out, the
+  yes is for comments alone.
+
+## Unreleased · A comment to an agent can carry leave to build
+
+- A world on BitLogin's list for comments to agents can send `build` along with a comment, after the person's own press for it. It
+  goes only to a computer that is there now, and the answer says whether it went (docs/agents-comment.md). Without it nothing changes.
+
 ## Unreleased · A question asked too often says so
 
 - A site that puts purchases, payments or tips to somebody too often hears `why: "slow"`, with words it can show, and

@@ -4,7 +4,7 @@ import { WebSocketServer, type WebSocket as Socket } from "ws";
 import { bytesToHex, generatePrivateKey, getPublicKeyHex } from "@bitlogin/core/crypto";
 import { computeEventId, matchesNostrFilter, verifyNostrEvent, type NostrEvent, type NostrFilter } from "@bitlogin/core/nostr";
 import { NostrSigner } from "@bitlogin/core/account";
-import { AGENTS_KIND, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
+import { AGENTS_KIND, AGENTS_WORDS, COMPUTERS_D, COMPUTERS_KIND, sealCommand } from "../embedded/agents.js";
 import { SITE_YES_D, SITE_YES_KIND, siteYesRecord } from "./siteYes.js";
 import { sealHandoff } from "./handoff.js";
 import { carryFileAsk } from "../drive/fileDoor.js";
@@ -199,7 +199,7 @@ async function signerAt(site: string, account: Uint8Array, also: { vr?: true; re
 }
 
 /** The person's own computer, reading what is for it, and answering as its helper does. */
-function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BITRELAY]) {
+function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BITRELAY], more: object = {}) {
   const me = new NostrSigner(account);
   const key = new NostrSigner(generatePrivateKey());
   const got: { kind: number; tags: string[][]; content: string; id: string; pubkey: string }[] = [];
@@ -220,14 +220,17 @@ function computerOf(account: Uint8Array, ends = now() + 90 * 86400, relays = [BI
     expect(seal.pubkey).toBe(me.getPublicKey());
     const m = JSON.parse(key.nip44Decrypt(seal.pubkey, seal.content)) as (typeof got)[number];
     got.push(m);
-    if (tag(m, "verb") === "list") say("state", { host: "laptop", at: now(), sessions: [{ id: SESSION, kind: "claude", title: "Forge work", folder: "/home/secret", state: "idle", lastUsed: now(), can: ["send"] }] }, m.id);
+    if (tag(m, "verb") === "list") say("state", { host: "laptop", at: now(), ...more, sessions: [{ id: SESSION, kind: "claude", title: "Forge work", folder: "/home/secret", state: "idle", lastUsed: now(), can: ["send"] }] }, m.id);
     else say("result", { ok: true, comment: JSON.parse(m.content).comment.id, step: "given" }, m.id);
   });
   return { got };
 }
-const allow = (account: Uint8Array, on = true, at = now() - 10) => {
+const allow = (account: Uint8Array, on = true, at = now() - 10, words: number = AGENTS_WORDS.version) => {
   const me = new NostrSigner(account);
-  other.put(siteYesRecord(me, { agents: { [FORGE]: { on, at } }, files: {} }, at));
+  // As a relay has it: the newest word in place of the one before.
+  const before = other.events.findIndex((e) => e.pubkey === me.getPublicKey() && tag(e, "d") === SITE_YES_D);
+  if (before >= 0) other.events.splice(before, 1);
+  other.put(siteYesRecord(me, { agents: { [FORGE]: { on, at, ...(words > 1 ? { words } : {}) } }, files: {} }, at));
 };
 type Listed = { computers: { name: string; sessions: { id: string; name: string }[] }[]; refused?: string };
 
@@ -331,7 +334,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     const me = (made.result as { everydayPublicKey: string }).everydayPublicKey;
     expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on: false }] });
     expect(await w.ask("siteYesSet", { site: "https://example.org", on: true })).toMatchObject({ ok: false });
-    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, words: AGENTS_WORDS.version })).result).toMatchObject({ ok: true });
     expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on: true }] });
     expect((await w.ask("siteYesSet", { site: FORGE, on: false })).result).toMatchObject({ ok: true });
     expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: false }] });
@@ -352,10 +355,66 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     expect(await list()).toMatchObject({ sites: [{ site: FORGE, on: false }], files: [{ site: FORGE, on: false }] });
     expect((await w.ask("siteYesSet", { site: FORGE, on: true, what: "files", bitrelay: true })).result).toMatchObject({ ok: true });
     expect(await list()).toMatchObject({ sites: [{ on: false, at: 0 }], files: [{ on: true }] });
-    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toMatchObject({ ok: true });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, words: AGENTS_WORDS.version })).result).toMatchObject({ ok: true });
     expect((await w.ask("siteYesSet", { site: FORGE, on: false, what: "files" })).result).toMatchObject({ ok: true });
     expect(await list()).toMatchObject({ sites: [{ on: true }], files: [{ on: false }] });
     for (const no of [{ site: "https://portal.bitblocks.network", on: true, what: "files" }, { site: FORGE, on: true, what: "wallet" }]) expect(await w.ask("siteYesSet", no)).toMatchObject({ ok: false });
+  }, 60_000);
+
+  it("a yes to the first line goes on for comments, and starts no new chat until the person allows that too", async () => {
+    const account = generatePrivateKey();
+    const computer = computerOf(account, undefined, undefined, { starts: ["claude"] });
+    allow(account, true, now() - 10, 1);
+    const w = await signerAt(FORGE, account);
+    const listed = async () => ((await w.ask("agentsSessions")).result as { computers: { starts?: { id: string }[]; sessions: { id: string }[] }[] }).computers[0]!;
+    await vi.waitFor(async () => expect((await listed()).starts).toEqual([{ id: expect.stringMatching(/^[0-9a-f]{32}$/u), kind: "claude", ask: true }]), { timeout: 8000, interval: 400 });
+    const { starts, sessions } = await listed();
+    const press = async (to: string, n: number) => (await w.ask("agentsComment", { to, comment: { ...(comment() as object), id: String(n).repeat(24) } })).result;
+    const may = async (start?: boolean) => (await w.ask("agentsAllowed", { fresh: true, ...(start ? { start } : {}) })).result;
+    const went = () => computer.got.filter((m) => tag(m, "verb") === "comment").map((m) => JSON.parse(m.content).session as string);
+    expect(await press(sessions[0]!.id, 1)).toMatchObject({ step: expect.stringMatching(/^(?:sent|given)$/u) });
+    expect(await press(starts![0]!.id, 2)).toEqual({ refused: "not-allowed" });
+    expect([await may(), await may(true)]).toEqual([{ allowed: true }, { allowed: false }]);
+    expect(went()).toEqual([SESSION]);
+    // The one yes to the line as it is now is for all of it.
+    allow(account, true, now() - 5);
+    expect([await may(true), await may()]).toEqual([{ allowed: true }, { allowed: true }]);
+    expect((await listed()).starts).toEqual([{ id: starts![0]!.id, kind: "claude" }]);
+    expect(await press(starts![0]!.id, 2)).toMatchObject({ step: expect.stringMatching(/^(?:sent|given)$/u) });
+    await vi.waitFor(() => expect(went()).toEqual([SESSION, "new"]), { timeout: 4000 });
+    // Taken back, both end.
+    allow(account, false, now());
+    expect([await may(true), await may()]).toEqual([{ allowed: false }, { allowed: false }]);
+    expect(await press(sessions[0]!.id, 3)).toEqual({ refused: "not-allowed" });
+    await w.ask("logout");
+  }, 60_000);
+
+  it("BitLogin's own page says which of the two a yes is, and one from a page that shows the first line stays that", async () => {
+    const page = await signedUp();
+    const said = async () => ((await page.ask("siteYesList")).result as { sites: { on: boolean; starts?: boolean }[] }).sites[0];
+    for (const [words, starts] of [[undefined, false], ["2", false], [99, false], [AGENTS_WORDS.version, true]] as const) {
+      expect((await page.ask("siteYesSet", { site: FORGE, on: true, words })).result, String(words)).toMatchObject({ ok: true });
+      expect(await said(), String(words)).toMatchObject({ on: true, starts });
+    }
+    expect((await page.ask("siteYesSet", { site: FORGE, on: false })).result).toMatchObject({ ok: true });
+    expect(await said()).toMatchObject({ on: false, starts: false });
+  }, 60_000);
+
+  it("a new chat is offered and started for the Forge at that yes, twice a minute at most", async () => {
+    const account = generatePrivateKey();
+    const computer = computerOf(account, undefined, undefined, { starts: ["claude"] });
+    allow(account);
+    const w = await signerAt(FORGE, account);
+    const starts = async () => ((await w.ask("agentsSessions")).result as { computers: { starts?: { id: string; kind: string }[] }[] }).computers[0]?.starts;
+    await vi.waitFor(async () => expect(await starts()).toEqual([{ id: expect.stringMatching(/^[0-9a-f]{32}$/u), kind: "claude" }]), { timeout: 8000, interval: 400 });
+    const to = (await starts())![0]!.id;
+    const press = async (n: number) => (await w.ask("agentsComment", { to, comment: { ...(comment() as object), id: String(n).repeat(24) } })).result;
+    for (const n of [1, 2]) expect(await press(n)).toMatchObject({ id: String(n).repeat(24) });
+    expect(await press(3)).toEqual({ refused: "slow" });
+    const sent = computer.got.filter((m) => tag(m, "verb") === "comment").map((m) => JSON.parse(m.content));
+    expect(sent).toHaveLength(2);
+    for (const one of sent) expect(one).toMatchObject({ session: "new", kind: "claude" });
+    await w.ask("logout");
   }, 60_000);
 
   const lists = () => [other, ...more].flatMap((r) => r.events).filter((e) => e.kind === 10063);
@@ -448,7 +507,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     const w = await signedUp();
     for (const r of more) r.yeses = "refuses";
     for (const on of [true, false]) {
-      expect((await w.ask("siteYesSet", { site: FORGE, on })).result).toEqual({ ok: true, accepted: 1, of: 3 });
+      expect((await w.ask("siteYesSet", { site: FORGE, on, words: AGENTS_WORDS.version })).result).toEqual({ ok: true, accepted: 1, of: 3 });
       expect((await w.ask("siteYesList")).result).toMatchObject({ read: true, sites: [{ site: FORGE, on }] });
     }
     expect(more.map(yesAt)).toEqual([0, 0]);
@@ -462,7 +521,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
   it("isn't kept where every relay turned it down, and nothing says it was", async () => {
     const w = await signedUp();
     for (const r of [other, ...more]) r.yeses = "refuses";
-    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: false, accepted: 0, of: 3 });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, words: AGENTS_WORDS.version })).result).toEqual({ ok: false, accepted: 0, of: 3 });
     expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: false, at: 0 }] });
   }, 60_000);
 
@@ -470,7 +529,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     const w = await signedUp();
     for (const r of more) r.yeses = "refuses";
     other.yeses = "says nothing";
-    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: true, accepted: 0, of: 3 });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, words: AGENTS_WORDS.version })).result).toEqual({ ok: true, accepted: 0, of: 3 });
     expect((await w.ask("siteYesList")).result).toMatchObject({ sites: [{ site: FORGE, on: true }] });
   }, 60_000);
 
@@ -478,7 +537,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     const w = await signedUp();
     for (const r of more) r.yeses = "refuses";
     other.yeses = "loses";
-    expect((await w.ask("siteYesSet", { site: FORGE, on: true })).result).toEqual({ ok: false, accepted: 0, of: 3, unsure: true });
+    expect((await w.ask("siteYesSet", { site: FORGE, on: true, words: AGENTS_WORDS.version })).result).toEqual({ ok: false, accepted: 0, of: 3, unsure: true });
   }, 60_000);
 
   it("says whether there is a computer to send to, and not that there is none where that couldn't be read", async () => {
@@ -493,7 +552,7 @@ describe("a comment straight to the person's agents, through BitLogin's own work
     expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: true });
     expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ read: false, computers: true });
     // A yes said since doesn't lose it; and once the list has no computer, that is what is known.
-    await theirs.ask("siteYesSet", { site: FORGE, on: true });
+    await theirs.ask("siteYesSet", { site: FORGE, on: true, words: AGENTS_WORDS.version });
     expect((await theirs.ask("siteYesList", { kept: true })).result).toMatchObject({ computers: true, sites: [{ site: FORGE, on: true }] });
     bitrelay.clear();
     expect((await theirs.ask("siteYesList")).result).toMatchObject({ computers: false });

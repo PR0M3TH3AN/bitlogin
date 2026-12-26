@@ -7,7 +7,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import type { MessageKey } from "../embedded/messages.js";
 import { newestOwnRecord, TAKE_BACK_KIND } from "../embedded/takeBack.js";
-import { mayCommentToAgents } from "../embedded/agents.js";
+import { AGENTS_WORDS, mayCommentToAgents } from "../embedded/agents.js";
 import { mayHaveOwnFolder } from "../embedded/ownFolder.js";
 
 export const SITE_YES_KIND = TAKE_BACK_KIND;
@@ -16,6 +16,8 @@ export interface SiteYes {
   on: boolean;
   /** When it was said, in seconds. */
   at: number;
+  /** The number of the line the person read, where it has changed since the first. */
+  words?: number;
 }
 /** By site, what was said last about one of them. */
 export type SiteYeses = Record<string, SiteYes>;
@@ -43,19 +45,19 @@ function readList(sites: unknown = {}): SiteYeses | null {
   if (!sites || typeof sites !== "object" || Array.isArray(sites)) return null;
   const out: SiteYeses = {};
   for (const [site, said] of Object.entries(sites).slice(0, SITES_MOST)) {
-    const s = said as { on?: unknown; at?: unknown } | null;
-    if (/^https?:\/\/[^\s/]{1,250}$/u.test(site) && s && typeof s === "object" && typeof s.at === "number" && Number.isFinite(s.at) && s.at > 0) out[site] = { on: s.on === true, at: Math.floor(s.at) };
+    const s = said as { on?: unknown; at?: unknown; words?: unknown } | null;
+    if (/^https?:\/\/[^\s/]{1,250}$/u.test(site) && s && typeof s === "object" && typeof s.at === "number" && Number.isFinite(s.at) && s.at > 0) out[site] = { on: s.on === true, at: Math.floor(s.at), ...(Number.isSafeInteger(s.words) && (s.words as number) > 1 ? { words: s.words as number } : {}) };
   }
   return out;
 }
 
-/** The newest word on each site. At the same second, a no wins. */
+/** The newest word on each site. At the same second, a no wins; and of one yes, the copy that says which line was read. */
 export const mergeSiteYeses = (a: Yeses, b: Yeses): Yeses => ({ agents: mergeList(a.agents, b.agents), files: mergeList(a.files, b.files) });
 function mergeList(a: SiteYeses, b: SiteYeses): SiteYeses {
   const out: SiteYeses = { ...a };
   for (const [site, said] of Object.entries(b)) {
     const had = Object.hasOwn(out, site) ? out[site]! : null;
-    if (!had || said.at > had.at || (said.at === had.at && !said.on)) out[site] = said;
+    if (!had || said.at > had.at || (said.at === had.at && (!said.on || (had.on && (said.words ?? 1) > (had.words ?? 1))))) out[site] = said;
   }
   return out;
 }
@@ -80,5 +82,8 @@ export function siteYesRecord(key: MessageKey, yeses: Yeses, createdAt: number, 
   return key.signEvent({ kind: SITE_YES_KIND, created_at: Math.floor(createdAt), tags: [["d", SITE_YES_D]], content: key.nip44Encrypt(key.getPublicKey(), JSON.stringify({ ...rest, v: 1, agents: kept(yeses.agents), files: kept(yeses.files) })) });
 }
 
-/** Whether a site may now: a yes for exactly this that a site BitLogin knows for this holds, and that wasn't taken back since. */
-export const siteAllowed = (yeses: Yeses, what: YesFor, site: string, takenBackAt = 0): boolean => mayHoldYes(what, site) && Object.hasOwn(yeses[what], site) && yeses[what][site]!.on && yeses[what][site]!.at > takenBackAt;
+/** The line a page showed when it gives a yes: the first, unless it says a later one that there is. */
+export const lineRead = (what: YesFor, words: unknown): { words?: number } => (what === "agents" && Number.isSafeInteger(words) && (words as number) > 1 && (words as number) <= AGENTS_WORDS.version ? { words: words as number } : {});
+
+/** Whether a site may now: a yes for exactly this, to that line or a later one, that a site BitLogin knows for this holds, and that wasn't taken back since. */
+export const siteAllowed = (yeses: Yeses, what: YesFor, site: string, takenBackAt = 0, words = 1): boolean => mayHoldYes(what, site) && Object.hasOwn(yeses[what], site) && yeses[what][site]!.on && (yeses[what][site]!.words ?? 1) >= words && yeses[what][site]!.at > takenBackAt;

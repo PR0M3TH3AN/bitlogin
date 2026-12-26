@@ -41,6 +41,14 @@ export interface SpatialComment {
   object?: { name: string; id?: string };
 }
 
+/** The world a comment was made in, told apart from it: its site, and the name, id and address a comment has them by. */
+export interface CommentedWorld {
+  site: string;
+  name: string;
+  id?: string;
+  address?: string;
+}
+
 export const COMMENT_LIMITS = {
   /** The most characters of the words. */
   text: 500,
@@ -158,6 +166,15 @@ const readView = (v: unknown): SpatialComment["view"] | null => {
   if (Math.abs(Math.sqrt(xyzw.reduce((sum, n) => sum + n * n, 0)) - 1) > 1e-4) return null;
   return { positionMm, xyzw: xyzw as [number, number, number, number], projection, scale, xr };
 };
+
+/** Such a world as another program gives it, read as in a comment; null for anything else. NSWP's own reader. */
+export function readCommentedWorld(raw: unknown): CommentedWorld | null {
+  if (!isBag(raw)) return null;
+  const site = siteOf(own(raw, "site"));
+  const called = name(own(raw, "name"));
+  const rest = tokens(raw, ["id", "address"]);
+  return site && called && rest ? { site, name: called, ...rest } : null;
+}
 
 /**
  * Read a comment from anyone: the object, or what `writeSpatialComment` wrote. Null unless every part of it is

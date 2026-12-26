@@ -91,9 +91,9 @@ import { ACHIEVEMENT_LIMITS, achievementForWorld } from "../embedded/achievement
 import { buildRelayAuth, KnownSessions, loadSessionsRelay, openFromSession, saveSessionsRelay, sealToSession, SESSIONS_AUTH_LIMITS, SESSIONS_OPEN_LIMITS, SESSIONS_SEND_LIMITS, sessionsRelaySite, type SessionsRelaySetting } from "./sessionsRelay.js";
 import { buildMessageRelayAuth, buildMessageRelays, cleanMessageRelay, MESSAGE_AUTH_WORLD_LIMITS, MESSAGE_RELAYS_KIND, MESSAGE_WORLD_LIMITS, openWrap, REACH_WORLD_LIMITS, sealMessage, UNWRAP_WORLD_LIMITS } from "../embedded/messages.js";
 import { believedList, cleanMore, FOLLOW_LIMITS, followForWorld, FOLLOWS_KIND, readFollowList, WORLD_MORE, type WorldMore } from "../embedded/follows.js";
-import { AGENTS_LOOK_LIMITS, AGENTS_SEND_LIMITS, AGENT_COMMENT_SITES, COMMENT_ID, COMPUTERS_D, COMPUTERS_KIND, HANDLE, mayCommentToAgents, readComputers, type Computer } from "../embedded/agents.js";
+import { AGENTS_LOOK_LIMITS, AGENTS_WORDS, AGENTS_SEND_LIMITS, AGENTS_START_LIMITS, AGENT_COMMENT_SITES, COMMENT_ID, COMPUTERS_D, COMPUTERS_KIND, HANDLE, mayCommentToAgents, mayStartAgents, readComputers, type Computer } from "../embedded/agents.js";
 import { AgentsLine } from "./agentsLine.js";
-import { mayHoldYes, mergeSiteYeses, NO_YESES, openSiteYeses, readSiteYeses, SITE_YES_D, SITE_YES_KIND, siteAllowed, siteYesRecord, YES_FRESH_SEC, YES_STANDS_SEC, type SiteYeses, type Yeses, type YesFor } from "./siteYes.js";
+import { mayHoldYes, mergeSiteYeses, NO_YESES, openSiteYeses, readSiteYeses, SITE_YES_D, SITE_YES_KIND, lineRead, siteAllowed, siteYesRecord, YES_FRESH_SEC, YES_STANDS_SEC, type Yeses, type YesFor } from "./siteYes.js";
 import { mayHaveOwnFolder, OWN_FOLDER_SITES } from "../embedded/ownFolder.js";
 import { familyOf } from "../embedded/publicSuffix.js";
 import { addNoAsk, loadNoAsk, noAskFor, removeNoAsk } from "./noAsk.js";
@@ -763,18 +763,21 @@ function requireAgentsSite(): { signer: NostrSigner; site: string } {
 }
 
 /** Whether that site may, by the account's own record. Null where it couldn't be read, and nothing read lately says so. */
-async function yesStands(signer: NostrSigner, what: YesFor, site: string, fresh = false, freshSec = YES_FRESH_SEC): Promise<boolean | null> {
+async function yesStands(signer: NostrSigner, what: YesFor, site: string, fresh = false, freshSec = YES_FRESH_SEC, /** The line it must have been given to. */ words = 1, /** By what is held here alone. */ known = false): Promise<boolean | null> {
   const now = Date.now() / 1000;
   // A site, its family or everything taken back since ends the yes with it (docs/take-back.md).
   const back = await seenTakenBack(signer.getPublicKey(), null, now);
-  const stands = (yeses: Yeses): boolean => siteAllowed(yeses, what, site) && !(back && (isTakenBack(back, site, yeses[what][site]!.at) || (!!familyOf(site) && isTakenBack(back, familyOf(site)!, yeses[what][site]!.at))));
+  const stands = (yeses: Yeses): boolean => siteAllowed(yeses, what, site, 0, words) && !(back && (isTakenBack(back, site, yeses[what][site]!.at) || (!!familyOf(site) && isTakenBack(back, familyOf(site)!, yeses[what][site]!.at))));
   const kept = await keptYeses(signer);
+  if (known) return kept ? stands(kept.yeses) : null;
   if (kept && !fresh && now - kept.readAt < (stands(kept.yeses) ? freshSec : YES_AGAIN_SEC)) return stands(kept.yeses);
   const read = await readYeses(signer);
   if (read) return stands(read.yeses);
   return kept && now - kept.readAt < YES_STANDS_SEC ? stands(kept.yeses) : null;
 }
 const agentsAllowed = (signer: NostrSigner, site: string, fresh = false): Promise<boolean | null> => yesStands(signer, "agents", site, fresh);
+/** And whether it may start new chats: that needs a yes to the line that says so. */
+const startsAllowed = (signer: NostrSigner, site: string, fresh = false, known = false): Promise<boolean | null> => yesStands(signer, "agents", site, fresh, YES_FRESH_SEC, AGENTS_WORDS.version, known);
 
 /** The person's computers, as BitPortal keeps them, from BitRelay and the person's own relays. */
 async function agentComputers(signer: NostrSigner): Promise<Computer[] | null> {
@@ -815,6 +818,7 @@ function lineToAgents(signer: NostrSigner): AgentsLine {
     },
     random: randomBytes,
     handle: (site, computer, id) => bytesToHex(hmacSha256(names, new TextEncoder().encode(`${site}|${computer}|${id}`))).slice(0, 32),
+    start: { may: mayStartAgents, allowed: (site, known) => startsAllowed(signer, site, false, known), take: (site) => takeWorldCount("agents-start", site, AGENTS_START_LIMITS) },
     changed: () => toPage({ notify: "agents-changed" }),
     ended: () => (wipe(key), wipe(names))
   });
@@ -4246,7 +4250,9 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // key, relay or challenge, and there is no way to say anything but a comment.
     case "agentsAllowed": {
       const { signer, site } = requireAgentsSite();
-      return { allowed: await agentsAllowed(signer, site, (payload as { fresh?: unknown }).fresh === true) };
+      const { fresh, start } = payload as { fresh?: unknown; start?: unknown };
+      if (start === true && !mayStartAgents(site)) throw new Error("refused");
+      return { allowed: await (start === true ? startsAllowed : agentsAllowed)(signer, site, fresh === true) };
     }
     case "agentsSessions":
     case "agentsComment":
@@ -4257,10 +4263,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (!allowed) return { refused: allowed === null ? "unread" : "not-allowed" };
       const line = lineToAgents(signer);
       if (action === "agentsComment") {
-        const p = payload as { to?: unknown; comment?: unknown; points?: unknown };
+        const p = payload as { to?: unknown; comment?: unknown; points?: unknown; build?: unknown };
         if (typeof p.to !== "string" || !HANDLE.test(p.to)) return { refused: "no-session" };
         if (!(await takeWorldCount("agents-comment", site, AGENTS_SEND_LIMITS))) return { refused: "slow" };
-        return line.comment(site, { to: p.to, comment: p.comment, ...(p.points !== undefined ? { points: p.points } : {}) });
+        return line.comment(site, { to: p.to, comment: p.comment, ...(p.points !== undefined ? { points: p.points } : {}), ...(p.build !== undefined ? { build: p.build } : {}) });
       }
       if (!(await takeWorldCount("agents-look", site, AGENTS_LOOK_LIMITS, false))) return { refused: "slow" };
       if (action === "agentsSessions") return (await line.sessions(site)) ?? { refused: "unread" };
@@ -4310,8 +4316,8 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const list = (yeses: SiteYeses, sites: readonly string[]) => sites.map((site) => ({ site, on: Object.hasOwn(yeses, site) && yeses[site]!.on, at: Object.hasOwn(yeses, site) ? yeses[site]!.at : 0 }));
-      const told = (yeses: Yeses) => ({ sites: list(yeses.agents, AGENT_COMMENT_SITES), files: list(yeses.files, OWN_FOLDER_SITES) });
+      const list = (yeses: Yeses, what: YesFor, sites: readonly string[]) => sites.map((site) => ({ site, on: siteAllowed(yeses, what, site), at: Object.hasOwn(yeses[what], site) ? yeses[what][site]!.at : 0, ...(what === "agents" && mayStartAgents(site) ? { starts: siteAllowed(yeses, what, site, 0, AGENTS_WORDS.version) } : {}) }));
+      const told = (yeses: Yeses) => ({ sites: list(yeses, "agents", AGENT_COMMENT_SITES), files: list(yeses, "files", OWN_FOLDER_SITES) });
       if ((payload as { kept?: unknown }).kept === true) {
         // What this browser knows from before, at once and with no relay asked.
         const known = await keptYeses(signer);
@@ -4335,7 +4341,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       const { signer } = requireUnlocked();
       if (session.signerOnly) throw new Error("This is set on BitLogin's own page.");
       requireSignInAddress();
-      const p = payload as { site?: unknown; on?: unknown; what?: unknown; bitrelay?: unknown };
+      const p = payload as { site?: unknown; on?: unknown; what?: unknown; bitrelay?: unknown; words?: unknown };
       const what: YesFor | null = p.what === undefined || p.what === "agents" ? "agents" : p.what === "files" ? "files" : null;
       if (!what || !mayHoldYes(what, p.site) || typeof p.on !== "boolean") throw new Error("refused");
       // The person's own write relays too: a headset reads there, and at BitLogin's.
@@ -4347,7 +4353,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       if (servers) return { ok: false, accepted: 0, of: urls.length, ...(servers === "unsaved" ? {} : { servers }) };
       const now = Math.floor(Date.now() / 1000);
       const at = Math.max(now, (Object.hasOwn(read.yeses[what], p.site) ? read.yeses[what][p.site]!.at : 0) + 1);
-      const next: Yeses = { ...read.yeses, [what]: { ...read.yeses[what], [p.site]: { on: p.on, at } } };
+      const next: Yeses = { ...read.yeses, [what]: { ...read.yeses[what], [p.site]: { on: p.on, at, ...(p.on ? lineRead(what, p.words) : {}) } } };
       const pool = readPool(urls);
       try {
         const outcomes = await pool.publishAll(siteYesRecord(signer, next, Math.max(now, read.at + 1), read.rest), 6000);

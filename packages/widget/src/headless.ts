@@ -93,10 +93,10 @@ export interface HeadlessSigner {
   /** The signer frame alone: it carries the worker's requests to the person's file servers (drive/fileDoor.ts). */
   carryFiles(door: (ask: unknown) => Promise<FileAnswer | null>): void;
   agentsSessions(): Promise<SessionsForWorld | { refused: AgentsRefusal }>;
-  agentsComment(ask: { to: string; comment: unknown; points?: number }): Promise<CommentState | { refused: AgentsRefusal }>;
+  agentsComment(ask: { to: string; comment: unknown; points?: number; build?: unknown }): Promise<CommentState | { refused: AgentsRefusal }>;
   agentsComments(ids: string[]): Promise<{ comments: CommentState[] } | { refused: AgentsRefusal }>;
   /** Whether this site may send comments to the person's agents. Null where it couldn't be read. */
-  agentsAllowed(fresh?: boolean): Promise<boolean | null>;
+  agentsAllowed(fresh?: boolean, start?: boolean): Promise<boolean | null>;
   /** The site's own worlds in the person's files (embedded/ownFrame.ts). */
   ownAllowed: OwnWorker["ownAllowed"];
   ownPut: OwnWorker["ownPut"];
@@ -107,7 +107,7 @@ export interface HeadlessSigner {
   ownRemove: OwnWorker["ownRemove"];
   /** BitLogin's own pages: which sites may, and saying so. Kept with the account. */
   siteYesList(kept?: boolean): Promise<{ read: boolean; computers: boolean | null; sites: { site: string; on: boolean; at: number }[]; files: { site: string; on: boolean; at: number }[] }>;
-  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay?: boolean): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true; servers?: "none" | "unread" }>;
+  siteYesSet(site: string, on: boolean, what?: "agents" | "files", bitrelay?: boolean, words?: number): Promise<{ ok: boolean; accepted: number; of: number; unsure?: true; servers?: "none" | "unread" }>;
   /** The embedded signer: listen for a take-back made elsewhere while its page is visible, or stop. */
   watchTakenBack(on: boolean): Promise<void>;
   /**
@@ -565,8 +565,8 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async agentsComments(ids) {
       return client.agentsComments(ids);
     },
-    async agentsAllowed(fresh) {
-      return (await client.agentsAllowed(fresh)).allowed;
+    async agentsAllowed(fresh, start) {
+      return (await client.agentsAllowed(fresh, start)).allowed;
     },
     async ownAllowed(fresh) {
       return (await client.ownAllowed(fresh)).allowed;
@@ -581,9 +581,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
       await requirePubkey();
       return client.siteYesList(kept);
     },
-    async siteYesSet(site, on, what, bitrelay) {
+    async siteYesSet(site, on, what, bitrelay, words) {
       await requirePubkey();
-      return client.siteYesSet(site, on, what, bitrelay);
+      return client.siteYesSet(site, on, what, bitrelay, words);
     },
     onTakenBack(listener) {
       client.onTakenBack = () => {
