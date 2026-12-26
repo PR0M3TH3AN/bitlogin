@@ -1241,6 +1241,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await accountWidget.locator("[data-reveal-needs-proof]").waitFor({ timeout: 10_000 });
         expect(await accountWidget.locator("#credential-box").count()).toBe(0);
         expect(await accountWidget.textContent()).not.toContain("nsec1");
+        // This view stands alone in the panel, and its own Back leads to the account: the panel's is there again then.
+        expect(await panel.locator("#account-back").isVisible()).toBe(false);
+        await accountWidget.locator('[data-action="goto-dashboard"]').click();
         await panel.locator("#account-back").click();
         await panel.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
 
