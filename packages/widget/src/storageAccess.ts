@@ -115,3 +115,36 @@ export async function storageAccessState(): Promise<"none" | "granted" | "ask"> 
   if (await grantedStorageHandle()) return "granted";
   return (await granted()) ? "none" : "ask";
 }
+
+/** How long a page waits to know it: longer than any browser that is working takes. */
+const KEEP_LOOK_MS = 1000;
+/**
+ * Whether this frame can keep anything at all: false only where the browser refuses it (site data blocked for frames, or
+ * some private windows). Not known in time: true, as everything was taken to be before this was asked.
+ */
+export async function canKeepHere(idb: IDBFactory | undefined = globalThis.indexedDB): Promise<boolean> {
+  if (await grantedStorageHandle().catch(() => null)) return true;
+  return new Promise((done) => {
+    setTimeout(() => done(true), KEEP_LOOK_MS);
+    try {
+      if (!idb) return done(false);
+      const request = idb.open("bitlogin-kept-check", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("s");
+      request.onerror = () => done(false);
+      request.onsuccess = () => {
+        const db = request.result;
+        const end = (kept: boolean) => (db.close(), done(kept));
+        try {
+          const tx = db.transaction("s", "readwrite");
+          tx.objectStore("s").put(1, "k");
+          tx.oncomplete = () => end(true);
+          tx.onerror = tx.onabort = () => end(false);
+        } catch {
+          end(false);
+        }
+      };
+    } catch {
+      done(false);
+    }
+  });
+}

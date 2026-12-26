@@ -20,9 +20,9 @@
 
 <nav class="nav">
   <span class="brand"><img class="lockup" src="../assets/lockup.svg" alt="BitLogin" /><img class="panel-mark" src="../assets/mark.svg" alt="" /><strong class="panel-name">BitLogin</strong></span>
-  <!-- The panel only (docs/sign-in-window.md §SW19): whose page this is, and the way out. -->
+  <!-- The panel only (docs/sign-in-window.md §SW19): whose page this is. Close is in every window a site opened (§SW22). -->
   <span class="panel-where" data-panel-only hidden><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span id="panel-me"></span></span>
-  <button id="close" class="panel-close" type="button" aria-label="Close" data-panel-only hidden>&times;</button>
+  <button id="close" class="panel-close" type="button" hidden>Close</button>
   <!-- At its own address only (docs/account-at-its-own-address.md): the site's own menu. -->
   <div class="links" data-own-only hidden>
     <a href="../index.html">Overview</a>
@@ -35,6 +35,18 @@
   <p id="status" class="connect-status" role="status">Looking for the site that asked.</p>
   <button id="reload-updated" class="btn primary" type="button" hidden>Reload BitLogin</button>
   <button id="code-again" class="btn primary" type="button" hidden>Try again</button>
+  <a id="go-account" class="btn primary" href="/connect/" rel="noopener" hidden>Go to your account</a>
+
+  <!-- How a question ended (endings.js, §SW22): the tick, or what went wrong and what can be done. -->
+  <section id="ended" class="connect-card ended" hidden>
+    <svg id="ended-tick" class="ended-tick" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><circle cx="32" cy="32" r="29"/><path d="M20 33.5l8.5 8.5L45 24"/></svg>
+    <h1 id="ended-said"></h1>
+    <p id="ended-small"></p>
+    <div id="ended-buttons" class="cta-row">
+      <button id="ended-close" class="btn secondary" type="button">Close</button>
+      <button id="ended-again" class="btn primary" type="button">Try again</button>
+    </div>
+  </section>
 
   <!-- The panel where this browser keeps nothing for it (docs/panel-on-phones-and-headsets.md, D3). -->
   <section id="no-storage" class="connect-card" hidden>
@@ -128,7 +140,7 @@
     <div class="approval-actions">
       <label id="remember-row" class="connect-remember" hidden><input id="remember" type="checkbox" checked /> <span id="remember-label">Remember on this device</span></label>
       <div class="cta-row">
-        <button id="deny" class="btn secondary" type="button">Don't allow</button>
+        <button id="deny" class="btn secondary" type="button">Not now</button>
         <button id="allow" class="btn primary" type="button">Allow</button>
         <button id="allow-family" class="btn primary" type="button" hidden>Allow every site</button>
         <button id="allow-more" class="btn primary" type="button" hidden>Allow, and let it change who I follow</button>
@@ -181,7 +193,7 @@
     <div class="approval-actions">
       <label id="remember-app-row" class="connect-remember" hidden><input id="remember-app" type="checkbox" checked /> <span id="remember-app-label">Remember on this device</span></label>
       <div class="cta-row">
-        <button id="deny-app" class="btn secondary" type="button">Don't allow</button>
+        <button id="deny-app" class="btn secondary" type="button">Not now</button>
         <button id="allow-app" class="btn primary" type="button">Allow</button>
         <button id="allow-app-family" class="btn primary" type="button" hidden>Stay signed in at every site</button>
       </div>
@@ -241,7 +253,7 @@
       </form>
     </div>
     <div class="cta-row approval-actions">
-      <button id="item-no" class="btn secondary" type="button">No</button>
+      <button id="item-no" class="btn secondary" type="button">Not now</button>
       <button id="item-yes" class="btn primary" type="button">Publish it</button>
     </div>
   </section>
@@ -265,7 +277,7 @@
       <ul id="confirm-lines"></ul>
     </div>
     <div class="cta-row approval-actions">
-      <button id="confirm-no" class="btn secondary" type="button">Don't sign</button>
+      <button id="confirm-no" class="btn secondary" type="button">Not now</button>
       <button id="confirm-yes" class="btn primary" type="button">Sign it</button>
     </div>
   </section>
@@ -289,7 +301,7 @@
       <p id="guests-error" class="connect-warning" role="alert" hidden></p>
     </div>
     <div class="cta-row approval-actions">
-      <button id="guests-no" class="btn secondary" type="button">No</button>
+      <button id="guests-no" class="btn secondary" type="button">Not now</button>
       <button id="guests-yes" class="btn primary" type="button">Yes</button>
     </div>
   </section>
@@ -306,7 +318,7 @@
       </div>
       <div id="wallet-slot"></div>
     </div>
-    <div class="cta-row approval-actions"><button id="wallet-no" class="btn secondary" type="button">Don't share a wallet</button></div>
+    <div class="cta-row approval-actions"><button id="wallet-no" class="btn secondary" type="button">Not now</button></div>
   </section>
 
   <section id="prove" class="connect-card" aria-labelledby="prove-title" hidden>
@@ -322,7 +334,7 @@
     <p id="prove-error" class="connect-warning" role="alert" hidden></p>
     <div class="cta-row">
       <button id="prove-passkey" class="btn secondary" type="button">Use your passkey</button>
-      <button id="prove-no" class="connect-link" type="button">Leave the limit as it is</button>
+      <button id="prove-no" class="connect-link" type="button">Not now</button>
     </div>
   </section>
 
@@ -453,6 +465,7 @@
         <button id="ecash-pay-no" class="btn secondary" type="button">Don't pay</button>
         <button id="ecash-pay-yes" class="btn primary" type="button">Pay</button>
         <button id="ecash-pay-fund" class="btn secondary" type="button" hidden>Add sats first</button>
+        <button id="ecash-look" class="btn primary" type="button" hidden>Open wallet</button>
       </div>
     </div>
 
@@ -536,7 +549,7 @@
     <div data-shop="working" hidden><p id="shop-working" class="ecash-waiting" role="status"></p></div>
     <div data-shop="done" hidden><p id="shop-done" class="ecash-done"></p></div>
     <p id="shop-error" class="connect-warning" role="alert" hidden></p>
-    <div class="cta-row" id="shop-nav" hidden><button id="shop-close" class="btn secondary" type="button">Close</button><button id="shop-again" class="btn primary" type="button" hidden>Try again</button></div>
+    <div class="cta-row" id="shop-nav" hidden><button id="shop-close" class="btn secondary" type="button">Close</button><button id="shop-again" class="btn primary" type="button" hidden>Try again</button><button id="shop-look" class="btn primary" type="button" hidden>Open wallet</button></div>
   </section>
 
   <section id="library" class="connect-card ecash shop" hidden>
@@ -595,11 +608,11 @@
         <p id="files-save-size" class="ecash-quiet"></p>
         <label class="files-private"><input id="files-save-private" type="checkbox" checked /> Keep it private: sealed so only you can open it</label>
         <div class="cta-row">
-          <button id="files-save-no" class="btn secondary" type="button">Don't save</button>
+          <button id="files-save-no" class="btn secondary" type="button">Not now</button>
           <button id="files-save-yes" class="btn primary" type="submit">Save here</button>
         </div>
       </form>
-      <div id="files-pick" class="cta-row" hidden><button id="files-pick-no" class="btn secondary" type="button">Don't send a file</button></div>
+      <div id="files-pick" class="cta-row" hidden><button id="files-pick-no" class="btn secondary" type="button">Not now</button></div>
       <p id="files-hidden" class="files-usage" hidden></p>
       <section id="files-removed" hidden>
         <h3>Removed worlds</h3>
@@ -760,7 +773,7 @@
   </div>
   <p id="shop-short" class="connect-warning" role="status" hidden></p>
   <div class="cta-row">
-    <button id="shop-no" class="btn secondary" type="button">Don't buy</button>
+    <button id="shop-no" class="btn secondary" type="button">Don't pay</button>
     <button id="shop-yes" class="btn primary" type="button">Pay</button>
     <button id="shop-wallet" class="btn secondary" type="button" hidden>Open my wallet</button>
   </div>

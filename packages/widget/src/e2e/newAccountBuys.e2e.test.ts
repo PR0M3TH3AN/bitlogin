@@ -1792,7 +1792,7 @@ export const createEcashWallet = (...a) => { const w = real(...a); return { ...w
         await unclear.waitFor({ timeout: 30_000 });
         await stillGoing();
         letThrough();
-        await panel.locator("#ecash-done-text").filter({ hasText: /^Paid 40 sats/u }).waitFor({ timeout: 30_000 });
+        await panel.locator("#ended-said").filter({ hasText: /^Paid 40 sats(, and \d+ in fees)?\.$/u }).waitFor({ timeout: 30_000 });
         await expect.poll(() => heard("p"), { timeout: 30_000 }).toEqual(["asking", "paid"]);
         await expect.poll(busy, { timeout: 30_000 }).toEqual([true, false]);
         await putAway();

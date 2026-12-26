@@ -33,6 +33,24 @@ would plausibly want. Newest first.
 - Sats being added belong to the account that asked for them: `EcashStore.canKeep(of?)` is told whose they are and may
   also answer `"cleared"` or `"other"`, and `SeedWorker.as(of)` names the account whose seed is meant.
 
+## Unreleased · A page's own "Not now"
+
+- `client.notNow()`: asks BitLogin's window, opened by this page, to close. "closed", "paying" (it stays: say that it is
+  still being checked) or "none" (docs/sign-in-window.md §SW22).
+
+## Unreleased · Every question ends the same way
+
+- BitLogin's window shows a tick and closes by itself when it has done what it was opened for. Where something didn't
+  work it says what, stays, and offers "Try again" only where that can't do it twice (docs/sign-in-window.md §SW22).
+- A window closed on its question is told to the site at once, as `refused` with `why: "declined"`, unless a payment had
+  begun. A site that waited for its own time limit there hears it sooner; nothing to change.
+- A yes that couldn't be carried out is told as `why: "failed"`, no longer without a reason: offer it again. Never said of
+  a payment. `options.why` of the client has it too.
+- The panel says `{ t: "typed", typed }` while something the person typed stands in it, for a client that closes it at a
+  press beside it.
+- A press counts only if it also began after a question's first 0.9 s.
+- `lookSave()` and `itemSave()` take a note they returned signed, and publish that same note again.
+
 ## Unreleased · Raising a payment limit asks who it is
 
 - Raising the limit on payments without a receipt, or what a file server may charge without a question, asks for the

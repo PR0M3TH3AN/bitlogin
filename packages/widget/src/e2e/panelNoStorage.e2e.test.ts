@@ -167,7 +167,7 @@ describe.skipIf(!playwright)("the panel where its browser keeps nothing", () => 
       expect(new URL(win.url()).hash).toBe(`#panel=${encodeURIComponent(world.origin)}`);
       // Nobody is signed in at BitLogin's own address: the window found the world, and asks them to sign in first.
       await win.locator('#widget-slot bitlogin-auth [data-action="goto-create"]').waitFor({ timeout: 60_000 });
-      expect(await win.locator("#status").innerText()).not.toContain("wasn't found");
+      expect(await win.locator("#ended").isVisible()).toBe(false);
       await expect.poll(() => heard(page), { timeout: 5000 }).toContain("no-storage");
     } finally {
       await browser.close();
@@ -196,7 +196,7 @@ describe.skipIf(!playwright)("the panel where its browser keeps nothing", () => 
       expect(new URL(win.url()).hash).toBe(`#panel=${encodeURIComponent(elsewhere)}`);
       // The world in the page answers the window's hello (it is BitLogin's own signer), and is turned away: the window
       // finds nothing to allow, and shows no sign-in for it.
-      await expect.poll(() => win.locator("#status").innerText(), { timeout: 30_000 }).toContain("wasn't found");
+      await expect.poll(() => win.locator("#ended").innerText(), { timeout: 30_000 }).toContain("lost the site that opened this");
       expect(await win.locator('#widget-slot bitlogin-auth [data-action="goto-create"]').isVisible().catch(() => false)).toBe(false);
     } finally {
       await browser.close();

@@ -93,7 +93,10 @@ body.panel .panel-where { display: inline-flex; align-items: center; gap: .4rem;
   font: .82rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: nowrap; }
 body.panel .panel-where svg { flex: none; color: var(--brass); }
 body.panel #panel-me { overflow: hidden; text-overflow: ellipsis; }
-body.panel .panel-close { display: block; flex: none; margin-left: auto; background: none; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--fg); font: 700 1.1rem/1 inherit; width: 2rem; height: 2rem; cursor: pointer; }
+body.asked .nav { justify-content: space-between; flex-wrap: nowrap; }
+body.asked .panel-close { display: block; flex: none; min-height: 44px; background: none; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--fg); font: inherit; font-size: .95rem; padding: .3rem 1rem; cursor: pointer; }
+body.asked .panel-close:hover { border-color: var(--fg); }
+body.panel .panel-close { display: block; flex: none; margin-left: auto; background: none; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--fg); font: 600 .9rem/1 inherit; font-family: inherit; min-height: 2rem; padding: 0 .75rem; cursor: pointer; }
 body.panel .panel-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1rem; margin: .7rem .2rem 0; font-size: .82rem; color: var(--muted); }
 body.panel .panel-foot .connect-link { padding: 0; font-size: inherit; }
 body.panel .connect-main { max-width: none; padding: .7rem .8rem 1rem; }
@@ -105,7 +108,7 @@ body.panel [data-window-only] { display: none !important; }
 /* A finger (2026-12-09, docs/panel-on-phones-and-headsets.md): wherever the screen can be touched, everything pressed
    is at least 44 px. A desktop's mouse keeps the sizes above. */
 @media (any-pointer: coarse) {
-  body.panel .panel-close { width: 44px; height: 44px; }
+  body.panel .panel-close { min-width: 44px; min-height: 44px; }
   .connect-link, body.panel .panel-foot .connect-link { min-height: 44px; padding: 0 .2rem; }
   .connect-account-row { min-height: 44px; }
   .connect-remember { min-height: 44px; }
@@ -185,7 +188,22 @@ html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not(
 
 /* A press here doesn't count yet (press-guard.js): in a panel every button, elsewhere a question's own yes. The words
    stay readable, nothing moves, and it comes up to full once a press counts. */
-.btn[data-held]:not(:disabled), html[data-held] body.panel button:not(:disabled) { opacity: .7; }
-.btn.primary[data-held]:not(:disabled), html[data-held] body.panel .btn.primary:not(:disabled) { opacity: .8; filter: saturate(.5); }
+.btn[data-held]:not(:disabled), html[data-held] body.panel button:not(:disabled) { opacity: .62; }
+/* Pressed too early: a small shake says so, and nothing is kept of it. */
+button[data-early] { animation: too-early .24s ease-in-out; outline: 2px solid currentColor; outline-offset: 2px; }
+@keyframes too-early { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+@media (prefers-reduced-motion: reduce) { button[data-early] { animation: none; } }
+/* Pressed, and at work: the button says so itself, where the person is looking, and isn't greyed out. */
+.btn[data-busy]:disabled { opacity: 1; cursor: progress; }
+
+/* How a question ended (§SW22): one thing to read, in the middle, and whatever can be done right under it. */
+.connect .ended { text-align: center; padding: 2.2rem 1.3rem; }
+.connect .ended h1 { margin: 0; text-wrap: balance; overflow-wrap: anywhere; }
+.connect .ended p { margin: .6rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.connect .ended p:empty { display: none; }
+.connect .ended #ended-buttons { justify-content: center; margin-top: 1.4rem; }
+.connect .ended .btn { justify-content: center; }
+.ended-tick { display: block; margin: 0 auto 1rem; fill: none; stroke: #16a34a; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+html.headset .connect .ended .btn { min-height: 64px; }
 .panel-close { transition: opacity .15s ease; }
 @media (prefers-reduced-motion: reduce) { .btn, .panel-close { transition: none; } }

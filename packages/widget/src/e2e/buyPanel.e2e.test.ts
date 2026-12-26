@@ -176,9 +176,9 @@ describe.skipIf(!playwright)("BitLogin's buy panel inside a shop's own page", ()
     const popup = context.waitForEvent("page");
     await page.evaluate((at) => void window.open(`${at}/connect/index.html`, "bitlogin-connect", "popup"), signIn);
     const win = await popup;
-    const status = win.locator("#status");
-    await expect.poll(() => status.innerText(), { timeout: 60_000 }).toMatch(/asking to sign notes as you|No BitLogin signer was found/u);
-    return status.innerText();
+    const said = async () => `${await win.locator("#status").innerText()} ${await win.locator("#ended").innerText()}`;
+    await expect.poll(said, { timeout: 60_000 }).toMatch(/asking to sign notes as you|lost the site that opened this/u);
+    return said();
   };
 
   /** The world's signer frame's state, asked once it is ready. */
