@@ -86,6 +86,14 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     // BitLogin's own pages, as in people's browsers.
     browser = await playwright!.chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
     context = await browser.newContext({ serviceWorkers: "block" });
+    // Every line BitLogin's window says, kept in the window: its last one stands for a second, and then the window is gone.
+    await context.addInitScript(() => {
+      const said: string[] = ((window as any).said = []);
+      new MutationObserver(() => {
+        const now = document.getElementById("status")?.textContent?.trim();
+        if (now && now !== said.at(-1)) said.push(now);
+      }).observe(document, { childList: true, characterData: true, subtree: true });
+    });
     await context.route(/^https:\/\/[a-z]+\.bitblocks\.network\//u, (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.startsWith("/vendor/bitlogin/")) return route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: readFileSync(join(DIST, normalize(path))) });
@@ -169,14 +177,24 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await page.close();
     return raw;
   };
-  /** Pressed again: the window shows no question, says why, signs the site in, and closes by itself. */
+  /** Pressed again: the window shows no question, says why, signs the site in with a tick, and closes by itself (§SW22). */
   const again = async (page: Page) => {
     const win = await press(page);
-    const said = await win.waitForFunction(() => /again\.$/u.test(document.getElementById("status")?.textContent ?? "") && document.getElementById("status")!.textContent, null, { timeout: 60_000 }).then((h) => h.jsonValue());
-    expect(await win.locator("#ask-app").isVisible()).toBe(false);
+    const { said, asked, tick } = await win
+      .waitForFunction(
+        () => {
+          const lines = (window as any).said as string[] | undefined;
+          if (!lines?.at(-1)?.startsWith("Signed in as ")) return null;
+          return { said: lines, asked: !document.getElementById("ask-app")!.hidden, tick: !document.getElementById("ended")!.hidden && !document.getElementById("ended-tick")!.hasAttribute("hidden") };
+        },
+        null,
+        { timeout: 60_000 }
+      )
+      .then(async (h) => (await h.jsonValue())!);
+    expect({ asked, tick }).toEqual({ asked: false, tick: true });
     await signedIn(page);
     if (!win.isClosed()) await win.waitForEvent("close", { timeout: 15_000 });
-    return said as string;
+    return said;
   };
   const inFull = async (page: Page) => {
     const win = await press(page);
@@ -226,7 +244,10 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
 
     page = await open(SITE);
     expect(await page.evaluate(() => (window as any).c.state())).toMatchObject({ signedIn: false, guest: true });
-    expect(await again(page)).toMatch(/^You allowed this site on .+, but this browser didn't keep it\. You're signed in as [^ ]+ at https:\/\/portal\.bitblocks\.network again\.$/u);
+    // Why nothing is asked is said while it is checked; the ending names only who they are.
+    const said = await again(page);
+    expect(said.at(-2)).toMatch(/^You allowed this site on .+, but this browser didn't keep it\. Checking that it still stands for [^ ]+\.$/u);
+    expect(said.at(-1)).toMatch(/^Signed in as [^ ]+\.$/u);
     expect(await page.evaluate(() => (window as any).c.state())).toMatchObject({ signedIn: true, remembered: true, pubkey: who });
     // What they bought there is known again, and isn't offered for sale a second time.
     await expect.poll(() => have(page, lamp.coordinate), { timeout: 30_000 }).toBe("receipt");
@@ -258,7 +279,7 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
       const began = Date.now();
       // Named at once, not by the start of a key, though the profile isn't read yet.
       expect(await win.locator("#status").textContent()).toMatch(/still stands for again-[a-z0-9]+\.$/u);
-      await words("You're signed in as");
+      await words("Signed in as");
       const took = Date.now() - began;
       console.log(`one silent relay: checked in ${took} ms`);
       expect(took).toBeLessThan(5000);
