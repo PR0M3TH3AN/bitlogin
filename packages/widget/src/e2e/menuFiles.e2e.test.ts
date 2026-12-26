@@ -71,7 +71,7 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       const left = await page.evaluate(() => {
         const files = document.querySelector("#files");
         if (!files || (files as HTMLElement).hidden) return 0;
-        const bottoms = [...files.children].filter((e) => !e.matches(".files-rail, .exp-note") && e.getClientRects().length > 0).map((e) => e.getBoundingClientRect().bottom + (e.id === "files-error" ? parseFloat(getComputedStyle(e).marginBottom) : 0));
+        const bottoms = [...files.children].filter((e) => !e.matches(".files-rail, .exp-note") && e.getClientRects().length > 0).map((e) => e.getBoundingClientRect().bottom + (["files-error", "files-unsaved"].includes(e.id) ? parseFloat(getComputedStyle(e).marginBottom) : 0));
         return Math.round(innerHeight - Math.max(...bottoms));
       });
       expect(left, `${name} at ${size}: from the last row to the lower edge`).toBeLessThanOrEqual(1);
@@ -232,14 +232,28 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await expect.poll(async () => (await path(page)).length).toBe(1);
       await shots(page, "list");
       expect(page.url()).toBe(address);
-      // A server that takes nothing: said on the page, and the list stays.
+      // A server that takes nothing: said on the page with its reason, the file stays in hand, and so does the list. Said in
+      // a box of its own since 26 Dec 2026 (it was #files-error), where the file can be let go or tried again.
+      const refused = page.locator("#files-unsaved");
       blossom.closed = true;
       await page.locator("#files-input").setInputFiles({ name: "Refused.txt", mimeType: "text/plain", buffer: Buffer.from("no room") });
-      await page.locator("#files-error").waitFor({ state: "visible", timeout: 60_000 });
+      await refused.waitFor({ state: "visible", timeout: 60_000 });
+      expect(await page.locator("#files-unsaved-what").innerText()).toBe("Refused.txt wasn't saved. It's still on this device.");
+      expect(await page.locator("#files-unsaved-why").innerText()).toContain("members only");
+      expect(await refused.locator("button:visible").allInnerTexts()).toEqual(["Try again", "Don't save it"]);
+      expect(await page.locator("#files-error").isVisible()).toBe(false);
       await shots(page, "error");
       expect(await page.locator('#files-list li[data-file="Refused.txt"]').count()).toBe(0);
       expect(await holds(page)).toBe("");
+      await page.locator("#files-unsaved-drop").click();
+      await refused.waitFor({ state: "hidden" });
+      await page.locator("#files-input").setInputFiles({ name: "Tried twice.txt", mimeType: "text/plain", buffer: Buffer.from("no room") });
+      await refused.waitFor({ state: "visible", timeout: 60_000 });
       blossom.closed = false;
+      await page.locator("#files-unsaved-again").click();
+      await page.locator('#files-list li[data-file="Tried twice.txt"]').waitFor({ timeout: 60_000 });
+      expect(await refused.isVisible()).toBe(false);
+      expect(await page.locator('#files-list li[data-file="Refused.txt"]').count()).toBe(0);
       // Long names, and more of them than fit.
       await folder("Photographs from the long weekend at the lake house with everybody, sorted by day and by who took them");
       await folder("Averyveryverylongnamewithoutasinglespaceinitthatcannotbebrokenanywhereatallexceptinthemiddle");

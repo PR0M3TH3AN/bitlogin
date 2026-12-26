@@ -84,6 +84,11 @@ a:hover { text-decoration: underline; }
   width: auto;
   display: block;
 }
+/* A picture can't take the page's text colour, so as an <img> the letters are black on any page. In the dark it is the
+   same drawing with the letters in the page's own --fg. The front page, docs and demo have it inline and need neither. */
+@media (prefers-color-scheme: dark) {
+  .nav .brand img.lockup { content: url("./lockup-dark.svg"); }
+}
 .nav .brand { flex: none; }
 .nav .links { display: flex; gap: 26px; font-size: 14px; }
 .nav .links a { color: var(--muted); white-space: nowrap; }

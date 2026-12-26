@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · BitLogin's name can be read in the dark
+
+- On a device set to dark, the name at the top of "Sites you allowed" and of the speed page was black on nearly black. It
+  is light there now, and the account page and the page that signs in a device show the seal in its own colours again.
+
 ## Unreleased · A purchase paid at an earlier price is finished
 
 - An order whose every part is paid is unlocked whatever its listing asks today. One that is part paid and doesn't match

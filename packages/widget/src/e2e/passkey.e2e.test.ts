@@ -272,7 +272,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           servers: async () => ({ mine: ["https://blossom.bitblocks.network"], ranked: [] }),
           auth: async () => { throw new Error("No live requests"); }
         };
-        const opened = openFiles({ worker: { drive }, resize() {}, done() {} });
+        // Files asks whose they are: a file still in hand is shown only to the account it was chosen in (26 Dec 2026).
+        const worker = { drive, getPublicKey: async () => "a1".repeat(32) };
+        const opened = openFiles({ worker, resize() {}, done() {} });
         (window as any).finishFolders = () => { release(); return opened; };
       });
       await page.locator("#files.files-checking #files-go-servers").click();
