@@ -285,7 +285,7 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       await beside.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
       expect(await beside.locator("#ecash-pay-amount").textContent()).toBe("30");
       answers();
-      await win.getByText("This was paid, but the site couldn't be told. Don't pay again: your wallet shows it.").waitFor({ timeout: 30_000 });
+      await win.locator("#ended").filter({ hasText: "This was paid, but the site couldn't be told. Don't pay again: your wallet shows it." }).waitFor({ timeout: 30_000 });
     }), 240_000);
 
   it("a window the browser blocked holds nothing up", () =>
@@ -340,27 +340,19 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       expect(await next.locator("#ecash-pay-amount").textContent()).toBe("30");
     }), 240_000);
 
-  it("closed by the browser's own X, or by Escape, or by Close: the page hears not now at once", () =>
-    run(async ({ context, ask, heard, why, first, one }) => {
-      const ways: [string, (win: Page) => Promise<void>][] = [
-        ["one", (win) => win.close()],
-        ["escape", (win) => win.keyboard.press("Escape")],
-        ["button", (win) => win.locator("#close").click()]
-      ];
-      for (const [name, way] of ways) {
-        let win: Page;
-        if (name === "one") win = await first();
-        else {
-          [win] = await Promise.all([context.waitForEvent("page"), ask(name, one)]);
-          await win.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
-          await win.waitForTimeout(1300);
-        }
-        await way(win);
-        // Far sooner than the whole wait for an answer.
-        await expect.poll(() => heard(name), { timeout: 5000, message: name }).toMatchObject({ answer: null });
-        expect(await why(name), name).toBe("declined");
-        await expect.poll(() => win.isClosed(), { timeout: 5000, message: name }).toBe(true);
-      }
+  // One each: a page may ask for a payment twice a minute, and no more.
+  it.each<[string, (win: Page) => Promise<void>]>([
+    ["the browser's own X", (win) => win.close()],
+    ["Escape", (win) => win.keyboard.press("Escape")],
+    ["Close", (win) => win.locator("#close").click()]
+  ])("closed by %s: the page hears not now at once", (_name, way) =>
+    run(async ({ heard, why, first }) => {
+      const win = await first();
+      await way(win);
+      // Far sooner than the whole wait for an answer.
+      await expect.poll(() => heard("one"), { timeout: 5000 }).toMatchObject({ answer: null });
+      expect(await why("one")).toBe("declined");
+      await expect.poll(() => win.isClosed(), { timeout: 5000 }).toBe(true);
     }), 240_000);
 
   it("paid: a tick and the sum, long enough to read, and the window closes by itself", () =>
@@ -400,36 +392,26 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       const [chooser] = await Promise.all([context.waitForEvent("page"), page.click("#switch")]);
       await chooser.waitForLoadState();
       expect(await page.evaluate(() => (window as any).client.notNow())).toBe("closed");
-      expect(chooser.isClosed()).toBe(true);
+      // The client says so once the browser does; what drives this browser hears of it a moment later.
+      await expect.poll(() => chooser.isClosed(), { timeout: 5000 }).toBe(true);
       await expect.poll(() => heard("switch"), { timeout: 5000 }).toBeTruthy();
     }), 240_000);
 
-  it("not now from the page while Pay is just being pressed: paid and told once, or neither, whichever came first", () =>
-    run(async ({ context, page, first, ask, heard, why, mint }) => {
-      let paid = 0;
-      for (const [i, wait] of [0, 5, 20, 60, 150].entries()) {
-        const name = i === 0 ? "one" : `try${i}`;
-        let win: Page;
-        if (i === 0) win = await first();
-        else {
-          [win] = await Promise.all([context.waitForEvent("page"), ask(name, mint.invoice(3))]);
-          await win.locator("#ecash-pay-yes").waitFor({ state: "visible", timeout: 60_000 });
-          await win.waitForTimeout(1300);
-        }
-        const pressed = win.locator("#ecash-pay-yes").click({ timeout: 5000 }).catch(() => undefined);
-        await page.waitForTimeout(wait);
-        const how = await page.evaluate(() => (window as any).client.notNow());
-        await pressed;
-        await expect.poll(() => heard(name), { timeout: 30_000, message: `${name}: ${how}` }).toBeTruthy();
-        const { answer } = await heard(name);
-        if (answer) paid++;
-        // Their no, or where a slow window said nothing in time, not known: and nothing was paid.
-        else expect(["declined", "unclear"], name).toContain(await why(name));
-        if (how === "paying") expect(answer, name).toBeTruthy();
-        await expect.poll(() => win.isClosed(), { timeout: 15_000, message: name }).toBe(true);
-        expect(mint.paid.length, name).toBe(paid);
-      }
-    }), 300_000);
+  it.each([0, 5, 20, 60, 150])("not now from the page %i ms after Pay is pressed: paid and told once, or neither, whichever came first", (wait) =>
+    run(async ({ page, first, heard, why, mint }) => {
+      const win = await first();
+      const pressed = win.locator("#ecash-pay-yes").click({ timeout: 5000 }).catch(() => undefined);
+      await page.waitForTimeout(wait);
+      const how = await page.evaluate(() => (window as any).client.notNow());
+      await pressed;
+      await expect.poll(() => heard("one"), { timeout: 30_000, message: how }).toBeTruthy();
+      const { answer } = await heard("one");
+      // Their no, or where a slow window said nothing in time, not known: and nothing was paid.
+      if (!answer) expect(["declined", "unclear"]).toContain(await why("one"));
+      if (how === "paying") expect(answer).toBeTruthy();
+      await expect.poll(() => win.isClosed(), { timeout: 15_000 }).toBe(true);
+      expect(mint.paid.length).toBe(answer ? 1 : 0);
+    }), 240_000);
 
   it("not now from the page while the payment is on its way: it stays, and the page hears that it was paid", () =>
     run(async (o) => {
@@ -467,7 +449,7 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
       await expect.poll(() => o.heard("one"), { timeout: 10_000 }).toMatchObject({ answer: null });
       expect(await o.why("one")).toBe("unclear");
       answers();
-      await win.getByText("This was paid, but the site couldn't be told. Don't pay again: your wallet shows it.").waitFor({ timeout: 30_000 });
+      await win.locator("#ended").filter({ hasText: "This was paid, but the site couldn't be told. Don't pay again: your wallet shows it." }).waitFor({ timeout: 30_000 });
     }), 240_000);
 
   it("asked as a world's kit asks, one from before this too: the second is refused with its reason, and the first goes on", () =>
