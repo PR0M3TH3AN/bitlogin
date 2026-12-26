@@ -165,3 +165,10 @@ once it has answered as one. Any other https address can be entered.
   allowance for a site; a wallet page outside the panel and window.
 - **Not tried:** real sats; Brave and Safari; a mint that is slow to pay
   (the wallet reports "not paid yet" and reconciles later).
+
+## The lock, offered once (2026-12-25)
+
+The first time the wallet holds more than 5,000 sats on a device without the lock (docs/sign-in-window.md), its page has one
+row that offers it. After "Not now" it isn't offered again on that device,
+and the lock is where it always was, on the account page. It is not offered while something is being bought or a site asks, nor in
+a headset, where a PIN would have to be typed after every quiet quarter of an hour.

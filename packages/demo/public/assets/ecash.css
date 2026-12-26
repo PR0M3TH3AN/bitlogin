@@ -13,6 +13,9 @@
 .ecash-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .5rem; }
 .ecash-actions .btn { width: 100%; justify-content: center; text-align: center; }
 
+.ecash-lock { margin-top: 1rem; padding: .7rem .85rem; border: 1px solid var(--line-strong); border-radius: 10px; }
+.ecash-lock p { margin: 0 0 .6rem; }
+.ecash-lock .ecash-actions { align-items: center; }
 .ecash-sub { margin: 1.4rem 0 .4rem; font-size: .92rem; font-weight: 600; color: var(--muted); }
 .connect .ecash-mints { list-style: none; margin: 0 0 .6rem; padding: 0; display: block; }
 .ecash-mints li { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }

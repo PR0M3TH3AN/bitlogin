@@ -99,7 +99,8 @@ describe("a session that arrived by a hand-off", () => {
     expect(restore).toContain("session.signerOnly = true");
     expect(restore).not.toMatch(/persistSession|persistPublicSession|saveCachedSession|connectionVaultRoot/u);
     // Ending any session ends being signer-only with it.
-    const clear = source.slice(source.indexOf("function clearSession()"), source.indexOf("function clearSession()") + 900);
+    const from = source.indexOf("function clearSession()");
+    const clear = source.slice(from, source.indexOf("\n}\n", from));
     expect(clear).toContain("session.signerOnly = false");
   });
 

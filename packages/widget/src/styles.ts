@@ -76,6 +76,8 @@ export const WIDGET_STYLES = /* css */ `
 * { box-sizing: border-box; }
 .card {
   position: relative;
+  /* Scrolled to, it stays clear of a bar the page keeps at its top. */
+  scroll-margin-top: 5rem;
   width: 100%;
   background: var(--bl-bg);
   color: var(--bl-fg);
@@ -319,7 +321,7 @@ button:focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px;
   color: var(--bl-muted);
 }
 .option-group-label + .option-row { border-top: none; }
-.notice .link-inline {
+.notice .link-inline, .small .link-inline {
   width: auto;
   margin: 0;
   padding: 0;

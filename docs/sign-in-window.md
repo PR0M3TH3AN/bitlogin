@@ -1605,7 +1605,7 @@ BitLogin's ordinary window, the one a desk gets, in place of the phone page. Bit
 world, about 0.6 m wide at 1.2 m and laid out at 480 by 760 (BitBrowser's `docs/trusted-panel.md`). The kit chooses
 which way to offer; this is BitLogin's half: the window works there.
 
-**What is built.** In a headset's browser (`inHeadsetBrowser`, `embedded/headset.ts`: BitBrowser, Wolvic, the Quest's
+**What is built.** In a headset's browser (`inHeadsetBrowser`, `embedded/headset.ts`: Wolvic, BitBrowser in a headset, the Quest's
 own browser, Pico's, by the browser's own word for itself, which changes only layout and where sign-in opens):
 - **Approval layout.** The client requests 1140 by 760 for a headset popup. At 740 CSS pixels or more,
   a headset or embedded panel shows the origin and account beside the summary, with the decision below.

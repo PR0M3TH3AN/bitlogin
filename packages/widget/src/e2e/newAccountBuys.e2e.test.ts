@@ -17,6 +17,7 @@ import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { askedToPay } from "./askedToPay.js";
+import { readQr, squaresOf } from "./readQr.js";
 
 const DIST = process.env.BITLOGIN_PANEL_DIST ?? fileURLToPath(new URL("../../../demo/dist/", import.meta.url));
 const SHOTS = process.env.BITLOGIN_SHOTS ?? "";
@@ -488,6 +489,92 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
     }
   }, 300_000);
 
+  it("a limit raised in the wallet, with the password asked for, on the way to more sats: back at the purchase, and it is bought", async () => {
+    const mint = await startMockMint();
+    const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
+    selling = shop;
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await made(context);
+      const who = { ...lastMade };
+      await fundWallet(context, mint);
+      /** Asked from a new world, in BitLogin's own window. */
+      const asks = async (d: string, priceSats: number) => {
+        const listing = shop.listing({ d, priceSats, title: "A lamp" });
+        await publish(listing.event);
+        const at = await freshWorld();
+        const world = await context.newPage();
+        await world.goto(`${at}/`);
+        await world.waitForFunction(() => (window as any).heard?.some((m: any) => m.t === "ready"));
+        await world.evaluate((l) => (window as any).ask("s1", { t: "buy", listing: l }), listing.coordinate);
+        const opened = context.waitForEvent("page");
+        await world.evaluate((to) => void window.open(`${to}/connect/`, "bitlogin-connect", "popup"), signIn);
+        const answers = () => world.evaluate(() => (window as any).heard.filter((m: any) => m.id === "s1" && m.t !== "asking"));
+        return { listing, view: await opened, answers };
+      };
+      const press = async (view: Page, id: string) => {
+        await view.locator(id).waitFor({ state: "visible", timeout: 60_000 });
+        await view.waitForTimeout(1200);
+        await view.locator(id).click();
+      };
+      // An earlier payment that hasn't ended holds 7 of the 2,000: the shop's own part is paid first, 5 sats and 2 for sending.
+      mint.nextMelt = "cut";
+      const first = await asks("a-lamp-on-its-way", 500);
+      await press(first.view, "#shop-yes");
+      await first.view.locator("#shop-done").filter({ hasText: "Your mint didn't say whether this was paid." }).waitFor({ timeout: 120_000 });
+      await press(first.view, "#shop-close");
+      // The purchase stopped there: the seller's part was never asked of the mint, and what it holds is all that waits.
+      expect(mint.requests.filter((r) => r === "POST /v1/melt/bolt11")).toHaveLength(1);
+      const holds = mint.heldSats();
+      expect(holds).toBe(7);
+
+      // So a thing for 1,975 can't be paid yet, though 2,000 are there and it needs 1,997 with sending: the purchase opens the whole wallet.
+      const second = await asks("a-lamp-for-more", 1975);
+      const view = second.view;
+      const open = view.locator("#shop-wallet");
+      await view.locator("#shop-yes, #shop-wallet").filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+      if (SHOTS) await view.screenshot({ path: join(SHOTS, "raised-limit-asked.png"), fullPage: true });
+      expect(await view.locator("#shop-short").textContent()).toBe(`This needs up to 1,997 sats. Of the 2,000 you hold, ${holds} wait on an earlier payment. Ask again once that is settled.`);
+      await open.filter({ hasText: "Open my wallet" }).waitFor({ state: "visible", timeout: 5000 });
+      await press(view, "#shop-wallet");
+      await view.locator('[data-ecash="home"]').waitFor({ state: "visible", timeout: 60_000 });
+      expect(await view.locator("#ecash-back").textContent()).toBe("Back to what you're buying");
+      // The limit is raised there, and the person says who they are.
+      await view.locator("#ecash-limit-form button:enabled").waitFor({ timeout: 30_000 });
+      await view.locator("#ecash-limit").selectOption("10000");
+      await view.locator('#ecash-limit-form button[type="submit"]').click();
+      await view.locator("#prove").waitFor({ state: "visible", timeout: 30_000 });
+      await view.locator("#prove-name").fill(who.name);
+      await view.locator("#prove-password").fill(who.password);
+      await view.locator('#prove-form button[type="submit"]').click();
+      await view.locator("#ecash-limit-note").filter({ hasText: "at most 10,000 sats" }).waitFor({ timeout: 60_000 });
+      expect(await second.answers(), "the world still waits").toEqual([]);
+      // More sats, and back.
+      await view.locator("#ecash-go-fund").click();
+      await view.locator("#ecash-fund-amount").fill("1500");
+      await view.locator('#ecash-fund-form button[type="submit"]').click();
+      await view.locator("#ecash-qr svg").waitFor();
+      mint.payAllFunding();
+      await view.locator("#ecash-note").filter({ hasText: "Added 1,500 sats" }).waitFor({ timeout: 60_000 });
+      expect(await view.locator("#ecash-back").textContent()).toBe("Back to what you're buying");
+      await view.locator("#ecash-back").click();
+      await view.locator("#shop-yes").filter({ hasText: "Pay 1,975 sats" }).waitFor({ state: "visible", timeout: 60_000 });
+      expect(await second.answers()).toEqual([]);
+      expect(mint.paid, "nothing is paid without the press").toEqual([]);
+      await press(view, "#shop-yes");
+      await expect.poll(async () => (await second.answers()).at(-1), { timeout: 90_000 }).toMatchObject({ t: "bought", receipt: { pubkey: shop.pubkey } });
+      const orders = [...shop.orders.values()].filter((o) => o.productCoordinate === second.listing.coordinate);
+      expect(orders.map((o) => o.state)).toEqual(["fulfilled"]);
+      expect([...mint.paid].sort()).toEqual(orders[0]!.legs.map((leg) => leg.paymentRequest).sort());
+    } finally {
+      selling = unlock;
+      await browser.close();
+      await shop.close();
+      await mint.close();
+    }
+  }, 300_000);
+
   it("once the site has stopped waiting, Pay goes away by itself; and back from \"Add sats\" too late, the sats are here and nothing is asked of the shop", async () => {
     const mint = await startMockMint();
     const shop = await startMockUnlock({ invoice: (sats) => mint.invoice(sats), paid: (invoice) => mint.paid.includes(invoice) });
@@ -667,7 +754,10 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
       await own.locator('#ecash-fund-form button[type="submit"]').click();
       const code = own.locator("#ecash-qr svg");
       await code.waitFor();
-      expect(await own.locator("#ecash-invoice-text").textContent()).toHaveLength(330);
+      const invoice = (await own.locator("#ecash-invoice-text").textContent())!;
+      expect(invoice).toHaveLength(330);
+      // What stands on the page reads back as this very invoice.
+      expect(readQr(squaresOf(await code.evaluate((svg) => svg.outerHTML))).text).toBe(`LIGHTNING:${invoice.toUpperCase()}`);
       await code.evaluate((svg) => svg.scrollIntoView({ block: "center" }));
       const at = (await code.boundingBox())!;
       if (SHOTS) {
@@ -675,9 +765,9 @@ describe.skipIf(!playwright)("a new account, made in a world, buys on the same p
         await own.locator("#ecash-invoice").screenshot({ path: join(SHOTS, "invoice-long-340-whole.png") });
       }
       expect(Math.abs(at.width - at.height)).toBeLessThan(1);
-      // As wide as its box: over three points to a square, so that a camera can tell them apart.
+      // As wide as its box and in capitals: over three and a half points to a square, so that a camera can tell them apart.
       const squares = await code.evaluate((svg) => (svg as SVGSVGElement).viewBox.baseVal.width);
-      expect(at.width / squares, `${squares} squares`).toBeGreaterThan(3);
+      expect(at.width / squares, `${squares} squares`).toBeGreaterThan(3.5);
       expect(at.x >= 0 && at.x + at.width <= 340 && at.y >= 0 && at.y + at.height <= 560, JSON.stringify(at)).toBe(true);
       expect(await own.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(340);
     } finally {

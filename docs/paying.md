@@ -138,6 +138,11 @@ publicly yet. The receipt says, and the page reads it out afterwards.
   and not to any number: 1,000, 10,000, 100,000, or no limit. Not on the
   screen where a site is asking: a site can't walk someone through raising
   it.
+- **Raising it asks for the password or passkey** of the account signed in
+  (2026-12-25). It is checked in the
+  worker (`proveSelf`) against the account's own record on relays, and
+  stands for five minutes in that page. Lowering it asks nothing. In a
+  headset no password is typed: it is raised on a phone or computer.
 - **Kept with the account:** in the browser first, then one sealed record
   on its relays (kind 30078, `d` = `bitlogin-pay-settings`), so it follows
   them to another device. The newer wins. Where it can't be read, 1,000

@@ -197,13 +197,15 @@ describe("BitLogin's worker", () => {
     expect(await ask("accountAccept", { sealed: sealAccount(whole, begun.recipientPublicKey, HERE, Date.now() / 1000) })).toMatchObject({ ok: true, result: { session: "kept" } });
     return { ask, asked, bitrelay, a, b };
   };
+  /** A purchase begun, which the pay settings remember: made up, and paid by nobody. Raising the limit would ask for the password first. */
+  const SAVED = { addOrder: { listing: `30078:${"cd".repeat(32)}:a-lantern`, order: "order_0123456789abcdef", key: "k".repeat(32), service: "https://api.bitunlock.network", title: "A lantern", via: "", client: "" } };
   const kept = (relay: MockRelay, me: string) => relay.storedEvents().filter((e) => e.pubkey === me && e.tags.some((t) => t[1] === "bitlogin-pay-settings"));
 
   it("signs in to BitRelay where a save is refused for want of it, and to no other relay", async () => {
     const account = generatePrivateKey();
     const me = getPublicKeyHex(account);
     const w = await start(account);
-    const said = await w.ask("paySettingsSave", { limitSats: 10_000 });
+    const said = await w.ask("paySettingsSave", SAVED);
     expect(said, JSON.stringify(said)).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(kept(w.bitrelay, me)).toHaveLength(1), { timeout: 8000 });
     expect(w.bitrelay.signedInAs).toEqual([me]);
@@ -213,7 +215,7 @@ describe("BitLogin's worker", () => {
   it("doesn't where the person stopped using BitRelay", async () => {
     const account = generatePrivateKey();
     const w = await start(account, { "bitlogin-relays": { stopped: [BITRELAY], added: [], left: [], at: Math.floor(Date.now() / 1000) - 60 } });
-    await w.ask("paySettingsSave", { limitSats: 10_000 });
+    await w.ask("paySettingsSave", SAVED);
     await vi.waitFor(() => expect(w.bitrelay.sentTimes).toBeGreaterThan(0), { timeout: 8000 });
     await new Promise((resolve) => setTimeout(resolve, 1500));
     expect(w.bitrelay.signedInAs).toEqual([]);

@@ -167,6 +167,11 @@ export interface HeadlessSigner {
    */
   allowedStands(what: { site: string; family?: string; at: number }): Promise<boolean>;
   /** The optional lock (docs/sign-in-window.md §SW12): whether it is on, and whether it is locked now. */
+  /**
+   * The person's own password, or what their passkey derives, checked against the account signed in here. For five minutes
+   * after it a limit may be raised; before, raising one fails as `ProofNeededError`.
+   */
+  proveSelf(credential: { loginName: string; password: string }): Promise<void>;
   lockStatus(): Promise<LockStatusResult>;
   /**
    * Open the lock, with the PIN or with the device's PRF output (base64url).
@@ -645,6 +650,10 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async allowedStands(what) {
       await requirePubkey();
       return (await client.allowedStands(what)).stands;
+    },
+    async proveSelf(credential) {
+      await requirePubkey();
+      await client.proveSelf(credential);
     },
     async lockStatus() {
       return client.lockStatus();

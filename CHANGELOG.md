@@ -6,6 +6,23 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Raising a payment limit asks who it is
+
+- Raising the limit on payments without a receipt, or what a file server may charge without a question, asks for the
+  password or passkey. Lowering either doesn't. `pay.setLimit()` and `setAutoPay()` fail as `ProofNeededError` until
+  `proveSelf()` has succeeded, for five minutes.
+- The wallet offers BitLogin's lock once, when it holds more than 5,000 sats on a device without one.
+
+## Unreleased · Signing out covers the sites signed in here
+
+- Signing out of BitLogin also ends the sites kept in the same storage as the same account, and open worlds hear it at
+  once. Taking an account off the device does the same. Other accounts stay.
+- On BitLogin's own pages, sites it knows of and can't reach from there are named before the sign-out, with the choice to
+  sign out of them on every device. The sign-out here waits for no relay.
+- `bitlogin-logout` can carry `detail: { read, sent }`: two promises, for a host that keeps the page until the person has
+  read how it went. The button is called "Sign out".
+- What a press on "Sign out" opens is scrolled into sight, where the button was at the foot of a longer view.
+
 ## Unreleased · Files inside BitBrowser's menu
 
 - `/connect/?in=menu#files` lays the Files page out for BitBrowser's menu. The address allows nothing more than the page

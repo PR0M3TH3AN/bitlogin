@@ -36,7 +36,7 @@ let lastSteps = null;
  *   largest  every file in one list, the largest first: where a full storage sent the person here to make room
  *   done     for a request, called once with the answer or null; otherwise called when Back is pressed at the top
  */
-export async function openFiles({ worker, resize, request, done, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {
+export async function openFiles({ worker, resize, request, done, prove = async () => false, framedBySite = false, menu = null, pays = (work) => work, inMenu = false, largest = false }) {
   // Only a standalone Files view gets a menu. A picker's open button would send the file.
   if (request || framedBySite) {
     menu?.draw(null);
@@ -169,6 +169,9 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
 
   const sizeOf = (bytes) => lib.sizeWords(bytes);
 
+  /** What stands beside a name: on a narrow page, one line under it (files.css). */
+  const beside = (...parts) => el("span", { className: "files-beside" }, ...parts);
+
   /** Hand a file to the person's device, as a browser saves any download. */
   const download = ({ name, type, bytes }) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: type || "application/octet-stream" }));
@@ -284,7 +287,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
         "div",
         { className: "files-row" },
         el("button", { type: "button", className: "files-open", onclick: () => go(folder.id) }, el("span", { className: "files-icon folder", ariaHidden: "true" }), el("span", { className: "files-name" }, folder.name)),
-        el("span", { className: "files-meta" }, (count === 1 ? "1 thing" : `${count} things`) + (drive.ownSize(folder.id) === null ? "" : ` · ${sizeOf(drive.ownSize(folder.id))}`))
+        beside(el("span", { className: "files-meta" }, (count === 1 ? "1 thing" : `${count} things`) + (drive.ownSize(folder.id) === null ? "" : ` · ${sizeOf(drive.ownSize(folder.id))}`)))
       );
       if (!request && !carrying && folder.id !== "root") {
         row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
@@ -305,8 +308,11 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
           el("span", { className: "files-icon file", ariaHidden: "true" }),
           el("span", { className: "files-name" }, file.name, ...(where?.length ? [el("small", {}, where.join(" › "))] : []))
         ),
-        el("span", { className: `files-seal ${file.key ? "private" : ""}` }, file.key ? "Private" : "Public"),
-        el("span", { className: "files-meta" }, sizeOf(file.size))
+        beside(
+          el("span", { className: `files-seal ${file.key ? "private" : ""}` }, file.key ? "Private" : "Public"),
+          el("span", { className: "files-meta" }, sizeOf(file.size)),
+          ...(where?.length ? [el("span", { className: "files-where" }, where.join(" › "))] : [])
+        )
       );
       if (picking) row.append(el("button", { type: "button", className: "files-more", onclick: () => void send(file) }, "Send this"));
       else if (!request && !carrying) row.append(el("button", { type: "button", className: "files-more", ariaExpanded: String(opened === id), onclick: () => ((opened = opened === id ? "" : id), draw()) }, "More"));
@@ -380,7 +386,7 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
       return el(
         "li",
         {},
-        el("div", { className: "files-row" }, el("span", { className: "files-name" }, world.name), el("span", { className: "files-meta" }, `${versions} · ${sizeOf(world.bytes)}`)),
+        el("div", { className: "files-row" }, el("span", { className: "files-name" }, world.name), beside(el("span", { className: "files-meta" }, `${versions} · ${sizeOf(world.bytes)}`))),
         el("p", { className: "ecash-quiet" }, `Removed by ${by === "Forge" ? "the Forge" : by}`),
         el(
           "div",
@@ -573,7 +579,20 @@ export async function openFiles({ worker, resize, request, done, framedBySite = 
   };
   $("files-pay-form").onsubmit = async (e) => {
     e.preventDefault();
-    await doing("Saving.", () => files.setAutoPay(Math.max(0, Math.floor(Number($("files-autopay").value) || 0))));
+    const most = Math.max(0, Math.floor(Number($("files-autopay").value) || 0));
+    const save = () =>
+      files.setAutoPay(most).then(
+        () => true,
+        (err) => {
+          if (err?.name === "ProofNeededError") return false;
+          throw err;
+        }
+      );
+    // Raised only by the person whose account it is. Left as it was where they don't say so.
+    if ((await doing("Saving.", save)) === false) {
+      if (await prove()) await doing("Saving.", save);
+      else $("files-autopay").value = String(files.state().settings.autoPaySats);
+    }
   };
   $("files-go-servers").onclick = () => void toServers();
   $("files-back").onclick = () => {

@@ -1085,8 +1085,17 @@ export class WorkerClient {
   nip46Disconnect() {
     return this.call("nip46Disconnect", {});
   }
-  logout() {
-    return this.call("logout", {});
+  proveSelf(payload: LoginPayload) {
+    return this.call("proveSelf", payload);
+  }
+  signOutAsk(sites: string[]) {
+    return this.call("signOutAsk", { sites });
+  }
+  signOutTold() {
+    return this.call("signOutTold", {});
+  }
+  logout(tell: string[] = []) {
+    return this.call("logout", tell.length ? { tell } : {});
   }
 
   terminate(reason?: string): void {

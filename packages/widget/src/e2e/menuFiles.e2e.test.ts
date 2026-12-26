@@ -79,6 +79,37 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
     }
     await page.setViewportSize(SIZES.menu);
   };
+  /** On a narrow page a name has the line to itself with "More" at its end, two lines at most, and the rest is under it. */
+  const narrow = async (page: Page, name: string) => {
+    for (const width of [340, 375]) {
+      await page.setViewportSize({ width, height: 700 });
+      const wrong = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll("#files-list .files-row")];
+        const said = rows.flatMap((row) => {
+          const called = row.querySelector<HTMLElement>(".files-name")!;
+          const box = called.getBoundingClientRect();
+          const more = row.querySelector(".files-more")!.getBoundingClientRect();
+          const under = row.querySelector(".files-beside")!.getBoundingClientRect();
+          const lines = Math.round(box.height / parseFloat(getComputedStyle(called).lineHeight));
+          const edge = row.getBoundingClientRect().right;
+          const right = more.top < box.bottom && more.bottom > box.top && more.left >= box.right && more.right <= edge && under.top >= box.bottom - 1 && under.right <= edge + 1 && lines <= 2;
+          return right ? [] : [`${called.textContent}: ${lines} lines`];
+        });
+        // A public file is the one to notice: its mark is stronger than a private one's, and than its size.
+        for (const row of rows) {
+          const mark = row.querySelector(".files-seal");
+          const open = mark && !mark.classList.contains("private");
+          const strong = mark && getComputedStyle(mark).fontWeight === "600" && getComputedStyle(mark).color !== getComputedStyle(row.querySelector(".files-meta")!).color;
+          if (mark && open !== strong) said.push(`${row.textContent}: ${open ? "public, not marked" : "private, marked"}`);
+        }
+        const scrolls = document.querySelector('[data-files="browse"]')!;
+        return [...said, ...(rows.length ? [] : ["no rows"]), ...(scrolls.scrollWidth > scrolls.clientWidth || document.documentElement.scrollWidth > innerWidth ? ["wider than the page"] : [])];
+      });
+      expect(wrong, `${name} at ${width}`).toEqual([]);
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `menu-files-${name}-${width}.png`) });
+    }
+    await page.setViewportSize(SIZES.menu);
+  };
   /** What the page would answer BitBrowser: read from the page's own module. */
   // As text: written as a function, its import would be rewritten here before it reached the page.
   const holds = (page: Page) => page.evaluate<string>(`import(new URL("../assets/holds.js", location.href).href).then((m) => m.holds())`);
@@ -214,6 +245,16 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await folder("Averyveryverylongnamewithoutasinglespaceinitthatcannotbebrokenanywhereatallexceptinthemiddle");
       for (const called of ["Drawings", "Music", "Receipts"]) await folder(called);
       await shots(page, "long-names");
+      await narrow(page, "long-names");
+      // The whole name is there once "More" is open.
+      await page.setViewportSize({ width: 340, height: 700 });
+      const long = page.locator("#files-list li").filter({ hasText: "Photographs from" });
+      const cut = () => long.locator(".files-name").evaluate((one) => one.scrollHeight > one.clientHeight + 1);
+      expect(await cut()).toBe(true);
+      await long.locator(".files-more").click();
+      expect(await cut()).toBe(false);
+      await long.locator(".files-more").click();
+      await page.setViewportSize(SIZES.menu);
 
       // Opened at the largest first, where a full storage sends the person: no folder is marked, and "Files" beside the
       // list leads to the folders without a step that Back would stand still on.
@@ -225,9 +266,9 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       expect((await path(largest)).at(-1)).toBe("Largest first");
       expect(await largest.locator('#files-rail [aria-current="page"]').count()).toBe(0);
       await shots(largest, "largest");
-      await largest.setViewportSize({ width: 340, height: SIZES.menu.height });
-      expect(await largest.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
-      if (SHOTS) await largest.screenshot({ path: join(SHOTS, "menu-files-largest-340.png") });
+      await narrow(largest, "largest");
+      await largest.setViewportSize({ width: 340, height: 700 });
+      expect(await largest.locator("#files-list .files-beside").first().innerText()).toBe("Private36 BRoom plans › Upstairs");
       await largest.setViewportSize(SIZES.menu);
       const steps = await largest.evaluate(() => history.length);
       await largest.locator("#files-rail button").first().click();
@@ -242,6 +283,8 @@ describe.skipIf(!playwright)("Files inside BitBrowser's menu", () => {
       await tab.locator('#files-list li[data-folder="Voices"]').waitFor({ timeout: 60_000 });
       expect(await tab.locator("#files-rail").isVisible()).toBe(false);
       expect(await tab.locator("nav.nav").isVisible()).toBe(true);
+      await tab.locator("#files:not(.files-checking)").waitFor({ timeout: 60_000 });
+      await narrow(tab, "page");
     } finally {
       await browser.close();
     }

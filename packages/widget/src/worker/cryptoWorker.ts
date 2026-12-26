@@ -101,7 +101,7 @@ import { addToBag, BAG_ADD_LIMITS, BAG_D, BAG_KIND, BAG_LIMITS, BAG_LOOK_LIMITS,
 import { buildRoomPass, newestProfile, profileFromMetadata, type Profile } from "../embedded/profile.js";
 import { CASHU_MINT_KIND, MINT_RECOMMENDATION_KIND, rankMints } from "../ecash/mints.js";
 import { keepReceipts, loadReceipts, peekReceipts } from "./receiptStore.js";
-import { loadPaySettings, nothingUnsent, savePaySettings, sendUnsent } from "./paySettings.js";
+import { loadPaySettings, nothingUnsent, raisesLimit, savePaySettings, sendUnsent } from "./paySettings.js";
 import { ecashBegun } from "./ecashBegun.js";
 import { ecashFunding } from "./ecashFunding.js";
 import { quickRelays } from "./quickRelays.js";
@@ -119,7 +119,7 @@ import { cleanServer, DRIVE_LIMITS } from "../drive/tree.js";
 import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, setEcashMints, type EcashRoll, type EcashState } from "./ecashStore.js";
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
-import { deleteSignerGrant, grantedAt, grantFromCarry, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
+import { deleteSignerGrant, grantedAt, grantFromCarry, grantKey, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
 import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeWindowGuestKey } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
@@ -235,7 +235,9 @@ import type {
   RestoreSessionResult,
   RoomPassPayload,
   SignerKeepPayload,
+  LogoutPayload,
   TakeBackPayload,
+  TakeBackResult,
   SignerSitePayload,
   SignerCountPayload,
   SignedWhat
@@ -1049,6 +1051,38 @@ const maySignText = (signer: NostrSigner, site: string | null, note: { kind: num
     }
   });
 
+/** Read for a take-back: what the account's relays keep of it, and which relays the next one goes to. */
+interface TakeBackNote {
+  relayUrls: string[];
+  events: NostrEvent[];
+  /** No relay answered: an earlier record made on another device could not be carried forward. */
+  silent: boolean;
+}
+/** A sign-out being asked about, with that account's note being read since `at`; and other sites being told, after one. */
+let signOutAsked: { me: string; at: number; note: Promise<TakeBackNote> } | null = null;
+/** A note read longer ago than this is read again before it is signed: another device may have written in it since. */
+const NOTE_FRESH_MS = 20_000;
+let telling: Promise<TakeBackResult> | null = null;
+
+async function readTakeBackNote(me: string): Promise<TakeBackNote> {
+  const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
+  let mine: string[];
+  try {
+    mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
+  } finally {
+    finder.closeAll();
+  }
+  // Their own write relays, and BitLogin's, which every signer knows without being told.
+  const relayUrls = [...new Set([...mine, ...vaultRelayUrls])].slice(0, 16);
+  const pool = readPool(relayUrls);
+  try {
+    const found = await pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000);
+    return { relayUrls, events: found.outcomes.flatMap((o) => o.events), silent: found.respondedCount === 0 };
+  } finally {
+    pool.closeAll();
+  }
+}
+
 /** The newest of this account's own lists for a world, as relays hold it, and whether any of them answered. */
 async function standingList(me: string, scope: ListScope, subject: string): Promise<{ event: NostrEvent | null; answered: boolean }> {
   // A careful read, not a quick one: the list found here decides whether the world's is the newest, and a new one is
@@ -1067,7 +1101,69 @@ async function standingList(me: string, scope: ListScope, subject: string): Prom
   }
 }
 
+/** Sign the account's take-back record with these added to everything it already says, and send it. */
+async function publishTakeBack(signer: NostrSigner, me: string, whats: Parameters<typeof takeBack>[1][], note: TakeBackNote): Promise<TakeBackResult> {
+  const { relayUrls } = note;
+  if (note.silent) return { ok: false, accepted: 0, of: relayUrls.length };
+  const now = Date.now() / 1000;
+  const newest = newestTakeBackEvent(note.events, me, now);
+  const onRelays = newest ? openTakenBack(signer, newest.content) : null;
+  const local = await loadLocalTakenBack(me);
+  const next = whats.reduce((record, what) => takeBack(record, what, now), mergeTakenBack(onRelays ?? NOTHING_TAKEN_BACK, local, now));
+  const event = signer.signEvent({
+    kind: TAKE_BACK_KIND,
+    // Later than the one it replaces, whatever the two clocks say.
+    created_at: Math.max(Math.floor(now), (newest?.created_at ?? 0) + 1),
+    tags: [["d", TAKE_BACK_D]],
+    content: signer.nip44Encrypt(me, writeTakenBack(next))
+  });
+  const pool = readPool(relayUrls);
+  try {
+    const accepted = countAcknowledgements(await pool.publishAll(event, 6000));
+    const ok = accepted >= Math.min(2, relayUrls.length);
+    // Kept here only once it is out: this browser's copy is what the next record is built on.
+    if (ok) await store.set(LOCAL_TAKEN_BACK + me, writeTakenBack(next)).catch(() => {});
+    return { ok, accepted, of: relayUrls.length };
+  } finally {
+    pool.closeAll();
+  }
+}
+
+/**
+ * The sites (and families) kept signed in on this storage as one of these accounts. By the key that is kept, or, where
+ * a device holds a key of its own, by the account that let it.
+ */
+async function grantSitesOf(accounts: readonly string[]): Promise<string[]> {
+  const mine: string[] = [];
+  for (const site of await grantSitesKept(store)) {
+    const grant = await loadSignerGrant(store, site, Date.now() / 1000);
+    if (!grant) continue;
+    if (accounts.includes(grant.deviceGrant?.pubkey ?? getPublicKeyHex(grant.everydayPrivateKey))) mine.push(site);
+    wipe(grant.everydayPrivateKey);
+  }
+  return mine;
+}
+/** Signed out of BitLogin here means signed out of the sites kept on this storage too, for those accounts and no other. */
+async function forgetSitesOf(accounts: readonly string[]): Promise<void> {
+  for (const site of await grantSitesOf(accounts)) {
+    await deleteSignerGrant(store, site);
+    await store.delete(HELD_RECEIPTS + site).catch(() => {});
+  }
+}
+
+/**
+ * When the person last proved in this worker who they are, by their password or passkey (docs/paying.md): asked for before
+ * a limit on what is paid without a question is raised. Lowering asks nothing.
+ */
+let provedAt: number | null = null;
+const PROOF_STANDS_MS = 5 * 60_000;
+function requireProof(): void {
+  const age = provedAt === null ? -1 : Date.now() - provedAt;
+  if (age < 0 || age > PROOF_STANDS_MS) throw Object.assign(new Error("Raising this limit takes your password or passkey."), { name: "ProofNeededError" });
+}
+
 function clearSession(): void {
+  provedAt = null;
   sealedText.clear();
   // The kept relay connections go with the session (relayKeeper.ts): at sign-out, the lock, or another account.
   relayKeeper.closeAll();
@@ -3630,42 +3726,32 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     case "takeBack": {
       const { signer } = requireUnlocked();
       const p = payload as TakeBackPayload;
-      const me = signer.getPublicKey();
-      const now = Date.now() / 1000;
       const what = p.all === true ? ({ all: true } as const) : typeof p.device === "string" ? { device: p.device } : { site: String(p.site ?? ""), ...(p.vr === true ? { vr: true as const } : {}) };
-      const finder = readPool([...new Set([...discoveryRelayUrls, ...vaultRelayUrls])].slice(0, 8));
-      let mine: string[];
-      try {
-        mine = writeRelaysFrom((await finder.queryQuorum({ kinds: [RELAY_LIST_KIND], authors: [me], limit: 2 }, 4000)).outcomes.flatMap((o) => o.events), me);
-      } finally {
-        finder.closeAll();
-      }
-      // Their own write relays, and BitLogin's, which every signer knows without being told.
-      const relayUrls = [...new Set([...mine, ...vaultRelayUrls])].slice(0, 16);
-      const pool = readPool(relayUrls);
-      try {
-        const found = await pool.queryQuorum({ kinds: [TAKE_BACK_KIND], authors: [me], "#d": [TAKE_BACK_D], limit: 2 }, 5000);
-        // With no relay answering, an earlier record made on another device could not be carried forward.
-        if (found.respondedCount === 0) return { ok: false, accepted: 0, of: relayUrls.length };
-        const newest = newestTakeBackEvent(found.outcomes.flatMap((o) => o.events), me, now);
-        const onRelays = newest ? openTakenBack(signer, newest.content) : null;
-        const local = await loadLocalTakenBack(me);
-        const next = takeBack(mergeTakenBack(onRelays ?? NOTHING_TAKEN_BACK, local, now), what, now);
-        const event = signer.signEvent({
-          kind: TAKE_BACK_KIND,
-          // Later than the one it replaces, whatever the two clocks say.
-          created_at: Math.max(Math.floor(now), (newest?.created_at ?? 0) + 1),
-          tags: [["d", TAKE_BACK_D]],
-          content: signer.nip44Encrypt(me, writeTakenBack(next))
-        });
-        const accepted = countAcknowledgements(await pool.publishAll(event, 6000));
-        const ok = accepted >= Math.min(2, relayUrls.length);
-        // Kept here only once it is out: this browser's copy is what the next record is built on.
-        if (ok) await store.set(LOCAL_TAKEN_BACK + me, writeTakenBack(next)).catch(() => {});
-        return { ok, accepted, of: relayUrls.length };
-      } finally {
-        pool.closeAll();
-      }
+      const me = signer.getPublicKey();
+      return publishTakeBack(signer, me, [what], await readTakeBackNote(me));
+    }
+
+    // Signing out, before it is done: which of the sites the page knows this account allowed here the sign-out can't
+    // reach, since what they keep isn't in this storage. Their note is read already, so that a yes to signing out of
+    // them too waits for no relay.
+    case "signOutAsk": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("Only BitLogin's own session is signed out of here.");
+      const me = signer.getPublicKey();
+      const kept = await grantSitesOf([me]);
+      const asked = (payload as { sites?: unknown }).sites;
+      const left = (Array.isArray(asked) ? asked : []).slice(0, 200).filter((site): site is string => typeof site === "string" && !!grantKey(site) && !kept.includes(site));
+      signOutAsked = left.length ? { me, at: Date.now(), note: readTakeBackNote(me) } : null;
+      // Waited for only where the person says yes.
+      signOutAsked?.note.catch(() => {});
+      return { left };
+    }
+
+    // How telling the other sites went, after the sign-out that began it. Asked once.
+    case "signOutTold": {
+      const going = telling;
+      telling = null;
+      return (await going) ?? { ok: false, accepted: 0, of: 0 };
     }
 
     // In the embedded signer, for a kept grant: ask the user's relays whether this site was taken back. Asked on
@@ -4666,6 +4752,21 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       };
     }
 
+    // Their password, or what their passkey derives, opens this account's own record on relays. Nothing of the session
+    // changes, and what was opened is wiped.
+    case "proveSelf": {
+      const { signer } = requireUnlocked();
+      if (session.signerOnly) throw new Error("Only BitLogin's own session proves who it is.");
+      const p = payload as LoginPayload;
+      const opened = await loginWithPassword({ loginName: p.loginName, password: p.password, vaultRelayUrls, store });
+      const same = getPublicKeyHex(opened.everydayPrivateKey) === signer.getPublicKey();
+      for (const secret of [opened.everydayPrivateKey, opened.connectionVaultRoot, opened.vaultSudoKey]) if (secret) wipe(secret);
+      if (session.signer !== signer) throw new Error("Another account is signed in now.");
+      if (!same) throw new Error("That is another account of yours. Use the one that is signed in here.");
+      provedAt = Date.now();
+      return {};
+    }
+
     case "changePassword": {
       const p = payload as ChangePasswordPayload;
       const mine = await accountRelays();
@@ -4937,8 +5038,29 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
     // they are sealed under; with none left, everything goes as it always did.
     case "logout": {
       void sweepWorldCounts();
-      const me = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
-      const others = forgetKept(await loadKept(store), me);
+      const own = !session.signerOnly;
+      const me = session.everydayPrivateKey && own ? getPublicKeyHex(session.everydayPrivateKey) : "";
+      const kept = await loadKept(store);
+      // Before anybody hears of the sign-out: a world that takes up again what it has finds nothing of this account.
+      // Pressed at the lock, whose account can't be read, every account here goes, and so do all their sites.
+      if (own) await forgetSitesOf(me ? [me] : kept.map((account) => account.pubkey));
+      // The other sites are told by a signer of its own, which ends with that: the session's goes now.
+      const also = me ? ((payload as LogoutPayload).tell ?? []) : [];
+      const age = signOutAsked ? Date.now() - signOutAsked.at : 0;
+      const asked = signOutAsked?.me === me && age >= 0 && age <= NOTE_FRESH_MS ? signOutAsked : null;
+      signOutAsked = null;
+      if (also.length && session.everydayPrivateKey) {
+        const key = session.everydayPrivateKey.slice();
+        const signer = new NostrSigner(key);
+        telling = (asked?.note ?? readTakeBackNote(me))
+          .then((note) => publishTakeBack(signer, me, also.map((site) => ({ site })), note))
+          .catch(() => ({ ok: false, accepted: 0, of: 0 }))
+          .finally(() => {
+            signer.destroy();
+            wipe(key);
+          });
+      }
+      const others = forgetKept(kept, me);
       if (me) await clearSessionSlot(store, keptSlot(me));
       if (others.length > 0 && me) {
         await saveKept(store, others);
@@ -4999,14 +5121,16 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       void sweepWorldCounts();
       const pubkey = String((payload as AccountPayload).pubkey ?? "");
       const active = session.everydayPrivateKey && !session.signerOnly ? getPublicKeyHex(session.everydayPrivateKey) : "";
-      if (pubkey === active) throw new Error("Log out to remove the account that is signed in.");
+      if (pubkey === active) throw new Error("Sign out to remove the account that is signed in.");
       const kept = await loadCachedSession(store, lockKey, keptSlot(pubkey)).catch(() => null);
       const unsaved = !!kept?.unsavedWords;
       if (kept) wipe(kept.everydayPrivateKey);
       if (kept?.connectionVaultRoot) wipe(kept.connectionVaultRoot);
       if (unsaved) throw new Error("Its 12 words aren't saved yet. Switch to it to see them, then you can remove it.");
+      await forgetSitesOf([pubkey]);
       await clearSessionSlot(store, keptSlot(pubkey));
       await saveKept(store, forgetKept(await loadKept(store), pubkey));
+      tellAccountChanged();
       return {};
     }
 
@@ -5071,7 +5195,11 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       try {
         const deps = { signer, store, relays: pool };
         if (action === "driveLoad") return await loadDrive(deps);
-        if (action === "driveSave") return await saveDrive(deps, payload as DriveSave);
+        if (action === "driveSave") {
+          const to = (payload as { settings?: { autoPaySats?: unknown } }).settings?.autoPaySats;
+          if (typeof to === "number" && to > (await peekDrive(deps)).settings.autoPaySats) requireProof();
+          return await saveDrive(deps, payload as DriveSave);
+        }
         const ownList = async () => {
           if ((payload as { surely?: unknown }).surely !== true) return { mine: await ownServerList(pool, me), sure: false };
           const read = await sureServerList(signer);
@@ -5240,7 +5368,10 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       try {
         const deps = { signer, store, relays: pool };
         if (action === "paySettingsLoad") return await (unsentOnly ? sendUnsent(deps) : loadPaySettings(deps));
-        if (action === "paySettingsSave") return await savePaySettings(deps, payload);
+        if (action === "paySettingsSave") {
+          if (await raisesLimit(deps, payload)) requireProof();
+          return await savePaySettings(deps, payload);
+        }
         return action === "receiptsLoad" ? await loadReceipts(deps) : await keepReceipts(deps, (payload as { receipts?: unknown }).receipts);
       } finally {
         pool.closeAll();
@@ -5670,7 +5801,7 @@ const KNOWN_ACTIONS = new Set<string>([
   "sealedInside", "appEncrypt", "appDecrypt", "appDecryptEvent", "loadProfile", "roomPass", "worldSave", "relayPublish", "worldFind", "worldOpen", "worldFollow", "worldBagAdd", "worldScore", "worldAchieve", "worldSeal", "worldUnwrap", "worldReach", "sessionsAuth", "sessionsSeal", "sessionsOpen", "sessionsRelayLoad", "sessionsRelaySave",
   "agentsSessions", "agentsComment", "agentsComments", "agentsAllowed", "siteYesList", "siteYesSet",
   "ownAllowed", "ownPut", "ownWorlds", "ownVersions", "ownGet", "ownName", "ownRemove",
-  "takeBack", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
+  "proveSelf", "takeBack", "signOutAsk", "signOutTold", "signerCheck", "signerWatch", "widgetCheck", "carryReady", "carrySeal", "carryOpen", "windowGuestReady", "windowGuestOpen", "accountsList", "accountsSwitch", "accountsAdd", "accountsRemove",
   "lockStatus", "lockEnable", "lockSetDevice", "lockRemoveDevice", "lockDisable", "lockNow", "lockOpen",
   "ecashLoad", "ecashSetMints", "ecashRoll", "ecashMints", "publicProfileRead", "publicProfileSave", "profileContent", "lookCurrent", "lookSave", "itemCurrent", "itemSave", "ecashLaneGet", "ecashDraw", "ecashReserve", "ecashForward", "ecashBlinded", "ecashUnblind", "ecashTrialOutput", "ecashRepin", "ecashKeepTrial", "ecashNoteLists",
   "ecashPeek", "ecashBegun", "ecashFunding", "ecashCanKeep", "drivePeek", "receiptsPeek", "payProfile", "payListing", "unlockAuth", "guestListFind", "guestListSign", "receiptsLoad", "receiptsKeep", "paySettingsLoad", "paySettingsSave",

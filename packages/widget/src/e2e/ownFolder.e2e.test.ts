@@ -236,6 +236,58 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
     }
   }, 300_000);
 
+  it("somebody who has just signed in again saves at once: a save asks for no password", async () => {
+    // The version each save is made from, as the Forge says it.
+    let base: string | undefined;
+    const signedInAndSaved = async (first: boolean) => {
+      const context = await signedIn();
+      try {
+        if (first) {
+          const files = await context.newPage();
+          await files.goto(`${origin}/connect/#files`, { waitUntil: "domcontentloaded" });
+          await files.locator('#files [data-files="servers"]').waitFor({ state: "visible", timeout: 60_000 });
+          await files.locator("#files:not(.files-checking)").waitFor({ timeout: 60_000 });
+          await files.locator("#files-server").fill(blossom.url);
+          await files.locator('#files-server-form button[type="submit"]').click();
+          await files.locator(`#files-mine li[data-server="${blossom.url}"]`).waitFor({ timeout: 30_000 });
+          await files.close();
+        }
+        const page = await forge(context);
+        await ask(page, { t: "want", family: FAMILY });
+        await ask(page, { t: "want", more: ["own-files"] });
+        // Each round is a brand-new browser, which knows of no yes and asks no relay for one: the line stands in the one Allow
+        // that has to come anyway (decided 25 December 2026).
+        await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible()).toBe(true));
+        await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
+        const save = (m: Record<string, unknown>, size: number): Promise<any> => page.evaluate(([a, b]) => (window as any).save(a, b), [m, size] as const);
+        const saved = await save(base ? { base } : {}, 3000);
+        expect(saved, JSON.stringify(saved)).toMatchObject({ t: "own-saved", listed: true, size: 3000 });
+        base = saved.file;
+        // Only the sign-in's own window was opened, and it is closed: nobody was asked who they are.
+        expect(await page.evaluate(() => (window as any).windows)).toBe(1);
+        expect(context.pages()).toEqual([page]);
+        // Signed out of the site and in again in this same browser, which knows the yes: the card says nothing of it.
+        if (first) {
+          expect(await ask(page, { t: "lock" })).toMatchObject({ t: "state", unlocked: false });
+          await ask(page, { t: "want", family: FAMILY });
+          await ask(page, { t: "want", more: ["own-files"] });
+          await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible(), "asked once is asked once").toBe(false));
+          await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
+          // One that doesn't say which version it was made from would cover the one there is: told so, and nothing else is wrong.
+          const blind = await save({}, 2000);
+          expect(blind, JSON.stringify(blind)).toMatchObject({ t: "refused", why: "newer", files: [base] });
+          const next = await save({ base }, 2000);
+          expect(next, JSON.stringify(next)).toMatchObject({ t: "own-saved", listed: true, size: 2000 });
+          base = next.file;
+        }
+      } finally {
+        await context.close();
+      }
+    };
+    await signedInAndSaved(true);
+    await signedInAndSaved(false);
+  }, 300_000);
+
   it("somebody with no file server reads that BitRelay keeps their files, and it is on their list after Allow", async () => {
     const newcomer = { loginName: `newcomer-${Date.now()}`, password: "a long stand-in password for this test 8" };
     await registerAccount({ ...newcomer, vaultRelayUrls: relays.map((r) => r.url) });
