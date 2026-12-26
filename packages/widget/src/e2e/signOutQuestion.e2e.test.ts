@@ -134,11 +134,11 @@ describe.skipIf(!playwright)("signing out where sites are left", () => {
     await shoot(page, "account");
     await act(page, "logout").click();
     await w(page).locator("h2", { hasText: "Two sites here may still be signed in as you" }).waitFor({ timeout: 30_000 });
-    expect(await w(page).textContent()).toContain("Forge and world.example. There may be others you opened here.");
-    await shoot(page, "question");
-    // The second of a double press signs nobody out.
+    // The second of a double press signs nobody out: at once, before anything else is looked at.
     await act(page, "sign-out-all").click();
     expect(await act(page, "sign-out-all").isVisible()).toBe(true);
+    expect(await w(page).locator(".card").textContent()).toContain("Forge and world.example. There may be others you opened here.");
+    await shoot(page, "question");
     await act(page, "sign-out-cancel").click();
     await w(page).locator(".pubkey").waitFor();
 

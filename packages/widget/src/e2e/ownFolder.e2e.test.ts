@@ -237,6 +237,8 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
   }, 300_000);
 
   it("somebody who has just signed in again saves at once: a save asks for no password", async () => {
+    // The version each save is made from, as the Forge says it.
+    let base: string | undefined;
     const signedInAndSaved = async (first: boolean) => {
       const context = await signedIn();
       try {
@@ -257,8 +259,10 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
         // that has to come anyway (decided 25 December 2026).
         await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible()).toBe(true));
         await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
-        const saved = await page.evaluate(() => (window as any).save({}, 3000));
-        expect(saved).toMatchObject({ t: "own-saved", listed: true, size: 3000 });
+        const save = (m: Record<string, unknown>, size: number): Promise<any> => page.evaluate(([a, b]) => (window as any).save(a, b), [m, size] as const);
+        const saved = await save(base ? { base } : {}, 3000);
+        expect(saved, JSON.stringify(saved)).toMatchObject({ t: "own-saved", listed: true, size: 3000 });
+        base = saved.file;
         // Only the sign-in's own window was opened, and it is closed: nobody was asked who they are.
         expect(await page.evaluate(() => (window as any).windows)).toBe(1);
         expect(context.pages()).toEqual([page]);
@@ -269,7 +273,12 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
           await ask(page, { t: "want", more: ["own-files"] });
           await signIn(context, page, async (win) => expect(await win.locator("#own-folder").isVisible(), "asked once is asked once").toBe(false));
           await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
-          expect(await page.evaluate(() => (window as any).save({}, 2000))).toMatchObject({ t: "own-saved", listed: true, size: 2000 });
+          // One that doesn't say which version it was made from would cover the one there is: told so, and nothing else is wrong.
+          const blind = await save({}, 2000);
+          expect(blind, JSON.stringify(blind)).toMatchObject({ t: "refused", why: "newer", files: [base] });
+          const next = await save({ base }, 2000);
+          expect(next, JSON.stringify(next)).toMatchObject({ t: "own-saved", listed: true, size: 2000 });
+          base = next.file;
         }
       } finally {
         await context.close();
