@@ -412,9 +412,14 @@ document.getElementById("pay").onclick = () => { const { name, invoice } = windo
         await win.waitForTimeout(1300);
         const wake = await sleeper(page);
         await win.locator("#shop-yes").click();
+        // Pay is pressed and the site is being asked: "Don't buy" can't be a second answer beside it.
+        await win.locator("#shop-short", { hasText: "Asking the site whether it still waits." }).waitFor({ state: "visible", timeout: 30_000 });
+        expect(await win.locator("#shop-no").isDisabled()).toBe(true);
+        await win.evaluate(() => document.querySelector<HTMLButtonElement>("#shop-no")!.click());
         // "Just now": of a purchase begun before, a part may be paid already (2026-12-23).
         await win.locator("#shop-short", { hasText: "We couldn't reach the site, so nothing was paid just now." }).waitFor({ state: "visible", timeout: 30_000 });
         expect(mint.paid).toEqual([]);
+        expect(await win.locator("#shop-no").isDisabled()).toBe(false);
         await wake();
         await win.locator("#shop-yes").click();
         await expect.poll(() => mint.paid.length, { timeout: 20_000 }).toBeGreaterThan(0);

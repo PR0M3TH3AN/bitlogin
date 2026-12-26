@@ -6,6 +6,15 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A purchase's notes are written one at a time
+
+- What a wallet writes down about a purchase is written by one tab at a time, and no relay is waited for meanwhile. Where
+  the browser doesn't give what was written, nothing is sold and nothing is changed.
+- Notes that can't be opened or understood are kept as they are beside the new ones.
+- A listing's older order stays beside a newer one where a part of it was paid or tried, and is taken up first.
+- Once Pay is pressed, "Don't buy" is out of reach until the window says that nothing was paid.
+- `payment_amount_differs` from BitUnlock is said for what it is, with the order's number.
+
 ## Unreleased · The wallet reads its copy again, and notes sats before they are added
 
 - The wallet asks the browser again for its copy where a read fails. Where it still can't be read, the wallet says so and

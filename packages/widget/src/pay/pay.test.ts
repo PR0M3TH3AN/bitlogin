@@ -424,6 +424,71 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(noted).toHaveLength(2);
   });
 
+  describe("a payment of another amount than was asked for", () => {
+    const words = (order: string) => `A payment for this came in, but not with the amount that was asked for, so BitUnlock can't finish the order. The shop has been told. Don't pay again. Your order number: ${order}`;
+    const begun = async (d: string) => {
+      const services = [localService(service.named)!];
+      const made = service.listing({ d, priceSats: 200 });
+      const listing = readListing(made.event, made.coordinate, services)!;
+      const keys = buyerKeys(new NostrSigner(generatePrivateKey()));
+      const client = createUnlockClient(services[0]!, keys);
+      const plan = await client.quote(listing);
+      const cheaper = () => readListing(service.listing({ d, priceSats: 150, seller: made.seller }).event, made.coordinate, services)!;
+      return { services, keys, listing, client, plan, cheaper };
+    };
+
+    it("is said for what it is, whether the order was kept here or is named by the service", async () => {
+      const { listing, client, plan } = await begun("other-amount");
+      service.differs.add(plan.order);
+      const said = { code: "amount", order: plan.order, message: words(plan.order) };
+      await expect(client.resume(listing, plan.order)).rejects.toMatchObject(said);
+      await expect(client.resume(listing)).rejects.toMatchObject(said);
+    });
+
+    it("is said after a price change too, and not knowing is said while the service can't be asked", async () => {
+      const { services, keys, client, plan, cheaper } = await begun("other-amount-cheaper");
+      // Now less than the order asks: its plan can't be taken for today's, and it is still looked at first.
+      const now = cheaper();
+      expect(await client.resume(now)).toBeNull();
+      service.differs.add(plan.order);
+      await expect(client.resume(now)).rejects.toMatchObject({ code: "amount", order: plan.order });
+      const answering = (status: number, code: string) => createUnlockClient(services[0]!, keys, { fetch: (url, init) => (url.endsWith("/refresh") ? Promise.resolve(new Response(JSON.stringify({ error: { code } }), { status })) : fetch(url, init)) });
+      await expect(answering(503, "busy").resume(now)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+      // An answer with nothing in it says nothing of what was paid.
+      const empty = createUnlockClient(services[0]!, keys, { fetch: (url, init) => (url.endsWith("/refresh") ? Promise.resolve(new Response("null", { status: 200 })) : fetch(url, init)) });
+      await expect(empty.resume(now)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+      // Paused by the shop's own service: it answers so only where nothing was paid.
+      expect(await answering(409, "sales_paused").resume(now)).toBeNull();
+    });
+
+    it("is said back from adding sats, with no open order named, and so is not knowing", async () => {
+      const { services, keys, listing, client, plan } = await begun("other-amount-back");
+      expect((await client.goOn(listing, plan.order))?.order).toBe(plan.order);
+      service.differs.add(plan.order);
+      await expect(client.goOn(listing, plan.order)).rejects.toMatchObject({ code: "amount", order: plan.order });
+      service.differs.delete(plan.order);
+      const silent = createUnlockClient(services[0]!, keys, { fetch: () => Promise.reject(new Error("down")) });
+      await expect(silent.goOn(listing, plan.order)).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+      const answering = (status: number, body: unknown) => createUnlockClient(services[0]!, keys, { fetch: async () => new Response(JSON.stringify(body), { status }) });
+      const refusing = (status: number, code: string) => answering(status, { error: { code } }).goOn(listing, plan.order);
+      for (const [status, code] of [[503, "payment_adapter_unavailable"], [503, "service_unavailable"], [409, "idempotency_in_progress"], [401, "invalid_authorization"], [409, "a_word_not_known_here"]] as const) {
+        await expect(refusing(status, code), code).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+      }
+      for (const [status, code] of [[404, "order_not_found"], [409, "order_not_refreshable"], [409, "sales_paused"], [409, "product_revoked"]] as const) expect(await refusing(status, code), code).toBeNull();
+      // A plan that can't be taken for today's: gone on without it only where no part of it was paid.
+      const other = (status: string) => answering(200, { orderId: plan.order, totalSats: 999, legs: [{ status: "pending" }, { status }] }).goOn(listing, plan.order);
+      expect(await other("pending")).toBeNull();
+      await expect(other("settled")).rejects.toMatchObject({ code: "service", message: expect.stringContaining("couldn't be checked") });
+      await expect(answering(200, {}).goOn(listing, plan.order)).rejects.toMatchObject({ code: "service" });
+    });
+
+    it("after this wallet's own payment, it is why the purchase stopped", async () => {
+      const { listing, client, plan } = await begun("other-amount-own");
+      const stopped = completePurchase({ client, listing, plan, wait: async () => {}, pay: async () => (service.differs.add(plan.order), {}) });
+      await expect(stopped).rejects.toMatchObject({ name: "PartPaidError", cause_: { code: "amount", message: words(plan.order) } });
+    });
+  });
+
   it("goes on with the order it was quoted, back from the wallet, and makes no second one the seller would see", async () => {
     const services = [localService(service.named)!];
     const buyer = new NostrSigner(generatePrivateKey());

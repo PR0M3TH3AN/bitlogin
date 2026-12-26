@@ -68,6 +68,14 @@ export function cleanPaidParts(input: unknown): PaidPart[] {
   return [...kept.values()].slice(-PARTS_MOST);
 }
 
+/** Whether a kept purchase has money in it, or may have: a part paid, or one a mint was about to be asked to pay. */
+export const hasMoney = (order: { paid?: readonly PaidPart[]; tried?: readonly TriedPart[] }): boolean => (order.paid?.length ?? 0) > 0 || (order.tried?.length ?? 0) > 0;
+/** The purchase begun of this listing, of those kept: one with money in it before any other. */
+export function begunOf<T extends { listing: string; service: string; paid?: readonly PaidPart[]; tried?: readonly TriedPart[] }>(orders: readonly T[], listing: string, service?: string): T | null {
+  const its = orders.filter((o) => o.listing === listing && (service === undefined || o.service === service));
+  return its.find(hasMoney) ?? its[0] ?? null;
+}
+
 export const samePart = (leg: { role: string; to?: string; sats: number }, part: { role: string; to: string; sats: number }): boolean => leg.role === part.role && (leg.to ?? "") === part.to && leg.sats === part.sats;
 
 /** What a mint says became of a payment it was asked to make. `unknown`: it couldn't be asked, or didn't say. */

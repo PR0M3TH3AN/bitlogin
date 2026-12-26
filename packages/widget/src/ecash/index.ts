@@ -14,7 +14,7 @@ export { collectAlone, finishing, finishWords, seenSoon, paidOrder, type Collect
 export { deliveryModeOf, nameOfListing } from "../pay/listing.js";
 export { unlockPaid, completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PartPaidError, PurchaseError, readPlan, type BuyerKeys, type Plan, type PlanLeg, type UnlockClient } from "../pay/unlock.js";
 export { changedWords, goesOn, lateWords, whatIsMissing, type DuePart, type Missing } from "../pay/missing.js";
-export { triedPart, whatBecame } from "../pay/paidPart.js";
+export { begunOf, triedPart, whatBecame } from "../pay/paidPart.js";
 export { readShares, SHARE_LIMITS, splitPrice, type Share } from "../pay/shares.js";
 export { sharesOpenAt } from "../embedded/permissions.js";
 export { encodeNpub } from "@bitlogin/core/nostr";
