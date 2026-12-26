@@ -342,7 +342,9 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     sellerSoon = worker.pay.profile(lib.sellerOf(request.listing)).catch(() => ({ name: "" }));
     // The receipts first: something already held is never charged for again.
     const mine = await kept(worker, pubkey);
-    const held = lib.bestReceipt(mine.receipts.filter((item) => item.receipt.listing === request.listing).map((item) => item.receipt), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    // With the one just found at the service, also where this browser couldn't keep it.
+    const theirReceipts = [...mine.receipts.map((item) => item.receipt), ...(lookedAtService?.event ? [lookedAtService] : [])];
+    const held = lib.bestReceipt(theirReceipts.filter((receipt) => receipt.listing === request.listing), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
     if (held) {
       const item = mine.receipts.find((entry) => entry.receipt.event.id === held.event.id);
       // Held, wherever it was bought, and the person lets worlds be told: the receipt is handed over as `have` would
@@ -367,11 +369,15 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
 
     // One of theirs whose every part is paid is finished whatever its listing says by now, or if it is gone: only
     // paying needs a listing. No wallet is opened for it.
-    const begunHere = (await settingsSoon).orders.find((order) => order.listing === request.listing) ?? null;
+    const begunHere = lib.begunOf((await settingsSoon).orders, request.listing);
     let notAsked = false;
     if (begunHere) {
       const its = clients.find(({ service }) => service.endpoint === begunHere.service)?.client;
-      const paid = its ? await lib.seenSoon(foundSoon.then((seen) => seen?.event)).then((event) => lib.paidOrder(its, begunHere, event)).catch(() => ((notAsked = true), null)) : null;
+      const paid = its ? await lib.seenSoon(foundSoon.then((seen) => seen?.event)).then((event) => lib.paidOrder(its, begunHere, event)).catch((err) => {
+        if (err?.code === "amount") throw err;
+        notAsked = true;
+        return null;
+      }) : null;
       if (paid) return askToCollect(its, begunHere, paid);
     }
 
@@ -410,7 +416,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       await keepBought(worker, pubkey, { event: already.receipt.event, title: listing.title, via: "" });
       if (!active()) return;
       $("shop").hidden = true;
-      return void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, payBy, settling, client: shownBy }, true);
+      return void openShop({ worker, pubkey, resize, request, me, done, openWallet, again, active, paying, hold, begin, payBy, settling, client: shownBy }, already.receipt);
     }
 
     if (!pretend) {
@@ -422,7 +428,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // A purchase begun before is taken up again, by the order BitLogin kept the id of: never a second order beside
     // one that is open, and never a second charge for a part that was paid.
     const settings = await settingsSoon;
-    let open = settings.orders.find((o) => o.listing === listing.coordinate && o.service === listing.service.endpoint) ?? null;
+    let open = lib.begunOf(settings.orders, listing.coordinate, listing.service.endpoint);
     begunBefore = !!open;
     let plan = null;
     const before = lib.goesOn(quotedBefore, listing.priceSats);
@@ -446,7 +452,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // Back from the wallet: the order this purchase was quoted before goes on, with new invoices where the old ran
       // out. A seller sees each order that was ever quoted, so no second one is made. Nothing was paid on it: an order
       // is kept with the account before that. Where it can't go on, there is a new one.
-      plan ??= before ? await client.refresh(listing, before.order).catch(() => null) : null;
+      plan ??= before ? await client.goOn(listing, before.order) : null;
     } catch (err) {
       if (err?.code !== "withdrawn") throw err;
       // It can't be finished. Said plainly, with what went: nothing here pretends otherwise.
@@ -577,6 +583,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-finish-words").textContent = owed > 0 ? "" : lib.finishWords(lib.finishing(tagged, tagged), Date.now() / 1000);
     $("shop-yes").hidden = short;
     $("shop-yes").disabled = false;
+    $("shop-no").disabled = false;
     $("shop-yes").textContent = owed === 0 ? "Finish, nothing more to pay" : owed < plan.totalSats ? `Pay the ${sats(owed)} that is left` : `Pay ${sats(owed)}`;
     // Nothing can be un-bought once every part is paid.
     $("shop-no").textContent = owed === 0 ? "Not now" : "Don't buy";
@@ -615,13 +622,17 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // Nobody pays without what for, how much, to whom and from whom in sight at that moment (PY17).
       if (!sumInSight()) return say("Nothing was paid just now. Make this window larger, then press again.");
       $("shop-yes").disabled = true;
+      // One answer: once Pay is pressed the other button is out of reach, until this says that nothing was paid.
+      $("shop-no").disabled = true;
       // The page that asked still waits for it, and puts nothing else in its place from here on. A page that answers does
       // so at once: only where it is slow is anything said meanwhile.
       const slow = setTimeout(() => say("Asking the site whether it still waits."), 1500);
       const site = await begin();
       clearTimeout(slow);
+      if (finished || !active()) return;
       if (site === "silent") {
         $("shop-yes").disabled = false;
+        $("shop-no").disabled = false;
         return say("We couldn't reach the site, so nothing was paid just now. Go back to it, then press again here.");
       }
       say("");
@@ -629,6 +640,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       if (site !== "stands") return stop("The site isn't waiting for this any more, so nothing was paid just now. Go back to it and ask again.");
       // A sign-out waits for a payment, and lets no new one begin.
       if (!(await hold())) return stop("You're signing out, so nothing was paid just now. Sign in again to pay.", true);
+      if (finished || !active()) return paying(false);
       try {
         // The order is kept with the account before a sat moves: its id, and the key it was asked with. If that
         // can't be written down, nothing is paid.
@@ -639,7 +651,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           return stop("This purchase couldn't be written down first, so nothing was paid just now.", true);
         }
         // Put away since the press, and its site told so: nothing is paid after that.
-        if (!active()) {
+        if (finished || !active()) {
           if (!begunBefore) await worker.pay.dropOrder(plan.order).catch(() => null);
           return paying(false);
         }
@@ -670,6 +682,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
           if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
           else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
+          if (err?.name === "PartPaidError" && err.cause_?.code === "amount") return stop(err.cause_.message);
           if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller.`);
           if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
           // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
@@ -689,6 +702,11 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       }
     };
   } catch (err) {
+    if (err?.code === "amount") {
+      // How much came in isn't said. The site hears only the order, and that it isn't confirmed.
+      moneyMoved = { order: err.order, paidSats: listing?.priceSats || 1 };
+      return stop(err.message);
+    }
     if (err?.code === "uncounted") {
       // Money went toward it, or may have: the site hears that, never "no". And there is somebody to turn to.
       moneyMoved = { order: begunOrder, paidSats: err.sats };

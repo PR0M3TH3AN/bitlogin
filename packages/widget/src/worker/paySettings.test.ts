@@ -3,6 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
+import { begunOf } from "../pay/paidPart.js";
 import { laneFor } from "./lanes.js";
 import { loadPaySettings, PAY_SETTINGS_D, nothingUnsent, savePaySettings, sendUnsent, type PaySettingsRelays, OPEN_ORDERS_MOST } from "./paySettings.js";
 import { LaneQueue } from "./serialQueue.js";
@@ -229,5 +230,123 @@ describe("the limit on a payment with no receipt, kept with the account (docs/pa
     expect(last).not.toContain(numbered(0).order);
     expect(last).toContain(numbered(51).order);
     expect(last).toHaveLength(OPEN_ORDERS_MOST);
+  });
+});
+
+describe("a purchase's notes, with more than one hand at them", () => {
+  const listing = `30078:${"cd".repeat(32)}:season pass`;
+  const order = (name: string, of = listing) => ({ order: name, listing: of, key: "k".repeat(32), service: "https://api.bitunlock.network", title: "Season pass", via: "", client: "" });
+  const tried = (hash: string, quote: string) => ({ hash: hash.repeat(64), role: "seller" as const, to: "", sats: 500, mint: "https://mint.example", quote, at: 1 });
+  const fresh = () => ({ signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore(), relays: fakeRelays() });
+  const [A, B] = ["order_first-000001", "order_second-00001"];
+  const LOCAL = "bitlogin:pay-settings:v1:";
+  const ASIDE = "bitlogin:pay-settings-aside:v1:";
+  /** A store whose answers take a moment, as a browser's do. */
+  const slowly = (store: InMemoryKeyValueStore) => {
+    const wait = () => new Promise((done) => setTimeout(done, 2));
+    return { get: async (k: string) => (await wait(), store.get(k)), set: async (k: string, v: string) => (await wait(), store.set(k, v)) } as never;
+  };
+
+  it("two tabs writing at once: each one's note is kept", async () => {
+    const deps = fresh();
+    const tab = { ...deps, store: slowly(deps.store) };
+    const names = Array.from({ length: 6 }, (_, i) => `order_tab-0000000${i}`);
+    await Promise.all(names.map((name) => savePaySettings(tab, { addOrder: order(name, `${listing} ${name}`) })));
+    expect((await loadPaySettings(deps)).orders.map((o) => o.order).sort()).toEqual(names);
+  });
+
+  it("a change made while an earlier one is on its way to relays stays, and is still to be sent", async () => {
+    const deps = fresh();
+    const publish = deps.relays.publishAll.bind(deps.relays);
+    let arrive = () => {};
+    const onTheWay = new Promise<void>((begun) => {
+      deps.relays.publishAll = async (event) => (begun(), await new Promise<void>((done) => (arrive = done)), publish(event));
+    });
+    const saving = savePaySettings(deps, { addOrder: order(A) });
+    await onTheWay;
+    await savePaySettings(deps, { triedPart: { order: A, part: tried("a", "q1") } });
+    arrive();
+    expect((await saving).unsaved).toBe(true);
+    expect(await nothingUnsent(deps)).toBeNull();
+    deps.relays.publishAll = publish;
+    expect((await loadPaySettings(deps)).orders[0]!.tried).toHaveLength(1);
+    expect((await loadPaySettings({ ...deps, store: new InMemoryKeyValueStore() })).orders[0]!.tried).toHaveLength(1);
+  });
+
+  it("a change made while the relays are being read stays", async () => {
+    const deps = fresh();
+    await savePaySettings(deps, { addOrder: order(A) });
+    const query = deps.relays.queryQuorum.bind(deps.relays);
+    deps.relays.queryQuorum = async (filter) => {
+      const found = await query(filter);
+      await savePaySettings(deps, { triedPart: { order: A, part: tried("a", "q1") } });
+      return found;
+    };
+    expect((await loadPaySettings(deps)).orders[0]!.tried).toHaveLength(1);
+  });
+
+  it("two changes in one second are dated apart, so relays keep the later", async () => {
+    const deps = fresh();
+    const dates: number[] = [];
+    const publish = deps.relays.publishAll.bind(deps.relays);
+    deps.relays.publishAll = async (event) => (dates.push(event.created_at), publish(event));
+    await savePaySettings({ ...deps, now: 100.2 }, { addOrder: order(A) });
+    await savePaySettings({ ...deps, now: 100.7 }, { removeOrder: A });
+    expect(dates).toEqual([100, 101]);
+  });
+
+  it("where the browser doesn't give them, nothing is said to be there, and nothing is written", async () => {
+    const deps = fresh();
+    await savePaySettings(deps, { addOrder: order(A) });
+    const was = await deps.store.get(LOCAL + deps.signer.getPublicKey());
+    const closed = { ...deps, store: { get: () => Promise.reject(new Error("closed")), set: deps.store.set.bind(deps.store) } as never };
+    await expect(loadPaySettings(closed)).rejects.toThrow("couldn't be read just now");
+    await expect(savePaySettings(closed, { addOrder: order(B) })).rejects.toThrow("couldn't be read just now");
+    expect(await deps.store.get(LOCAL + deps.signer.getPublicKey())).toBe(was);
+    // One read that fails is only tried again.
+    let fails = 1;
+    const once = { ...deps, store: { get: (k: string) => (fails-- > 0 ? Promise.reject(new Error("busy")) : deps.store.get(k)), set: deps.store.set.bind(deps.store) } as never };
+    expect((await loadPaySettings(once)).orders).toHaveLength(1);
+  });
+
+  it("a copy that can't be opened is put aside as it is, and its purchase is back once it opens", async () => {
+    const deps = fresh();
+    const me = deps.signer.getPublicKey();
+    deps.relays.up = false;
+    await savePaySettings(deps, { addOrder: order(A) });
+    await savePaySettings(deps, { triedPart: { order: A, part: tried("a", "q1") } });
+    const sealed = (await deps.store.get(LOCAL + me))!;
+    const real = deps.signer.nip44Decrypt.bind(deps.signer);
+    deps.signer.nip44Decrypt = (from, text) => {
+      if (text === sealed) throw new Error("not now");
+      return real(from, text);
+    };
+    await savePaySettings(deps, { addOrder: order(B, `${listing} two`) });
+    expect(JSON.parse((await deps.store.get(ASIDE + me))!)).toEqual([sealed]);
+    expect((await loadPaySettings(deps)).orders.map((o) => o.order)).toEqual([B]);
+    deps.signer.nip44Decrypt = real;
+    const back = (await loadPaySettings(deps)).orders;
+    expect(back.map((o) => o.order).sort()).toEqual([A, B]);
+    expect(back.find((o) => o.order === A)!.tried).toHaveLength(1);
+    expect(JSON.parse((await deps.store.get(ASIDE + me))!)).toEqual([]);
+  });
+
+  it("where it can't be put aside, nothing takes its place", async () => {
+    const deps = fresh();
+    const at = LOCAL + deps.signer.getPublicKey();
+    await deps.store.set(at, "not sealed at all");
+    const full = { ...deps, store: { get: deps.store.get.bind(deps.store), set: (k: string, v: string) => (k.startsWith(ASIDE) ? Promise.reject(new Error("full")) : deps.store.set(k, v)) } as never };
+    await expect(savePaySettings(full, { addOrder: order(A) })).rejects.toThrow("couldn't be read just now");
+    expect(await deps.store.get(at)).toBe("not sealed at all");
+  });
+
+  it("a newer order of a listing leaves one with money in it, and that one is taken up first", async () => {
+    const deps = fresh();
+    await savePaySettings(deps, { addOrder: order(A) });
+    await savePaySettings(deps, { triedPart: { order: A, part: tried("a", "q1") } });
+    const { orders } = await savePaySettings(deps, { addOrder: order(B) });
+    expect(orders.map((o) => o.order)).toEqual([A, B]);
+    expect(begunOf([...orders].reverse(), listing, "https://api.bitunlock.network")!.order).toBe(A);
+    expect(begunOf(orders, `${listing} two`)).toBeNull();
   });
 });

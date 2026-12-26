@@ -33,12 +33,14 @@ export class PartPaidError extends Error {
 
 export class PurchaseError extends Error {
   constructor(
-    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear" | "uncounted",
+    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear" | "uncounted" | "amount",
     message: string,
     /** The service's own word for why it refused, where it gave one. Never shown: it picks the words that are. */
     public readonly serviceCode = "",
     /** For `uncounted`: the sats that went, or may have, toward a purchase the service hasn't counted them in. */
-    public readonly sats = 0
+    public readonly sats = 0,
+    /** For `amount`: the order a payment of another amount came in for. */
+    public readonly order = ""
   ) {
     super(message);
     this.name = "PurchaseError";
@@ -189,9 +191,15 @@ export interface UnlockClient {
    * `known.paid` is what the wallet says was paid of it: its proofs go with the check, and a part that still isn't counted
    * throws, so that it is never offered to be paid again, under a new invoice or the same one.
    * `mine` is an order this same purchase was quoted a moment ago and paid nothing on: named by the service, it goes on.
-   * Null only where the service says there is none: where it can't be asked, this throws, and nothing is quoted.
+   * Null only where the service says there is none, or none with anything paid: where it can't be asked, this throws,
+   * and nothing is quoted. So it does (`amount`) where a payment came in for one with another amount than asked for.
    */
   resume(listing: Listing, order?: string, known?: { paid: readonly PaidPart[]; open: readonly { part: TriedPart; pending: boolean }[] }, mine?: string): Promise<Plan | null>;
+  /**
+   * The order this same purchase was quoted before, which the service didn't name: with new invoices where the old ran
+   * out. Null where the service won't go on with it. Throws where it isn't known that nothing was paid on it.
+   */
+  goOn(listing: Listing, order: string): Promise<Plan | null>;
   /** On a test service only: settle one pretend payment, in place of a wallet paying it. */
   settle(hash: string): Promise<void>;
   /** Ask the service to look again at what was paid. Proofs of payment are offered where the wallet gave them. */
@@ -224,6 +232,9 @@ export async function openSandboxSession(service: UnlockService, fetcher: Fetch 
   if (!response.ok || typeof made?.sessionId !== "string" || typeof made.token !== "string" || made.sessionId.length > 200 || made.token.length > 400) throw new PurchaseError("service", "The test service gave no session.");
   return { sessionId: made.sessionId, token: made.token };
 }
+
+/** The service's words for an order there is nothing to go on with: not there, called off, or paused with nothing paid. */
+const NOTHING_THERE = ["order_not_found", "order_not_refreshable", "sales_paused"];
 
 export function createUnlockClient(service: UnlockService, keys: BuyerKeys, options: { fetch?: Fetch; /** A test service's session. With it, pretend payments are taken, and nothing else changes. */ sandbox?: SandboxSession } = {}): UnlockClient {
   const session = options.sandbox ?? null;
@@ -260,13 +271,28 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   const withdrawn = (): never => {
     throw new PurchaseError("withdrawn", "This was withdrawn by its seller, and can't be finished.");
   };
+  /** Paid, but not what was asked: the service won't count it, and won't call it unpaid. The same at every asking. */
+  const differs = (order: string): never => {
+    throw new PurchaseError("amount", `A payment for this came in, but not with the amount that was asked for, so BitUnlock can't finish the order. The shop has been told. Don't pay again. Your order number: ${order}`, "payment_amount_differs", 0, order);
+  };
+  /** The service asked to look at an order again, and its answer as it came. */
+  const lookAgain = (order: string, proofs: string[] = []): Promise<unknown> =>
+    call(`/v1/orders/${encodeURIComponent(order)}/refresh`, "POST", { idempotencyKey: newKey(), ...(proofs.length ? { preimages: proofs } : {}) }).catch((err) => {
+      const why = refusedAs(err);
+      return why === "payment_amount_differs" ? differs(order) : why === "product_revoked" ? withdrawn() : Promise.reject(err);
+    });
+  /** What came back is this order's plan, and says of no part that it was paid. */
+  const nothingPaid = (answer: unknown, order: string): boolean => {
+    const plan = answer as { orderId?: unknown; legs?: unknown } | null;
+    return plan?.orderId === order && Array.isArray(plan.legs) && plan.legs.length > 0 && !plan.legs.some((leg: { status?: unknown } | null) => leg?.status === "settled");
+  };
   const mine = (event: unknown): Receipt | null => {
     const receipt = readReceipt(event, [service]);
     return receipt && receipt.buyer === keys.pubkey ? receipt : null;
   };
   // Not knowing is never "there is none": a new order made on a failed question could charge a paid part again.
   const unchecked = (err?: unknown): never => {
-    if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan")) throw err;
+    if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan" || err.code === "amount")) throw err;
     throw new PurchaseError("service", "Whether you've already paid for this, or part of it, couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Try again in a minute.");
   };
   const client: UnlockClient = {
@@ -325,7 +351,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         try {
           plan = await client.refresh(listing, kept, paid.map((part) => part.proof));
         } catch (err) {
-          if (err instanceof PurchaseError && err.code === "withdrawn") throw err;
+          if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "amount")) throw err;
           // The order's own copy only says what was counted before. A part it shows as unpaid may have been paid, and
           // its invoice may have been replaced even though the refresh failed: paying from here could charge twice.
           const last = readPlan(order.paymentPlan, want(listing));
@@ -347,12 +373,15 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const parts = (order.paymentPlan as { legs?: unknown } | null)?.legs;
       const paidInto = order.state === "partially_paid" || order.state === "paid" || (Array.isArray(parts) && parts.some((leg: { status?: unknown } | null) => leg?.status === "settled"));
       if (!paidInto) {
-        // Nothing seen paid yet. One for another price is left alone, as anything else unpaid is; otherwise it is
-        // looked at again, since a part paid a moment ago may not have been counted.
+        // Nothing seen paid yet: it is looked at again, since a part paid a moment ago may not have been counted. One
+        // for another price is left alone after that, as anything else unpaid is.
         try {
           readPlan(order.paymentPlan, want(listing));
         } catch {
-          return null;
+          // Refused as paused, it has nothing paid on it either (BitUnlock, 2026-12-26).
+          let paused = false;
+          const seen = await lookAgain(order.orderId).catch((err) => (refusedAs(err) === "sales_paused" ? void (paused = true) : unchecked(err)));
+          return paused || nothingPaid(seen, order.orderId) ? null : unchecked();
         }
       }
       const plan = await client.refresh(listing, order.orderId).catch(unchecked);
@@ -360,12 +389,26 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
     },
     async refresh(listing, order, preimages = []) {
       const proofs = preimages.filter((p) => HEX64.test(p));
-      const plan = readPlan(
-        await call(`/v1/orders/${encodeURIComponent(order)}/refresh`, "POST", { idempotencyKey: newKey(), ...(proofs.length ? { preimages: proofs } : {}) }).catch((err) => (refusedAs(err) === "product_revoked" ? withdrawn() : Promise.reject(err))),
-        want(listing)
-      );
+      const plan = readPlan(await lookAgain(order, proofs), want(listing));
       if (plan.order !== order) throw new PurchaseError("plan", "The seller's service answered about a different order.");
       return plan;
+    },
+    async goOn(listing, order) {
+      let answer: unknown;
+      try {
+        answer = await lookAgain(order);
+      } catch (err) {
+        // Only these say for sure that there is nothing to go on with. Any other, one not known here too, is not knowing.
+        if (NOTHING_THERE.includes(refusedAs(err)) || (err instanceof PurchaseError && err.code === "withdrawn")) return null;
+        return unchecked(err);
+      }
+      try {
+        const plan = readPlan(answer, want(listing));
+        if (plan.order === order) return plan;
+      } catch {
+        // Not today's: looked at below.
+      }
+      return nothingPaid(answer, order) ? null : unchecked();
     },
     async paidUp(coordinate, id, paid = []) {
       if (!ORDER.test(id)) return null;
@@ -378,7 +421,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       const left = plan.legs.filter((leg) => leg.status !== "settled");
       if (left.length > 0) {
         if (!left.every((leg) => paid.some((part) => samePart(leg, part)))) return null;
-        plan = readPlan(await call(`/v1/orders/${encodeURIComponent(id)}/refresh`, "POST", { idempotencyKey: newKey(), preimages: paid.map((part) => part.proof).filter((p) => HEX64.test(p)) }), any);
+        plan = readPlan(await lookAgain(id, paid.map((part) => part.proof).filter((p) => HEX64.test(p))), any);
         if (plan.order !== id || plan.legs.some((leg) => leg.status !== "settled")) return null;
       }
       return { sats: plan.totalSats, mode: typeof order.deliveryMode === "string" ? order.deliveryMode.slice(0, 40) : "" };

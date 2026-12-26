@@ -3,6 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import { BEGUN_MOST, BEGUN_ROOM, ecashBegun } from "./ecashBegun.js";
+import { ecashFunding } from "./ecashFunding.js";
 
 const note = (n: number, at = 1) => ({ id: `0000${n.toString(16).padStart(8, "0")}`, mint: "https://mint.example", at, outputs: [{ n }] });
 
@@ -32,4 +33,29 @@ describe("what a payment is about to ask a mint to make", () => {
     expect(await ecashBegun(deps, { add: note(1002) })).toHaveLength(BEGUN_ROOM + 1);
     expect(BEGUN_MOST).toBeGreaterThan(BEGUN_ROOM * 2);
   });
+});
+
+describe("a list of notes that isn't understood", () => {
+  const invoice = { mint: "https://mint.example", quote: "q1", amount: 5, invoice: "lnbc50n1", at: 1 };
+  for (const [what, add, change] of [
+    ["ecash-begun", ecashBegun, { add: note(1) }],
+    ["ecash-funding", ecashFunding, { add: invoice }]
+  ] as const)
+    it(`${what}: is put aside whole before a new one takes its place, and not by looking`, async () => {
+      const deps = { signer: new NostrSigner(generatePrivateKey()), store: new InMemoryKeyValueStore() };
+      const [key, aside] = [`bitlogin:${what}:v1:`, `bitlogin:${what}-aside:v1:`].map((k) => k + deps.signer.getPublicKey()) as [string, string];
+      for (const was of ["[{\"cut", "{}", "[{\"another\":\"form\"}]"]) {
+        await deps.store.set(key, was);
+        expect(await add(deps, {})).toEqual([]);
+        expect(await deps.store.get(key)).toBe(was);
+        expect(await add(deps, change)).toHaveLength(1);
+        expect(JSON.parse((await deps.store.get(aside))!)).toContain(was);
+      }
+      expect(JSON.parse((await deps.store.get(aside))!)).toHaveLength(3);
+      await deps.store.set(key, "[{");
+      const full = { ...deps, store: { get: deps.store.get.bind(deps.store), set: (k: string, v: string) => (k === aside ? Promise.reject(new Error("full")) : deps.store.set(k, v)) } as never };
+      await deps.store.set(aside, "[]");
+      await expect(add(full, change)).rejects.toThrow("full");
+      expect(await deps.store.get(key)).toBe("[{");
+    });
 });
