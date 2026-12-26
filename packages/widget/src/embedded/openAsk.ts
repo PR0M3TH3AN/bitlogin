@@ -78,9 +78,10 @@ export const CLOSED_LOOK_MS = 400;
 /**
  * The window was closed on its question, and nothing had been pressed that may move money: the person's "not now", said
  * to the page at once. Never for a panel, nor for a window that never
- * read as open: that says nothing of the person. Seen closed twice, one look apart: an answer given just before it closed is heard first.
+ * read as open: that says nothing of the person. Nor for a site's own folder: the site is told of that by its state, and
+ * the question stands, so that the next press puts the same one and not another (ASK_LIMITS). Seen closed twice, one look apart: an answer given just before it closed is heard first.
  */
-export const closedOn = (q: Standing | null, seenBefore: boolean): "no" | "look again" | null => (!q || q.begun || !q.ownWindow || !q.seenOpen || q.shownIn?.closed !== true ? null : seenBefore ? "no" : "look again");
+export const closedOn = (q: Standing | null, seenBefore: boolean): "no" | "look again" | null => (!q || q.begun || q.what === "files" || !q.ownWindow || !q.seenOpen || q.shownIn?.closed !== true ? null : seenBefore ? "no" : "look again");
 
 /**
  * The page asked for its question to be put away. Its window decides, since only it knows whether Pay was just pressed:

@@ -1663,7 +1663,8 @@ is over: a tick or none, the words, the buttons, and when it closes. `connect.js
 - **The site hears it at once.** A page that is closed by the browser often gets no word out, so the site's signer looks
   every 0.4 s whether the window its question was shown in is closed, and after the second look, where that window had read as open when it was shown the question, answers `refused` with
   `why: "declined"` (`closedOn`, `embedded/openAsk.ts`). Never once a payment has begun: that is told as "unclear", as
-  before. Never for a panel, which a client may take out of its page and put back.
+  before. Never for a panel, which a client may take out of its page and put back. Never for a site's own folder either: that
+  question stands, and the next press on the site puts it again without being counted.
 - **A yes that came to nothing is never told as their "no".** The page's answer carries `ended`: "failed", where nothing was
   done, or "unsure", where nobody knows; the site hears `refused` with `why: "failed"` or `"unclear"`, and the client's
   `options.why` says the same. Of a payment neither is said: only `"declined"`, and `"slow"` as a first answer, are certain

@@ -343,6 +343,10 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
       await first.locator("#confirm-no").click();
       await expect.poll(() => first.isClosed(), { timeout: 20_000 }).toBe(true);
       expect(await allowed(page)).toBe(false);
+      // Their window closed on the question: the next press puts it again, however soon. A third within a minute isn't refused.
+      await (await asked()).close();
+      await page.waitForTimeout(2000);
+      expect(await allowed(page)).toBe(false);
       const second = await asked();
       await shots(second, "window", { width: 460, height: 660 });
       await second.locator("#confirm-yes").click();

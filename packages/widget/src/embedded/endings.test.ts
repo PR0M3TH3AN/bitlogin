@@ -141,6 +141,8 @@ describe("a window closed on its question", () => {
     expect(closedOn({ ...q, shownIn: { closed: false } }, true)).toBeNull();
     expect(closedOn({ what: "post", at: 0 }, true)).toBeNull();
     expect(closedOn({ ...q, begun: true }, true)).toBeNull();
+    // A site's own folder: the question stands, and the next press puts it again without counting it.
+    expect(closedOn({ ...q, what: "files" }, true)).toBeNull();
     // A panel its client took out of the page.
     expect(closedOn({ ...q, ownWindow: false }, true)).toBeNull();
   });
