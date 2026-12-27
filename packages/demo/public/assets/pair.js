@@ -4,7 +4,7 @@
 // the headset what Allow sends a site, sealed to the headset's one-time key, by BitLogin's worker. This page never
 // holds a key. Everything an offer says is written as text, never as markup.
 import { followReviewDetails, showPermissions } from "./approval.js";
-import { showHeld, TOO_SOON_MS } from "./press-guard.js";
+import { pressCounts, showHeld } from "./press-guard.js";
 import { AGENTS_WORDS, FOLDER_SERVER_LINE, FOLDER_WORDS, mayCommentToAgents, accountPageOk, inHeadsetBrowser, MAKE_CODE_MS, renderQrSvg, TookTooLong, within, qrNumberChoices, showQrNumber, describePermissions, familyDomain, familyOf, headsetPagesFor, knownAppName, knownAppsIn, knownFamily, nameOfAddress, normalizeCode, numberChoices, readPairLink, recordAllowed, SIGN_LIMITS, VR_CHOICES, VR_LIMIT_LINE, VR_LISTED, VR_WAY, VR_WITH_SET, vrAllowedFor } from "../vendor/bitlogin/bitlogin-window.js";
 import { createHeadlessSigner } from "../vendor/bitlogin/bitlogin-headless.js";
 import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
@@ -22,7 +22,7 @@ const show = (step) => {
   shownAt = performance.now();
   if (HELD_STEPS.has(step)) showHeld(shownAt, ...$(step).querySelectorAll("button.btn"));
 };
-const shownLongEnough = () => performance.now() - shownAt >= TOO_SOON_MS;
+const shownLongEnough = () => pressCounts(shownAt);
 const say = (text) => {
   $("said").textContent = text;
   $("said").hidden = !text;

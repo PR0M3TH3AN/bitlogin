@@ -136,7 +136,12 @@ export type PanelToClient =
    * Something here is under way that ends badly if the frame goes, shown or hidden; then that it is over. It says
    * nothing of what. A frame that loads afresh is not busy until it says so.
    */
-  | { t: "busy"; busy: boolean };
+  | { t: "busy"; busy: boolean }
+  /**
+   * The person typed into a field here, and it still holds something: a press beside the panel shouldn't put it away.
+   * Only that, never what or where. False once it is empty or its screen has gone. A panel from before never says it.
+   */
+  | { t: "typed"; typed: boolean };
 
 export function panelMessage(message: PanelToClient | PanelHello): Record<string, unknown> {
   return { bitlogin: PANEL_PROTOCOL, v: PANEL_VERSION, ...message };
@@ -172,6 +177,7 @@ export function readPanelReply(data: unknown): PanelToClient | null {
   if (d.t === "gone" && (d.why === "signed-out" || d.why === "locked")) return { t: "gone", why: d.why };
   if (d.t === "no-storage" && d.opened === true) return { t: "no-storage", opened: true };
   if (d.t === "busy" && typeof d.busy === "boolean") return { t: "busy", busy: d.busy };
+  if (d.t === "typed" && typeof d.typed === "boolean") return { t: "typed", typed: d.typed };
   return null;
 }
 

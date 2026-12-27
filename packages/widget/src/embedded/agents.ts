@@ -305,13 +305,16 @@ export interface SessionsForWorld {
 /** What a new chat's handle is made from: never a session's id, which is a UUID. */
 export const startName = (kind: StartKind): string => `new:${kind}`;
 
+/** What BitPortal keeps as the name of a computer added without one (its src/shared/agent-hosts.ts): nobody chose it. */
+const UNNAMED = "A computer";
+
 /** The newest-used first, each by its handle. A computer that is off stays, with what it last said. */
 export function forWorld(computers: readonly Computer[], states: ReadonlyMap<string, ComputerState>, handle: (computer: string, session: string) => string, nowSeconds: number, /** The site that asks, where it may let agents build. */ builder = "", /** Whether it may start new chats, and whether the person has allowed it. */ starting: "" | "ask" | "allowed" = ""): SessionsForWorld {
   const out = computers.map((c) => {
     const state = states.get(c.pubkey);
     const sessions = (state?.sessions ?? []).map(({ id, builds, buildsIn, ...rest }) => ({ id: handle(c.pubkey, id), ...rest, ...(builder && builds ? { builds } : {}), ...(builder && buildsIn?.site === builder ? { buildsIn } : {}) })).sort((a, b) => b.lastUsed - a.lastUsed);
     const starts = starting ? (state?.starts ?? []).map((kind) => ({ id: handle(c.pubkey, startName(kind)), kind, ...(starting === "ask" ? { ask: true as const } : {}) })) : [];
-    return { name: c.name || state?.name || "Computer", heard: Math.min(state?.at ?? 0, Math.floor(nowSeconds)), ...(starts.length ? { starts } : {}), sessions };
+    return { name: (c.name === UNNAMED ? "" : c.name) || state?.name || c.name || "Computer", heard: Math.min(state?.at ?? 0, Math.floor(nowSeconds)), ...(starts.length ? { starts } : {}), sessions };
   });
   return { asOf: Math.floor(nowSeconds), count: out.reduce((n, c) => n + c.sessions.length, 0), computers: out };
 }

@@ -343,6 +343,10 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
       await first.locator("#confirm-no").click();
       await expect.poll(() => first.isClosed(), { timeout: 20_000 }).toBe(true);
       expect(await allowed(page)).toBe(false);
+      // Their window closed on the question: the next press puts it again, however soon. A third within a minute isn't refused.
+      await (await asked()).close();
+      await page.waitForTimeout(2000);
+      expect(await allowed(page)).toBe(false);
       const second = await asked();
       await shots(second, "window", { width: 460, height: 660 });
       await second.locator("#confirm-yes").click();
@@ -363,6 +367,73 @@ describe.skipIf(!playwright)("a folder of its own in the person's files", () => 
       await context.close();
     }
   }, 600_000);
+
+  it("lost right after the sign-in, then closed: the next press within the minute puts the same question, and only a pressed 'Not now' is told as a no", async () => {
+    const context = await signedIn();
+    try {
+      await context.route("https://blossom.bitblocks.network/**", (route) => route.abort());
+      const page = await forge(context);
+      await ask(page, { t: "want", family: FAMILY });
+      const [win] = await Promise.all([context.waitForEvent("page"), page.click("#in")]);
+      await win.locator("#allow-family").waitFor({ state: "visible", timeout: 60_000 });
+      await win.waitForTimeout(1200);
+      // From here on BitLogin's page takes longer to come than the end of a sign-in stands.
+      const slow = async (route: import("playwright").Route) => {
+        await new Promise((done) => setTimeout(done, 5000));
+        await route.continue().catch(() => undefined);
+      };
+      await context.route(`${origin}/connect/`, slow);
+      await win.locator("#allow-family").click();
+      await win.locator("#ended-tick").waitFor({ state: "visible", timeout: 60_000 });
+      await heard(page, (m) => m.t === "state" && m.unlocked);
+      const began = Date.now();
+      const before: number = await page.evaluate(() => (window as any).heard.length);
+      const sent = context.waitForEvent("request", (r) => r.url() === `${origin}/connect/`);
+      await page.click("#allow");
+      await sent;
+      // The sign-in's end would have closed it by now.
+      await page.waitForTimeout(3000);
+      expect(win.isClosed(), "the window goes on to the question").toBe(false);
+      // Lost: closed before the question was on screen.
+      await win.close();
+      await context.unroute(`${origin}/connect/`, slow);
+      const again = async () => {
+        const [shown] = await Promise.all([context.waitForEvent("page"), page.click("#allow")]);
+        await shown.locator("#confirm").waitFor({ state: "visible", timeout: 60_000 });
+        expect(await shown.locator("#confirm-title").innerText()).toBe(FOLDER_WORDS.line);
+        return shown;
+      };
+      // Closed on the question, twice: four presses within the minute, and one question.
+      for (const _ of [1, 2]) {
+        await (await again()).close();
+        await page.waitForTimeout(1500);
+      }
+      const last = await again();
+      expect(Date.now() - began, "all of it within the minute").toBeLessThan(60_000);
+      expect(JSON.stringify(await page.evaluate(() => (window as any).heard))).not.toMatch(/"why":"(declined|slow)"/u);
+      expect(await allowed(page)).toBe(false);
+      const readable = async (shown: Page) => {
+        // The short wait before a press counts begins again when this line comes.
+        await shown.locator("#confirm-server").waitFor({ state: "visible", timeout: 30_000 });
+        await shown.waitForTimeout(1200);
+      };
+      await readable(last);
+      await last.locator("#confirm-no").click();
+      await expect.poll(() => last.isClosed(), { timeout: 20_000 }).toBe(true);
+      // Told once, under the id of the first press: the question was the same one all along.
+      const since: any[] = await page.evaluate((from) => (window as any).heard.slice(from), before);
+      const first = since.find((m) => m.t === "state" && m.id).id;
+      expect(since.filter((m) => m.t === "refused")).toEqual([expect.objectContaining({ id: first, why: "declined" })]);
+      expect(await allowed(page)).toBe(false);
+      // Remembered nowhere here: the site's own button may ask again.
+      const later = await again();
+      await readable(later);
+      await later.locator("#confirm-yes").click();
+      await expect.poll(() => allowed(page), { timeout: 30_000, interval: 1000 }).toBe(true);
+    } finally {
+      await context.close();
+    }
+  }, 300_000);
 
   it("allowed with the phone's one Allow, the headset asks nothing more", async () => {
     const phone = await signedIn();

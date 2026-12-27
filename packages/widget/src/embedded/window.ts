@@ -106,16 +106,19 @@ export interface FoundSigner {
   backlogPending(): Promise<boolean>;
   /**
    * What the person answered: the event, signed by this origin's own session, or the wallet connection, or
-   * nothing (they said no). Resolves true once the signer has passed it on, or heard the no.
+   * nothing (they said no). Resolves true once the signer has passed it on, or heard the no; false where it refused it;
+   * null where it said nothing in time, so nobody knows.
    */
-  answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean>;
+  answer(result: { backlog: import("./backlog.js").BacklogResult } | { event: NostrEvent; noAsk?: true } | { confirmed: true; noAsk?: true } | { wallet: string } | { paid: { invoice: string; preimage?: string } } | { saved: { name: string; size: number; private: boolean; url?: string } } | { file: { name: string; type: string; bytes: Uint8Array; url?: string } } | { tipped: { sats: number; preimage?: string } } | { bought: { receipt: NostrEvent; delivery?: string } } | { listed: NostrEvent } | { failed: "host" } | null): Promise<boolean | null>;
+  /** This browser gives the site's frame nothing to keep a yes in: known before the press, and said there. */
+  readonly visit: boolean;
   /**
    * Until when `begin` can still answer "stands", by `Date.now()`: after it the page has stopped waiting, and no payment
    * may be offered. Never where the signer is one from before `begin`.
    */
   readonly payBy: number;
   /** How this question stands here, told to its signer when it asks. A panel is kept after its question was put away. */
-  onHowItStands(say: () => HowItStands): void;
+  onHowItStands(say: () => HowItStands, /** Its page asks for it to be put away: do so, as the person's "not now". False where it stays, since money may be on its way. */ away?: () => boolean): void;
   /**
    * At the press, before any money goes: whether the question still stands, and from then on no other of that page takes
    * its place. "over" where the page no longer waits; "silent" where its signer didn't answer in time (a phone may let a
@@ -241,6 +244,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
     let onDone: ((ok: boolean, forVisit: boolean) => void) | null = null;
     let forVisit = false;
     let howItStands: () => HowItStands = () => "shown";
+    let putAway: (() => boolean) | undefined;
     let onBegun: ((said: "stands" | "over") => void) | null = null;
     let onSealed: ((sealed: { senderPublicKey: string; payload: string } | null) => void) | null = null;
     let onFrameAgain: ((source: Window, msg: Extract<NonNullable<ReturnType<typeof readHandoffMessage>>, { t: "frame" }>) => void) | null = null;
@@ -268,7 +272,7 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
       const msg = readHandoffMessage(e.data);
       if (!msg || msg.nonce !== nonce) return;
       if (msg.t === "done" && frame && e.source === frame) return void onDone?.(msg.ok, msg.forVisit === true);
-      if (msg.t === "there" && frame && e.source === frame) return void frame.postMessage(handoffMessage({ t: "there", nonce, how: howItStands() }), me);
+      if (msg.t === "there" && frame && e.source === frame) return void frame.postMessage(handoffMessage({ t: "there", nonce, how: msg.away && putAway ? (putAway() ? "gone" : "paying") : howItStands() }), me);
       if (msg.t === "begun" && frame && e.source === frame) return void onBegun?.(msg.ok ? "stands" : "over");
       if (msg.t === "guestSealed" && frame && e.source === frame) return void onSealed?.(msg.sealed);
       // Every signer's last answer, before and after one is chosen: one heard late still says what its world wants.
@@ -366,8 +370,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
             frame!.postMessage(handoffMessage({ t: "hello", nonce }), me);
           });
         },
-        onHowItStands(say) {
+        onHowItStands(say, away) {
           howItStands = say;
+          putAway = away;
         },
         payBy: !msg.begins ? Infinity : Math.min(msg.payBy ?? Infinity, Date.now() + BEGIN_WITHIN_MS),
         async begin() {
@@ -387,9 +392,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
           return said;
         },
         async answer(result) {
-          const answered = new Promise<boolean>((done) => {
+          const answered = new Promise<boolean | null>((done) => {
             onDone = done;
-            setTimeout(() => done(false), 8000);
+            setTimeout(() => done(null), 8000);
           });
           frame!.postMessage(handoffMessage({ t: "answer", nonce, world, ...(msg.ask?.what === "backlog" ? { review: msg.ask.review } : {}), ...(result ?? {}) }), me);
           const ok = await answered;
@@ -401,6 +406,9 @@ export function findEmbeddedSigner(opts: FindSignerOptions = {}): Promise<FoundS
         },
         get guest() {
           return chosen.guest === true;
+        },
+        get visit() {
+          return chosen.visit === true;
         },
         get own() {
           return !wants && chosen.own === true;

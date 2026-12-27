@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Relative source import on purpose: test-support is deliberately NOT a
 // package export (it must never ship), and vitest resolves the TS directly.
+import { endingSaid } from "./endingSaid.js";
 import { MockRelay } from "../../../core/src/test-support/mockRelay.js";
 import { registerAccount } from "../../../core/src/account/create.js";
 import { generatePassphrase } from "../../../core/src/account/passphrase.js";
@@ -776,14 +777,18 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await unkeptWindow.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
         expect(await unkeptWindow.locator("#remember").isChecked()).toBe(true);
         expect(unkeptServed, "the site's signer runs the worker that can't keep a grant").toBeGreaterThan(servedBefore);
+        const unkeptSaid = await endingSaid(unkeptWindow);
         await unkeptWindow.waitForTimeout(1000);
         await unkeptWindow.locator("#allow").click();
-        await unkeptWindow.locator("#status", { hasText: "This browser won't keep it" }).waitFor({ timeout: 30_000 });
-        expect(await unkeptWindow.locator("#status").textContent()).not.toContain("until you sign out");
-        expect(await unkeptWindow.evaluate(([key, at]) => JSON.parse(localStorage.getItem(key!)!).find((e: any) => e.site === at)?.remembered, ["bitlogin:allowed-sites:v1", site])).toBe(false);
+        await expect.poll(() => unkeptSaid[0], { timeout: 30_000 }).toMatchObject({ tick: true, said: expect.stringMatching(/^Signed in/u), small: "This browser won't keep it. You'll be asked again next time." });
+        // Read from a page of its own: the window closes itself.
+        if (!unkeptWindow.isClosed()) await unkeptWindow.waitForEvent("close", { timeout: 15_000 });
+        const noted = await context.newPage();
+        await noted.goto(`${origin}/sites/`);
+        expect(await noted.evaluate(([key, at]) => JSON.parse(localStorage.getItem(key!)!).find((e: any) => e.site === at)?.remembered, ["bitlogin:allowed-sites:v1", site])).toBe(false);
         expect(await unkept.evaluate(() => (window as any).ask({ t: "state" }))).toMatchObject({ unlocked: true, pubkey: me, remembered: false });
+        await noted.close();
         await unkept.close();
-        if (!unkeptWindow.isClosed()) await unkeptWindow.close();
 
         // Asked again, and this time the tick is left on. The first window closes itself a moment after Allow.
         if (!popup.isClosed()) await popup.waitForEvent("close", { timeout: 10_000 }).catch(() => popup.close());
@@ -1236,6 +1241,9 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         await accountWidget.locator("[data-reveal-needs-proof]").waitFor({ timeout: 10_000 });
         expect(await accountWidget.locator("#credential-box").count()).toBe(0);
         expect(await accountWidget.textContent()).not.toContain("nsec1");
+        // This view stands alone in the panel, and its own Back leads to the account: the panel's is there again then.
+        expect(await panel.locator("#account-back").isVisible()).toBe(false);
+        await accountWidget.locator('[data-action="goto-dashboard"]').click();
         await panel.locator("#account-back").click();
         await panel.locator("#allow").waitFor({ state: "visible", timeout: 30_000 });
 
@@ -1742,12 +1750,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           try {
             await panel.locator("#guests-yes").click();
             await panel.locator("#guests-checking").filter({ hasText: "Checking the newest list." }).waitFor({ state: "visible", timeout: 5_000 });
-            await panel.locator("#guests-error").filter({ hasText: "This list was just changed on another device, so nothing was saved. Open it again to see the change." }).waitFor({ timeout: 30_000 });
+            await panel.locator("#ended-said").filter({ hasText: "This list was just changed on another device." }).waitFor({ timeout: 30_000 });
           } finally {
             for (const relay of relays) relay.eoseDelayMs = 0;
           }
           expect(await panel.locator("#guests-checking").isVisible()).toBe(false);
           expect(await panel.locator("#guests-yes").isVisible()).toBe(false);
+          // The end every question has (§SW22): no tick, what to do next, and it stands until Close.
+          expect(await panel.locator("#ended-small").textContent()).toBe("Nothing was changed here. Ask again from the world.");
+          expect(await panel.locator("#ended-tick").isVisible()).toBe(false);
+          expect(await panel.locator("#ended-again").isVisible()).toBe(false);
           if (process.env.BITLOGIN_SHOTS) {
             // As wide as the panel is on a phone.
             const wide = await page.locator("#panel").evaluate((frame: HTMLElement) => {
@@ -1759,8 +1771,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/guests-changed-355.png` });
             await page.locator("#panel").evaluate((frame: HTMLElement, was) => void (frame.style.width = was), wide);
           }
-          await panel.locator("#guests-no").click();
-          expect((await waitFor("g2b")).t).toBe("refused");
+          await panel.locator("#ended-close").click();
+          const g2b = await waitFor("g2b");
+          expect(g2b.t).toBe("refused");
+          expect(g2b.event, "nothing was signed").toBeUndefined();
           // Relays now hold the newer list. A world handing over the older one is told so, and nothing changes.
           await propose({ t: "guests", world: home, list: firstList, change: "block", key: bo }, "g3");
           await asking("g3");
@@ -2228,7 +2242,7 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
         const asking = await context.newPage();
         await asking.goto(`https://${PORTAL_HOST}/#ask-own`);
         await asking.frameLocator("#panel").locator("#signin").waitFor({ state: "visible", timeout: 60_000 });
-        expect(await asking.frameLocator("#panel").locator("#status").textContent()).not.toContain("wasn't found");
+        expect(await asking.frameLocator("#panel").locator("#ended").isVisible()).toBe(false);
         await asking.close();
 
         // The portal shows BitLogin's panel: it says this is a guest, and how long a guest lasts here.

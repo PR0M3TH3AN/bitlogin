@@ -51,3 +51,88 @@ describe("a press too soon, shown on the button", () => {
     expect(page.dataset).toEqual({});
   });
 });
+
+/** A press counts only where it also began late enough: one held from before was meant for what stood there before. */
+describe("a press that began too soon", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  const page = async () => {
+    const heard: Record<string, (e: unknown) => void> = {};
+    vi.stubGlobal("addEventListener", (type: string, listener: (e: unknown) => void) => void (heard[type] = listener));
+    const { pressCounts } = (await import(/* @vite-ignore */ `${GUARD}?${Math.floor(performance.now())}-${Object.keys(heard).length}-${++pages}`)) as { pressCounts: (at: number) => boolean };
+    const button = { dataset: {} as Record<string, string>, closest: () => button };
+    return {
+      button,
+      pressCounts,
+      down: () => heard.pointerdown!({}),
+      up: () => heard.pointerup!({}),
+      click: (detail = 1) => heard.click!({ detail, composedPath: () => [button] })
+    };
+  };
+  let pages = 0;
+
+  it("down early and up late doesn't count, is seen not to, and is never carried out later", async () => {
+    const { button, pressCounts, down, up, click } = await page();
+    const at = performance.now();
+    vi.advanceTimersByTime(100);
+    down();
+    vi.advanceTimersByTime(1500);
+    up();
+    click();
+    expect(pressCounts(at)).toBe(false);
+    expect(button.dataset).toEqual({ early: "" });
+    vi.advanceTimersByTime(300);
+    expect(button.dataset).toEqual({});
+    // The next one, begun and ended late, does.
+    down();
+    up();
+    click();
+    expect(pressCounts(at)).toBe(true);
+  });
+  it("down and up early doesn't count", async () => {
+    const { pressCounts, down, up, click } = await page();
+    const at = performance.now();
+    vi.advanceTimersByTime(500);
+    down();
+    up();
+    click();
+    expect(pressCounts(at)).toBe(false);
+  });
+  it("a press by keyboard or screen reader counts by its own time", async () => {
+    const { pressCounts, down, click } = await page();
+    const at = performance.now();
+    // A finger that went down early and is still there says nothing about the keyboard.
+    down();
+    click(0);
+    expect(pressCounts(at)).toBe(false);
+    vi.advanceTimersByTime(900);
+    click(0);
+    expect(pressCounts(at)).toBe(true);
+  });
+  it("a tap whose press comes a moment after the finger is gone is held to when it went down", async () => {
+    const { pressCounts, down, up, click } = await page();
+    const at = performance.now();
+    vi.advanceTimersByTime(100);
+    down();
+    vi.advanceTimersByTime(790);
+    up();
+    vi.advanceTimersByTime(300);
+    click();
+    expect(pressCounts(at)).toBe(false);
+  });
+  it("a finger let go beside the button isn't held against the press after it", async () => {
+    const { pressCounts, down, up, click } = await page();
+    const at = performance.now();
+    down();
+    up();
+    vi.advanceTimersByTime(1000);
+    click();
+    expect(pressCounts(at)).toBe(true);
+  });
+});

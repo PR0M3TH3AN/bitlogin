@@ -235,6 +235,20 @@ describe.skipIf(!playwright)("signing out where sites are left", () => {
         const press = (action: string) => slot.locator(`[data-action="${action}"]`).first();
         await press("logout").waitFor({ timeout: 60_000 });
         await pastTheDoublePress(shell);
+        // A view from the account's list stands alone, begins at its top, and its Back leads out to all that was there.
+        const doors = ["#open-files", "#open-library", "#open-ecash", ".panel-foot"].map((door) => shell.frameLocator("#panel").locator(door));
+        for (const [door, title] of [["goto-export", "Export identity"], ["goto-lock-settings", "Set up a lock"]] as const) {
+          await press(door).evaluate((button) => button.scrollIntoView({ block: "center" }));
+          await press(door).click();
+          await inSight(slot.locator("h2", { hasText: title }));
+          await headed(slot);
+          for (const one of doors) expect(await one.isVisible(), title).toBe(false);
+          await shoot(shell, `panel-${door}-${size.width}`);
+          await inSight(press("goto-dashboard"));
+          await press("goto-dashboard").click();
+          await press("logout").waitFor({ timeout: 30_000 });
+          for (const one of doors) expect(await one.isVisible(), `back from ${title}`).toBe(true);
+        }
         await press("logout").evaluate((button) => button.scrollIntoView({ block: "center" }));
         await shoot(shell, `panel-before-${size.width}`);
         await press("logout").click();

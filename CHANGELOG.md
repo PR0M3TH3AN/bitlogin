@@ -6,6 +6,18 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A question asked right after another one stands
+
+- A site that asks its next question while BitLogin's window still shows how the last one ended gets that question put,
+  also where the page is slow to load.
+- A site that asks for a folder of its own hears "Not now" as `refused` with `why: "declined"`, and so can tell it from a
+  question nobody answered.
+
+## Unreleased · Computers are listed by their own names
+
+- In the list a site shows of the person's own agents, a computer that was added without a name stands under the name it
+  gives itself, and no longer as "A computer". A name the person gave stays.
+
 ## Unreleased · BitLogin's name can be read in the dark
 
 - On a device set to dark, the name at the top of "Sites you allowed" and of the speed page was black on nearly black. It
@@ -43,6 +55,29 @@ would plausibly want. Newest first.
   invoice waits at the mint, and the wallet asks again when it is next opened.
 - Sats being added belong to the account that asked for them: `EcashStore.canKeep(of?)` is told whose they are and may
   also answer `"cleared"` or `"other"`, and `SeedWorker.as(of)` names the account whose seed is meant.
+
+## Unreleased · A view from the account's list begins at its top
+
+- "Export identity", "Lock settings" and the others open scrolled to their heading, with Back beside it instead of at the
+  foot. In BitPortal's panel such a view stands alone, without Files, Purchases and the wallet under it.
+
+## Unreleased · A page's own "Not now"
+
+- `client.notNow()`: asks BitLogin's window, opened by this page, to close. "closed", "paying" (it stays: say that it is
+  still being checked) or "none" (docs/sign-in-window.md §SW22).
+
+## Unreleased · Every question ends the same way
+
+- BitLogin's window shows a tick and closes by itself when it has done what it was opened for. Where something didn't
+  work it says what, stays, and offers "Try again" only where that can't do it twice (docs/sign-in-window.md §SW22).
+- A window closed on its question is told to the site at once, as `refused` with `why: "declined"`, unless a payment had
+  begun. A site that waited for its own time limit there hears it sooner; nothing to change.
+- A yes that couldn't be carried out is told as `why: "failed"`, no longer without a reason: offer it again. Never said of
+  a payment. `options.why` of the client has it too.
+- The panel says `{ t: "typed", typed }` while something the person typed stands in it, for a client that closes it at a
+  press beside it.
+- A press counts only if it also began after a question's first 0.9 s.
+- `lookSave()` and `itemSave()` take a note they returned signed, and publish that same note again.
 
 ## Unreleased · Raising a payment limit asks who it is
 

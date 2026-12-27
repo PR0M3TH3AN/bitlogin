@@ -6,7 +6,7 @@
   font-weight: 100 800;
   font-display: swap;
 }
-.connect:has(.approval:not([hidden]), .approval-chooser:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
+.connect:has(.approval:not([hidden]), .ended:not([hidden]), .approval-chooser:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
   --review-link: light-dark(#5c3bb6, #c4b5ff);
   --review-warn: light-dark(#8c4200, #ffcf93);
   --review-pad: clamp(16px, 4vw, 26px);
@@ -19,13 +19,15 @@
 }
 .connect-status:empty { margin: 0; }
 .approval-announcement { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-.connect:not(.panel):has(.approval:not([hidden]), .approval-chooser:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
+.connect:not(.panel):has(.approval:not([hidden]), .ended:not([hidden]), .approval-chooser:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
   min-height: 100svh;
   display: flex;
   flex-direction: column;
   justify-content: safe center;
   & .nav { width: 100%; justify-content: center; padding: 16px 0; }
   & .nav .links { display: none; }
+  /* The way out stands over the card's right edge, as BitLogin's name does over its left. */
+  &.asked .nav { justify-content: space-between; width: calc(100% - 24px); max-width: 498px; margin-inline: auto; }
   & .nav .brand::before { content: ""; background: center / contain no-repeat url("./mark.svg"); width: 32px; height: 32px; margin-right: 4px; }
   & .nav .lockup { content: url("./wordmark.svg"); height: 21px; }
   /* The plain word is one colour, so it can be turned white. The seal beside it is a picture of its own. */
@@ -34,7 +36,7 @@
   }
   & .connect-main { width: 100%; padding: 0 12px 1rem; max-width: 522px; }
 }
-.connect .connect-card:is(.approval, .approval-chooser, :has(.approval:not([hidden]), .approval-transaction:not([hidden]), #files-for:not([hidden]))) {
+.connect .connect-card:is(.approval, .approval-chooser, .ended, :has(.approval:not([hidden]), .approval-transaction:not([hidden]), #files-for:not([hidden]))) {
   padding: var(--review-pad);
   border-color: var(--line-strong);
   border-radius: 23px;
@@ -43,7 +45,7 @@
 }
 .approval-identity { text-align: center; }
 .approval-identity, .approval-summary, .approval-user, .approval-actions, .approval-transaction { min-width: 0; }
-.connect .approval h1, .connect .approval-transaction h1, .approval-chooser h1 {
+.connect .approval h1, .connect .approval-transaction h1, .connect .ended h1, .approval-chooser h1 {
   margin: 0;
   font: 620 1.56em/1.18 "Ubuntu Sans", var(--font-body);
   letter-spacing: -.03em;
@@ -147,14 +149,14 @@
   padding-inline: var(--review-pad);
 }
 .connect .approval .cta-row.approval-actions { padding-top: 1em; margin-top: 1.2em; }
-.connect .approval .cta-row, .approval-transaction .cta-row, .files-saving .cta-row { margin-top: .5em; gap: .75em; }
-.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser) .btn {
+.connect .approval .cta-row, .approval-transaction .cta-row, .connect .ended .cta-row, .files-saving .cta-row { margin-top: .5em; gap: .75em; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser, .ended) .btn {
   min-height: 50px; padding: .75em .8em; justify-content: center; border-radius: 2em; font-size: 1em; line-height: 1.28;
   white-space: normal; overflow-wrap: anywhere; min-width: 0; transform: none; box-shadow: none;
 }
-.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser) .btn.primary { background: #7050dc; }
-.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser) .btn.primary:hover { background: #7959e9; }
-.connect :is(.approval, .approval-transaction, #files-save, #files-pick) .cta-row > .btn { flex: 1 1 7em; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser, .ended) .btn.primary { background: #7050dc; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-ask, #files-pick, .approval-chooser, .ended) .btn.primary:hover { background: #7959e9; }
+.connect :is(.approval, .approval-transaction, #files-save, #files-pick, .ended) .cta-row > .btn { flex: 1 1 7em; }
 .connect .approval .approval-actions .btn:nth-child(n+3) { flex-basis: 100%; }
 .connect .approval .approval-duration { margin: .9em 0 0; font-size: .84em; }
 .pairing-help { margin-top: 1rem; padding-block: .25rem; }
@@ -179,7 +181,7 @@
 .headset .approval summary, .headset .approval .connect-remember, .headset .approval .connect-link { min-height: 60px; }
 .headset .connect :is(.approval, .approval-transaction, #files-ask, #files-save, #files-pick) .btn { min-height: 64px; }
 @media (min-width: 740px) {
-  html.headset .connect:not(.panel) .connect-main:has(.approval:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
+  html.headset .connect:not(.panel) .connect-main:has(.approval:not([hidden]), .ended:not([hidden]), .connect-card:not([hidden]) .approval-transaction:not([hidden]), #files:not([hidden]) #files-for:not([hidden])) {
     max-width: 1064px;
   }
   .headset .approval, .panel .approval {

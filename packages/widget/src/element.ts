@@ -1356,10 +1356,13 @@ export class BitLoginAuthElement extends HTMLElement {
     if (screen !== "export" && screen !== "save-key") this.exportedNsec = "";
     if (screen !== "export") this.revealNeedsProof = false;
     if (screen !== "phone") this.stopPhone();
+    const fromAccount = this.screen === "dashboard" && screen !== "dashboard";
     this.screen = screen;
     this.errorMessage = undefined;
     this.credentialUnmade = null;
     this.render();
+    // Pressed in the account's long list: the view begins above that press. The lock comes by itself, too.
+    if (fromAccount && screen !== "unlock") this.inSight();
   }
 
   /**
@@ -3410,6 +3413,8 @@ export class BitLoginAuthElement extends HTMLElement {
   private render(): void {
     const successOverlay = this.pendingSuccessLabel ? this.renderSuccessOverlay(this.pendingSuccessLabel) : "";
     this.root.innerHTML = `<div class="card">${this.renderScreen()}${successOverlay}</div>`;
+    // One thing being done, rather than the account or the first screen: BitLogin's panel then shows nothing beside it.
+    this.toggleAttribute("data-alone", (this.screen !== "dashboard" && this.screen !== "welcome") || this.leaveSaidAt !== null);
     // A picture that can't be fetched (it is gone, or the host page's policy forbids it) gives way to a letter.
     for (const img of this.root.querySelectorAll<HTMLImageElement>("img[data-avatar]")) {
       img.addEventListener("error", () => img.replaceWith(document.createTextNode(img.dataset.avatar ?? "?")), { once: true });
@@ -3420,8 +3425,8 @@ export class BitLoginAuthElement extends HTMLElement {
   }
 
   /**
-   * What a press on "Sign out" brings, seen and heard by whoever pressed it: that button is at the foot of a long view,
-   * what takes its place begins above it, and the button that had the focus is gone.
+   * What a press at the foot of a long view brings ("Sign out", or a view from the account's list), seen and heard by
+   * whoever pressed it: what takes its place begins above it, and the button that had the focus is gone.
    */
   private inSight(): void {
     const card = this.root.querySelector(".card");
@@ -4241,7 +4246,7 @@ export class BitLoginAuthElement extends HTMLElement {
       case "lock-settings": {
         const on = this.lock?.on === true;
         return `
-          <h2>${on ? "Lock settings" : "Set up a lock"}</h2>
+          ${this.renderScreenHead(on ? "Lock settings" : "Set up a lock", "goto-dashboard")}
           ${this.lockNote ? `<div class="notice info">${escapeHtml(this.lockNote)}</div>` : ""}
           ${this.renderError()}
           <p class="sub">A lock keeps what this browser remembers sealed until you open it, with a PIN or with this device's own unlock. It is off unless you turn it on.</p>
@@ -4271,7 +4276,6 @@ export class BitLoginAuthElement extends HTMLElement {
                  <button class="secondary" type="button" data-action="lock-off">Turn the lock off</button>`
               : ""
           }
-          <button class="link" type="button" data-action="goto-dashboard">Back</button>
         `;
       }
 
@@ -4370,13 +4374,12 @@ export class BitLoginAuthElement extends HTMLElement {
                   )
                   .join("");
         return `
-          <h2>Wallet connections</h2>
+          ${this.renderScreenHead("Wallet connections", "goto-dashboard")}
           <p class="sub">Connections your apps use, stored encrypted on your account and restored on any device you sign in to.</p>
           ${this.renderError()}
           ${this.vaultIntegrityWarnings.map((warning) => `<div class="notice warn">${escapeHtml(warning)}</div>`).join("")}
           ${rows}
           <div class="notice info">"Remove from BitLogin" deletes the stored copy only — the connection itself keeps working for any app that already has it. To revoke spending authority, delete the connection inside your wallet app.</div>
-          <button class="link" data-action="goto-dashboard">Back</button>
         `;
       }
 
@@ -4392,7 +4395,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "change-password":
         return `
-          <h2>Rotate password</h2>
+          ${this.renderScreenHead("Rotate password", "goto-dashboard")}
           ${
             this.passkeySession
               ? `<div class="notice info">This takes over from passkey sign-in: your passkey stops unlocking this account, and from then on you sign in with the new password below — you hold it, nobody else. This is the graduation step.</div>`
@@ -4411,7 +4414,6 @@ export class BitLoginAuthElement extends HTMLElement {
               ${this.busy ? '<span class="spinner"></span>Rotating…' : "Confirm rotation"}
             </button>
           </form>
-          <button class="link" data-action="goto-dashboard">Cancel</button>
         `;
 
       case "health":
@@ -4419,7 +4421,7 @@ export class BitLoginAuthElement extends HTMLElement {
 
       case "export":
         return `
-          <h2>Export identity</h2>
+          ${this.renderScreenHead("Export identity", "goto-dashboard")}
           <p class="sub">Your public identity (npub) is safe to share. Your private key (nsec) is not.</p>
           <p class="small">${this.renderBackupAdvice()}</p>
           <label>Public key (npub)</label>
@@ -4443,7 +4445,6 @@ export class BitLoginAuthElement extends HTMLElement {
                 <button class="secondary" type="button" data-action="download-key-backup">Download key file</button>`
               : ""
           }
-          <button class="link" data-action="goto-dashboard">Back</button>
         `;
 
       default:

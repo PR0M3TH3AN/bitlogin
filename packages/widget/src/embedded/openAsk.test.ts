@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksOf, BEGIN_WITHIN_MS, firstOf, heldUpWords, holdsUp, mayBegin, payBy, unclear, waitsOn, type Standing } from "./openAsk.js";
+import { asksOf, BEGIN_WITHIN_MS, firstOf, heldUpWords, holdsUp, mayBegin, putAwayOn, payBy, unclear, waitsOn, type Standing } from "./openAsk.js";
 import { handoffMessage, PROTOCOL_VERSION, readHandoffMessage, readSignerRequest, SIGNER_PROTOCOL } from "./policy.js";
 
 const signerRequest = (m: object) => ({ nswp: SIGNER_PROTOCOL, v: PROTOCOL_VERSION, ...m });
@@ -86,6 +86,27 @@ describe("one question of a page at a time", () => {
     expect(readHandoffMessage(handoffMessage({ t: "there", nonce: "abc123" }))).toEqual({ t: "there", nonce: "abc123" });
     expect(readHandoffMessage(handoffMessage({ t: "there", nonce: "abc123", how: "gone" }))).toEqual({ t: "there", nonce: "abc123", how: "gone" });
     expect(readSignerRequest(signerRequest({ t: "standing", id: "a1" }))).toEqual({ t: "standing", id: "a1" });
+  });
+  it("put away by the page's own \"not now\": as the window says, and never a no it can't be sure of", () => {
+    // Nothing of this page's stands.
+    expect(putAwayOn(null, null)).toEqual({ how: "none", drop: null });
+    // Pay was just pressed there, whether or not its signer has heard so yet: it stays.
+    expect(putAwayOn(asked(), "paying")).toEqual({ how: "paying", drop: null });
+    for (const how of ["shown", "gone", null] as const) expect(putAwayOn(asked({ begun: true }), how)).toEqual({ how: "paying", drop: null });
+    // Never shown, or closed already: nothing can have been pressed.
+    expect(putAwayOn(asked({ shownIn: null }), null)).toEqual({ how: "closed", drop: "no" });
+    expect(putAwayOn(asked({ ownWindow: true, seenOpen: true, shownIn: { closed: true } }), null)).toEqual({ how: "closed", drop: "no" });
+    // One that never read as open says nothing of the person.
+    expect(putAwayOn(asked({ ownWindow: true, shownIn: { closed: true } }), null)).toEqual({ how: "closed", drop: "unclear" });
+    // Shown, and no word from it: over, and not told as a no.
+    expect(putAwayOn(asked({ shownIn: { closed: false } }), null)).toEqual({ how: "closed", drop: "unclear" });
+    // However late that window wakes, nothing is paid for a question that is over.
+    expect(mayBegin(null, {}, Date.now())).toBe(false);
+  });
+  it("is asked by the page, passed on to the window, and answered, in these words only", () => {
+    expect(readSignerRequest(signerRequest({ t: "notNow", id: "a1" }))).toEqual({ t: "notNow", id: "a1" });
+    expect(readHandoffMessage(handoffMessage({ t: "there", nonce: "abc123", away: true }))).toEqual({ t: "there", nonce: "abc123", away: true });
+    expect(readHandoffMessage({ ...handoffMessage({ t: "there", nonce: "abc123" }), away: "yes" })).toEqual({ t: "there", nonce: "abc123" });
   });
   it("a no is told apart from an answer that isn't known, and is never said beside a payment", () => {
     const no = { t: "answer" as const, nonce: "abc123", world: "https://w.example", declined: true as const };
