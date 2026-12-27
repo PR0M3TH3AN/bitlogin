@@ -1750,12 +1750,16 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
           try {
             await panel.locator("#guests-yes").click();
             await panel.locator("#guests-checking").filter({ hasText: "Checking the newest list." }).waitFor({ state: "visible", timeout: 5_000 });
-            await panel.locator("#guests-error").filter({ hasText: "This list was just changed on another device, so nothing was saved. Open it again to see the change." }).waitFor({ timeout: 30_000 });
+            await panel.locator("#ended-said").filter({ hasText: "This list was just changed on another device." }).waitFor({ timeout: 30_000 });
           } finally {
             for (const relay of relays) relay.eoseDelayMs = 0;
           }
           expect(await panel.locator("#guests-checking").isVisible()).toBe(false);
           expect(await panel.locator("#guests-yes").isVisible()).toBe(false);
+          // The end every question has (§SW22): no tick, what to do next, and it stands until Close.
+          expect(await panel.locator("#ended-small").textContent()).toBe("Nothing was changed here. Ask again from the world.");
+          expect(await panel.locator("#ended-tick").isVisible()).toBe(false);
+          expect(await panel.locator("#ended-again").isVisible()).toBe(false);
           if (process.env.BITLOGIN_SHOTS) {
             // As wide as the panel is on a phone.
             const wide = await page.locator("#panel").evaluate((frame: HTMLElement) => {
@@ -1767,8 +1771,10 @@ describe.skipIf(!chromiumAvailable)("passkey sign-in, real browser ceremony", ()
             await page.locator("#panel").screenshot({ path: `${process.env.BITLOGIN_SHOTS}/guests-changed-355.png` });
             await page.locator("#panel").evaluate((frame: HTMLElement, was) => void (frame.style.width = was), wide);
           }
-          await panel.locator("#guests-no").click();
-          expect((await waitFor("g2b")).t).toBe("refused");
+          await panel.locator("#ended-close").click();
+          const g2b = await waitFor("g2b");
+          expect(g2b.t).toBe("refused");
+          expect(g2b.event, "nothing was signed").toBeUndefined();
           // Relays now hold the newer list. A world handing over the older one is told so, and nothing changes.
           await propose({ t: "guests", world: home, list: firstList, change: "block", key: bo }, "g3");
           await asking("g3");
