@@ -503,16 +503,21 @@ const theWorker = async () => {
  * A worker used for one answer is ended, and forgotten. A panel is kept by its client between openings: a worker ended
  * and still remembered here was handed to the next question, which then failed ("That couldn't be set up") until the
  * page was reloaded. Someone who had just made their account in a world could not buy there (2026-12-21).
+ * `after`: what it is still doing behind the tick. It is forgotten at once, and ended when that is over.
  */
-const endWorker = (session) => {
+const endWorker = (session, after = null) => {
   if (!session) return;
   if (session === worker) {
     worker = null;
     preparing = null;
     restoredFor = "";
   }
-  if (moneyOut.size) lettingGo.add(session);
-  else session.destroy();
+  const end = () => {
+    if (moneyOut.size) lettingGo.add(session);
+    else session.destroy();
+  };
+  if (after) void after.then(end, end);
+  else end();
 };
 /** What this panel says when this browser's BitLogin data was cleared under it (2026-12-03). */
 const CLEARED = "This browser's BitLogin data was cleared, so you're signed out here. Sign in again.";
@@ -1874,8 +1879,9 @@ const boughtHere = (session, always = false) =>
     .catch(() => []);
 /** Waited for a moment and no longer: signing in is not held up by a slow relay. */
 const handOverBought = async (bought) => {
+  const forSite = found;
   const held = await Promise.race([bought, new Promise((done) => setTimeout(() => done([]), 2500))]);
-  if (held.length) found.hold(held);
+  if (held.length) forSite.hold(held);
 };
 
 /**
@@ -1901,6 +1907,7 @@ const allowedAlready = async (knownAs = "") => {
   const late = new Promise((done) => setTimeout(() => done(false), ALLOWED_CHECK_MS));
   let session = null;
   let over = false;
+  let handedOver = null;
   try {
     // Their own relays, read with the profile, are asked too.
     const stillStands = (async () => {
@@ -1916,14 +1923,14 @@ const allowedAlready = async (knownAs = "") => {
     const bought = boughtHere(session, true);
     const ok = await found.grant(session, who.name, true, stands.family, false, stands.at);
     // The site is signed in already, and what they bought is handed over behind the tick.
-    if (ok) showEnd({ what: "signin", how: "done", name: forWhom() }, { after: handOverBought(bought) });
+    if (ok) showEnd({ what: "signin", how: "done", name: forWhom() }, { after: (handedOver = handOverBought(bought)) });
     else showEnd({ what: "signin", how: "failed" }, { again: askAnew });
     return true;
   } catch {
     over = true;
     return false;
   } finally {
-    if (over) endWorker(session);
+    if (over) endWorker(session, handedOver);
   }
 };
 
@@ -2584,6 +2591,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
   const asFamily = forFamily && familyShown();
   if (!forFamily && familyShown()) declineFamily(found.family);
   let session = null;
+  let handedOver = null;
   try {
     session = await prepare();
     await Promise.race([profileLoaded, new Promise((done) => setTimeout(done, PROFILE_WAIT_MS))]);
@@ -2597,7 +2605,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
     const ok = await found.grant(session, who.name, asked, asFamily, withMore);
     // Asked again from its start: a key is handed over once, and a new try makes a new one.
     if (!ok) return showEnd({ what: "signin", how: "failed" }, { again: askAnew });
-    const handedOver = handOverBought(bought);
+    handedOver = handOverBought(bought);
     const folderKept = await Promise.race([kept, new Promise((done) => setTimeout(() => done({ ok: false, unsure: true }), 9000))]);
     const folderSaid = folderKept.ok ? "" : folderKept.servers === "unread" ? " The folder in your files wasn't allowed, because your list of servers couldn't be read. Try again under Sites you allowed, or choose a place yourself under Files first." : folderKept.unsure ? " Whether the folder in your files was kept isn't sure: look under Sites you allowed." : " The folder in your files wasn't kept: allow it under Sites you allowed.";
     // Written down at the sign-in address, for the list of sites allowed. A record only: it lets nothing sign.
@@ -2619,7 +2627,7 @@ const allow = async (button, forFamily = false, withMore = false) => {
   } catch {
     showEnd({ what: "signin", how: "failed", small: "If you signed in with a browser extension or a phone, this isn't offered for it yet." }, { again: askAnew });
   } finally {
-    endWorker(session);
+    endWorker(session, handedOver);
   }
 };
 $("allow").addEventListener("click", () => allow($("allow")));

@@ -196,6 +196,8 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     if (!win.isClosed()) await win.waitForEvent("close", { timeout: 15_000 });
     return said;
   };
+  /** What the first test buys at SITE. */
+  let bought = "";
   const inFull = async (page: Page) => {
     const win = await press(page);
     await win.locator("#allow-app").waitFor({ state: "visible", timeout: 60_000 });
@@ -210,6 +212,7 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     const before = await list();
     // And they buy there: the first thing this account ever bought.
     const lamp = unlock.listing({ d: "a-lamp", priceSats: 500, title: "A lamp" });
+    bought = lamp.coordinate;
     await Promise.all(
       relays.map(
         ({ url }) =>
@@ -323,7 +326,14 @@ describe.skipIf(!playwright)("a site allowed before, whose browser didn't keep i
     await page.close();
     page = await open(SITE);
     await inFull(page);
-    await allowInFull(page);
+    // What they bought is still being looked up when the tick comes, and is handed over all the same.
+    for (const relay of relays) relay.eoseDelayMs = 400;
+    try {
+      await allowInFull(page);
+      await expect.poll(() => have(page, bought), { timeout: 30_000 }).toBe("receipt");
+    } finally {
+      for (const relay of relays) relay.eoseDelayMs = 0;
+    }
     await lose(page);
   }, 240_000);
 
