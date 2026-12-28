@@ -94,7 +94,7 @@ body.panel .nav .brand { display: flex; align-items: center; gap: .5rem; flex: n
 body.panel .nav .lockup { display: none; }
 body.panel .nav .panel-mark { display: block; height: 1.5rem; width: 1.5rem; }
 body.panel .nav .panel-name { display: block; color: var(--fg); font-size: 1rem; }
-/* BitLogin's own address is never cut: where it doesn't fit beside the name it takes a line of its own. Close keeps its corner, so the bar's right side is left free for it (em here is the browser's own text size). */
+/* BitLogin's own address is never cut: where it doesn't fit beside the name it takes a line of its own, and in a narrow panel the name makes way for it. Close keeps its corner, so the bar's right side is left free for it (em here is the browser's own text size). */
 body.panel .nav { flex-wrap: wrap; gap: .3rem .6rem; padding-right: 5rem; }
 body.panel .nav .brand { min-height: 2rem; }
 body.panel .panel-close { position: absolute; top: .5rem; right: .8rem; }
@@ -103,18 +103,13 @@ body.panel .panel-where { display: inline-flex; align-items: center; gap: .4rem;
 body.panel .panel-where svg { flex: none; color: var(--brass); }
 body.panel #panel-me { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 23em) {
-  /* The first line is the name's and Close's, and the address has the whole second line. */
-  body.panel .nav { padding-right: .8rem; }
-  body.panel .nav .brand { flex: 0 0 calc(100% - 4.6rem); }
-}
-@media (max-width: 23em) and (max-height: 32em) {
-  /* A short frame has no second line to give: the mark stands for the name. */
+  /* Narrow: the mark stands for the name. By the width alone: the frame's height is the one this page says it needs, so a bar that went by it could never settle. */
   body.panel .nav { flex-wrap: nowrap; gap: .4rem; padding-right: 5rem; }
   body.panel .nav .brand { flex: none; }
   body.panel .nav .panel-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   body.panel .panel-where { padding-inline: .4rem; }
 }
-@media (max-width: 18em) and (max-height: 32em) {
+@media (max-width: 18em) {
   /* Larger text besides: the address says whose page this is. */
   body.panel .nav { min-height: 3rem; padding-left: .5rem; }
   body.panel .nav .brand { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }

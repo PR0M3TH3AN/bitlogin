@@ -187,11 +187,12 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
       expect.soft(await lines("#ask-family", "bitblocks.network"), `the phone's button, ${width}`).toEqual({ lines: 1, cut: false });
     }
     await page.goto("https://review.test/connect/");
-    // The panel as BitLogin's frame draws it: tall, the address takes a second line; in a short frame the bar stays one
-    // line high, as the price, the seller and Pay need the room (priceInView), and the name makes way for the address.
+    // The panel as BitLogin's frame draws it: the bar stays one line high, as the price, the seller and Pay need the room
+    // (priceInView), and the name makes way for the address. The same at every height: the page says how tall it is, and
+    // a bar that went by the frame's height would change what was said.
     for (const [width, height, text, most] of [
-      [295, 200, 16, 52], [295, 440, 16, 52], [340, 440, 16, 52], [340, 700, 16, 80], [372, 480, 16, 52], [375, 650, 16, 52], [480, 600, 16, 52],
-      [295, 440, 20, 66], [372, 480, 20, 66], [372, 480, 24, 78], [372, 660, 24, 78]
+      [295, 200, 16, 52], [295, 440, 16, 52], [340, 440, 16, 52], [340, 700, 16, 52], [372, 480, 16, 52], [375, 650, 16, 52], [480, 600, 16, 52],
+      [295, 440, 20, 66], [372, 480, 20, 66], [372, 480, 24, 78], [372, 660, 24, 78], [372, 900, 24, 78]
     ] as const) {
       await page.setViewportSize({ width, height });
       await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: text, fixed: text - 3 } });
