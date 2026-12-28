@@ -172,6 +172,44 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
     const named = await page.locator("#ask-app-sensitive-block").innerText();
     expect(named).toMatch(/upload, list and delete your files/iu);
     expect(named).toMatch(/delete what you have posted/iu);
+    // An address on a button, and BitLogin's own in the panel's bar, is read whole: never cut, never broken in the middle.
+    const lines = (selector: string, address: string) =>
+      page.locator(selector).evaluate((e, address) => {
+        const text = e.firstChild as Text;
+        const at = text.data.indexOf(address);
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + address.length);
+        return { lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size, cut: e.scrollWidth > e.clientWidth + 1 };
+      }, address);
+    for (const width of [320, 375, 1280]) {
+      await page.setViewportSize({ width, height: 760 });
+      expect.soft(await lines("#ask-family", "bitblocks.network"), `the phone's button, ${width}`).toEqual({ lines: 1, cut: false });
+    }
+    await page.goto("https://review.test/connect/");
+    // The panel as BitLogin's frame draws it: the bar stays one line high, as the price, the seller and Pay need the room
+    // (priceInView), and the name makes way for the address. The same at every height: the page says how tall it is, and
+    // a bar that went by the frame's height would change what was said.
+    for (const [width, height, text, most] of [
+      [295, 200, 16, 52], [295, 440, 16, 52], [340, 440, 16, 52], [340, 700, 16, 52], [372, 480, 16, 52], [375, 650, 16, 52], [480, 600, 16, 52],
+      [295, 440, 20, 66], [372, 480, 20, 66], [372, 480, 24, 78], [372, 660, 24, 78], [372, 900, 24, 78]
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: text, fixed: text - 3 } });
+      await page.evaluate(() => {
+        document.body.classList.add("panel");
+        for (const e of document.querySelectorAll<HTMLElement>("[data-panel-only], #close")) e.hidden = false;
+        document.getElementById("panel-me")!.textContent = "bitlogin.network";
+      });
+      const name = `the panel's bar, ${width} by ${height} at ${text} px`;
+      expect.soft(await lines("#panel-me", "bitlogin.network"), name).toEqual({ lines: 1, cut: false });
+      const bar = await page.evaluate(() => {
+        const [where, close, nav] = [".panel-where", "#close", ".nav"].map((s) => document.querySelector(s)!.getBoundingClientRect());
+        return { apart: where!.right <= close!.left || where!.top >= close!.bottom, wide: document.documentElement.scrollWidth, high: nav!.height };
+      });
+      expect.soft(bar.high, name).toBeLessThanOrEqual(most);
+      expect.soft([bar.apart, bar.wide], name).toEqual([true, width]);
+    }
   } finally {
     await browser.close();
   }

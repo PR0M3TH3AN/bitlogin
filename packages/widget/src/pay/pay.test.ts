@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
-import { belongsTo, bestReceipt, cleanCoordinate, localService, nameOfListing, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
+import { bestReceipt, cleanCoordinate, localService, nameOfListing, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { EcashError } from "../ecash/wallet.js";
-import { completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
+import { completePurchase, createUnlockClient, followPaid, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
 /** The seller's wallet, and the buyer's: an invoice is paid when the buyer's side says so. */
@@ -318,8 +318,15 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     paid.add(plan.legs[0]!.invoice);
     await createUnlockClient(services[0]!, keys).refresh(dear, plan.order);
     const unsure = { code: "plan", message: expect.stringMatching(/couldn't be checked\. Nothing was paid just now, .* Look under Purchases\.$/u) };
-    await expect(back.quote(now)).rejects.toMatchObject(unsure);
-    await expect(back.resume(now)).rejects.toMatchObject(unsure);
+    // What was agreed then, and it says so: the rest is paid only where that is said first.
+    for (const part of [await back.quote(now), await back.resume(now)]) {
+      expect(part).toMatchObject({ order: plan.order, totalSats: 300, agreed: true });
+      expect(part!.legs.map((leg) => leg.status)).toEqual(["settled", "pending"]);
+    }
+    // At today's price there is nothing to say.
+    expect((await back.quote(dear)).agreed).toBeUndefined();
+    const wrong = createUnlockClient(services[0]!, buyerKeys(new NostrSigner(generatePrivateKey())), { fetch: async () => new Response(JSON.stringify({ legs: [{ status: "settled" }, { status: "pending" }] }), { status: 200 }) });
+    await expect(wrong.quote(now)).rejects.toMatchObject(unsure);
     paid.add(plan.legs[1]!.invoice);
     await createUnlockClient(services[0]!, keys).refresh(dear, plan.order);
     const whole = await back.quote(now);
@@ -330,6 +337,42 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     // Not what the seller wrote, with a part of it paid: held to the listing, that is said the same way.
     const other = { ...plan, legs: plan.legs.map((leg, at) => ({ ...leg, role: "other" as const, status: at ? ("pending" as const) : ("settled" as const) })) };
     expect(() => holdToListing(other, dear)).toThrow(/Look under Purchases\.$/u);
+  });
+
+  it("paused by the shop or the service, and a rest nobody can be asked for: each is said for what it is", async () => {
+    const services = [localService(service.named)!];
+    const made = service.listing({ d: "paused", priceSats: 200 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const keys = buyerKeys(new NostrSigner(generatePrivateKey()));
+    const plain = createUnlockClient(services[0]!, keys);
+    const refusing = (path: string, code: string) => createUnlockClient(services[0]!, keys, { fetch: (url, init) => (url.endsWith(path) ? Promise.resolve(new Response(JSON.stringify({ error: { code } }), { status: 409 })) : fetch(url, init)) });
+    await expect(refusing("/v1/quotes", "sales_paused").quote(listing)).rejects.toMatchObject({ code: "sold", message: "This item can't be made right now, so it isn't on sale. Nothing was charged. Please try again later." });
+    await expect(refusing("/v1/quotes", "service_suspended").quote(listing)).rejects.toMatchObject({ code: "sold", message: "Buying is paused right now. Nothing was charged. Try again later." });
+    const plan = await plain.quote(listing);
+    // Begun before: what may have been paid is never said to be nothing.
+    for (const code of ["sales_paused", "service_suspended"]) {
+      await expect(refusing("/refresh", code).resume(listing, plan.order), code).rejects.toMatchObject({ code: "sold", serviceCode: code, message: expect.stringMatching(/already paid, it still counts: don't pay again\./u) });
+    }
+    paid.add(plan.legs[0]!.invoice);
+    await plain.refresh(listing, plan.order);
+    const rest = { code: "amount", order: plan.order, serviceCode: "rest_unpayable", message: expect.stringMatching(/What you paid still counts\. Try again later\. If it stays like this, give the shop your order number: order_/u) };
+    await expect(refusing("/refresh", "rest_unpayable").resume(listing, plan.order)).rejects.toMatchObject(rest);
+    await expect(refusing("/refresh", "rest_unpayable").resume(listing)).rejects.toMatchObject(rest);
+    // They have it from another order: with money on this one too, or with none.
+    await expect(refusing("/refresh", "paid_twice").resume(listing, plan.order)).rejects.toMatchObject({ code: "amount", order: plan.order, message: expect.stringContaining("You paid for this twice. The shop has been told. Don't pay again.") });
+    await expect(refusing("/refresh", "already_owned").resume(listing, plan.order)).rejects.toMatchObject({ code: "sold", serviceCode: "already_owned", message: expect.stringContaining("Nothing was paid on this one.") });
+    // Money of another amount on an order begun before, said at a new quote: the order the service names, and none is made up.
+    await expect(refusing("/v1/quotes", "payment_amount_differs").quote(listing)).rejects.toMatchObject({ code: "amount", order: "", message: expect.stringMatching(/Don't pay again\.$/u) });
+    const naming = (orderId: unknown) => createUnlockClient(services[0]!, keys, { fetch: async () => new Response(JSON.stringify({ error: { code: "payment_amount_differs", orderId } }), { status: 409 }) });
+    await expect(naming(plan.order).quote(listing)).rejects.toMatchObject({ code: "amount", order: plan.order, message: expect.stringContaining(`Your order number: ${plan.order}`) });
+    for (const odd of ["<b>order</b>", 7, null]) await expect(naming(odd).quote(listing)).rejects.toMatchObject({ code: "amount", order: "" });
+    // Part paid, and paused: the plan says so, and only then.
+    const saying = createUnlockClient(services[0]!, keys, { fetch: async (url, init) => {
+      const answer = await fetch(url, init);
+      return url.endsWith("/refresh") ? new Response(JSON.stringify({ ...((await answer.json()) as object), salesPaused: true }), { status: answer.status }) : answer;
+    } });
+    expect(await saying.resume(listing, plan.order)).toMatchObject({ order: plan.order, paused: true });
+    expect((await plain.resume(listing, plan.order))!.paused).toBeUndefined();
   });
 
   it("every part went and isn't counted yet: that is what is said, and the order is kept", async () => {
@@ -466,9 +509,40 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     await expect.poll(() => noted.map((part) => part.proof)).toEqual(["6b".repeat(32)]);
     await expect(buy(async () => { throw new EcashError("unsaved", "it was paid"); })).rejects.toMatchObject({ code: "unclear" });
     expect(noted.map((part) => part.proof)).toEqual(["6b".repeat(32), ""]);
+    // Told how it ended, once the wait was over: paid, or not. Where it still isn't known, nothing is said.
+    const ended: boolean[] = [];
+    const slow = async (end: (done: (_: { preimage?: string }) => void, fail: (_: Error) => void) => void) => {
+      let settle = () => {};
+      await expect(completePurchase({ client, listing, plan, wait: async () => {}, payWaitMs: 20, late: (went) => ended.push(went), pay: () => new Promise((done, fail) => (settle = () => end(done, fail))) })).rejects.toMatchObject({ code: "unclear" });
+      settle();
+      await new Promise((done) => setTimeout(done, 20));
+    };
+    await slow((done) => done({}));
+    await slow((_, fail) => fail(new EcashError("not-enough", "never asked")));
+    await slow((_, fail) => fail(new EcashError("mint", "no answer")));
+    expect(ended).toEqual([true, false]);
+    noted.length = 2;
     // Not known to be paid isn't noted as paid.
     await expect(buy(async () => { throw new EcashError("mint", "no answer"); })).rejects.toMatchObject({ code: "unclear" });
     expect(noted).toHaveLength(2);
+  });
+
+  it("follows a payment that was known late, until it is bought, or a part was never sent, and pays nothing", async () => {
+    const services = [localService(service.named)!];
+    const made = service.listing({ d: "followed", priceSats: 500 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const client = createUnlockClient(services[0]!, buyerKeys(new NostrSigner(generatePrivateKey())));
+    const plan = await client.quote(listing);
+    const [first, last] = [plan.legs.find((leg) => leg.role === "service")!, plan.legs.find((leg) => leg.role === "seller")!];
+    const follow = (sent: string[], wait: () => Promise<void> = async () => {}, still = () => true) => followPaid({ client, listing, order: plan.order, proofs: [], sent: new Set(sent), still, wait, tries: 3 });
+    // Sent, and not counted yet: nothing is said.
+    expect(await follow([first.hash])).toBeNull();
+    // Counted at the second look, and the other part was never sent.
+    expect(await follow([first.hash], async () => void paid.add(first.invoice))).toEqual({ counted: first.sats });
+    // Nobody is there to see it any more: nothing is asked.
+    paid.add(last.invoice);
+    expect(await follow([first.hash, last.hash], undefined, () => false)).toBeNull();
+    expect(await follow([first.hash, last.hash])).toMatchObject({ bought: { receipt: { order: plan.order } } });
   });
 
   describe("a payment of another amount than was asked for", () => {
@@ -657,15 +731,6 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     bad(plan({ legs: [same, same] }));
     bad(plan({ legs: [] }));
     bad(null);
-  });
-
-  it("says which listings are a world's own", () => {
-    const seller = "cd".repeat(32);
-    const listing = `30078:${seller}:thing`;
-    expect(belongsTo(listing, { publishers: [seller], site: "https://w.example" })).toBe(true);
-    expect(belongsTo(listing, { publishers: ["ef".repeat(32)], site: "https://w.example" })).toBe(false);
-    expect(belongsTo(listing, { publishers: [], site: "https://w.example" }, "https://w.example")).toBe(true);
-    expect(belongsTo(listing, { publishers: [], site: "https://w.example" }, "https://other.example")).toBe(false);
   });
 
   it("keeps the same order when asked again with the same key, gives a run-out part a new invoice, and says when it was withdrawn", async () => {

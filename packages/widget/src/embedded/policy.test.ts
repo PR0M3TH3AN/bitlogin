@@ -140,6 +140,9 @@ describe("the messages", () => {
     const order = "order_0123456789abcdef";
     expect(readHandoffMessage(handoffMessage({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } }))).toEqual({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } });
     for (const bad of [{ order: "nope", paidSats: 500 }, { order, paidSats: 0 }, { order, paidSats: 1.5 }, { order }, "yes"]) expect(readHandoffMessage({ ...handoffMessage({ t: "answer", nonce: "n1", world: SITE }), unconfirmed: bad }), JSON.stringify(bad)).toBeNull();
+    // Whether it was paid at all isn't known: said only as exactly that.
+    expect(readHandoffMessage(handoffMessage({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500, unsure: true } }))).toMatchObject({ unconfirmed: { order, paidSats: 500, unsure: true } });
+    expect(readHandoffMessage({ ...handoffMessage({ t: "answer", nonce: "n1", world: SITE }), unconfirmed: { order, paidSats: 500, unsure: "yes" } })).toEqual({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } });
     // Never beside a receipt: one answer says one thing.
     expect(readHandoffMessage({ ...handoffMessage({ t: "answer", nonce: "n1", world: SITE, unconfirmed: { order, paidSats: 500 } }), bought: { receipt: { kind: 30078 } } })).toBeNull();
     expect(readHandoffMessage(handoffMessage({ t: "frame", nonce: "n1", world: `${SITE}/x`, recipient: key }))).toEqual({ t: "frame", nonce: "n1", world: SITE, recipient: key });

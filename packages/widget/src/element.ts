@@ -3687,7 +3687,7 @@ export class BitLoginAuthElement extends HTMLElement {
           : "";
         return `
           ${this.renderBrandLockup()}
-          <p class="sub">A portable Nostr identity with a familiar login name and password.</p>
+          ${this.startAtSignIn ? "" : `<p class="sub">One account for this site and many others. A name and a password are enough.</p>`}
           ${this.renderError()}
           ${
             this.accounts.length > 0 && !this.session

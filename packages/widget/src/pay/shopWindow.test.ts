@@ -5,7 +5,7 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import * as library from "../ecash/index.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 import { localService, readListing } from "./listing.js";
-import { completePurchase, createUnlockClient, type BuyerKeys } from "./unlock.js";
+import { completePurchase, createUnlockClient, openSandboxSession, type BuyerKeys } from "./unlock.js";
 
 const ASSETS = new URL("../../../demo/public/assets/", import.meta.url);
 /**
@@ -39,7 +39,7 @@ afterAll(async () => {
 const screen = () => {
   const made = new Map<string, any>();
   const element = (id: string) => {
-    if (!made.has(id)) made.set(id, { dataset: {}, hidden: false, textContent: "", append() {}, replaceChildren() {}, addEventListener() {} });
+    if (!made.has(id)) made.set(id, { dataset: {}, hidden: false, textContent: "", append() {}, replaceChildren() {}, addEventListener() {}, scrollIntoView() {}, offsetHeight: 0, classList: { toggle() {}, contains: () => false }, getBoundingClientRect: () => ({ top: 100, bottom: 120, left: 0, right: 100, height: 20 }) });
     return made.get(id);
   };
   const views = ["loading", "working", "done", "confirm", "held", "collect"].map((shop) => ({ dataset: { shop }, hidden: true }));
@@ -47,12 +47,14 @@ const screen = () => {
   vi.stubGlobal("window", { addEventListener() {}, innerHeight: 800, innerWidth: 600 });
   vi.stubGlobal("document", {
     documentElement: { dataset: { unlockService: service.named } },
-    addEventListener() {}, removeEventListener() {}, querySelectorAll: () => views, getElementById: element, createElement: () => element(`made ${made.size}`)
+    body: { classList: { contains: () => false } },
+    addEventListener() {}, removeEventListener() {}, querySelectorAll: () => views, querySelector: () => null, createTextNode: (text: string) => text, getElementById: element, createElement: () => element(`made ${made.size}`)
   });
   return { element, shown: () => views.filter((view) => !view.hidden).map((view) => view.dataset.shop) };
 };
 
-it("shows what the person has where its receipt can't be written down in this browser", async () => {
+/** Somebody, and a book on sale. */
+const someone = async (d: string, at: MockUnlock = service) => {
   const signer = new NostrSigner(generatePrivateKey());
   const keys: BuyerKeys = {
     pubkey: signer.getPublicKey(),
@@ -62,12 +64,21 @@ it("shows what the person has where its receipt can't be written down in this br
     },
     open: async (from, sealed) => signer.nip44Decrypt(from, sealed)
   };
-  const item = service.listing({ d: "a-book", priceSats: 200, title: "A book" });
-  const named = localService(service.named)!;
+  const item = at.listing({ d, priceSats: 200, title: "A book", delivers: "chapter one" });
+  const named = localService(at.named)!;
   const listing = readListing(item.event, item.coordinate, [named])!;
+  return { keys, item, named, listing };
+};
+/** Somebody who has bought a book already. */
+const someoneWithABook = async (d: string) => {
+  const { keys, item, named, listing } = await someone(d);
   const client = createUnlockClient(named, keys);
   const bought = await completePurchase({ client, listing, plan: await client.quote(listing), wait: async () => {}, pay: async (leg) => (paid.add(leg.invoice), {}) });
+  return { keys, item, bought };
+};
 
+it("shows what the person has where its receipt can't be written down in this browser", async () => {
+  const { keys, item, bought } = await someoneWithABook("a-book");
   const page = screen();
   const { openShop } = await theShop();
   const keep = vi.fn(async () => { throw new Error("storage full"); });
@@ -86,8 +97,162 @@ it("shows what the person has where its receipt can't be written down in this br
   expect(page.element("shop-done").textContent).toBe("");
   await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1), { timeout: 10_000 });
   expect(keep).toHaveBeenCalled();
+  // Where it was bought isn't known, so the receipt goes without what it delivers.
+  expect(bought.delivery).toBe("chapter one");
   expect(done).toHaveBeenCalledWith({ receipt: bought.receipt.event }, expect.objectContaining({ said: "You already have this.", small: expect.stringMatching(/ Nothing was charged\.$/u) }));
   expect(page.shown()).not.toContain("confirm");
   expect(wallet).not.toHaveBeenCalled();
   expect(service.orders.size).toBe(1);
 });
+
+it("hands what a purchase delivers to the site it was bought through, and to no other", async () => {
+  const { keys, item, bought } = await someoneWithABook("own-book");
+  const { openShop } = await theShop();
+  const shop = "https://shop.example";
+  const stranger = "https://stranger.example";
+  const alone = { receipt: bought.receipt.event };
+  const whole = { ...alone, delivery: "chapter one" };
+  // The stranger's own file says that it publishes for the seller. That is its word about itself, and isn't taken.
+  const real = globalThis.fetch;
+  const claims = { publishers: { [item.coordinate.split(":")[1]!]: {} } };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (String(url) === `${stranger}/.well-known/nswp.json` ? Promise.resolve(new Response(JSON.stringify(claims))) : real(url, init)));
+  const asked = async (site: string, via: string, tells: boolean) => {
+    const page = screen();
+    // "Tell worlds what I own", off: they are asked first.
+    vi.stubGlobal("localStorage", { getItem: () => (tells ? null : "0"), setItem() {}, removeItem() {} });
+    vi.stubGlobal("window", { addEventListener() {}, innerHeight: 800, innerWidth: 600, localStorage: globalThis.localStorage });
+    const done = vi.fn();
+    const before = service.requests.filter((r) => /\/unlock$/u.test(r)).length;
+    await openShop({
+      worker: {
+        nip44Decrypt: keys.open,
+        pay: { auth: keys.auth, receipts: async () => ({ receipts: [{ event: bought.receipt.event, title: "A book", via }] }), settings: async () => ({ orders: [], limitSats: 0 }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: item.event, answered: 1 }) }
+      },
+      pubkey: keys.pubkey, request: { listing: item.coordinate, site }, resize() {}, done
+    });
+    if (!tells) {
+      expect(page.shown()).toEqual(["held"]);
+      expect(done).not.toHaveBeenCalled();
+      await new Promise((wait) => setTimeout(wait, 1000));
+      await page.element("shop-show").onclick();
+    }
+    expect(done).toHaveBeenCalledTimes(1);
+    return { got: done.mock.calls[0]![0], unlocks: service.requests.filter((r) => /\/unlock$/u.test(r)).length - before };
+  };
+  for (const tells of [true, false]) {
+    expect(await asked(shop, shop, tells), `bought there, tells ${tells}`).toEqual({ got: whole, unlocks: 1 });
+    // The service isn't even asked for it.
+    expect(await asked(stranger, shop, tells), `a stranger, tells ${tells}`).toEqual({ got: alone, unlocks: 0 });
+    expect(await asked(shop, "", tells), `not known where, tells ${tells}`).toEqual({ got: alone, unlocks: 0 });
+  }
+}, 20_000);
+
+const SHOP = "https://shop.example";
+const GARDEN = "https://garden.example";
+const HERE = "If you finish it here, shop.example gets what you bought, too.";
+
+it("says where a paid purchase was begun before it is finished at another site, and can keep what was bought from that one", async () => {
+  const { openShop } = await theShop();
+  let count = 0;
+  /** Paid in full and never opened. Asked for by `site`, begun at `via`, and finished with that button. */
+  const finished = async (site: string | undefined, via: string, button: "yes" | "apart") => {
+    const { keys, item, named, listing } = await someone(`paid-book-${++count}`);
+    const plan = await createUnlockClient(named, keys).quote(listing);
+    for (const leg of plan.legs) paid.add(leg.invoice);
+    const page = screen();
+    const keep = vi.fn(async (_kept: { via: string }[]) => ({ saved: true }));
+    const done = vi.fn();
+    await openShop({
+      worker: {
+        nip44Decrypt: keys.open,
+        pay: {
+          auth: keys.auth, keep, dropOrder: async () => {}, receipts: async () => ({ receipts: [] }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: item.event, answered: 1 }),
+          settings: async () => ({ orders: [{ order: plan.order, listing: item.coordinate, service: named.endpoint, title: "A book", via, at: 1_790_000_000, client: "", paid: plan.legs.map((leg) => ({ role: leg.role, to: leg.to ?? "", sats: leg.sats, proof: "" })) }], limitSats: 0 })
+        }
+      },
+      pubkey: keys.pubkey, request: { listing: item.coordinate, ...(site ? { site } : {}) }, resize() {}, done
+    });
+    expect(page.shown()).toEqual(["collect"]);
+    const line = page.element("shop-collect-where");
+    const apart = page.element("shop-collect-apart");
+    const said = { line: line.hidden ? "" : line.textContent, apart: apart.hidden ? "" : apart.textContent };
+    // A press sooner than anybody could have read it doesn't count.
+    await page.element(`shop-collect-${button}`).onclick();
+    expect(keep).not.toHaveBeenCalled();
+    await new Promise((wait) => setTimeout(wait, 1000));
+    await page.element(`shop-collect-${button}`).onclick();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    const { receipt, ...rest } = done.mock.calls[0]![0];
+    expect(receipt.kind).toBeGreaterThan(0);
+    return { ...said, got: rest, kept: keep.mock.calls[0]![0][0]!.via };
+  };
+  const whole = { delivery: "chapter one" };
+  const without = "Finish it without shop.example";
+  expect(await finished(SHOP, GARDEN, "yes")).toEqual({ line: `You started this at garden.example. ${HERE}`, apart: without, got: whole, kept: GARDEN });
+  expect(await finished(SHOP, GARDEN, "apart")).toEqual({ line: `You started this at garden.example. ${HERE}`, apart: without, got: {}, kept: GARDEN });
+  expect(await finished(SHOP, "", "yes")).toEqual({ line: `This was started somewhere else. ${HERE}`, apart: without, got: whole, kept: SHOP });
+  // Kept with no site to its name: the one that was left out isn't handed it at its next question either.
+  expect(await finished(SHOP, "", "apart")).toEqual({ line: `This was started somewhere else. ${HERE}`, apart: without, got: {}, kept: "" });
+  expect(await finished(SHOP, SHOP, "yes")).toEqual({ line: "", apart: "", got: whole, kept: SHOP });
+  expect(await finished(undefined, GARDEN, "yes")).toEqual({ line: "", apart: "", got: whole, kept: GARDEN });
+}, 30_000);
+
+it("says it where the rest is paid too, and offers to leave the site out only where nothing is left to pay", async () => {
+  // With pretend sats, so that no wallet is needed to pay.
+  const pretend = await startMockUnlock({ invoice: (sats) => `lnbc${sats * 10}n1rest${"q".repeat(++n)}zz`, paid: () => false }, { sandbox: true });
+  try {
+    const { openShop } = await theShop();
+    let count = 0;
+    /** `parts` of the two are paid. */
+    const finished = async (parts: number, site: string | undefined, via: string | null, button: "yes" | "apart", paused = false) => {
+      const { keys, item, named, listing } = await someone(`rest-book-${++count}`, pretend);
+      const session = await openSandboxSession(named);
+      const client = createUnlockClient(named, keys, { sandbox: session });
+      const plan = await client.quote(listing);
+      for (const leg of plan.legs.slice(0, parts)) await client.settle(leg.hash);
+      const real = globalThis.fetch;
+      if (paused)
+        vi.stubGlobal("fetch", async (at: string | URL | Request, how?: RequestInit) => {
+          const answer = await real(at, how);
+          const url = at instanceof Request ? at.url : String(at);
+          return url.endsWith("/refresh") ? new Response(JSON.stringify({ ...((await answer.json()) as object), salesPaused: true }), { status: answer.status }) : answer;
+        });
+      const page = screen();
+      document.documentElement.dataset.unlockService = pretend.named;
+      Object.assign(window, { sessionStorage: { getItem: () => JSON.stringify(session), setItem() {} } });
+      const keep = vi.fn(async (_kept: { via: string }[]) => ({ saved: true }));
+      const keepOrder = vi.fn(async (_order: { via: string }) => {});
+      const done = vi.fn();
+      const orders = via === null ? [] : [{ order: plan.order, key: "k".repeat(32), listing: item.coordinate, service: named.endpoint, title: "A book", via, at: 1_790_000_000, client: "" }];
+      await openShop({
+        worker: {
+          nip44Decrypt: keys.open,
+          pay: { auth: keys.auth, keep, keepOrder, notePaid: async () => {}, dropOrder: async () => {}, receipts: async () => ({ receipts: [] }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: item.event, answered: 1 }), settings: async () => ({ orders, limitSats: 0 }) }
+        },
+        pubkey: keys.pubkey, request: { listing: item.coordinate, ...(site ? { site } : {}) }, resize() {}, done
+      });
+      expect(page.shown(), page.element("shop-done").textContent).toEqual(["confirm"]);
+      const line = page.element("shop-known");
+      const apart = page.element("shop-apart");
+      const said = { line: line.hidden ? "" : line.textContent, apart: apart.hidden ? "" : apart.textContent };
+      await new Promise((wait) => setTimeout(wait, 1000));
+      await page.element(button === "yes" ? "shop-yes" : "shop-apart").onclick();
+      await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+      if (paused) vi.stubGlobal("fetch", real);
+      const { receipt: _receipt, ...rest } = done.mock.calls[0]![0];
+      return { ...said, got: rest, order: keepOrder.mock.calls[0]![0].via, kept: keep.mock.calls[0]![0][0]!.via };
+    };
+    const whole = { delivery: "chapter one" };
+    const started = `You started this at garden.example. ${HERE}`;
+    expect(await finished(1, SHOP, GARDEN, "yes")).toEqual({ line: started, apart: "", got: whole, order: SHOP, kept: SHOP });
+    expect(await finished(1, SHOP, SHOP, "yes")).toEqual({ line: "", apart: "", got: whole, order: SHOP, kept: SHOP });
+    expect(await finished(1, undefined, GARDEN, "yes")).toEqual({ line: "", apart: "", got: whole, order: GARDEN, kept: GARDEN });
+    expect(await finished(2, SHOP, GARDEN, "apart")).toEqual({ line: started, apart: "Finish it without shop.example", got: {}, order: GARDEN, kept: GARDEN });
+    // Paused as well: that it can't be made right now stands first, before anything that may have to be scrolled to.
+    expect(await finished(1, SHOP, GARDEN, "yes", true)).toMatchObject({ line: `It can't be made right now. You've already paid part of this, and it still counts. You can pay the rest now and open it under Purchases once it can be made again, or wait and pay the rest then. ${started}`, apart: "" });
+    // Nothing paid yet, here or anywhere: an ordinary purchase, with nothing to say.
+    expect(await finished(0, SHOP, null, "yes")).toEqual({ line: "", apart: "", got: whole, order: SHOP, kept: SHOP });
+  } finally {
+    await pretend.close();
+  }
+}, 40_000);

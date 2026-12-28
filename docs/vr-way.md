@@ -131,8 +131,8 @@ not held. Its limits, said plainly:
 - After a press that refuses, a world can guess.
 - The real selling service won't quote something kept for good (a file, with no term) to a buyer who already holds
   it: it answers `already_owned` (bitunlock `src/api/quote.ts`; the stand-in quotes regardless). For those the
-  world gets no confirm, and is told what it is told of anything not on sale: "This isn't for sale just now. Nothing
-  was spent." A world that checks with a key of its own that the listing is on sale can tell the difference. Only
+  world gets no confirm, and is told what it is told of anything not on sale: "This can't be bought here right now.
+  Nothing was spent. Look under Purchases on BitLogin's own page." (`NOT_HERE`, the same words for both.) A world that checks with a key of its own that the listing is on sale can tell the difference. Only
   the service could close that (a quote for a holder that can't be paid). Things sold for a term, or run each time,
   are quoted again and are closed as above.
  On (since 2026-12-04), a receipt

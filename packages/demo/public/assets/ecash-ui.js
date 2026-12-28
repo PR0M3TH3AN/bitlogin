@@ -570,10 +570,12 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     // the amount the site named: the mint's reading of the invoice has to agree.
     if (request && over(quoted.amount)) return overLimit(quoted.amount);
     if (request?.tip && quoted.amount !== request.tip.sats) return stop("That lightning address answered with an invoice for a different amount. Nothing was spent.");
+    // What the mint takes for itself, where it does: it leaves the wallet too.
+    const mintFee = await wallet.mintFees(quoted.mint, [quoted.amount]).catch(() => 0);
     // Put away while it was being looked up.
     if (!active()) return;
     closing = null;
-    const need = quoted.amount + quoted.feeReserve;
+    const need = quoted.amount + quoted.feeReserve + mintFee;
     const have = wallet.balance(quoted.mint);
     $("ecash-confirm-title").textContent = request?.tip ? "Send this tip?" : request ? "Pay this site?" : "Pay this invoice?";
     // Who it is for, in BitLogin's words. A name is anyone's to claim, so the address it goes to is shown beside it.
@@ -590,7 +592,7 @@ export async function openEcash({ worker, prove = async () => false, setUpLock =
     $("ecash-pay-no").textContent = "Don't pay";
     $("ecash-pay-no").disabled = false;
     $("ecash-pay-amount").textContent = quoted.amount.toLocaleString();
-    $("ecash-pay-fee").textContent = sats(quoted.feeReserve);
+    $("ecash-pay-fee").textContent = sats(quoted.feeReserve + mintFee);
     $("ecash-pay-mint").textContent = host(quoted.mint);
     sayHeld(quoted.mint);
     const waits = wallet.waiting(quoted.mint);

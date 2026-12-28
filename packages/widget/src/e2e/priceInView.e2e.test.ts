@@ -250,9 +250,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       throw new Error(`${where}: Don't pay was pressed and the page heard no no: ${JSON.stringify({ there, inside })}`);
     });
   };
-  const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string) => {
+  const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string, count = 2) => {
     expect.soft(state.named, `${where}: the payer's name can be read`).toBe(true);
-    expect.soft(state.buttons.count, where).toBe(2);
+    expect.soft(state.buttons.count, where).toBe(count);
     expect.soft(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
     expect.soft(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
   };
@@ -523,11 +523,107 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         const state = await seen(frame);
         await shot(page, `375x650-${name}`);
         expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
-        pressable(state, name);
+        // Begun elsewhere, with nothing left to pay: a third way, to finish it without the site that asks (decided with the
+        // sentence that says what that site gets). As tall as the others.
+        pressable(state, name, name === "all-paid" ? 3 : 2);
       }
       await refuse(page, frame, "all-paid");
       // Some of it was paid: the site isn't told that the person turned it down.
       expect(await page.evaluate(() => (window as any).why)).not.toBe("declined");
+    } finally {
+      await browser.close();
+    }
+  }, 300_000);
+
+  it("shows the whole of what to know before the rest is paid: an earlier price, and that it was begun elsewhere", async () => {
+    const browser = await playwright!.chromium.launch({ channel: "chromium" });
+    try {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const page = await signedIn(context);
+      const first = unlock.listing({ d: "price-raised", priceSats: 500, title: "A lamp stand" });
+      await send(first.event);
+      let frame = await ask(page, first.coordinate);
+      await refuse(page, frame, "before the price is raised");
+      const order = [...unlock.orders.values()].find((one) => one.productCoordinate === first.coordinate)!;
+      const toSeller = order.legs.find((leg) => leg.role === "seller")!;
+      toSeller.status = "settled";
+      order.state = "partially_paid";
+      const left = 500 - toSeller.amountSats;
+      // The same thing, listed anew at another price: a relay keeps the newer of the two.
+      await expect.poll(() => Math.floor(Date.now() / 1000), { timeout: 5_000 }).toBeGreaterThan(first.event.created_at);
+      const raised = unlock.listing({ d: "price-raised", priceSats: 900, title: "A lamp stand", seller: first.seller });
+      expect(raised.coordinate).toBe(first.coordinate);
+      await send(raised.event);
+
+      const whole = async (where: Frame, picture: Page, name: string) => {
+        await where.evaluate(() => scrollTo(0, 0));
+        const state = await seen(where);
+        const known = await where.locator("#shop-known").evaluate((e) => [e.scrollHeight, e.clientHeight]);
+        await shot(picture, `to-know-${name}`);
+        console.log(`to know, ${name}: ${JSON.stringify({ known, foot: state.foot, above: state.above })}`);
+        expect.soft(known[0], `${name}: every line of it is seen`).toBeLessThanOrEqual(known[1]! + 1);
+        expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
+        // The smallest panel gives these lines the room of the list, whose sums the foot says too: a line or two stay.
+        expect.soft(state.above, `${name}: something to read above it`).toBeGreaterThanOrEqual(name.startsWith("window") ? 96 : 56);
+        expect.soft(state.sideways, name).toBe(false);
+        pressable(state, name);
+      };
+      /** Both lines with the longest names of our own sites in them: set by the test, for the room they take. */
+      const TWO = "You started at 500 sats, and that price stays for you. It's 900 now. You started this at portal.bitblocks.network. If you finish it here, forge.bitblocks.network gets what you bought, too.";
+      const THREE = `It can't be made right now. You've already paid part of this, and it still counts. You can pay the rest now and open it under Purchases once it can be made again, or wait and pay the rest then. ${TWO}`;
+      const set = (where: Frame, words: string) => where.evaluate((w) => void (document.getElementById("shop-known")!.textContent = w), words);
+      /** All three are more than there is room for: what can't be made now stands first, and the last line in sight is cut through. */
+      const goesOn = async (where: Frame, picture: Page, name: string) => {
+        await set(where, THREE);
+        await where.evaluate(() => scrollTo(0, 0));
+        const state = await seen(where);
+        const cut = await where.locator("#shop-known").evaluate((e) => {
+          const box = e.getBoundingClientRect();
+          const bottom = box.top + e.clientTop + e.clientHeight;
+          const words = document.createRange();
+          words.selectNodeContents(e);
+          const lines = [...words.getClientRects()];
+          const last = lines.findIndex((line) => line.bottom > bottom);
+          return { scrolls: e.scrollHeight > e.clientHeight, whole: last, seen: (bottom - lines[last]!.top) / lines[last]!.height };
+        });
+        await shot(picture, `to-know-${name}`);
+        console.log(`to know, ${name}: ${JSON.stringify({ cut, foot: state.foot, above: state.above })}`);
+        expect.soft(cut.scrolls, name).toBe(true);
+        expect.soft(cut.whole, `${name}: lines read without scrolling`).toBeGreaterThanOrEqual(4);
+        expect.soft(cut.seen, `${name}: how much of the next line shows`).toBeGreaterThan(0.2);
+        expect.soft(cut.seen, `${name}: how much of the next line shows`).toBeLessThan(0.85);
+        expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
+        pressable(state, name);
+      };
+
+      frame = await ask(page, raised.coordinate);
+      await fit(page, [375, 650], [295, 440]);
+      const said = await frame.locator("#shop-known").innerText();
+      expect(said).toContain("You started at 500 sats, and that price stays for you. It's 900 now.");
+      expect(said).toContain("This was started somewhere else. If you finish it here,");
+      expect((await frame.locator("#shop-lines").innerText()).replace(/\s+/gu, " ")).toContain(`Paid ${toSeller.amountSats} sats Left ${left} `);
+      await whole(frame, page, "panel-295x440");
+      await set(frame, TWO);
+      await whole(frame, page, "panel-295x440-longest");
+      await goesOn(frame, page, "panel-295x440-all-three");
+      await refuse(page, frame, "the panel, with the price raised");
+
+      await turn(page);
+      const [win] = await Promise.all([context.waitForEvent("page"), page.evaluate((l) => (window as any).buyInWindow(l), raised.coordinate)]);
+      await askedToPay(win).waitFor({ state: "visible", timeout: 60_000 });
+      expect(await win.locator("#shop-known").innerText()).toContain("This was started somewhere else.");
+      for (const width of [375, 340]) {
+        await win.setViewportSize({ width, height: 580 });
+        await whole(win.mainFrame(), win, `window-${width}x580`);
+      }
+      await set(win.mainFrame(), TWO);
+      for (const width of [375, 340]) {
+        await win.setViewportSize({ width, height: 580 });
+        await whole(win.mainFrame(), win, `window-${width}x580-longest`);
+      }
+      await goesOn(win.mainFrame(), win, "window-340x580-all-three");
+      await win.locator("#shop-no").click();
+      await page.waitForFunction(() => (window as any).result === null, null, { timeout: 30_000 });
     } finally {
       await browser.close();
     }

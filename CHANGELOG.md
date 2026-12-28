@@ -6,6 +6,27 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The buying window says more exactly how it stands
+
+- A purchase that is part paid at an earlier price keeps that price, and shows what is paid and what is left. The rest is
+  paid only at a press of its own. In VR it is finished on BitLogin's own page.
+- Where the mint answers late and the window is still open, the window says how it ended. Where one part was paid and the
+  mint gave no answer about the next, the window says that, and VR does too.
+- Where an item or the selling service is paused, the window says so, and that anything paid before still counts.
+- `buy()` takes `unknown: true`: a page that has words for it is then told `{ status: "unknown", order? }` where nobody
+  knows whether anything was paid. Without it the answer is "paid-unconfirmed", as before.
+- Something already held is handed over again with what it delivers only to the site it was bought through. Any other site
+  gets the receipt alone, as before.
+- A purchase begun at one site and finished at another says before the press that the second site gets what was bought too,
+  and where nothing is left to pay it can be finished without that.
+- The sign-in form's first line reads "One account for this site and many others. A name and a password are enough." With
+  `start="sign-in"` there is none.
+- A payment's question shows the most that sending it can cost, with the mint's own fee in it.
+- Where more storage on BitRelay is offered, it says that worlds can keep a person's saves there too.
+- BitLogin's own address is read whole in a narrow panel: the name makes way for it, or it has a line of its
+  own. The buttons that name an address have a line of their own too, so it
+  doesn't break in the middle.
+
 ## Unreleased · A question asked right after another one stands
 
 - A site that asks its next question while BitLogin's window still shows how the last one ended gets that question put,

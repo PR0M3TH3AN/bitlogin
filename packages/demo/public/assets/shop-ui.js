@@ -243,13 +243,21 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-look").hidden = !unsure || !request.site;
   };
   /** Money went toward this: however the card is closed, the site hears that and the order, never the person's own no. */
-  const moneyWent = (order, paidSats) => {
-    moneyMoved = { order, paidSats };
+  const moneyWent = (order, paidSats, unsure = false) => {
+    moneyMoved = { order, paidSats, ...(unsure ? { unsure: true } : {}) };
     if (request.site) paying(false, moneyMoved);
   };
   $("shop-look").onclick = openWalletPage;
+  /** When what stands there changed by itself, under somebody's finger: a press too soon after is not for it. */
+  let changedAt = null;
+  const nowSays = (text) => {
+    if (!active()) return;
+    stop(text, true);
+    changedAt = performance.now();
+    showHeld(changedAt, $("shop-again"));
+  };
   $("shop-again").onclick = () => {
-    if (finished) return;
+    if (finished || (changedAt !== null && !pressCounts(changedAt))) return;
     // This view ends without an answer: the site keeps waiting, and hears from the next one.
     finished = true;
     $("shop").hidden = true;
@@ -288,6 +296,20 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
   // Back from the wallet too late: said before the seller is asked for anything.
   if (fromWallet && late()) return;
 
+  /**
+   * A purchase begun through another site than the one that asks now, or where this browser doesn't know where: what
+   * it delivers goes to the one that asks, so that is said before the press. Begun here, or finished from Purchases,
+   * there is nothing to say.
+   */
+  const begunAway = (via) => !!request.site && via !== request.site;
+  const whereWords = (via) => `${via ? `You started this at ${host(via)}.` : "This was started somewhere else."} If you finish it here, ${host(request.site)} gets what you bought, too.`;
+  /** "Finish it without …": the site that asks is handed the receipt, and not what was delivered. */
+  let apart = false;
+  const offerApart = (button, offered) => {
+    button.hidden = !offered;
+    button.textContent = offered ? `Finish it without ${host(request.site)}` : "";
+  };
+
   /** Bought: kept before the site hears of it, in this browser first, then on the account's relays. */
   const handOver = async (bought, order, title, via, paid = {}) => {
     const saved = await keepBought(worker, pubkey, { event: bought.receipt.event, title, via });
@@ -295,7 +317,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const words = `${lasts(bought.receipt)}${saved ? "" : " The receipt couldn't be kept just now: the seller's service holds it too, and it is fetched again when you next ask."}`;
     stop(`Bought. ${words}`);
     if (active()) $("shop-nav").hidden = true;
-    const result = { receipt: bought.receipt.event, ...(bought.delivery ? { delivery: bought.delivery } : {}) };
+    const result = { receipt: bought.receipt.event, ...(bought.delivery && !apart ? { delivery: bought.delivery } : {}) };
     // A site's question ends as every other does, with the tick. Finished from Purchases, there is none.
     if (request.site) finish(result, { small: words, stays: !saved, ...paid });
     else setTimeout(() => finish(result), 1400);
@@ -306,6 +328,10 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-collect-title").textContent = begun.title || begun.listing.slice(71);
     $("shop-collect-paid").textContent = `${sats(paid.sats)} paid. Begun ${day(begun.at)}.`;
     $("shop-collect-words").textContent = lib.finishWords(paid.finishing, begun.at);
+    const other = begunAway(begun.via);
+    $("shop-collect-where").hidden = !other;
+    $("shop-collect-where").textContent = other ? whereWords(begun.via) : "";
+    offerApart($("shop-collect-apart"), other);
     $("shop-collect-yes").disabled = false;
     show("collect");
     resize("menu");
@@ -314,10 +340,11 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // Paid already, so a site is told that, never "no".
     moneyWent(went.order, went.paidSats);
     $("shop-collect-stays").hidden = !request.site;
-    showHeld(askedAt, $("shop-collect-yes"));
+    showHeld(askedAt, $("shop-collect-yes"), $("shop-collect-apart"));
     $("shop-collect-no").onclick = () => finish({ unconfirmed: went });
-    $("shop-collect-yes").onclick = async () => {
-      if (!pressCounts(askedAt)) return;
+    const go = async (without) => {
+      if (!pressCounts(askedAt) || $("shop-collect-yes").disabled) return;
+      apart = without;
       $("shop-collect-yes").disabled = true;
       working("Getting what you bought.");
       if (!(await hold())) return stop("You're signing out, so this wasn't finished. It stays under Purchases.", true);
@@ -325,13 +352,15 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       try {
         const bought = await lib.unlockPaid(its, begun.listing, begun.order);
         moneyMoved = null;
-        await handOver(bought, begun.order, begun.title, begun.via || request.site || "", { paid: paid.sats });
+        await handOver(bought, begun.order, begun.title, begun.via || (apart ? "" : request.site) || "", { paid: paid.sats });
       } catch (err) {
         stop(`${err?.message || "It couldn't be finished just now. Nothing more is owed."} It is kept under Purchases as not finished.`);
       } finally {
         paying(false, moneyMoved);
       }
     };
+    $("shop-collect-yes").onclick = () => go(false);
+    $("shop-collect-apart").onclick = () => go(true);
   };
 
   let wallet;
@@ -359,12 +388,23 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // With the one just found at the service, also where this browser couldn't keep it.
     const theirReceipts = [...mine.receipts.map((item) => item.receipt), ...(lookedAtService?.event ? [lookedAtService] : [])];
     const held = lib.bestReceipt(theirReceipts.filter((receipt) => receipt.listing === request.listing), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    const itAlone = () => ({ receipt: held.event });
+    // To the very site it was bought through, what it delivers goes along: that may never have reached it. The service
+    // gives it again for the asking and nothing is paid; where it doesn't answer soon, the receipt goes alone. Any other
+    // site may name any listing, so it gets the receipt alone, also after "Show it". Being the seller's own site isn't
+    // enough: a site's file says that of itself. Nor is it where this browser doesn't know where it was bought.
+    const itAgain = async (via) => {
+      if (!request.site || via !== request.site) return itAlone();
+      const its = clients.find(({ service }) => service.pubkey === held.service)?.client;
+      const given = its ? await lib.seenSoon(its.unlock({ coordinate: held.listing }, held.order)) : null;
+      return { ...itAlone(), ...(given?.delivery ? { delivery: given.delivery } : {}) };
+    };
     if (held) {
       const item = mine.receipts.find((entry) => entry.receipt.event.id === held.event.id);
       // Held, wherever it was bought, and the person lets worlds be told: the receipt is handed over as `have` would
       // hand it (2026-12-04). Turned off, they are asked first.
       if (!request.site || tellsWorlds(pubkey)) {
-        if (request.site) return void finish({ receipt: held.event }, { said: "You already have this.", small: `${lasts(held)} Nothing was charged.`, longer: true });
+        if (request.site) return void finish(await itAgain(item?.via), { said: "You already have this.", small: `${lasts(held)} Nothing was charged.`, longer: true });
         // Said for a moment, so a press isn't met with nothing.
         stop(`You already have this. ${lasts(held)} Nothing was charged.`);
         $("shop-nav").hidden = true;
@@ -378,7 +418,12 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       const askedAt = performance.now();
       showHeld(askedAt, $("shop-show"));
       $("shop-hide").onclick = () => finish(null);
-      $("shop-show").onclick = () => pressCounts(askedAt) && finish({ receipt: held.event });
+      $("shop-show").onclick = async () => {
+        if (!pressCounts(askedAt)) return;
+        $("shop-show").disabled = true;
+        finish(await itAgain(item?.via));
+        $("shop-show").disabled = false;
+      };
       return;
     }
 
@@ -561,13 +606,24 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-unit").textContent = owed === 1 ? " sat" : " sats";
     $("shop-paid").hidden = owed === 0 || owed === plan.totalSats;
     $("shop-paid").textContent = `of ${plan.totalSats.toLocaleString()}, ${(plan.totalSats - owed).toLocaleString()} paid already`;
+    // Said before the rest is paid. That it can't be made right now comes first: with all three, the last lines are scrolled to.
+    const toKnow = [
+      plan.paused ? "It can't be made right now. You've already paid part of this, and it still counts. You can pay the rest now and open it under Purchases once it can be made again, or wait and pay the rest then." : "",
+      plan.agreed ? `You started at ${sats(plan.totalSats)}, and that price stays for you. It's ${listing.priceSats.toLocaleString()} now.` : "",
+      // Part of it paid, or all of it, and not through this site.
+      owed < plan.totalSats && begunAway(open?.via) ? whereWords(open?.via) : ""
+    ].filter(Boolean);
+    offerApart($("shop-apart"), owed === 0 && begunAway(open?.via));
+    $("shop-known").hidden = toKnow.length === 0;
+    $("shop-known").textContent = toKnow.join(" ");
     // First of the list too: in a frame of its full height the foot, which has the sum beside Pay, lies far below.
-    const pays = line("You pay", sats(owed));
+    const pays = line(plan.agreed ? "Left" : "You pay", sats(owed));
     pays.id = "shop-you-pay";
     $("shop-lines").replaceChildren(
+      ...(plan.agreed ? [line("Paid", sats(plan.totalSats - owed))] : []),
       ...(owed === 0 ? [] : [pays]),
       ...plan.legs.map((leg) => line(`${leg.role === "share" ? shareLine(leg) : (who[leg.role] ?? "To another party")}${leg.status === "settled" ? " (paid already)" : ""}`, sats(leg.sats))),
-      ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Routing fees, at most", sats(routing)), ...(mintFees ? [line("The mint's own fees, at most", sats(mintFees))] : []), line("From", host(mint)), line(elsewhere ? "You hold there" : "You hold", sats(have))] : [])
+      ...(pretend ? [line("Paid with", "pretend sats: a test service")] : quotes.size ? [line("Sending fees, at most", sats(routing)), ...(mintFees ? [line("The mint's own fees, at most", sats(mintFees))] : []), line("From", host(mint)), line(elsewhere ? "You hold there" : "You hold", sats(have))] : [])
     );
     $("shop-fees").hidden = pretend || fees === 0;
     $("shop-fees").textContent = `and at most ${fees.toLocaleString()} in fees`;
@@ -634,8 +690,14 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       $("shop-short").scrollIntoView({ block: "nearest" });
       setTimeout(() => !finished && $("shop-short").textContent === text && say(""), 10_000);
     };
-    $("shop-yes").onclick = async () => {
-      if (!pressCounts(askedAt)) return;
+    showHeld(askedAt, $("shop-apart"));
+    $("shop-yes").onclick = () => go(false);
+    $("shop-apart").onclick = () => go(true);
+    // Where it was bought: here, by the press that pays. With nothing left to pay it stays where it was begun, if known.
+    const via = () => (owed > 0 && request.site) || open?.via || (!apart && request.site) || "";
+    const go = async (without) => {
+      if (!pressCounts(askedAt) || $("shop-yes").disabled) return;
+      apart = without;
       if (late()) return;
       // Nobody pays without what for, how much, to whom and from whom in sight at that moment (PY17).
       if (!sumInSight()) return say("Nothing was paid just now. Make this window larger, then press again.");
@@ -663,7 +725,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
         // The order is kept with the account before a sat moves: its id, and the key it was asked with. If that
         // can't be written down, nothing is paid.
         try {
-          await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: request.site || "", client: clientKey });
+          await worker.pay.keepOrder({ listing: listing.coordinate, order: plan.order, key, service: listing.service.endpoint, title: listing.title, via: (owed > 0 && request.site) || open?.via || "", client: clientKey });
         } catch {
           paying(false);
           return stop("This purchase couldn't be written down first, so nothing was paid just now.", true);
@@ -673,14 +735,45 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           if (!begunBefore) await worker.pay.dropOrder(plan.order).catch(() => null);
           return paying(false);
         }
-        paying(true, { order: plan.order, paidSats: owed || plan.totalSats });
+        // Put away from here on, nobody can say yet whether it went.
+        paying(true, { order: plan.order, paidSats: owed || plan.totalSats, ...(owed === plan.totalSats ? { unsure: true } : {}) });
         let feesPaid = 0;
+        const proofs = known.paid.map((part) => part.proof).filter(Boolean);
+        const sent = new Set();
+        /** Not known when this said so, and known now: while it is still on screen, it says how it ended. */
+        const follow = async (went) => {
+          const still = () => !finished && active();
+          if (!still()) return;
+          const before = plan.totalSats - owed + plan.legs.filter((leg) => sent.has(leg.hash)).reduce((sum, leg) => sum + leg.sats, 0);
+          if (!went) {
+            if (before === 0) {
+              moneyMoved = null;
+              paying(false);
+              // The order is kept: "Try again" looks at it once more, and never begins a second one beside it.
+              return nowSays("This wasn't paid after all. Nothing was charged.");
+            }
+            moneyMoved = { order: plan.order, paidSats: before };
+            paying(false, moneyMoved);
+            return nowSays(`The rest wasn't paid after all. The ${sats(before)} you paid still count.`);
+          }
+          moneyMoved = { order: plan.order, paidSats: before };
+          paying(false, moneyMoved);
+          const now = await lib.followPaid({ client, listing, order: plan.order, proofs, sent, still }).catch(() => null);
+          if (!now || !still()) return;
+          if (now.bought) return handOver(now.bought, plan.order, listing.title, via(), { paid: plan.totalSats, fee: feesPaid });
+          nowSays(`${sats(now.counted)} of this was paid, and it still counts. The rest isn't paid yet.`);
+        };
         const bought = await lib.completePurchase({
           client,
           listing,
           plan,
           paid: known.paid,
-          notePaid: (part) => worker.pay.notePaid(plan.order, part),
+          notePaid: (part) => {
+            sent.add(part.hash);
+            if (part.proof) proofs.push(part.proof);
+            return worker.pay.notePaid(plan.order, part);
+          },
+          late: (went) => void follow(went),
           progress: (step) => working("paying" in step ? `Paying ${sats(step.paying.sats)} ${step.paying.role === "seller" ? "to the seller" : step.paying.role === "service" ? `to ${host(listing.service.endpoint)}` : step.paying.role === "share" ? `for the ${step.paying.label}` : "to another party"}.` : "Paid. Fetching your receipt."),
           pay: async (leg) => {
             if (pretend) return client.settle(leg.hash).then(() => ({}));
@@ -695,7 +788,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
             return went;
           }
         });
-        await handOver(bought, plan.order, listing.title, request.site || "", { paid: plan.totalSats, fee: feesPaid });
+        await handOver(bought, plan.order, listing.title, via(), { paid: plan.totalSats, fee: feesPaid });
       } catch (err) {
         // What was noted as paid goes to the account's relays now, for another device.
         void worker.pay.settings().catch(() => null);
@@ -705,12 +798,13 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
           if (err?.name === "PartPaidError" && err.cause_?.code === "amount") return stop(err.cause_.message);
           if (err?.name === "PartPaidError" && err.cause_?.code === "withdrawn") return stop(`${sats(err.paidSats)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller. It stays under Purchases.`);
+          if (err?.name === "PartPaidError" && err.cause_?.code === "unclear") return stop(lib.restUnclear(sats(err.paidSats)), false, true);
           if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
           // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
           if (err?.code === "receipt" || err?.code === "delivery") return stop(`${err.message} It is kept under Purchases as not finished.`);
           // Not known to be paid, and not known not to be: the order is kept, and the site is told so, never "no".
           if (err?.code === "unclear") {
-            moneyMoved = { order: plan.order, paidSats: owed };
+            moneyMoved = { order: plan.order, paidSats: owed, ...(err.unsure && owed === plan.totalSats ? { unsure: true } : {}) };
             return stop(err.message, false, true);
           }
           // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
@@ -731,7 +825,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     }
     if (err?.code === "uncounted") {
       // Money went toward it, or may have: the site hears that, never "no". And there is somebody to turn to.
-      moneyWent(begunOrder, err.sats);
+      moneyWent(begunOrder, err.sats, err.unsure);
       const npub = lib.encodeNpub(lib.sellerOf(request.listing));
       const seller = (await sellerSoon)?.name || `${npub.slice(0, 11)}…${npub.slice(-6)}`;
       return stop(`${err.message} If it stays like this, write to the seller, ${seller}.`, true);
