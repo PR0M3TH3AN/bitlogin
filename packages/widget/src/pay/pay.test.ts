@@ -5,7 +5,7 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
 import { bestReceipt, cleanCoordinate, localService, nameOfListing, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { EcashError } from "../ecash/wallet.js";
-import { completePurchase, createUnlockClient, followPaid, holdToListing, newOrderKey, openSandboxSession, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
+import { completePurchase, createUnlockClient, followPaid, holdToListing, newOrderKey, openSandboxSession, paidAndOver, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
 /** The seller's wallet, and the buyer's: an invoice is paid when the buyer's side says so. */
@@ -359,7 +359,7 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     await expect(refusing("/refresh", "rest_unpayable").resume(listing, plan.order)).rejects.toMatchObject(rest);
     await expect(refusing("/refresh", "rest_unpayable").resume(listing)).rejects.toMatchObject(rest);
     // They have it from another order: with money on this one too, or with none.
-    await expect(refusing("/refresh", "paid_twice").resume(listing, plan.order)).rejects.toMatchObject({ code: "amount", order: plan.order, message: expect.stringContaining("You paid for this twice. The shop has been told. Don't pay again.") });
+    await expect(refusing("/refresh", "paid_twice").resume(listing, plan.order)).rejects.toMatchObject({ code: "amount", order: plan.order, message: expect.stringContaining("You paid for this twice. It's yours, and it's listed under Purchases. The shop has been told. Don't pay again.") });
     await expect(refusing("/refresh", "already_owned").resume(listing, plan.order)).rejects.toMatchObject({ code: "sold", serviceCode: "already_owned", message: expect.stringContaining("Nothing was paid on this one.") });
     // Money of another amount on an order begun before, said at a new quote: the order the service names, and none is made up.
     await expect(refusing("/v1/quotes", "payment_amount_differs").quote(listing)).rejects.toMatchObject({ code: "amount", order: "", message: expect.stringMatching(/Don't pay again\.$/u) });
@@ -543,6 +543,45 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     paid.add(last.invoice);
     expect(await follow([first.hash, last.hash], undefined, () => false)).toBeNull();
     expect(await follow([first.hash, last.hash])).toMatchObject({ bought: { receipt: { order: plan.order } } });
+  });
+
+  it("stops asking where the answer won't change, waits a minute where it asked too often, and says first what was paid", async () => {
+    const services = [localService(service.named)!];
+    const made = service.listing({ d: "followed-over", priceSats: 500 });
+    const listing = readListing(made.event, made.coordinate, services)!;
+    const keys = buyerKeys(new NostrSigner(generatePrivateKey()));
+    const plan = await createUnlockClient(services[0]!, keys).quote(listing);
+    /** The service refuses with these, one after another, and then answers as it does. */
+    const followed = async (...codes: string[]) => {
+      let asked = 0;
+      const told: (number | "resting")[] = [];
+      const client = createUnlockClient(services[0]!, keys, {
+        fetch: (url, init) => {
+          const code = url.endsWith("/refresh") ? codes[asked++] : undefined;
+          return code ? Promise.resolve(new Response(JSON.stringify({ error: { code } }), { status: code === "rate_limited" ? 429 : 409 })) : fetch(url, init);
+        }
+      });
+      const end = await followPaid({ client, listing, order: plan.order, proofs: [], sent: new Set([plan.legs[0]!.hash]), still: () => true, resting: () => told.push("resting"), wait: async (ms) => void told.push(ms), tries: 4 });
+      return { end, asked, told };
+    };
+    for (const [code, says] of [
+      ["payment_amount_differs", /^A payment for this came in, .* Don't pay again\. Your order number: order_/u],
+      ["rest_unpayable", /^You've paid part of this, .* What you paid still counts\./u],
+      ["paid_twice", /^You paid for this twice\. It's yours, .* Don't pay again\. To ask about the second payment, give the shop your order number: order_/u],
+      ["already_owned", /^You paid 5 sats for this, and you already have it from another order\. .* Don't pay again\. .* order number: order_/u],
+      ["product_revoked", /^5 sats of this was paid, and then its seller withdrew it/u]
+    ] as const) {
+      const { end, asked, told } = await followed(code, code, code, code);
+      expect({ asked, told }, code).toEqual({ asked: 1, told: [] });
+      const words = paidAndOver((end as { over: unknown }).over, "5 sats", plan.order);
+      expect(words, code).toMatch(says);
+      expect(words, code).not.toMatch(/Nothing was (?:paid|charged|spent)/u);
+    }
+    // Asked too often: a minute each time, said before it is waited for. Anything else is asked again as before.
+    paid.add(plan.legs[0]!.invoice);
+    expect(await followed("rate_limited", "busy", "rate_limited")).toEqual({ end: { counted: plan.legs[0]!.sats }, asked: 4, told: ["resting", 60_000, 5000, "resting", 60_000] });
+    // Not over for good: these may still change.
+    for (const code of ["busy", "rate_limited", "sales_paused", "service_suspended"]) expect((await followed(code, code, code, code)).end, code).toBeNull();
   });
 
   describe("a payment of another amount than was asked for", () => {

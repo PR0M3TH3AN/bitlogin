@@ -445,7 +445,7 @@ export function createVrHandler(deps: {
     return asPayment(id, (seen) => buyIt(h, id, c, seen));
   };
   const buyIt = async (h: HeadlessSigner, id: string, c: Extract<Confirming, { what: "buy" }>, seen: <T>(work: Promise<T>) => Promise<T>) => {
-    const { completePurchase, restUnclear } = await import("../pay/unlock.js");
+    const { completePurchase, paidAndOver, restUnclear } = await import("../pay/unlock.js");
     const { listing, plan, client } = c;
     const site = deps.site();
     const w = await openWallet(h);
@@ -492,9 +492,9 @@ export function createVrHandler(deps: {
       // What was noted as paid goes to the account's relays now, for another device.
       void h.pay.settings().catch(() => null);
       const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string; message?: string } };
-      if (e?.name === "PartPaidError" && e.cause_?.code === "amount") return refuse(id, String(e.cause_.message));
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
-      if (e?.name === "PartPaidError" && e.cause_?.code === "withdrawn") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller. It stays under Purchases on BitLogin's own page.`);
+      const ended = e?.name === "PartPaidError" ? paidAndOver(e.cause_, sats(e.paidSats ?? 0), plan.order) : null;
+      if (ended) return refuse(id, ended.replace("under Purchases", "under Purchases on BitLogin's own page"));
       if (e?.name === "PartPaidError" && e.cause_?.code === "unclear") return refuse(id, restUnclear(sats(e.paidSats ?? 0)));
       if (e?.name === "PartPaidError") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases on BitLogin's own page as not finished: finish it there, or ask again. What was paid is counted, and never charged twice.`);
       if (e?.code === "receipt" || e?.code === "delivery") return refuse(id, `${e.message} It is kept under Purchases on BitLogin's own page as not finished.`);

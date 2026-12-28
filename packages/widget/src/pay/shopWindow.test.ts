@@ -8,6 +8,7 @@ import { localService, readListing } from "./listing.js";
 import { completePurchase, createUnlockClient, openSandboxSession, type BuyerKeys } from "./unlock.js";
 
 const ASSETS = new URL("../../../demo/public/assets/", import.meta.url);
+let windows = 0;
 /**
  * The window as the page has it. The library it fetches is made only at the build, so it is handed the source of it.
  * No real selling service is known here, so none is asked.
@@ -21,6 +22,8 @@ const theShop = async () => {
   let source = readFileSync(new URL("shop-ui.js", ASSETS), "utf8");
   source = swap(source, "let lib = null;", "let lib = globalThis.shopLibrary;");
   for (const part of ["press-guard.js", "endings.js"]) source = swap(source, `"./${part}"`, JSON.stringify(new URL(part, ASSETS).href));
+  // Another text each time, or the first window's library would be every later one's too.
+  source += `\n// ${++windows}\n`;
   return import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 };
 
@@ -253,6 +256,81 @@ it("says it where the rest is paid too, and offers to leave the site out only wh
     // Nothing paid yet, here or anywhere: an ordinary purchase, with nothing to say.
     expect(await finished(0, SHOP, null, "yes")).toEqual({ line: "", apart: "", got: whole, order: SHOP, kept: SHOP });
   } finally {
+    await pretend.close();
+  }
+}, 40_000);
+
+it("says that it waits where the service was asked too often, can be closed then, and says how it ended after", async () => {
+  const pretend = await startMockUnlock({ invoice: (sats) => `lnbc${sats * 10}n1wait${"q".repeat(++n)}zz`, paid: () => false }, { sandbox: true });
+  const real = globalThis.fetch;
+  try {
+    const shop = await theShop();
+    // The window's own copy of the library, with the wallet's late answer in the place of a wallet.
+    const ours = (globalThis as unknown as { shopLibrary: Record<string, unknown> }).shopLibrary;
+    let count = 0;
+    /** The wallet's answer came too late, and it had paid. The service then refuses with these, one after another. */
+    const late = async (...codes: string[]) => {
+      const { keys, item, named } = await someone(`late-book-${++count}`, pretend);
+      const session = await openSandboxSession(named);
+      const page = screen();
+      document.documentElement.dataset.unlockService = pretend.named;
+      Object.assign(window, { sessionStorage: { getItem: () => JSON.stringify(session), setItem() {} } });
+      let asked = 0;
+      let go = () => {};
+      const waits: number[] = [];
+      Object.assign(ours, {
+        completePurchase: async (input: any) => {
+          for (const leg of input.plan.legs) await input.notePaid({ hash: leg.hash, role: leg.role, sats: leg.sats, proof: "" });
+          setTimeout(() => {
+            vi.stubGlobal("fetch", async (at: string, how?: RequestInit) => {
+              const code = String(at).endsWith("/refresh") ? codes[asked++] : undefined;
+              return code ? new Response(JSON.stringify({ error: { code } }), { status: code === "rate_limited" ? 429 : 409 }) : real(at, how);
+            });
+            input.late(true);
+          }, 0);
+          throw new library.PurchaseError("unclear", "Your mint didn't say.", "", 0, "", true);
+        },
+        followPaid: (input: any) => library.followPaid({ ...input, tries: 2, wait: (ms: number) => (waits.push(ms), new Promise<void>((done) => (go = done))) })
+      });
+      const done = vi.fn();
+      await shop.openShop({
+        worker: { nip44Decrypt: keys.open, pay: { auth: keys.auth, keep: async () => {}, keepOrder: async () => {}, notePaid: async () => {}, dropOrder: async () => {}, receipts: async () => ({ receipts: [] }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: item.event, answered: 1 }), settings: async () => ({ orders: [], limitSats: 0 }) } },
+        pubkey: keys.pubkey, request: { listing: item.coordinate, site: SHOP }, resize() {}, done
+      });
+      expect(page.shown(), page.element("shop-done").textContent).toEqual(["confirm"]);
+      await new Promise((wait) => setTimeout(wait, 1000));
+      await page.element("shop-yes").onclick();
+      const says = (text: RegExp) => vi.waitFor(() => expect(page.element("shop-done").textContent).toMatch(text), { timeout: 5000 });
+      return { page, done, says, waits, goOn: () => go(), asked: () => asked };
+    };
+    const waiting = /^200 sats of this was paid\. .* waits a minute and then asks again by itself\. Don't pay again\. You can close this/u;
+    const stands = (page: ReturnType<typeof screen>) => ({ shown: page.shown(), again: page.element("shop-again").hidden });
+
+    const twice = await late("rate_limited", "paid_twice");
+    await twice.says(waiting);
+    expect(stands(twice.page)).toEqual({ shown: ["done"], again: true });
+    expect(twice.waits).toEqual([60_000]);
+    twice.goOn();
+    await twice.says(/^You paid for this twice\. It's yours/u);
+    expect(stands(twice.page)).toEqual({ shown: ["done"], again: true });
+
+    // Closed while it waits: the site hears that it was paid, and the service isn't asked again.
+    const closed = await late("rate_limited", "paid_twice");
+    await closed.says(waiting);
+    closed.page.element("shop-close").onclick();
+    expect(closed.done.mock.calls).toEqual([[{ unconfirmed: { order: expect.stringMatching(/^order_/u), paidSats: 200 } }, undefined]]);
+    closed.goOn();
+    await new Promise((wait) => setTimeout(wait, 50));
+    expect(closed.asked()).toBe(1);
+    expect(closed.page.element("shop-done").textContent).toMatch(waiting);
+
+    // Still refused after the wait: it no longer says that it asks again.
+    const silent = await late("rate_limited", "rate_limited");
+    await silent.says(waiting);
+    silent.goOn();
+    await silent.says(/^200 sats of this was paid, but the seller's service hasn't counted it yet\./u);
+  } finally {
+    vi.stubGlobal("fetch", real);
     await pretend.close();
   }
 }, 40_000);

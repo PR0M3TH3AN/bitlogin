@@ -305,7 +305,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   };
   /** They have it from another order, and money came in on this one too. */
   const twice = (order: string): never => {
-    throw new PurchaseError("amount", `You paid for this twice. The shop has been told. Don't pay again. Your order number: ${order}`, "paid_twice", 0, order);
+    throw new PurchaseError("amount", `You paid for this twice. It's yours, and it's listed under Purchases. The shop has been told. Don't pay again. To ask about the second payment, give the shop your order number: ${order}`, "paid_twice", 0, order);
   };
   /** They have it from another order, and nothing was paid on this one. */
   const owned = (): never => {
@@ -539,23 +539,51 @@ const unclear = () => new PurchaseError("unclear", "Your mint didn't say whether
 export const restUnclear = (paid: string): string => `${paid} of this was paid, and your mint didn't say whether the rest was. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes, and anything that was paid is counted.`;
 
 /**
+ * Where money went and the service then says for good that this order won't be finished: that it was paid, first, and
+ * what to do next. Null for any other end, which may still change. `paid`: "5 sats".
+ */
+export function paidAndOver(err: unknown, paid: string, order: string): string | null {
+  if (!(err instanceof PurchaseError)) return null;
+  // These begin with what was paid, and name the order.
+  if (err.code === "amount") return err.message;
+  if (err.code === "withdrawn") return `${paid} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller. It stays under Purchases.`;
+  if (err.serviceCode === "already_owned") return `You paid ${paid} for this, and you already have it from another order. What you have is listed under Purchases. Don't pay again. To ask about the ${paid}, give the shop your order number: ${order}`;
+  return null;
+}
+
+/** How long the service is left alone once it has said that it was asked too often: what it asks for (`retry-after`). */
+export const ASKED_TOO_OFTEN_MS = 60_000;
+
+/**
  * After an "unclear" end, with every part that went known by now (`sent`, their hashes): the service is asked again,
  * some seconds apart, for as long as somebody is there to see it. Bought, or what of it is counted as paid where a part
- * was never sent, or null where it still can't be said. Nothing is paid here.
+ * was never sent, or why it is over for good (`paidAndOver`), or null where it still can't be said. Asked too often, it
+ * is left alone for a minute, and `resting` hears that it waits. Nothing is paid here.
  */
-export async function followPaid(input: { client: UnlockClient; listing: Listing; order: string; proofs: readonly string[]; sent: ReadonlySet<string>; still(): boolean; wait?(ms: number): Promise<void>; tries?: number }): Promise<{ bought: { receipt: Receipt; delivery: string } } | { counted: number } | null> {
+export async function followPaid(input: { client: UnlockClient; listing: Listing; order: string; proofs: readonly string[]; sent: ReadonlySet<string>; still(): boolean; resting?(): void; wait?(ms: number): Promise<void>; tries?: number }): Promise<{ bought: { receipt: Receipt; delivery: string } } | { counted: number } | { over: unknown } | null> {
   const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  let pause = 5000;
+  const refused = (err: unknown): null => {
+    if (err instanceof PurchaseError && err.serviceCode === "rate_limited") pause = ASKED_TOO_OFTEN_MS;
+    return null;
+  };
   for (let attempt = 0; attempt < (input.tries ?? 24); attempt++) {
-    if (attempt > 0) await wait(5000);
+    if (attempt > 0) {
+      if (pause === ASKED_TOO_OFTEN_MS && input.still()) input.resting?.();
+      await wait(pause);
+    }
     if (!input.still()) return null;
-    const plan = await input.client.refresh(input.listing, input.order, [...input.proofs]).catch(() => null);
+    pause = 5000;
+    let over: unknown = null;
+    const plan = await input.client.refresh(input.listing, input.order, [...input.proofs]).catch((err: unknown) => (paidAndOver(err, "", "") === null ? refused(err) : ((over = err), null)));
+    if (over) return { over };
     if (!plan) continue;
     const left = plan.legs.filter((leg) => leg.status !== "settled");
     // A part of ours that isn't counted yet: neither "bought" nor "part paid" is true to say.
     if (left.some((leg) => input.sent.has(leg.hash))) continue;
     if (left.length > 0) return { counted: plan.totalSats - left.reduce((sum, leg) => sum + leg.sats, 0) };
     if (!input.still()) return null;
-    const bought = await unlockPaid(input.client, input.listing.coordinate, input.order).catch(() => null);
+    const bought = await unlockPaid(input.client, input.listing.coordinate, input.order).catch(refused);
     if (bought) return { bought };
   }
   return null;
@@ -605,8 +633,7 @@ export async function completePurchase(input: {
     // Paid in full with no receipt yet is not "a part was paid": it is said as what it is, and the order is kept.
     if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery")) throw err;
     // Every part went, and only the count of it is missing: nothing is left that didn't go.
-    const why = err instanceof PurchaseError ? err.code : "";
-    if (paidSats > 0 && why !== "amount" && why !== "withdrawn" && plan.legs.every((leg) => leg.status === "settled" || sent.has(leg.hash))) {
+    if (paidSats > 0 && paidAndOver(err, "", "") === null && plan.legs.every((leg) => leg.status === "settled" || sent.has(leg.hash))) {
       throw new PurchaseError("unclear", "This was paid, but the seller's service hasn't counted it yet. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes. What was paid is never charged twice.", "", paidSats);
     }
     if (paidSats > 0) throw new PartPaidError(paidSats, err);

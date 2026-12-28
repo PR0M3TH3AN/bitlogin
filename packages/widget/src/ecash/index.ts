@@ -12,7 +12,7 @@ export { cleanLightningAddress, cleanSats, invoiceFromAddress, invoiceSats, clea
 export { bestReceipt, cleanCoordinate, LEAST_PRICE_SATS, localService, readListing, readReceipt, receiptGood, sellerOf, underFloor, UNLOCK_SERVICES, type Listing, type Receipt, type UnlockService } from "../pay/listing.js";
 export { collectAlone, finishing, finishWords, seenSoon, paidOrder, type CollectClient, type Finishing, type KeptOrder } from "../pay/collect.js";
 export { deliveryModeOf, nameOfListing } from "../pay/listing.js";
-export { unlockPaid, followPaid, completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PartPaidError, PurchaseError, readPlan, restUnclear, type BuyerKeys, type Plan, type PlanLeg, type UnlockClient } from "../pay/unlock.js";
+export { unlockPaid, followPaid, paidAndOver, completePurchase, createUnlockClient, holdToListing, newOrderKey, openSandboxSession, PartPaidError, PurchaseError, readPlan, restUnclear, type BuyerKeys, type Plan, type PlanLeg, type UnlockClient } from "../pay/unlock.js";
 export { changedWords, goesOn, lateWords, whatIsMissing, type DuePart, type Missing } from "../pay/missing.js";
 export { begunOf, triedPart, whatBecame } from "../pay/paidPart.js";
 export { readShares, SHARE_LIMITS, splitPrice, type Share } from "../pay/shares.js";
