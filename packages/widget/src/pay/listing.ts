@@ -93,7 +93,7 @@ const tag = (event: { tags: string[][] }, name: string): string => {
   const found = event.tags.find((t) => t[0] === name);
   return typeof found?.[1] === "string" ? found[1] : "";
 };
-const cleanWords = (input: unknown, most: number): string => {
+export const cleanWords = (input: unknown, most: number): string => {
   if (typeof input !== "string") return "";
   const words = Array.from(
     Array.from(input.normalize("NFC"))

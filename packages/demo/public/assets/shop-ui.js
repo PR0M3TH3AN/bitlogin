@@ -767,7 +767,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           const now = await lib.followPaid({ client, listing, order: plan.order, proofs, sent, still, resting }).catch(() => null);
           if (!still()) return;
           if (!now) return rested ? stop(`${sats(before)} of this was paid, but the seller's service hasn't counted it yet. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes.`, false, true) : undefined;
-          if (now.over) return stop(lib.paidAndOver(now.over, sats(before), plan.order));
+          if (now.over) return stop(lib.paidAndOver(now.over, before, plan.order, sats));
           if (now.bought) return handOver(now.bought, plan.order, listing.title, via(), { paid: plan.totalSats, fee: feesPaid });
           nowSays(`${sats(now.counted)} of this was paid, and it still counts. The rest isn't paid yet.`);
         };
@@ -804,7 +804,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
           if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
           else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
-          const over = err?.name === "PartPaidError" ? lib.paidAndOver(err.cause_, sats(err.paidSats), plan.order) : null;
+          const over = err?.name === "PartPaidError" ? lib.paidAndOver(err.cause_, err.paidSats, plan.order, sats) : null;
           if (over) return stop(over);
           if (err?.name === "PartPaidError" && err.cause_?.code === "unclear") return stop(lib.restUnclear(sats(err.paidSats)), false, true);
           if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);

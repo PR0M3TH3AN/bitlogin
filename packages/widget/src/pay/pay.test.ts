@@ -5,7 +5,8 @@ import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { cleanLightningAddress, cleanPayLimit, invoiceFromAddress, invoiceSats, lightningAddressOfProfile, overPayLimit, PAY_LIMIT, readWorld, tipNote } from "./lightning.js";
 import { bestReceipt, cleanCoordinate, localService, nameOfListing, readListing, readReceipt, receiptGood, UNLOCK_SERVICES } from "./listing.js";
 import { EcashError } from "../ecash/wallet.js";
-import { completePurchase, createUnlockClient, followPaid, holdToListing, newOrderKey, openSandboxSession, paidAndOver, PurchaseError, readPlan, type BuyerKeys, type Plan } from "./unlock.js";
+import { cleanClosed, closedWords } from "./closed.js";
+import { completePurchase, createUnlockClient, followPaid, holdToListing, newOrderKey, openSandboxSession, paidAndOver, PurchaseError, readPlan, unlockPaid, type BuyerKeys, type Plan } from "./unlock.js";
 import { startMockUnlock, type MockUnlock } from "./mockUnlock.js";
 
 /** The seller's wallet, and the buyer's: an invoice is paid when the buyer's side says so. */
@@ -573,7 +574,7 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     ] as const) {
       const { end, asked, told } = await followed(code, code, code, code);
       expect({ asked, told }, code).toEqual({ asked: 1, told: [] });
-      const words = paidAndOver((end as { over: unknown }).over, "5 sats", plan.order);
+      const words = paidAndOver((end as { over: unknown }).over, 5, plan.order);
       expect(words, code).toMatch(says);
       expect(words, code).not.toMatch(/Nothing was (?:paid|charged|spent)/u);
     }
@@ -582,6 +583,96 @@ describe("a listing, and a receipt (docs/paying.md)", () => {
     expect(await followed("rate_limited", "busy", "rate_limited")).toEqual({ end: { counted: plan.legs[0]!.sats }, asked: 4, told: ["resting", 60_000, 5000, "resting", 60_000] });
     // Not over for good: these may still change.
     for (const code of ["busy", "rate_limited", "sales_paused", "service_suspended"]) expect((await followed(code, code, code, code)).end, code).toBeNull();
+  });
+
+  describe("a purchase that can't be opened any more", () => {
+    const at = 1_790_000_000;
+    const day = new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+    const order = "order_a1b2c3d4e5f6";
+    const seller = `The seller cancelled this purchase on ${day} and says your money was returned. It can't be opened here any more.`;
+    const begun = async (d: string) => {
+      const services = [localService(service.named)!];
+      const made = service.listing({ d, priceSats: 500 });
+      const listing = readListing(made.event, made.coordinate, services)!;
+      const keys = buyerKeys(new NostrSigner(generatePrivateKey()));
+      const plain = createUnlockClient(services[0]!, keys);
+      const plan = await plain.quote(listing);
+      const refusing = (path: string, error: object, status = 409) => createUnlockClient(services[0]!, keys, { fetch: (url, init) => (url.endsWith(path) ? Promise.resolve(new Response(JSON.stringify({ error }), { status })) : fetch(url, init)) });
+      return { services, keys, listing, plain, plan, refusing };
+    };
+
+    it("is read of what a service says, and what can't be read of it is left out", () => {
+      const closed = { orderId: order, by: "seller", at };
+      expect(closedWords(cleanClosed(closed)!)).toBe(seller);
+      const ours = cleanClosed({ ...closed, by: "bitunlock", reason: " Sold  twice.\n<b>See\u202e</b> ", askUs: "ab".repeat(32) })!;
+      expect(closedWords(ours)).toBe(`BitUnlock took this purchase back on ${day}. Why: Sold twice. <b>See</b> It can't be opened here any more.`);
+      expect(ours.askUs).toBe("ab".repeat(32));
+      expect(Array.from(cleanClosed({ ...closed, by: "bitunlock", reason: "x".repeat(900) })!.reason).length).toBeLessThanOrEqual(200);
+      // A seller's own words are never passed on, and an account that isn't one isn't named.
+      expect(cleanClosed({ ...closed, reason: "their note", askUs: "npub1x" })).toEqual({ order, by: "seller", at, reason: "", askUs: "" });
+      expect(closedWords(cleanClosed({ ...closed, at: "soon" })!)).toBe("The seller cancelled this purchase and says your money was returned. It can't be opened here any more.");
+      expect(closedWords(cleanClosed({ ...closed, by: "somebody" })!)).toBe("This purchase was closed and can't be opened any more.");
+      for (const none of [null, undefined, false, "closed", []]) expect(cleanClosed(none)).toBeNull();
+    });
+
+    it("is said at every place the service says it, whatever the refusal is called, and never as something to try again", async () => {
+      const { listing, plan, refusing } = await begun("closed");
+      const closed = { orderId: order, by: "seller", at };
+      const said = { name: "PurchaseError", code: "closed", message: seller, order };
+      for (const code of ["purchase_closed", "already_owned"]) {
+        await expect(refusing("/v1/quotes", { code, closed }).quote(listing), code).rejects.toMatchObject(said);
+        await expect(refusing("/refresh", { code, closed }).refresh(listing, plan.order), code).rejects.toMatchObject(said);
+        await expect(refusing("/refresh", { code, closed }).resume(listing, plan.order), code).rejects.toMatchObject(said);
+        await expect(refusing("/refresh", { code, closed }).goOn(listing, plan.order), code).rejects.toMatchObject(said);
+        await expect(unlockPaid(refusing("/unlock", { code, closed }), listing.coordinate, plan.order), code).rejects.toMatchObject(said);
+      }
+      // Not said to be closed: as before.
+      await expect(refusing("/refresh", { code: "already_owned" }).refresh(listing, plan.order)).rejects.toMatchObject({ code: "sold", serviceCode: "already_owned" });
+      await expect(unlockPaid(refusing("/unlock", { code: "purchase_closed" }), listing.coordinate, plan.order)).rejects.toMatchObject({ code: "receipt" });
+      // Money went on this order: that first.
+      const error = await refusing("/refresh", { code: "purchase_closed", closed }).refresh(listing, plan.order).catch((err: unknown) => err);
+      expect(paidAndOver(error, 5, plan.order)).toBe(`You paid 5 sats toward this. ${seller} Don't pay again. To ask about the 5 sats, give the shop your order number: ${plan.order}`);
+    });
+
+    it("is heard in the whole list, also where no receipt is given, and \"revoked\" alone is never taken for it", async () => {
+      const { services, keys, listing } = await begun("closed-list");
+      const row = { orderId: order, productCoordinate: listing.coordinate, event: null, status: "revoked" };
+      const list = async (...entitlements: object[]) => (await createUnlockClient(services[0]!, keys, { fetch: async () => new Response(JSON.stringify({ entitlements })) }).bought()).heard;
+      const closed = { orderId: "order_ffffffffffff", by: "seller", at };
+      // Of the row's own order, whatever the note beside it says.
+      expect(await list({ ...row, closed })).toEqual([{ order, listing: listing.coordinate, title: "", closed: { order, by: "seller", at, reason: "", askUs: "" }, heard: expect.any(Number) }]);
+      expect(await list({ ...row, closed: null })).toMatchObject([{ order, closed: null }]);
+      // An older service says nothing either way.
+      expect(await list(row, { ...row, closed, orderId: "x" }, { ...row, closed, productCoordinate: "x" })).toEqual([]);
+    });
+
+    it("tells who stopped a sale, and how much has arrived", async () => {
+      const { listing, plan, refusing } = await begun("stopped");
+      const ask = (more: object) => refusing("/refresh", { code: "product_revoked", ...more }).refresh(listing, plan.order).catch((err: unknown) => err as PurchaseError);
+      const part = (n: number, amountSats: unknown) => ({ role: "seller", amountSats, paymentHash: String(n).repeat(64) });
+      const theirs = await ask({});
+      expect(theirs).toMatchObject({ code: "withdrawn", message: "This was withdrawn by its seller, and can't be finished.", about: {} });
+      // Each payment once, whole sums only.
+      const ours = await ask({ stoppedBy: "bitunlock", paid: [part(1, 400), part(1, 400), part(2, 90), part(3, -5), part(4, "9"), null], askUs: "cd".repeat(32) });
+      expect(ours).toMatchObject({ code: "withdrawn", message: "BitUnlock stopped this sale, so this order can't be finished.", about: { byService: true, arrived: 490, askUs: "cd".repeat(32) } });
+      // The larger of what the wallet knows and what the service lists.
+      expect(paidAndOver(ours, 5, plan.order)).toMatch(/^You paid 490 sats of this, and then BitUnlock stopped this sale/u);
+      expect(paidAndOver(ours, 500, plan.order)).toMatch(/^You paid 500 sats of this/u);
+      expect(paidAndOver(ours, 5, plan.order)).not.toContain("seller withdrew");
+      expect(paidAndOver(theirs, 5, plan.order)).toMatch(/^5 sats of this was paid, and then its seller withdrew it/u);
+    });
+
+    it("lets a part-paid order be finished after its seller stopped selling, and says so", async () => {
+      const { services, keys, listing, plain, plan } = await begun("stopped-part");
+      const stopped = createUnlockClient(services[0]!, keys, { fetch: async (url, init) => {
+        const answer = await fetch(url, init);
+        return url.endsWith("/refresh") ? new Response(JSON.stringify({ ...((await answer.json()) as object), sellerStopped: true }), { status: answer.status }) : answer;
+      } });
+      expect((await stopped.refresh(listing, plan.order)).stopped).toBeUndefined();
+      paid.add(plan.legs[0]!.invoice);
+      expect((await stopped.refresh(listing, plan.order)).stopped).toBe(true);
+      expect((await plain.refresh(listing, plan.order)).stopped).toBeUndefined();
+    });
   });
 
   describe("a payment of another amount than was asked for", () => {

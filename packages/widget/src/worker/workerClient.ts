@@ -994,8 +994,8 @@ export class WorkerClient {
   receiptsLoad() {
     return this.call("receiptsLoad", {});
   }
-  receiptsKeep(receipts: WorkerActionMap["receiptsKeep"][0]["receipts"]) {
-    return this.call("receiptsKeep", { receipts });
+  receiptsKeep(receipts: WorkerActionMap["receiptsKeep"][0]["receipts"], heard?: WorkerActionMap["receiptsKeep"][0]["heard"]) {
+    return this.call("receiptsKeep", { receipts, ...(heard ? { heard } : {}) });
   }
   ecashMints() {
     return this.call("ecashMints", {});

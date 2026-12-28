@@ -493,7 +493,7 @@ export function createVrHandler(deps: {
       void h.pay.settings().catch(() => null);
       const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string; message?: string } };
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
-      const ended = e?.name === "PartPaidError" ? paidAndOver(e.cause_, sats(e.paidSats ?? 0), plan.order) : null;
+      const ended = e?.name === "PartPaidError" ? paidAndOver(e.cause_, e.paidSats ?? 0, plan.order, sats) : null;
       if (ended) return refuse(id, ended.replace("under Purchases", "under Purchases on BitLogin's own page"));
       if (e?.name === "PartPaidError" && e.cause_?.code === "unclear") return refuse(id, restUnclear(sats(e.paidSats ?? 0)));
       if (e?.name === "PartPaidError") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases on BitLogin's own page as not finished: finish it there, or ask again. What was paid is counted, and never charged twice.`);

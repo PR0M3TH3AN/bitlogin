@@ -718,6 +718,7 @@ import type { OpenOrder, PaySettings } from "./paySettings.js";
 import type { RelayAdvice } from "./relayChoices.js";
 export type { RelayAdvice };
 export type { OpenOrder, PaySettings };
+import type { HeardPurchase } from "../pay/closed.js";
 import type { KeptReceipt, ReceiptsState } from "./receiptStore.js";
 export type { KeptReceipt, ReceiptsState };
 import type { DriveSave, DriveState, RankedServer } from "./driveStore.js";
@@ -968,7 +969,7 @@ export type WorkerActionMap = {
   /** Sign this account's list for a world, built in the worker from the world, the list's scope and the people. */
   guestListSign: [{ subject: string; scope: "user-allow" | "user-deny"; people: string[]; /** The list the change was made to; null where there was none. */ replaces: { id: string; created_at: number } | null }, { event: NostrEvent }];
   receiptsLoad: [Record<string, never>, ReceiptsState];
-  receiptsKeep: [{ receipts: KeptReceipt[] }, ReceiptsState];
+  receiptsKeep: [{ receipts: KeptReceipt[]; heard?: HeardPurchase[] }, ReceiptsState];
   ecashLoad: [Record<string, never>, EcashState];
   /** The browser's own copies, asking no relay and writing nothing: to show at once while the careful read runs. */
   ecashPeek: [Record<string, never>, EcashState];
