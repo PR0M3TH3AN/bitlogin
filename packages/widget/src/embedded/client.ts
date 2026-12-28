@@ -300,8 +300,10 @@ export interface BitLoginClient {
  * was paid, or all of it with the service not unlocking yet, or a receipt didn't check out. Tell the person not to
  * pay again: it is finished from Purchases on BitLogin, or by asking again, and is never charged twice. Null: not
  * confirmed. Only `options.why` told "declined" is certain that nothing was paid: otherwise look before you ask again.
+ * "unknown", only where `options.unknown` asks for it: it isn't known whether anything was paid. Say that, that they
+ * shouldn't pay again, and that Purchases on BitLogin shows how it ended. Without the option it is "paid-unconfirmed".
  */
-export type BuyResult = { status: "bought"; receipt: NostrEvent; delivery?: string } | { status: "paid-unconfirmed"; order?: string };
+export type BuyResult = { status: "bought"; receipt: NostrEvent; delivery?: string } | { status: "paid-unconfirmed" | "unknown"; order?: string };
 
 export interface AskOptions {
   /**
@@ -345,6 +347,8 @@ export interface BuyOptions extends AskOptions {
    * the purchase ends. The element is used as it is given: it may be inside a shadow root.
    */
   panel?: HTMLElement;
+  /** This page has words for "unknown" (BuyResult), and is told it apart from "paid-unconfirmed". */
+  unknown?: true;
 }
 
 /** What a pairing shows: the code, the address of BitLogin's /pair with it (for a QR), until when, and the number. */
@@ -746,7 +750,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       const reply = await askThePerson({ t: "buy", listing: coordinate }, inPage ? { ...options, show: inPage.show } : options).finally(() => inPage?.close());
       // Believed only as far as the receipt goes: a known service signed it, for this listing and this account.
       // Money went and no receipt can be given: never null, so a page never asks for it again (PY16).
-      if (reply?.t === "unconfirmed") return { status: "paid-unconfirmed", ...(typeof reply.order === "string" && ORDER_ID.test(reply.order) ? { order: reply.order } : {}) };
+      if (reply?.t === "unconfirmed") return { status: reply.unsure === true && options?.unknown === true ? "unknown" : "paid-unconfirmed", ...(typeof reply.order === "string" && ORDER_ID.test(reply.order) ? { order: reply.order } : {}) };
       const receipt = reply?.t === "bought" ? readReceipt(reply.receipt) : null;
       if (!receiptGood(receipt, { buyer: raw.pubkey ?? "", listing: coordinate, now: Date.now() / 1000 })) return reply?.t === "bought" ? { status: "paid-unconfirmed" } : null;
       return { status: "bought", receipt: receipt!.event, ...(typeof reply!.delivery === "string" ? { delivery: reply!.delivery as string } : {}) };

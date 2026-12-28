@@ -36,7 +36,7 @@ describe("a question that comes too soon after the earlier ones", () => {
   });
 
   /** The client as a site runs it, with the page and BitLogin's frame stood in for. `answers`: to each `buy`, in turn. */
-  const buys = async (answers: Record<string, unknown>[]) => {
+  const buys = async (answers: Record<string, unknown>[], more: { unknown?: true } = {}) => {
     let hear: (e: unknown) => void = () => {};
     const signer = {
       postMessage: (m: Record<string, unknown>) => {
@@ -52,13 +52,22 @@ describe("a question that comes too soon after the earlier ones", () => {
     const client = createBitLoginClient({ at: AT, permissions: { sign: [1], read: [], appData: [], proofs: [], peers: [] } });
     await client.ready();
     const whys: string[] = [];
-    const bought = await client.buy(LAMP, { why: (w) => void whys.push(w) });
+    const bought = await client.buy(LAMP, { ...more, why: (w) => void whys.push(w) });
     client.destroy();
     return { bought, whys, opened: open.mock.calls.length };
   };
 
   it("the client passes it on as certain, and opens no window", async () => {
     expect(await buys([{ t: "refused", why: "slow" }])).toEqual({ bought: null, whys: ["slow"], opened: 0 });
+  });
+  it("tells a site that nobody knows whether it was paid only where the site has words for it, and never as a no", async () => {
+    const order = "order_0123456789abcdef";
+    const unsure = [{ t: "asking" }, { t: "unconfirmed", order, unsure: true }];
+    expect((await buys(unsure, { unknown: true })).bought).toEqual({ status: "unknown", order });
+    expect((await buys(unsure)).bought).toEqual({ status: "paid-unconfirmed", order });
+    // Known to be paid stays that, whatever the site has words for. An older frame says nothing of it, or something odd.
+    for (const odd of [undefined, false, "yes"]) expect((await buys([{ t: "asking" }, { t: "unconfirmed", order, unsure: odd }], { unknown: true })).bought).toEqual({ status: "paid-unconfirmed", order });
+    expect((await buys([{ t: "asking" }, { t: "unconfirmed", unsure: true }], { unknown: true })).bought).toEqual({ status: "unknown" });
   });
   it("but not once the question was taken, and a refusal without a reason is unclear, as before", async () => {
     expect(await buys([{ t: "asking" }, { t: "refused", why: "slow" }])).toEqual({ bought: null, whys: ["unclear"], opened: 1 });

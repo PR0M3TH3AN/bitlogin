@@ -94,12 +94,18 @@ body.panel .nav .brand { display: flex; align-items: center; gap: .5rem; flex: n
 body.panel .nav .lockup { display: none; }
 body.panel .nav .panel-mark { display: block; height: 1.5rem; width: 1.5rem; }
 body.panel .nav .panel-name { display: block; color: var(--fg); font-size: 1rem; }
-/* Large text in a narrow panel (em here is the browser's own text size): the mark stands for the name, so the address keeps its room and nothing sticks out sideways. */
-@media (max-width: 17em) { body.panel .nav .panel-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+/* BitLogin's own address is never cut: where it doesn't fit beside the name it takes a line of its own. Close keeps its corner, so the bar's right side is left free for it (em here is the browser's own text size). */
+body.panel.asked .nav { flex-wrap: wrap; justify-content: flex-start; gap: .3rem .6rem; padding-right: 5.4rem; }
+body.panel.asked .nav .brand { min-height: 2rem; }
+body.panel.asked .panel-close { position: absolute; top: .5rem; right: .8rem; }
+/* Too narrow for both: the first line is the name's and Close's, and the address has the whole second line. */
+@media (max-width: 23em) { body.panel.asked .nav { padding-right: .8rem; } body.panel.asked .nav .brand { flex: 0 0 calc(100% - 4.6rem); } }
+/* Very large text: the mark stands for the name, so nothing sticks out sideways. */
+@media (max-width: 12.5em) { body.panel .nav .panel-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 body.panel .panel-where { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; padding: .2rem .65rem; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--fg);
   font: .82rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: nowrap; }
 body.panel .panel-where svg { flex: none; color: var(--brass); }
-body.panel #panel-me { overflow: hidden; text-overflow: ellipsis; }
+body.panel #panel-me { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 body.asked .nav { justify-content: space-between; flex-wrap: nowrap; }
 body.asked .panel-close { display: block; flex: none; min-height: 44px; background: none; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--fg); font: inherit; font-size: .95rem; padding: .3rem 1rem; cursor: pointer; }
 body.asked .panel-close:hover { border-color: var(--fg); }

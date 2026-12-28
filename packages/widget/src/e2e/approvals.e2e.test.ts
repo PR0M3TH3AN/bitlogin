@@ -172,6 +172,37 @@ it.skipIf(!existsSync(chromium.executablePath()))("keeps the review readable fro
     const named = await page.locator("#ask-app-sensitive-block").innerText();
     expect(named).toMatch(/upload, list and delete your files/iu);
     expect(named).toMatch(/delete what you have posted/iu);
+    // An address on a button, and BitLogin's own in the panel's bar, is read whole: never cut, never broken in the middle.
+    const lines = (selector: string, address: string) =>
+      page.locator(selector).evaluate((e, address) => {
+        const text = e.firstChild as Text;
+        const at = text.data.indexOf(address);
+        const range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + address.length);
+        return { lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size, cut: e.scrollWidth > e.clientWidth + 1 };
+      }, address);
+    for (const width of [320, 375, 1280]) {
+      await page.setViewportSize({ width, height: 760 });
+      expect.soft(await lines("#ask-family", "bitblocks.network"), `the phone's button, ${width}`).toEqual({ lines: 1, cut: false });
+    }
+    await page.goto("https://review.test/connect/");
+    for (const [width, text] of [[320, 16], [340, 16], [375, 16], [480, 16], [340, 24], [375, 24]] as const) {
+      await page.setViewportSize({ width, height: 760 });
+      await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: text, fixed: text - 3 } });
+      await page.evaluate(() => {
+        document.body.classList.add("asked", "panel");
+        document.getElementById("close")!.hidden = document.querySelector<HTMLElement>(".panel-where")!.hidden = false;
+        document.getElementById("panel-me")!.textContent = "bitlogin.network";
+      });
+      const name = `the panel's bar, ${width} at ${text} px`;
+      expect.soft(await lines("#panel-me", "bitlogin.network"), name).toEqual({ lines: 1, cut: false });
+      const bar = await page.evaluate(() => {
+        const [where, close] = [".panel-where", "#close"].map((s) => document.querySelector(s)!.getBoundingClientRect());
+        return { apart: where!.right <= close!.left || where!.top >= close!.bottom, wide: document.documentElement.scrollWidth };
+      });
+      expect.soft(bar, name).toEqual({ apart: true, wide: width });
+    }
   } finally {
     await browser.close();
   }

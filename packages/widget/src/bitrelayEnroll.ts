@@ -53,8 +53,11 @@ export const storageWords = (liveBytes = 10_000_000): string => `25 MB for files
 /** In the row's place, where there is nothing to press: who has it, and where BitRelay said nothing. */
 export const STORAGE_HAS = "Your account has more storage on BitRelay.";
 export const STORAGE_NO_ANSWER = "BitRelay didn't answer, so BitLogin can't say whether your account has more storage there. It asks again when you come back to this page.";
-/** Who can use the 10 MB today: BitRelay counts them only on a connection signed in as the account, as BitLogin's own are. */
-export const STORAGE_WHO = "BitLogin uses the 10 MB right away. Worlds can use it soon.";
+/**
+ * Who can use the 10 MB: BitRelay counts them only on a connection signed in as the account, as BitLogin's own are and a
+ * world's saves are (kit 0.184.0). "Can": a world on an older kit doesn't.
+ */
+export const STORAGE_WHO = "BitLogin uses the 10 MB right away. Worlds can keep your saves there too.";
 
 const readPlan = (p: unknown): BitrelayPlan | null => {
   const q = p as Partial<BitrelayPlan> | null;

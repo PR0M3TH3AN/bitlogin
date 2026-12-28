@@ -347,6 +347,21 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(mint.paid.length).toBe(before);
   }, 60_000);
 
+  it("says the same to a world where they have it already and where it isn't on sale", async () => {
+    const f = await frame(3000);
+    const before = mint.paid.length;
+    const said: unknown[] = [];
+    for (const why of ["already_owned", "product_inactive"]) {
+      const listing = f.sell(`${why}-${Date.now()}`, 600);
+      unlock.unquoted.set(listing, why);
+      const { id: _, ...reply } = await f.ask({ t: "buy", listing });
+      said.push(reply);
+    }
+    expect(said[0]).toMatchObject({ t: "refused", words: "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page." });
+    expect(said[0]).toEqual(said[1]);
+    expect(mint.paid.length).toBe(before);
+  }, 60_000);
+
   it("holds a world's `pay` to the person's limit, and pays under it only at the press", async () => {
     const f = await frame(3000);
     const before = mint.paid.length;
@@ -507,6 +522,18 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         throw new TypeError("network");
       });
       expect(await press({ t: "walletSend", invoice: mint.invoice(20) })).toMatchObject({ t: "refused", words: UNKNOWN });
+
+      // ---- The first part is paid, and nobody knows of the second: never that it didn't go.
+      gate = held();
+      let parts = 0;
+      melting(async (go) => (++parts === 2 ? late(go) : go()));
+      const half = await press({ t: "buy", listing: f.sell(`half-${Date.now()}`, 600) });
+      expect(half.t).toBe("refused");
+      expect(half.words).toMatch(/^\d+ sats? of this was paid, and your mint didn't say whether the rest was\. Don't pay for it again now\./u);
+      expect(f.orders).toHaveLength(2);
+      const known = f.notices.length;
+      answer();
+      await expect.poll(() => f.notices.length, { timeout: 20_000 }).toBe(known + 1);
     } finally {
       globalThis.fetch = reached;
     }

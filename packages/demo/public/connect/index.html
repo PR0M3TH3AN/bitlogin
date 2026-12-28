@@ -449,7 +449,7 @@
       <p id="ecash-pay-to" class="connect-key" hidden></p>
       <p class="ecash-figure"><span id="ecash-pay-amount">0</span> <span class="ecash-unit">sats</span></p>
       <dl class="ecash-lines">
-        <div><dt>Routing fee, at most</dt><dd id="ecash-pay-fee"></dd></div>
+        <div><dt>Sending, at most</dt><dd id="ecash-pay-fee"></dd></div>
         <div><dt>From</dt><dd id="ecash-pay-mint"></dd></div>
         <div><dt>You hold there</dt><dd id="ecash-pay-have"></dd></div>
       </dl>
@@ -542,11 +542,13 @@
       <p id="shop-collect-title" class="shop-title"></p>
       <p id="shop-collect-paid" class="ecash-quiet"></p>
       <p id="shop-collect-words" class="ecash-plain"></p>
+      <p id="shop-collect-where" class="connect-warning" hidden></p>
       <p id="shop-collect-stays" class="ecash-quiet" hidden>Not now? It stays under Purchases.</p>
       <div class="cta-row">
         <button id="shop-collect-no" class="btn secondary" type="button">Not now</button>
         <button id="shop-collect-yes" class="btn primary" type="button">Finish, nothing more to pay</button>
       </div>
+      <button id="shop-collect-apart" class="connect-link" type="button" hidden></button>
     </div>
     <div data-shop="working" hidden><p id="shop-working" class="ecash-waiting" role="status"></p></div>
     <div data-shop="done" hidden><p id="shop-done" class="ecash-done"></p></div>
@@ -773,12 +775,14 @@
       <div id="shop-payer"><dt>From</dt><dd><span id="shop-me-pic" class="connect-avatar" aria-hidden="true"></span><bdi id="shop-me" hidden></bdi><span id="shop-me-key" class="connect-key"></span></dd></div>
     </dl>
   </div>
+  <p id="shop-known" class="connect-warning" hidden></p>
   <p id="shop-short" class="connect-warning" role="status" hidden></p>
   <div class="cta-row">
     <button id="shop-no" class="btn secondary" type="button">Don't pay</button>
     <button id="shop-yes" class="btn primary" type="button">Pay</button>
     <button id="shop-wallet" class="btn secondary" type="button" hidden>Open my wallet</button>
   </div>
+  <button id="shop-apart" class="connect-link" type="button" hidden></button>
 </div>
 
 <script type="module" src="../vendor/bitlogin/bitlogin.js"></script>

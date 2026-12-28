@@ -1364,7 +1364,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       // Offered once, with the lasting row beside the account's other actions.
       await w.locator("[data-bitrelay-offer]").waitFor({ timeout: 30_000 });
       expect(await w.locator("[data-bitrelay-row]").innerText()).toBe("Get more storage on BitRelay");
-      expect(await w.locator("[data-bitrelay-row] + p").innerText()).toBe("Free: 25 MB for files, 10 MB for your posts and settings, and more uploads a day. BitLogin uses the 10 MB right away. Worlds can use it soon.");
+      expect(await w.locator("[data-bitrelay-row] + p").innerText()).toBe("Free: 25 MB for files, 10 MB for your posts and settings, and more uploads a day. BitLogin uses the 10 MB right away. Worlds can keep your saves there too.");
       // For a look by eye, only where a folder is named for it.
       const shots = process.env.BITLOGIN_SHOTS;
       // The mark that says they're signed in lies over the page for a second: the picture is of what it leaves.
