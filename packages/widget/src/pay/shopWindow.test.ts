@@ -449,4 +449,92 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     expect(page.element("shop-known").textContent).toContain("You started at 200 sats, and that price stays for you.");
     expect(service.orders.size).toBe(orders);
   }, 20_000);
+
+  it("stays under Purchases with whom to ask, is looked at again at a press only, and comes back when it is given back", async () => {
+    const person = await someoneWithABook("shut-listed");
+    const { order, listing, event } = person.bought.receipt;
+    const account = "cd".repeat(32);
+    service.closed.set(order, { by: "seller", at, askUs: account });
+    const { openLibrary } = await theShop();
+    /** A page whose elements remember what is put in them. */
+    const page = () => {
+      const made = new Map<string, any>();
+      const element = (tag = ""): any => {
+        const one: any = { tag, own: "", kids: [] as any[], hidden: false, dataset: {}, classList: { toggle() {}, contains: () => false } };
+        one.append = (...kids: any[]) => void one.kids.push(...kids);
+        one.replaceChildren = (...kids: any[]) => void (one.kids = kids);
+        Object.defineProperty(one, "textContent", { get: () => one.own + one.kids.map((kid: any) => kid.textContent ?? kid).join(" "), set: (text: string) => ((one.own = text), (one.kids = [])) });
+        return one;
+      };
+      const get = (id: string) => made.get(id) ?? (made.set(id, element()), made.get(id));
+      screen();
+      Object.assign(document, { getElementById: get, createElement: element });
+      const all = (from: any, tag: string): any[] => from.kids.flatMap((kid: any) => (kid?.kids ? [...(kid.tag === tag ? [kid] : []), ...all(kid, tag)] : []));
+      return { list: () => get("library-list").textContent as string, rows: () => get("library-list").kids.length as number, open: () => get("library-open").textContent as string, note: () => get("library-note").textContent as string, all: (tag: string) => all(get("library-list"), tag) };
+    };
+    /** The account's own copy, as the worker keeps it. */
+    const state = { receipts: [{ event, title: "A book", via: SHOP }] as unknown[], heard: [] as any[] };
+    const orders: unknown[] = [];
+    const opened = async () => {
+      const at = page();
+      const keep = vi.fn(async (more: unknown[], heard: any[] = []) => {
+        state.receipts.push(...more);
+        for (const one of heard) state.heard = [one, ...state.heard.filter((had) => had.order !== one.order)];
+        return state;
+      });
+      await openLibrary({ worker: { nip44Decrypt: person.keys.open, pay: { auth: person.keys.auth, keep, dropOrder: async () => void orders.splice(0), receiptsPeek: async () => ({ ...state, offline: true }), receipts: async () => ({ ...state }), settings: async () => ({ orders: [...orders], limitSats: 0 }), listing: async () => ({ event: person.item.event, answered: 1 }) } }, pubkey: person.keys.pubkey, resize() {}, done() {} });
+      return { ...at, keep };
+    };
+    const shut = await opened();
+    expect(shut.list()).toContain(cancelled);
+    expect(shut.list()).toContain("Didn't get your money back? Ask the seller:");
+    expect(shut.all("a")[0].href).toBe(`https://njump.me/${library.encodeNpub(listing.split(":")[1]!)}`);
+    expect(shut.list()).toContain("I didn't get my money back");
+    expect(shut.list()).toContain(order);
+    expect(shut.list()).not.toMatch(/Yours to keep|Taken back|Try again/u);
+    expect(shut.note()).not.toContain("No relay answered");
+    // With no answer from the service, and with its receipt gone from here too, it stands as it was last heard.
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("down")));
+    const receipts = state.receipts.splice(0);
+    const away = await opened();
+    expect([away.rows(), away.list().includes(cancelled)]).toEqual([1, true]);
+    const press = (at: Awaited<ReturnType<typeof opened>>) => at.all("button").find((button) => button.className === "library-again").onclick();
+    await press(away);
+    expect(away.list()).toContain("No answer just now. Nothing was changed.");
+    vi.stubGlobal("fetch", real);
+    state.receipts.push(...receipts);
+    // Still closed: said, and nothing asks by itself after it.
+    const again = await opened();
+    await press(again);
+    expect(again.list()).toContain("It's still closed.");
+    const asked = service.requests.length;
+    await new Promise((wait) => setTimeout(wait, 300));
+    expect(service.requests.length).toBe(asked);
+    // Given back.
+    service.closed.set(order, null);
+    await press(again);
+    expect(again.list()).toContain("Yours to keep");
+    expect(again.list()).not.toContain("cancelled this purchase");
+    expect(state.heard).toMatchObject([{ order, closed: null }]);
+    // Only cancelled, and the service says that it isn't closed: it still opens.
+    service.revoked.add(order);
+    expect((await opened()).list()).toContain("This was cancelled. You can still open it.");
+    // An older service says only "revoked": as before.
+    service.closed.delete(order);
+    expect((await opened()).list()).toContain("Taken back");
+  }, 30_000);
+
+  it("isn't tried again among the purchases not finished", async () => {
+    const person = await someone("shut-unfinished");
+    const plan = await createUnlockClient(person.named, person.keys).quote(person.listing);
+    for (const leg of plan.legs) paid.add(leg.invoice);
+    service.closed.set(plan.order, { by: "bitunlock", at, reason: "Sold twice." });
+    const kept = { order: plan.order, listing: person.item.coordinate, at, paid: [] };
+    const alone = library.collectAlone(createUnlockClient(person.named, person.keys), kept, async () => person.item.event);
+    await expect(alone).rejects.toMatchObject({ code: "closed", message: `BitUnlock took this purchase back on ${day}. Why: Sold twice. It can't be opened here any more.` });
+    // Any other refusal is for a press, as before.
+    service.closed.delete(plan.order);
+    service.failUnlocks = 1;
+    expect(await library.collectAlone(createUnlockClient(person.named, person.keys), kept, async () => person.item.event)).toBeNull();
+  });
 });

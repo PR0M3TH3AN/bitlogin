@@ -978,7 +978,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
     return row;
   };
   /** What this browser holds now, just after something was kept in it. How the relays answered stays as it was heard. */
-  const fresh = async (mine) => {
+  const asKept = async (mine) => {
     const now = await keptFrom(worker, pubkey, worker.pay.receiptsPeek()).catch(() => null);
     return now ? { ...now, offline: mine.offline, unsaved: mine.unsaved } : mine;
   };
@@ -1048,7 +1048,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       }
       const { rows } = theirs;
       said.push(...theirs.heard);
-      if (await hear(worker, mine, theirs.heard)) mine = await fresh(mine);
+      if (await hear(worker, mine, theirs.heard)) mine = await asKept(mine);
       const fresh = rows.filter((row) => !mine.receipts.some((item) => item.receipt.event.id === row.receipt.event.id));
       if (fresh.length) {
         // One begun here is named as it was when it was begun.
@@ -1108,7 +1108,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       await hear(worker, mine, now);
       const back = answers.flatMap((one) => one.rows).filter(({ receipt }) => receipt.listing === listing && !mine.receipts.some((item) => item.receipt.event.id === receipt.event.id));
       if (back.length) await worker.pay.keep(back.map(({ receipt }) => ({ event: receipt.event, title: "", via: "" }))).catch(() => null);
-      mine = await fresh(mine);
+      mine = await asKept(mine);
       said.push(...now);
       for (const { rows } of answers) for (const row of rows) status.set(row.receipt.event.id, row.status);
       if (here()) draw();
@@ -1131,7 +1131,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
         await hear(worker, { heard: [] }, [closedHeard(err, order.listing, order.order, order.title)]);
         await worker.pay.dropOrder(order.order).catch(() => null);
         left = left.filter((one) => one !== order);
-        mine = await fresh(mine);
+        mine = await asKept(mine);
         if (here()) (drawOpen(left), draw());
         return null;
       });
@@ -1153,7 +1153,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       const found = await worker.pay.listing(receipt.listing, [...testRelays(), ...(relays.get(service) ?? [])]).catch(() => null);
       const title = lib.nameOfListing(found?.event, receipt.listing);
       if (!title || !(await worker.pay.keep([{ event: receipt.event, title, via }]).catch(() => null))) continue;
-      mine = await fresh(mine);
+      mine = await asKept(mine);
       if (here()) draw();
     }
   } catch (err) {
