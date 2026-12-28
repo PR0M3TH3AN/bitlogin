@@ -250,9 +250,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
       throw new Error(`${where}: Don't pay was pressed and the page heard no no: ${JSON.stringify({ there, inside })}`);
     });
   };
-  const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string) => {
+  const pressable = (state: Awaited<ReturnType<typeof seen>>, where: string, count = 2) => {
     expect.soft(state.named, `${where}: the payer's name can be read`).toBe(true);
-    expect.soft(state.buttons.count, where).toBe(2);
+    expect.soft(state.buttons.count, where).toBe(count);
     expect.soft(state.buttons.least, `${where}: how tall the buttons are`).toBeGreaterThanOrEqual(44);
     expect.soft(state.buttons.apart, `${where}: how far apart they are`).toBeGreaterThanOrEqual(8);
   };
@@ -523,7 +523,9 @@ describe.skipIf(!playwright)("the price, the seller, the payer and Pay in sight"
         const state = await seen(frame);
         await shot(page, `375x650-${name}`);
         expect.soft(state.whole, `${name}: ${JSON.stringify(state)}`).toEqual(ALL);
-        pressable(state, name);
+        // Begun elsewhere, with nothing left to pay: a third way, to finish it without the site that asks (decided with the
+        // sentence that says what that site gets). As tall as the others.
+        pressable(state, name, name === "all-paid" ? 3 : 2);
       }
       await refuse(page, frame, "all-paid");
       // Some of it was paid: the site isn't told that the person turned it down.

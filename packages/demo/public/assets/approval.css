@@ -275,6 +275,8 @@ body:not(:has(#shop:not([hidden]) [data-shop="confirm"]:not([hidden]))) .shop-fo
 }
 .connect .shop-foot .cta-row { margin-top: .5rem; }
 .connect #shop-foot .btn { padding-block: .45em; line-height: 1.15; }
+/* A press as good as the two above it: as tall as they are at least. */
+.connect #shop-foot #shop-apart { min-height: 44px; margin-bottom: -.35rem; }
 @media (max-width: 30em) {
   .shop-sum { grid-template-columns: minmax(0, 1fr); }
   .shop-fees { display: inline; }

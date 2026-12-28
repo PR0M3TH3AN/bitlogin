@@ -23,8 +23,9 @@ would plausibly want. Newest first.
   `start="sign-in"` there is none.
 - A payment's question shows the most that sending it can cost, with the mint's own fee in it.
 - Where more storage on BitRelay is offered, it says that worlds can keep a person's saves there too.
-- BitLogin's own address is read whole in a narrow panel: where it doesn't fit beside the name it has a line of its own. The
-  buttons that name an address have one too, so it doesn't break in the middle.
+- BitLogin's own address is read whole in a narrow panel: where it doesn't fit beside the name it has a line of its own,
+  and in a short frame the name makes way for it. The buttons that name an address have a line of their own too, so it
+  doesn't break in the middle.
 
 ## Unreleased · A question asked right after another one stands
 
