@@ -95,7 +95,7 @@ body.panel .ecash h1 { font-size: 1.3rem; }
 .library-state { flex: none; max-width: 50%; font-size: .88rem; color: var(--muted); text-align: right; }
 .library-state.gone { color: var(--seal); }
 .library-closed .library-what { gap: .35rem; }
-.library-closed summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: .92rem; }
+.library-closed summary { cursor: pointer; padding: .7rem 0; font-size: .92rem; }
 .library-closed details .btn { margin: .3rem .4rem .3rem 0; }
 .library-again { align-self: flex-start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: .88rem; text-decoration: underline; cursor: pointer; }
 .library-again:disabled { text-decoration: none; cursor: default; }

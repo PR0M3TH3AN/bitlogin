@@ -6,6 +6,16 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · Purchases that can't be opened any more
+
+- A purchase its selling service says can't be opened any more isn't said to be held, isn't handed to a site or a world,
+  and isn't sold again. The window says why. Under Purchases it stays, with whom to ask and a way to look again.
+- One that was only cancelled and still opens says so.
+- A purchase part paid before its seller stopped selling can still be finished, at the price it was begun at. Nothing new
+  is begun of it.
+- After a late answer from the mint the window waits a minute where the service was asked too often, says so, and can be
+  closed meanwhile. It stops asking where the answer won't change.
+
 ## Unreleased · The buying window says more exactly how it stands
 
 - A purchase that is part paid at an earlier price keeps that price, and shows what is paid and what is left. The rest is

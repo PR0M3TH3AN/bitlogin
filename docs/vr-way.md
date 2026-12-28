@@ -107,6 +107,8 @@ the new list is built and signed by BitLogin. `starting` says no list was found 
   any price;
 - the listing is fetched and read by BitLogin, and must be signed by its seller and name a service BitLogin knows;
 - something held already is never charged for again;
+- a purchase that can't be opened any more is answered as anything not sold there now: a world never hears that it was
+  once bought;
 - the plan is held to what the seller wrote, and each part is quoted by the mint before a word is shown;
 - `sats` is what is still to pay, `total` the whole price, `fee` the most the mint may keep for routing;
 - at the press, the order is written down with the account before a sat moves;
