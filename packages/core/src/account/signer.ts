@@ -5,10 +5,12 @@
  * §22.4) and expose it as a window.nostr-compatible provider.
  */
 import { getPublicKeyHex } from "../crypto/secp256k1.js";
+import { hkdfExtract, hmacSha256, labelSalt } from "../crypto/hkdf.js";
 import { getConversationKey, nip44Decrypt, nip44Encrypt } from "../crypto/nip44.js";
 import { nip04Decrypt, nip04Encrypt } from "../crypto/nip04.js";
 import { sealedUnder, sealFor, type SealScheme } from "../crypto/sealedFor.js";
 import { wipe } from "../crypto/memory.js";
+import { bytesToHex, utf8ToBytes } from "../crypto/encoding.js";
 import { signNostrEvent, type NostrEvent, type NostrTag } from "../nostr/event.js";
 
 export interface UnsignedEventInput {
@@ -83,6 +85,20 @@ export class NostrSigner {
   sealedUnder(name: string, peerPublicKeyHex: string, payload: string, scheme: SealScheme = "nip44"): boolean {
     this.assertAlive();
     return sealedUnder(this.privateKey, name, peerPublicKeyHex, payload, scheme);
+  }
+
+  /**
+   * A name for `text` that only this account can work out, the same on every device: 64 hex characters, for a record
+   * whose name anybody can read. `label` says what it is for, and keeps it apart from everything else made from the key.
+   */
+  secretName(label: string, text: string): string {
+    this.assertAlive();
+    const key = hkdfExtract(labelSalt(label), this.privateKey);
+    try {
+      return bytesToHex(hmacSha256(key, utf8ToBytes(text)));
+    } finally {
+      wipe(key);
+    }
   }
 
   /** Best-practical secret wipe (§11.10, §21.4): overwrites the private key buffer in place. */

@@ -386,6 +386,39 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect([mint.paid.length, unlock.orders.size]).toEqual([paid, orders]);
   }, 60_000);
 
+  it("says after a payment only how much went and where to look: never who closed it, when or why, nor that they have it", async () => {
+    const f = await frame(3000);
+    const reason = "Sold twice by mistake";
+    const words = "You paid 600 sats toward this, and it can't be finished. Don't pay again. Look under Purchases on BitLogin's own page.";
+    const listing = f.sell(`shut-late-${Date.now()}`, 600);
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    const reached = globalThis.fetch;
+    const refusing = (error: object, at = /\/unlock$/u) =>
+      (globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        at.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? new Response(JSON.stringify({ error }), { status: 409 }) : reached(input, init)) as typeof fetch);
+    const closed = { by: "bitunlock", at: 1_790_000_000, reason };
+    refusing({ code: "purchase_closed", closed });
+    expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true }).finally(() => (globalThis.fetch = reached))).toEqual({ t: "refused", id: expect.any(String), words });
+    // The order stands: a world's question drops nothing with money in it.
+    expect(f.orders).toHaveLength(1);
+    // Asked again, the service refuses that order at once: the same words.
+    refusing({ code: "purchase_closed", closed }, /\/refresh$/u);
+    const paid = mint.paid.length;
+    expect(await f.ask({ t: "buy", listing }).finally(() => (globalThis.fetch = reached))).toEqual({ t: "refused", id: expect.any(String), words });
+    expect(mint.paid.length).toBe(paid);
+    // Paid, and they had it from another order: that is theirs to know.
+    for (const code of ["already_owned", "paid_twice"]) {
+      const g = await frame(3000);
+      const other = g.sell(`had-${code}-${Date.now()}`, 600);
+      const asked = await g.ask({ t: "buy", listing: other });
+      await pressGuard();
+      refusing({ code }, /\/refresh$/u);
+      const told = await g.ask({ t: "confirmed", confirm: asked.confirm, yes: true }).finally(() => (globalThis.fetch = reached));
+      expect(told.words, code).toMatch(/^You paid \d+ sats? toward this, and it can't be finished\. Don't pay again\. Look under Purchases on BitLogin's own page\.$/u);
+    }
+  }, 60_000);
+
   it("says of a sale its seller stopped that the rest can be paid outside VR, and begins nothing new of it", async () => {
     const f = await frame(3000);
     const d = `stopped-${Date.now()}`;

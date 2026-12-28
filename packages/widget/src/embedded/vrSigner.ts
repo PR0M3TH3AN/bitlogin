@@ -76,6 +76,8 @@ type Confirming =
 
 /** In VR, for what its seller has stopped selling and this person has paid a part of. */
 const STOPPED = "You've paid part of this, and it still counts. Its seller has stopped selling it, and you can still finish. To pay the rest, step out of VR and buy it again: you pay only what's left.";
+/** In VR, once money went into an order that is over for good. Who closed it, when and why, or that they have it from another order, is never said to a world. */
+const paidNotFinished = (paid: string): string => `You paid ${paid} toward this, and it can't be finished. Don't pay again. Look under Purchases on BitLogin's own page.`;
 /** In VR, for whatever isn't sold to this person now: also where they have it already, which a world is never told. */
 const NOT_HERE = "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page.";
 
@@ -360,6 +362,10 @@ export function createVrHandler(deps: {
       // That they have it is never said to a world.
       const why = (err as { serviceCode?: string })?.serviceCode;
       if (why === "already_owned") return refuse(id, NOT_HERE);
+      if ((err as { code?: string })?.code === "closed") {
+        const went = Math.max(...[known.paid, open?.paid ?? []].map((parts) => parts.reduce((sum, part) => sum + part.sats, 0)));
+        return refuse(id, went > 0 ? paidNotFinished(sats(went)) : NOT_HERE);
+      }
       if (why === "paid_twice") return refuse(id, "This can't be finished here. Don't pay again. Look under Purchases on BitLogin's own page.");
       if ((err as { code?: string })?.code === "amount") return refuse(id, (err as Error).message);
       if ((err as { code?: string })?.code !== "withdrawn") throw err;
@@ -507,7 +513,11 @@ export function createVrHandler(deps: {
       void h.pay.settings().catch(() => null);
       const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string; message?: string } };
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
-      const ended = e?.name === "PartPaidError" ? paidAndOver(e.cause_, e.paidSats ?? 0, plan.order, sats) : null;
+      const before = plan.legs.reduce((sum, leg) => sum + (leg.status === "settled" ? leg.sats : 0), 0);
+      const allPaid = before + (e?.name === "PartPaidError" ? (e.paidSats ?? 0) : 0);
+      const cause = (e?.name === "PartPaidError" ? e.cause_ : err) as { code?: string; serviceCode?: string } | undefined;
+      if (allPaid > 0 && (cause?.code === "closed" || cause?.serviceCode === "already_owned" || cause?.serviceCode === "paid_twice")) return refuse(id, paidNotFinished(sats(allPaid)));
+      const ended = e?.name === "PartPaidError" ? paidAndOver(e.cause_, allPaid, plan.order, sats) : null;
       if (ended) return refuse(id, ended.replace("under Purchases", "under Purchases on BitLogin's own page"));
       if (e?.name === "PartPaidError" && e.cause_?.code === "unclear") return refuse(id, restUnclear(sats(e.paidSats ?? 0)));
       if (e?.name === "PartPaidError") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases on BitLogin's own page as not finished: finish it there, or ask again. What was paid is counted, and never charged twice.`);
@@ -517,6 +527,7 @@ export function createVrHandler(deps: {
       // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
       // is one kept from an earlier try: what became of that payment may still not be known.
       if (!c.begun && plan.legs.every((leg) => leg.status !== "settled")) await h.pay.dropOrder(plan.order).catch(() => null);
+      if (cause?.code === "closed") return refuse(id, NOT_HERE);
       return refuse(id, String(e?.message || "That didn't work, and nothing was paid.").slice(0, 300));
     }
   };
@@ -720,6 +731,8 @@ export function createVrHandler(deps: {
         const saved = await f.put(folder.id, { name: c.name, type: c.type, bytes: c.bytes }, { private: c.private });
         return deps.say({ t: "file-saved", id: ask.id, name: saved.name, size: saved.size, private: !!saved.key } as SignerReply);
       } catch (err) {
+        // Who closed a purchase, when and why is not for a world, wherever it was heard.
+        if ((err as { code?: string })?.code === "closed") return refuse(ask.id, NOT_HERE);
         return refuse(ask.id, String((err as Error)?.message || VR_REFUSED).slice(0, 200));
       }
     }

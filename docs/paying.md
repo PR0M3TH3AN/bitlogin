@@ -282,7 +282,9 @@ the order is kept.
 
 **A purchase that can't be opened any more** (2026-12-28, `pay/closed.ts`, `worker/closedStore.ts`). The selling service
 may say of an order that it is closed: by whom, when and, where it closed it itself, why. That is said in the window and
-under Purchases, and kept sealed with the account, so that it stands on every device and with no answer from the service.
+under Purchases, with its order number and what was paid of it, and kept sealed with the account, so that it stands on
+every device and with no answer from the service. The name its record has on relays is made with a secret of the account
+and says nothing of what is inside. An order that is closed is let go only once it is kept as closed.
 The service's newest answer always takes its place, both ways: given back, the purchase is held as before. A closed one is
 not handed to a site, and no payment is begun for it. A world is told what it is told of anything not sold there now, and
 never that it was once bought. Every field may be missing: a service that says nothing of it is read as before.

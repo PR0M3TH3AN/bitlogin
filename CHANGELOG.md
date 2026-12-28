@@ -9,7 +9,8 @@ would plausibly want. Newest first.
 ## Unreleased · Purchases that can't be opened any more
 
 - A purchase its selling service says can't be opened any more isn't said to be held, isn't handed to a site or a world,
-  and isn't sold again. The window says why. Under Purchases it stays, with whom to ask and a way to look again.
+  and isn't sold again. The window says why. Under Purchases it stays, with its order number, whom
+  to ask and a way to look again.
 - One that was only cancelled and still opens says so.
 - A purchase part paid before its seller stopped selling can still be finished, at the price it was begun at. Nothing new
   is begun of it.

@@ -3,6 +3,7 @@ import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import { InMemoryKeyValueStore } from "@bitlogin/core/storage";
 import type { NostrEvent, NostrFilter, RelayPublishOutcome } from "@bitlogin/core/nostr";
+import { closedRecordName } from "./closedStore.js";
 import { keepReceipts, loadReceipts, peekReceipts, RECEIPT_RECORD_D, type ReceiptRelays } from "./receiptStore.js";
 
 function fakeRelays() {
@@ -98,7 +99,7 @@ describe("where a person's receipts are kept (docs/paying.md)", () => {
       const kept = await keepReceipts(deps, [], said(1_800_000_100, closed, "A book"));
       expect(kept.receipts).toHaveLength(1);
       expect(kept.heard).toEqual(said(1_800_000_100, closed, "A book"));
-      const record = deps.relays.events.get(`bitlogin-closed:${order}`)!;
+      const record = deps.relays.events.get(closedRecordName(deps.signer, order))!;
       expect(record.content).not.toContain("seller");
       expect((await loadReceipts({ ...deps, store: new InMemoryKeyValueStore() })).heard).toEqual(kept.heard);
       deps.relays.up = false;
@@ -106,6 +107,39 @@ describe("where a person's receipts are kept (docs/paying.md)", () => {
       expect((await peekReceipts(deps)).heard).toEqual(kept.heard);
       // Another account in this browser hears nothing of it.
       expect((await peekReceipts({ ...deps, signer: new NostrSigner(generatePrivateKey()) })).heard).toBeUndefined();
+    });
+
+    it("shows nobody that a purchase was closed, or which: only the sealed part says it", async () => {
+      const deps = device();
+      await keepReceipts(deps, [], [{ ...said(1_800_000_100)[0]!, paid: 200 }]);
+      const [record] = [...deps.relays.events.values()];
+      const { content, ...open } = record!;
+      expect(JSON.stringify(open)).not.toMatch(/closed|order|purchase|a1b2c3d4e5f6/iu);
+      expect(content).not.toMatch(/closed|order_|a1b2c3d4e5f6/u);
+      expect(open.tags).toEqual([["d", expect.stringMatching(/^bitlogin-record:[0-9a-f]{64}$/u)]]);
+      // Another account gives the same order another name, and a record of another sort beside it isn't read as one.
+      expect(closedRecordName(new NostrSigner(generatePrivateKey()), order)).not.toBe(open.tags[0]![1]);
+      const me = deps.signer.getPublicKey();
+      const other = deps.signer.signEvent({ kind: 30078, created_at: 1_800_000_500, tags: [["d", `bitlogin-record:${"0".repeat(64)}`]], content: deps.signer.nip44Encrypt(me, JSON.stringify({ v: 1, what: "something-else", ...said(1_800_000_500, null)[0] })) });
+      deps.relays.events.set(other.tags[0]![1]!, other);
+      expect((await loadReceipts({ ...deps, store: new InMemoryKeyValueStore() })).heard).toMatchObject([{ order, closed, paid: 200 }]);
+    });
+
+    it("keeps what was paid, whichever answer or device knew it", async () => {
+      const deps = device();
+      const other = { ...deps, store: new InMemoryKeyValueStore() };
+      const withPaid = (heard: number, is: typeof closed | null = closed) => [{ ...said(heard, is)[0]!, paid: 200 }];
+      // The service's list says "closed" first, in the same second; the sum comes with the refusal.
+      await keepReceipts(deps, [], said(1_800_000_100));
+      expect((await keepReceipts(deps, [], withPaid(1_800_000_100))).heard).toMatchObject([{ closed, paid: 200 }]);
+      expect((await loadReceipts(other)).heard).toMatchObject([{ closed, paid: 200 }]);
+      // A newer answer that names no sum doesn't lose it.
+      expect((await keepReceipts(other, [], said(1_800_000_300, null))).heard).toMatchObject([{ closed: null, paid: 200 }]);
+      expect((await loadReceipts(deps)).heard).toMatchObject([{ closed: null, paid: 200 }]);
+      // An older one that knows a sum adds the sum, and changes nothing else.
+      const third = device();
+      await keepReceipts(third, [], said(1_800_000_300));
+      expect((await keepReceipts(third, [], withPaid(1_800_000_200, null))).heard).toMatchObject([{ closed, paid: 200 }]);
     });
 
     it("goes by the newest answer, both ways and between two devices", async () => {
@@ -129,10 +163,10 @@ describe("where a person's receipts are kept (docs/paying.md)", () => {
       expect(deps.relays.events.size).toBe(0);
       deps.relays.up = true;
       await loadReceipts(deps);
-      expect(deps.relays.events.has(`bitlogin-closed:${order}`)).toBe(true);
-      const sent = deps.relays.events.get(`bitlogin-closed:${order}`)!.id;
+      expect(deps.relays.events.has(closedRecordName(deps.signer, order))).toBe(true);
+      const sent = deps.relays.events.get(closedRecordName(deps.signer, order))!.id;
       await keepReceipts(deps, [], said(1_800_000_900));
-      expect(deps.relays.events.get(`bitlogin-closed:${order}`)!.id).toBe(sent);
+      expect(deps.relays.events.get(closedRecordName(deps.signer, order))!.id).toBe(sent);
       // Of one that never was closed there is nothing to keep, nor of words that can't be read.
       const fresh = device();
       expect((await keepReceipts(fresh, [], [...said(1_800_000_100, null), { order: "x" }, null])).heard).toBeUndefined();

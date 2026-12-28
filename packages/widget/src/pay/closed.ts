@@ -58,15 +58,18 @@ export interface HeardPurchase {
   closed: ClosedPurchase | null;
   /** When the service said so, in seconds. */
   heard: number;
+  /** What was paid toward it, in sats, where this account knows it. Kept, since its order is let go. */
+  paid?: number;
 }
 
 export function cleanHeard(input: unknown): HeardPurchase | null {
-  const h = input as { order?: unknown; listing?: unknown; title?: unknown; closed?: unknown; heard?: unknown } | null;
+  const h = input as { order?: unknown; listing?: unknown; title?: unknown; closed?: unknown; heard?: unknown; paid?: unknown } | null;
   const listing = cleanCoordinate(h?.listing);
   if (!h || !listing || typeof h.order !== "string" || !ORDER.test(h.order) || !readable(h.heard)) return null;
   const closed = cleanClosed(h.closed);
   if (!closed && h.closed !== null) return null;
-  return { order: h.order, listing, title: typeof h.title === "string" ? h.title.slice(0, 80) : "", closed: closed && { ...closed, order: h.order }, heard: h.heard };
+  const paid = typeof h.paid === "number" && Number.isSafeInteger(h.paid) && h.paid > 0 ? h.paid : 0;
+  return { order: h.order, listing, title: typeof h.title === "string" ? h.title.slice(0, 80) : "", closed: closed && { ...closed, order: h.order }, heard: h.heard, ...(paid ? { paid } : {}) };
 }
 
 /** A closed purchase of this listing, where what was last heard is that. There may be another that opens: something for a time is bought again. */

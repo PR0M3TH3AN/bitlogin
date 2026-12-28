@@ -475,11 +475,8 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     expect(service.orders.size).toBe(orders);
   }, 20_000);
 
-  it("stays under Purchases with whom to ask, is looked at again at a press only, and comes back when it is given back", async () => {
-    const person = await someoneWithABook("shut-listed");
-    const { order, listing, event } = person.bought.receipt;
-    const account = "cd".repeat(32);
-    service.closed.set(order, { by: "seller", at, askUs: account });
+  /** Purchases, for somebody whose account holds `state` and `orders`. `keeps` false: nothing can be written down. */
+  const purchases = async (person: { keys: BuyerKeys; item: { event: unknown } }, state: { receipts: unknown[]; heard: any[] }, orders: { order: string }[], keeps = () => true) => {
     const { openLibrary } = await theShop();
     /** A page whose elements remember what is put in them. */
     const page = () => {
@@ -497,19 +494,27 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
       const all = (from: any, tag: string): any[] => from.kids.flatMap((kid: any) => (kid?.kids ? [...(kid.tag === tag ? [kid] : []), ...all(kid, tag)] : []));
       return { list: () => get("library-list").textContent as string, rows: () => get("library-list").kids.length as number, open: () => get("library-open").textContent as string, note: () => get("library-note").textContent as string, all: (tag: string) => all(get("library-list"), tag) };
     };
-    /** The account's own copy, as the worker keeps it. */
-    const state = { receipts: [{ event, title: "A book", via: SHOP }] as unknown[], heard: [] as any[] };
-    const orders: unknown[] = [];
-    const opened = async () => {
+    return async () => {
       const at = page();
       const keep = vi.fn(async (more: unknown[], heard: any[] = []) => {
+        if (!keeps()) throw new Error("storage full");
         state.receipts.push(...more);
         for (const one of heard) state.heard = [one, ...state.heard.filter((had) => had.order !== one.order)];
         return state;
       });
-      await openLibrary({ worker: { nip44Decrypt: person.keys.open, pay: { auth: person.keys.auth, keep, dropOrder: async () => void orders.splice(0), receiptsPeek: async () => ({ ...state, offline: true }), receipts: async () => ({ ...state }), settings: async () => ({ orders: [...orders], limitSats: 0 }), listing: async () => ({ event: person.item.event, answered: 1 }) } }, pubkey: person.keys.pubkey, resize() {}, done() {} });
+      await openLibrary({ worker: { nip44Decrypt: person.keys.open, pay: { auth: person.keys.auth, keep, dropOrder: async (gone: string) => void orders.splice(0, orders.length, ...orders.filter((one) => one.order !== gone)), receiptsPeek: async () => ({ ...state, offline: true }), receipts: async () => ({ ...state }), settings: async () => ({ orders: [...orders], limitSats: 0 }), listing: async () => ({ event: person.item.event, answered: 1 }) } }, pubkey: person.keys.pubkey, resize() {}, done() {} });
       return { ...at, keep };
     };
+  };
+
+  it("stays under Purchases with whom to ask, is looked at again at a press only, and comes back when it is given back", async () => {
+    const person = await someoneWithABook("shut-listed");
+    const { order, listing, event } = person.bought.receipt;
+    const account = "cd".repeat(32);
+    service.closed.set(order, { by: "seller", at, askUs: account });
+    /** The account's own copy, as the worker keeps it. */
+    const state = { receipts: [{ event, title: "A book", via: SHOP }] as unknown[], heard: [] as any[] };
+    const opened = await purchases(person, state, []);
     const shut = await opened();
     expect(shut.list()).toContain(cancelled);
     expect(shut.list()).toContain("Didn't get your money back? Ask the seller:");
@@ -518,6 +523,14 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     expect(shut.list()).toContain(order);
     expect(shut.list()).not.toMatch(/Yours to keep|Taken back|Try again/u);
     expect(shut.note()).not.toContain("No relay answered");
+    // Its order number stands on every such row, also where there is nobody of BitUnlock's to write to.
+    expect(shut.all("button").map((button) => button.textContent)).toContain("Copy order number");
+    service.closed.set(order, { by: "seller", at });
+    state.heard.length = 0;
+    const plain = await opened();
+    expect(plain.all("details")).toEqual([]);
+    expect(plain.list()).toContain(order);
+    expect(plain.all("button").map((button) => button.textContent)).toContain("Copy order number");
     // With no answer from the service, and with its receipt gone from here too, it stands as it was last heard.
     vi.stubGlobal("fetch", () => Promise.reject(new Error("down")));
     const receipts = state.receipts.splice(0);
@@ -562,4 +575,123 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     service.failUnlocks = 1;
     expect(await library.collectAlone(createUnlockClient(person.named, person.keys), kept, async () => person.item.event)).toBeNull();
   });
+
+  /** An order whose every part is paid, and that is closed now. */
+  const paidAndShut = async (d: string) => {
+    const person = await someone(d);
+    const plan = await createUnlockClient(person.named, person.keys).quote(person.listing);
+    for (const leg of plan.legs) paid.add(leg.invoice);
+    service.closed.set(plan.order, { by: "seller", at });
+    const parts = plan.legs.map((leg) => ({ hash: leg.hash, role: leg.role, to: "", sats: leg.sats, proof: "" }));
+    return { person, order: { order: plan.order, key: "k".repeat(32), listing: person.item.coordinate, service: person.named.endpoint, title: "A book", via: SHOP, at, client: "", paid: parts } };
+  };
+  /** The refusal names an older order of the same thing, as BitUnlock may. */
+  const older = "order_0123456789abcdef";
+  const namesOlder = () => answering((path) => (path.endsWith("/unlock") ? { status: 409, body: { error: { code: "purchase_closed", closed: { orderId: older, by: "seller", at } } } } : null));
+
+  it("lets an order with money in it go only once it is kept as closed, and never for another order that is", async () => {
+    const { person, order } = await paidAndShut("shut-kept");
+    const pressed = async (keep: (...args: any[]) => Promise<unknown>) => {
+      const page = screen();
+      const { openShop } = await theShop();
+      const [done, dropOrder] = [vi.fn(), vi.fn(async () => {})];
+      const keeps = vi.fn(keep);
+      // The list is asked about before the press: here it says nothing yet, and the refusal is the first word of it.
+      await openShop({
+        worker: { ecash: {}, nip44Decrypt: person.keys.open, pay: { auth: person.keys.auth, keep: keeps, dropOrder, receipts: async () => ({ receipts: [] }), settings: async () => ({ orders: [order], limitSats: 0 }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: person.item.event, answered: 1 }) } },
+        pubkey: person.keys.pubkey, request: { listing: person.item.coordinate, site: SHOP }, resize() {}, done
+      });
+      expect(page.shown(), page.element("shop-done").textContent).toEqual(["collect"]);
+      await new Promise((wait) => setTimeout(wait, 1000));
+      await page.element("shop-collect-yes").onclick();
+      expect(page.element("shop-done").textContent).toMatch(/^You paid 200 sats toward this\. The seller cancelled this purchase/u);
+      await vi.waitFor(() => expect(keeps).toHaveBeenCalled());
+      await new Promise((wait) => setTimeout(wait, 50));
+      return { dropOrder, heard: keeps.mock.calls.at(-1)![1] };
+    };
+    const holding = async (_receipts: unknown[], heard: unknown[]) => ({ receipts: [], heard });
+    // Not kept, or kept without this one: it stays as it is.
+    expect((await pressed(async () => { throw new Error("storage full"); })).dropOrder).not.toHaveBeenCalled();
+    expect((await pressed(async () => ({ receipts: [] }))).dropOrder).not.toHaveBeenCalled();
+    // Kept, with what was paid.
+    const kept = await pressed(holding);
+    expect(kept.heard).toMatchObject([{ order: order.order, paid: 200, closed: { by: "seller" } }]);
+    expect(kept.dropOrder).toHaveBeenCalledWith(order.order);
+    // Another one is named: that one is kept as closed, and with nothing paid here. This one stays.
+    namesOlder();
+    const other = await pressed(holding);
+    expect(other.heard).toEqual([expect.objectContaining({ order: older })]);
+    expect(other.heard[0]).not.toHaveProperty("paid");
+    expect(other.dropOrder).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("does the same where the payment itself ends so, with what was paid before counted in", async () => {
+    const pretend = await startMockUnlock({ invoice: (sats) => `lnbc${sats * 10}n1shut${"q".repeat(++n)}zz`, paid: () => false }, { sandbox: true });
+    try {
+      const { openShop } = await theShop();
+      const paidRest = async (d: string, named: string, keeps: boolean) => {
+        const person = await someone(d, pretend);
+        const session = await openSandboxSession(person.named);
+        const client = createUnlockClient(person.named, person.keys, { sandbox: session });
+        const plan = await client.quote(person.listing);
+        await client.settle(plan.legs[0]!.hash);
+        const page = screen();
+        document.documentElement.dataset.unlockService = pretend.named;
+        Object.assign(window, { sessionStorage: { getItem: () => JSON.stringify(session), setItem() {} } });
+        const keep = vi.fn(async (_receipts: unknown[], heard: any[]) => {
+          if (!keeps) throw new Error("storage full");
+          return { receipts: [], heard };
+        });
+        const dropOrder = vi.fn(async () => {});
+        await openShop({
+          worker: {
+            nip44Decrypt: person.keys.open,
+            pay: { auth: person.keys.auth, keep, keepOrder: async () => {}, notePaid: async () => {}, dropOrder, receipts: async () => ({ receipts: [] }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: person.item.event, answered: 1 }), settings: async () => ({ orders: [{ order: plan.order, key: "k".repeat(32), listing: person.item.coordinate, service: person.named.endpoint, title: "A book", via: SHOP, at, client: "" }], limitSats: 0 }) }
+          },
+          pubkey: person.keys.pubkey, request: { listing: person.item.coordinate, site: SHOP }, resize() {}, done() {}
+        });
+        expect(page.shown(), page.element("shop-done").textContent).toEqual(["confirm"]);
+        answering((path) => (path.endsWith("/unlock") ? { status: 409, body: { error: { code: "purchase_closed", closed: { orderId: named || plan.order, by: "seller", at } } } } : null));
+        await new Promise((wait) => setTimeout(wait, 1000));
+        await page.element("shop-yes").onclick();
+        await vi.waitFor(() => expect(page.element("shop-done").textContent).toMatch(/^You paid 200 sats toward this\. The seller cancelled/u), { timeout: 10_000 });
+        await vi.waitFor(() => expect(keep).toHaveBeenCalled());
+        await new Promise((wait) => setTimeout(wait, 50));
+        vi.stubGlobal("fetch", real);
+        return { dropOrder, order: plan.order, heard: keep.mock.calls.at(-1)![1] };
+      };
+      const kept = await paidRest("shut-paying-1", "", true);
+      expect(kept.heard).toMatchObject([{ order: kept.order, paid: 200 }]);
+      expect(kept.dropOrder).toHaveBeenCalledWith(kept.order);
+      expect((await paidRest("shut-paying-2", "", false)).dropOrder).not.toHaveBeenCalled();
+      const other = await paidRest("shut-paying-3", older, true);
+      expect(other.heard).toEqual([expect.objectContaining({ order: older })]);
+      expect(other.dropOrder).not.toHaveBeenCalled();
+    } finally {
+      await pretend.close();
+    }
+  }, 40_000);
+
+  it("still stands under Purchases with its money where it couldn't be kept as closed, or another one is", async () => {
+    for (const [d, keeps, names] of [["shut-list-1", false, false], ["shut-list-2", true, true], ["shut-list-3", true, false]] as const) {
+      const { person, order } = await paidAndShut(d);
+      const orders = [order];
+      const state = { receipts: [] as unknown[], heard: [] as any[] };
+      // The service's own list says nothing of it: the refusal does.
+      answering((path) => (path === "/v1/access-entitlements" ? { body: { schemaVersion: 1, entitlements: [] } } : names && path.endsWith("/unlock") ? { status: 409, body: { error: { code: "purchase_closed", closed: { orderId: older, by: "seller", at } } } } : null));
+      const seen = await (await purchases(person, state, orders, () => keeps))();
+      vi.stubGlobal("fetch", real);
+      if (keeps && !names) {
+        expect(orders).toEqual([]);
+        expect(seen.open()).toBe("");
+        expect(seen.list()).toContain(`You paid 200 sats toward this. ${cancelled}`);
+        expect(seen.list()).toContain(order.order);
+        continue;
+      }
+      expect(orders, d).toEqual([order]);
+      expect(seen.open(), d).toContain("Not finished.");
+      if (names) expect(seen.list()).toContain(older);
+      expect(seen.list()).not.toContain("You paid");
+    }
+  }, 30_000);
 });
