@@ -44,7 +44,7 @@ export interface MockUnlock {
   /** As `localService` reads it: `<url>|<pubkey>`. */
   named: string;
   /** Sign a listing as a new seller, or as `seller`. Returns the note and its coordinate. */
-  listing(input: { d: string; priceSats: number; title?: string; seller?: NostrSigner; tags?: string[][]; delivers?: string; termSeconds?: number; /** "static" unless said; "" leaves it off. */ mode?: string }): { event: NostrEvent; coordinate: string; seller: NostrSigner };
+  listing(input: { d: string; priceSats: number; title?: string; seller?: NostrSigner; tags?: string[][]; delivers?: string; termSeconds?: number; /** "static" unless said; "" leaves it off. */ mode?: string; /** "active" unless said: "archived" is a sale its seller has stopped. */ status?: string }): { event: NostrEvent; coordinate: string; seller: NostrSigner };
   /** A lightning address this answers as. */
   address(name: string): string;
   /** Next: answer a tip with an invoice for this many sats more than asked. */
@@ -132,7 +132,7 @@ export async function startMockUnlock(
         kind: 30078,
         created_at: now(),
         content: JSON.stringify(input.title ? { title: input.title } : {}),
-        tags: [["d", input.d], ["price", String(input.priceSats), "SAT"], ["status", "active"], ["br:delivery", PROTOCOL], ...(input.mode === "" ? [] : [["br:delivery-mode", input.mode ?? "static"]]), ["br:unlock-service", self.url], ["br:unlock-service-pubkey", self.pubkey], ["br:unlock-policy", `30078:${self.pubkey}:bitunlock:service-policy:v1`], ["br:claim-epoch", "1"], ...(input.tags ?? [])]
+        tags: [["d", input.d], ["price", String(input.priceSats), "SAT"], ["status", input.status ?? "active"], ["br:delivery", PROTOCOL], ...(input.mode === "" ? [] : [["br:delivery-mode", input.mode ?? "static"]]), ["br:unlock-service", self.url], ["br:unlock-service-pubkey", self.pubkey], ["br:unlock-policy", `30078:${self.pubkey}:bitunlock:service-policy:v1`], ["br:claim-epoch", "1"], ...(input.tags ?? [])]
       });
       const coordinate = `30078:${seller.getPublicKey()}:${input.d}`;
       listings.set(coordinate, { priceSats: input.priceSats, delivers: input.delivers ?? "", termSeconds: input.termSeconds ?? 0, tags: event.tags, seller: seller.getPublicKey() });

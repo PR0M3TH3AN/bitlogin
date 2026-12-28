@@ -284,6 +284,8 @@ const NOTHING_THERE = ["order_not_found", "order_not_refreshable", "sales_paused
 /** Where the service, or the shop, is paused: the same words as BitUnlock's own checkout. */
 const PAUSED = "This item can't be made right now, so it isn't on sale. Nothing was charged. Please try again later.";
 const PAUSED_BEGUN = "This item can't be made right now, so it isn't on sale. If you already paid, it still counts: don't pay again. Please try again later.";
+/** Its seller has stopped selling it, and there is no order of this buyer's to finish. */
+export const NOT_SOLD = "This isn't for sale any more. Nothing was spent.";
 const RESTING = "Buying is paused right now. Nothing was charged. Try again later.";
 const RESTING_BEGUN = "Buying is paused right now. If you've already paid, it still counts: don't pay again.";
 
@@ -386,6 +388,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       return { relays, sandbox: Array.isArray(doc.paymentAdapters) && doc.paymentAdapters.includes("mock"), fee: f && whole(f.feeBps) && whole(f.minimumSats) && whole(f.maximumSats) ? { bps: f.feeBps, min: f.minimumSats, max: f.maximumSats } : null };
     },
     async quote(listing, key, clientKey) {
+      if (listing.stopped) throw new PurchaseError("sold", NOT_SOLD);
       try {
         return readPlan(await call("/v1/quotes", "POST", { productCoordinate: listing.coordinate, buyerPubkey: keys.pubkey, idempotencyKey: key && ORDER_KEY.test(key) ? key : newKey(), ...(clientKey && HEX64.test(clientKey) ? { clientPubkey: clientKey } : {}) }), want(listing));
       } catch (err) {

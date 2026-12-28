@@ -4,7 +4,7 @@
 // receipt with the account, and hands the site the receipt. The site never signs as the buyer and never sees the wallet.
 //
 // Nothing a listing, a seller or a service says is ever put on the page as markup: every word is written as text.
-import { openWalletPage } from "./endings.js";
+import { openPurchasesPage, openWalletPage } from "./endings.js";
 import { pressCounts, showHeld } from "./press-guard.js";
 
 const $ = (id) => document.getElementById(id);
@@ -177,8 +177,20 @@ const keptFrom = async (worker, pubkey, read) => {
     if (receipt && receipt.buyer === pubkey) receipts.push({ receipt, title: item.title, via: item.via });
   }
   if (receipts.length) noteHasAny(pubkey);
-  return { receipts, offline: state.offline, unsaved: state.unsaved };
+  return { receipts, offline: state.offline, unsaved: state.unsaved, heard: state.heard ?? [] };
 };
+/**
+ * What a service just said of closed purchases is kept beside the receipts, where it is news: one that is closed, or
+ * one that was and no longer is. Its newest answer always takes the place of the one before.
+ */
+const hear = (worker, mine, heard) => {
+  const news = heard.filter((one) => one.closed || mine.heard.some((had) => had.order === one.order && had.closed));
+  return news.length ? worker.pay.keep([], news).catch(() => null) : Promise.resolve(null);
+};
+/** A refusal that said "closed", as it is kept: under the order it names, or the one that was asked about. */
+const closedHeard = (err, listing, order, title) => ({ order: err.about.closed.order || order, listing, title: title ?? "", closed: err.about.closed, heard: Math.floor(Date.now() / 1000) });
+/** How long the service is waited for before something held is said to be held: no longer than anybody notices. */
+const HELD_WAIT_MS = 1200;
 const kept = (worker, pubkey) => keptFrom(worker, pubkey, worker.pay.receipts());
 
 /**
@@ -194,7 +206,7 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
   const mine = await kept(worker, pubkey);
   const now = Date.now() / 1000;
   return mine.receipts
-    .filter(({ receipt }) => lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now }))
+    .filter(({ receipt }) => lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now }) && !lib.closedFor(mine.heard, receipt.listing))
     .sort((a, b) => b.receipt.issuedAt - a.receipt.issuedAt)
     .slice(0, 200)
     .map(({ receipt }) => receipt.event);
@@ -241,7 +253,18 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-again").hidden = !mayRetry;
     // Nobody knows whether it was paid: the wallet will, and nothing is offered there to be paid again.
     $("shop-look").hidden = !unsure || !request.site;
+    $("shop-see").hidden = true;
   };
+  /**
+   * They had it, and it can't be opened any more: why, and that it can't be bought again. Whom to ask stands under
+   * Purchases. `mayHavePaid`: a part of a new order may have been paid, so it isn't said that nothing was charged.
+   */
+  const sayClosed = (closed, mayHavePaid = false) => {
+    stop(`${lib.closedWords(closed)} ${mayHavePaid ? "This account can't buy it again, so don't pay again. If you paid part of a new order, contact the seller." : "This account can't buy it again. Nothing was charged for this new try."}`);
+    if (mayHavePaid) paidBefore?.();
+    if (active()) $("shop-see").hidden = !request.site;
+  };
+  $("shop-see").onclick = openPurchasesPage;
   /** Money went toward this: however the card is closed, the site hears that and the order, never the person's own no. */
   const moneyWent = (order, paidSats, unsure = false) => {
     moneyMoved = { order, paidSats, ...(unsure ? { unsure: true } : {}) };
@@ -354,6 +377,11 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
         moneyMoved = null;
         await handOver(bought, begun.order, begun.title, begun.via || (apart ? "" : request.site) || "", { paid: paid.sats });
       } catch (err) {
+        if (err?.code === "closed") {
+          await hear(worker, { heard: [] }, [closedHeard(err, begun.listing, begun.order, begun.title)]);
+          await worker.pay.dropOrder(begun.order).catch(() => null);
+          return stop(lib.paidAndOver(err, paid.sats, begun.order, sats));
+        }
         stop(`${err?.message || "It couldn't be finished just now. Nothing more is owed."} It is kept under Purchases as not finished.`);
       } finally {
         paying(false, moneyMoved);
@@ -387,7 +415,15 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const mine = await kept(worker, pubkey);
     // With the one just found at the service, also where this browser couldn't keep it.
     const theirReceipts = [...mine.receipts.map((item) => item.receipt), ...(lookedAtService?.event ? [lookedAtService] : [])];
-    const held = lib.bestReceipt(theirReceipts.filter((receipt) => receipt.listing === request.listing), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    const holds = lib.bestReceipt(theirReceipts.filter((receipt) => receipt.listing === request.listing), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    // Something held, or last heard to be closed: the service that gave it is asked first, for a moment. What it says now
+    // stands, both ways. With no answer in time it stays as it was.
+    const closedBefore = lib.closedFor(mine.heard, request.listing);
+    const said = holds || closedBefore ? await lib.seenSoon(Promise.any(clients.filter(({ service }) => !holds || service.pubkey === holds.service).map(({ client: c }) => c.bought())), HELD_WAIT_MS) : null;
+    if (said) void hear(worker, mine, said.heard);
+    const closedNow = said?.heard.some((one) => one.listing === request.listing) ? lib.closedFor(said.heard, request.listing) : closedBefore;
+    if (closedNow) return sayClosed(closedNow, !!lib.begunOf((await settingsSoon.catch(() => ({ orders: [] }))).orders, request.listing)?.paid?.length);
+    const held = holds;
     const itAlone = () => ({ receipt: held.event });
     // To the very site it was bought through, what it delivers goes along: that may never have reached it. The service
     // gives it again for the asking and nothing is paid; where it doesn't answer soon, the receipt goes alone. Any other
@@ -434,7 +470,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     if (begunHere) {
       const its = clients.find(({ service }) => service.endpoint === begunHere.service)?.client;
       const paid = its ? await lib.seenSoon(foundSoon.then((seen) => seen?.event)).then((event) => lib.paidOrder(its, begunHere, event)).catch((err) => {
-        if (err?.code === "amount") throw err;
+        if (err?.code === "amount" || err?.code === "closed") throw err;
         notAsked = true;
         return null;
       }) : null;
@@ -445,11 +481,16 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // kept, so none need be put on a public one). Which service is not yet known: each one BitLogin knows was asked.
     const policies = await policiesSoon;
     const found = await foundSoon;
-    listing = lib.readListing(found.event, request.listing, services);
+    // One its seller has stopped selling is taken too, for an order with money in it: `quote` refuses it.
+    listing = lib.readListing(found.event, request.listing, services, true);
     if (notAsked && (!listing || lib.underFloor(listing))) {
       const went = (begunHere.paid ?? []).reduce((sum, part) => sum + part.sats, 0);
       if (went) moneyWent(begunHere.order, went);
       return stop(`${host(begunHere.service)} didn't answer, so this couldn't be finished just now. Anything you paid still counts, and it stays under Purchases.`, true);
+    }
+    if (!listing && !found.event && begunHere?.paid?.length) {
+      moneyWent(begunHere.order, begunHere.paid.reduce((sum, part) => sum + part.sats, 0));
+      return stop("BitLogin couldn't look this up right now, so you can't go on here. What you paid still counts, and it stays under Purchases.", true);
     }
     if (!listing) return stop(found.event ? "This site asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This site asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so what is for sale couldn't be looked up. Nothing was spent.", !found.event && !found.answered);
     // Its price is divided between several people, which BitLogin can't yet do: it is not sold with that ignored.
@@ -470,7 +511,10 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
     // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
-    const theirs = await client.receipts();
+    const { rows: theirs, heard } = await client.bought();
+    void hear(worker, mine, heard);
+    const gone = lib.closedFor(heard, listing.coordinate);
+    if (gone) return sayClosed(gone, !!begunHere?.paid?.length);
     const already = lookedAtService ? null : theirs.find((row) => row.status === "active" && lib.receiptGood(row.receipt, { buyer: pubkey, listing: listing.coordinate, now: Date.now() / 1000 }));
     if (already) {
       await keepBought(worker, pubkey, { event: already.receipt.event, title: listing.title, via: "" });
@@ -512,11 +556,24 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // Back from the wallet: the order this purchase was quoted before goes on, with new invoices where the old ran
       // out. A seller sees each order that was ever quoted, so no second one is made. Nothing was paid on it: an order
       // is kept with the account before that. Where it can't go on, there is a new one.
-      plan ??= before ? await client.goOn(listing, before.order) : null;
+      plan ??= before && !listing.stopped ? await client.goOn(listing, before.order) : null;
+      // Stopped by its seller: only what has money in it goes on.
+      if (listing.stopped && plan?.legs.every((leg) => leg.status !== "settled")) plan = null;
     } catch (err) {
       if (err?.code !== "withdrawn") throw err;
-      // It can't be finished. Said plainly, with what went: nothing here pretends otherwise.
+      // It can't be finished. Said plainly, with what went: nothing here pretends otherwise. An order that money went
+      // into, or may have, is kept: only where the wallet knows that nothing was sent is it let go.
+      const went = Math.max(known.paid.reduce((sum, part) => sum + part.sats, 0), err.about.arrived ?? 0);
+      if (went > 0) {
+        moneyWent(open?.order ?? begunOrder, went);
+        return stop(lib.paidAndOver(err, went, open?.order ?? "", sats));
+      }
+      if (known.open.length > 0) {
+        moneyWent(open.order, known.open.reduce((sum, { part }) => sum + part.sats, 0), true);
+        return stop(`${err.message} A payment for it may still be on its way. If it arrives it counts, so don't pay again. The purchase is kept under Purchases: look there in a few minutes.`);
+      }
       if (open) await worker.pay.dropOrder(open.order).catch(() => null);
+      if (err.about.byService) return stop(`${open?.title || listing.title}: ${err.message} If you paid part of it somewhere else, ask the seller.`);
       return stop(`${open?.title || listing.title} was withdrawn by its seller, and can't be finished. Anything you paid toward it went to the seller or to ${host(listing.service.endpoint)}, and can't be taken back from here: ask the seller.`);
     }
     const same = !open && !!plan && plan.order === before?.order;
@@ -608,6 +665,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     $("shop-paid").textContent = `of ${plan.totalSats.toLocaleString()}, ${(plan.totalSats - owed).toLocaleString()} paid already`;
     // Said before the rest is paid. That it can't be made right now comes first: with all three, the last lines are scrolled to.
     const toKnow = [
+      plan.stopped || listing.stopped ? "The seller has stopped selling this. You've already paid part of it, so you can still finish." : "",
       plan.paused ? "It can't be made right now. You've already paid part of this, and it still counts. You can pay the rest now and open it under Purchases once it can be made again, or wait and pay the rest then." : "",
       plan.agreed ? `You started at ${sats(plan.totalSats)}, and that price stays for you. It's ${listing.priceSats.toLocaleString()} now.` : "",
       // Part of it paid, or all of it, and not through this site.
@@ -805,7 +863,14 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
           if (err?.name === "PartPaidError") moneyMoved = { order: plan.order, paidSats: err.paidSats };
           else if (err?.code === "receipt" || err?.code === "delivery") moneyMoved = { order: plan.order, paidSats: plan.totalSats };
           const over = err?.name === "PartPaidError" ? lib.paidAndOver(err.cause_, err.paidSats, plan.order, sats) : null;
+          const shut = err?.name === "PartPaidError" ? err.cause_ : err;
+          if (shut?.code === "closed") {
+            void hear(worker, { heard: [] }, [closedHeard(shut, listing.coordinate, plan.order, listing.title)]);
+            await worker.pay.dropOrder(plan.order).catch(() => null);
+          }
           if (over) return stop(over);
+          // Every part was paid before, and nothing just now.
+          if (shut?.code === "closed") return stop(lib.paidAndOver(shut, plan.totalSats - owed, plan.order, sats) ?? shut.message);
           if (err?.name === "PartPaidError" && err.cause_?.code === "unclear") return stop(lib.restUnclear(sats(err.paidSats)), false, true);
           if (err?.name === "PartPaidError") return stop(`${sats(err.paidSats)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases as not finished: finish it there, or ask again from the site. What was paid is counted, and never charged twice.`);
           // Paid in full, and no receipt yet: the order is kept, and finished from Purchases or by asking again.
@@ -825,6 +890,10 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       }
     };
   } catch (err) {
+    if (err?.code === "closed") {
+      void hear(worker, { heard: [] }, [closedHeard(err, request.listing, begunOrder, listing?.title)]);
+      return sayClosed(err.about.closed, begunBefore);
+    }
     if (err?.code === "amount") {
       // How much came in isn't said. The site hears only the order, and that it isn't confirmed.
       if (err.order) moneyWent(err.order, listing?.priceSats || 1);
@@ -868,6 +937,52 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
     done();
   };
   resize("tall");
+  /** One that can't be opened any more: why, whom to ask about it, and a quiet way to look whether that still stands. */
+  const closedRow = ({ order, listing, closed }, title, bought) => {
+    const row = document.createElement("li");
+    row.className = "library-closed";
+    const what = document.createElement("span");
+    what.className = "library-what";
+    const add = (tag, text, more = {}) => {
+      const one = Object.assign(document.createElement(tag), more);
+      one.textContent = text;
+      return one;
+    };
+    what.append(add("strong", title), ...(bought ? [add("small", bought)] : []), add("span", lib.closedWords(closed)));
+    if (closed.by === "seller") {
+      const ask = add("small", "Didn't get your money back? Ask the seller: ");
+      ask.append(add("a", "Open the seller's Nostr profile", { href: `https://njump.me/${lib.encodeNpub(lib.sellerOf(listing))}`, target: "_blank", rel: "noopener noreferrer" }));
+      what.append(ask);
+    }
+    if (closed.askUs) {
+      const more = document.createElement("details");
+      const copy = (words, text) => {
+        const button = add("button", words, { type: "button", className: "btn secondary" });
+        button.onclick = () => navigator.clipboard.writeText(text).then(() => (button.textContent = "Copied"), () => (button.textContent = text));
+        return button;
+      };
+      more.append(add("summary", closed.by === "seller" ? "I didn't get my money back" : "I think this is a mistake"), add("p", "Write a private message to BitUnlock on Nostr, with your order number. BitUnlock holds no sats and can't send any back, but it can look into it."), add("p", order, { className: "connect-key" }), copy("Copy order number", order), copy("Copy BitUnlock's Nostr address", lib.encodeNpub(closed.askUs)));
+      what.append(more);
+    }
+    const again = add("button", "Look again", { type: "button", className: "library-again" });
+    again.onclick = async () => {
+      again.disabled = true;
+      again.textContent = "Looking.";
+      const words = await lookAgain(listing);
+      // Changed, the list is drawn anew. Else it is said here.
+      again.textContent = words;
+      setTimeout(() => ((again.disabled = false), (again.textContent = "Look again")), 4000);
+    };
+    what.append(again);
+    row.append(what);
+    return row;
+  };
+  /** What this browser holds now, just after something was kept in it. How the relays answered stays as it was heard. */
+  const fresh = async (mine) => {
+    const now = await keptFrom(worker, pubkey, worker.pay.receiptsPeek()).catch(() => null);
+    return now ? { ...now, offline: mine.offline, unsaved: mine.unsaved } : mine;
+  };
+  let lookAgain = async () => "Not yet. Try again in a moment.";
   /** The list of what was bought, drawn from `mine`, with what each service says of each (`status`). */
   const drawList = (mine, status, asked, checking) => {
       const now = Date.now() / 1000;
@@ -880,9 +995,15 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
           : asked
             ? "Kept with your account, sealed so only you can read them."
             : "Kept with your account. The selling service didn't answer just now, so whether any was taken back isn't known.";
-      $("library-empty").hidden = mine.receipts.length > 0;
+      const shut = mine.heard.filter((one) => one.closed);
+      // One whose receipt isn't here is listed too: it never goes from Purchases without a word.
+      const alone = shut.filter((one) => !mine.receipts.some((item) => item.receipt.listing === one.listing));
+      $("library-empty").hidden = mine.receipts.length + alone.length > 0;
       $("library-list").replaceChildren(
+        ...alone.map((one) => closedRow(one, one.title || one.listing.slice(71), "")),
         ...mine.receipts.map(({ receipt, title, via }) => {
+          const closed = shut.find((one) => one.listing === receipt.listing);
+          if (closed) return closedRow(closed, title || closed.title || receipt.listing.slice(71), `${via ? `Bought at ${host(via)}, ` : "Bought "}${day(receipt.issuedAt)}`);
           const row = document.createElement("li");
           const what = document.createElement("span");
           what.className = "library-what";
@@ -892,7 +1013,10 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
           where.textContent = `${via ? `Bought at ${host(via)}, ` : "Bought "}${day(receipt.issuedAt)}`;
           what.append(name, where);
           const state = document.createElement("span");
-          const gone = status.get(receipt.event.id) === "revoked" ? "Taken back" : receipt.expiresAt && receipt.expiresAt <= now ? "Ran out" : "";
+          const back = status.get(receipt.event.id) === "revoked";
+          // Cancelled, and the service says itself that it isn't closed: it still opens.
+          const still = back && mine.said?.some((one) => one.order === receipt.order && !one.closed);
+          const gone = still ? "This was cancelled. You can still open it." : back ? "Taken back" : receipt.expiresAt && receipt.expiresAt <= now ? "Ran out" : "";
           state.className = `library-state${gone ? " gone" : ""}`;
           state.textContent = gone || (receipt.expiresAt ? `Until ${until(receipt.expiresAt)}` : "Yours to keep");
           row.append(what, state);
@@ -915,12 +1039,16 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
     const status = new Map();
     const keys = { pubkey, auth: (req) => worker.pay.auth(req), open: (from, sealed) => worker.nip44Decrypt(from, sealed) };
     let asked = true;
+    const said = [];
     for (const service of servicesKnown()) {
-      const rows = await lib.createUnlockClient(service, keys).receipts().catch(() => null);
-      if (!rows) {
+      const theirs = await lib.createUnlockClient(service, keys).bought().catch(() => null);
+      if (!theirs) {
         asked = false;
         continue;
       }
+      const { rows } = theirs;
+      said.push(...theirs.heard);
+      if (await hear(worker, mine, theirs.heard)) mine = await fresh(mine);
       const fresh = rows.filter((row) => !mine.receipts.some((item) => item.receipt.event.id === row.receipt.event.id));
       if (fresh.length) {
         // One begun here is named as it was when it was begun.
@@ -970,8 +1098,24 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       row.append(what, go);
       return row;
     };
+    const draw = () => drawList({ ...mine, said }, status, asked, false);
+    // By a press only: asked once, and what the service says now is kept and shown.
+    lookAgain = async (listing) => {
+      const answers = (await Promise.all(servicesKnown().map((service) => lib.createUnlockClient(service, keys).bought().catch(() => null)))).filter(Boolean);
+      const now = answers.flatMap((one) => one.heard).filter((one) => one.listing === listing);
+      if (!now.length) return "No answer just now. Nothing was changed.";
+      if (now.some((one) => one.closed)) return "It's still closed.";
+      await hear(worker, mine, now);
+      const back = answers.flatMap((one) => one.rows).filter(({ receipt }) => receipt.listing === listing && !mine.receipts.some((item) => item.receipt.event.id === receipt.event.id));
+      if (back.length) await worker.pay.keep(back.map(({ receipt }) => ({ event: receipt.event, title: "", via: "" }))).catch(() => null);
+      mine = await fresh(mine);
+      said.push(...now);
+      for (const { rows } of answers) for (const row of rows) status.set(row.receipt.event.id, row.status);
+      if (here()) draw();
+      return "It can be opened again.";
+    };
     drawOpen(open);
-    drawList(mine, status, asked, false);
+    draw();
     // One paid in full whose receipt never came is collected now, where that only hands over what is ready
     // (pay/collect.ts). Nothing here can pay. One it can't collect stays as it is, for a press.
     let left = open;
@@ -982,7 +1126,15 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       askedAlone.add(order.order);
       const client = lib.createUnlockClient(service, keys);
       const note = async () => (await worker.pay.listing(order.listing, [...testRelays(), ...((await client.policy().catch(() => null))?.relays ?? [])])).event;
-      const bought = await lib.collectAlone(client, order, note, here);
+      const bought = await lib.collectAlone(client, order, note, here).catch(async (err) => {
+        // It can't be opened any more: it stands in the list as that, and isn't tried again.
+        await hear(worker, { heard: [] }, [closedHeard(err, order.listing, order.order, order.title)]);
+        await worker.pay.dropOrder(order.order).catch(() => null);
+        left = left.filter((one) => one !== order);
+        mine = await fresh(mine);
+        if (here()) (drawOpen(left), draw());
+        return null;
+      });
       if (!bought || (active && !active())) continue;
       if (!(await keepBought(worker, pubkey, { event: bought.receipt.event, title: order.title, via: order.via }))) continue;
       await worker.pay.dropOrder(order.order).catch(() => null);
@@ -990,7 +1142,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       mine = await kept(worker, pubkey).catch(() => mine);
       if (!here()) continue;
       drawOpen(left);
-      drawList(mine, status, asked, false);
+      draw();
     }
     // Something bought elsewhere is found with no name: its seller's own listing is asked for one, and it is kept with it.
     const relays = new Map();
@@ -1001,8 +1153,8 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
       const found = await worker.pay.listing(receipt.listing, [...testRelays(), ...(relays.get(service) ?? [])]).catch(() => null);
       const title = lib.nameOfListing(found?.event, receipt.listing);
       if (!title || !(await worker.pay.keep([{ event: receipt.event, title, via }]).catch(() => null))) continue;
-      mine = await keptFrom(worker, pubkey, worker.pay.receiptsPeek()).catch(() => mine);
-      if (here()) drawList(mine, status, asked, false);
+      mine = await fresh(mine);
+      if (here()) draw();
     }
   } catch (err) {
     console.error("bitlogin: purchases couldn't be opened:", err);

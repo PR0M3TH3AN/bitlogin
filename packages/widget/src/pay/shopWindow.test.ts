@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NostrSigner } from "@bitlogin/core/account";
 import { generatePrivateKey } from "@bitlogin/core/crypto";
 import * as library from "../ecash/index.js";
@@ -334,3 +334,119 @@ it("says that it waits where the service was asked too often, can be closed then
     await pretend.close();
   }
 }, 40_000);
+
+describe("a purchase that can't be opened any more, and a sale its seller has stopped", () => {
+  const at = 1_790_000_000;
+  const day = new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const cancelled = `The seller cancelled this purchase on ${day} and says your money was returned. It can't be opened here any more.`;
+  const real = globalThis.fetch;
+  /** The service's answers, changed by `change` where it gives something else than null. */
+  const answering = (change: (path: string, body: any) => { status?: number; body: unknown } | null) =>
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await real(url, init);
+      const body = await answer.clone().json().catch(() => null);
+      const other = change(new URL(url).pathname, body);
+      return other ? new Response(JSON.stringify(other.body), { status: other.status ?? 200 }) : answer;
+    });
+  const listed = (closed: object | null) => answering((path, body) => (path === "/v1/access-entitlements" && Array.isArray(body?.entitlements) ? { body: { ...body, entitlements: body.entitlements.map((row: any) => ({ ...row, orderId: JSON.parse(row.event.content).orderId, productCoordinate: JSON.parse(row.event.content).productCoordinate, ...(closed ? { event: null, status: "revoked" } : {}), closed })) } } : null));
+  const heardOf = (order: string, listing: string, closed: object | null) => ({ order, listing, title: "A book", closed, heard: at });
+  afterEach(() => void vi.stubGlobal("fetch", real));
+
+  /** The buying window, for somebody who holds `receipts` and has last heard `heard`. */
+  const opened = async (person: { keys: BuyerKeys; item: { event: unknown; coordinate: string } }, state: { receipts?: unknown[]; heard?: unknown[]; orders?: unknown[]; event?: unknown }) => {
+    const page = screen();
+    const { openShop } = await theShop();
+    // Nothing is paid here: a wallet with no mint.
+    Object.assign((globalThis as unknown as { shopLibrary: Record<string, unknown> }).shopLibrary, { createEcashWallet: () => ({ open: async () => {}, state: () => ({ mints: [] }), balance: () => 0, waiting: () => 0, mintFees: async () => 0 }) });
+    const keep = vi.fn(async (_receipts: unknown[], _heard?: { closed: unknown }[]) => ({ saved: true }));
+    const [done, dropOrder, paying] = [vi.fn(), vi.fn(async () => {}), vi.fn()];
+    await openShop({
+      worker: { ecash: {}, nip44Decrypt: person.keys.open, pay: { auth: person.keys.auth, keep, dropOrder, receipts: async () => ({ receipts: state.receipts ?? [], ...(state.heard ? { heard: state.heard } : {}) }), settings: async () => ({ orders: state.orders ?? [], limitSats: 0 }), profile: async () => ({ name: "Seller" }), listing: async () => ({ event: "event" in state ? state.event : person.item.event, answered: 1 }) } },
+      pubkey: person.keys.pubkey, request: { listing: person.item.coordinate, site: SHOP }, resize() {}, done, paying
+    });
+    return { page, keep, done, dropOrder, paying, says: () => page.element("shop-done").textContent as string };
+  };
+
+  it("isn't said to be theirs, isn't sold again, and is theirs again once it is given back", async () => {
+    const person = await someoneWithABook("shut-book");
+    const { order, listing } = person.bought.receipt;
+    const receipts = [{ event: person.bought.receipt.event, title: "A book", via: SHOP }];
+    const closed = { orderId: order, by: "seller", at };
+    const ours = { order, by: "seller", at, reason: "", askUs: "" };
+    const orders = service.orders.size;
+    // Held here, and the service says now that it is closed. Also where this browser holds nothing of it.
+    for (const held of [receipts, []]) {
+      listed(closed);
+      const { page, keep, done, says } = await opened(person, { receipts: held });
+      expect(says()).toBe(`${cancelled} This account can't buy it again. Nothing was charged for this new try.`);
+      expect(page.shown()).toEqual(["done"]);
+      expect([page.element("shop-again").hidden, page.element("shop-see").hidden]).toEqual([true, false]);
+      expect(done).not.toHaveBeenCalled();
+      expect(keep.mock.calls.at(-1)).toEqual([[], [expect.objectContaining({ order, listing, closed: ours })]]);
+    }
+    // The service doesn't answer: what was last heard stands.
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("down")));
+    expect((await opened(person, { receipts, heard: [heardOf(order, listing, ours)] })).says()).toContain(cancelled);
+    // Given back: the newest answer stands, and is kept.
+    listed(null);
+    const back = await opened(person, { receipts, heard: [heardOf(order, listing, ours)] });
+    await vi.waitFor(() => expect(back.done).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(back.done).toHaveBeenCalledWith(expect.objectContaining({ receipt: person.bought.receipt.event }), expect.objectContaining({ said: "You already have this." }));
+    expect(back.keep.mock.calls[0]).toEqual([[], [expect.objectContaining({ order, closed: null })]]);
+    // Never closed, and an older service that says nothing of it: as before, with nothing written.
+    vi.stubGlobal("fetch", real);
+    const plain = await opened(person, { receipts });
+    await vi.waitFor(() => expect(plain.done).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(plain.keep).not.toHaveBeenCalled();
+    expect(service.orders.size).toBe(orders);
+  }, 20_000);
+
+  it("isn't handed to a site that asks what they have", async () => {
+    const person = await someoneWithABook("shut-told");
+    const { order, listing, event } = person.bought.receipt;
+    screen();
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+    const { receiptsFor } = await theShop();
+    const told = (heard?: unknown[]) => receiptsFor({ pay: { receipts: async () => ({ receipts: [{ event, title: "", via: "" }], ...(heard ? { heard } : {}) }) } }, person.keys.pubkey, SHOP, { always: true });
+    expect(await told()).toEqual([event]);
+    expect(await told([heardOf(order, listing, { order, by: "", at: 0, reason: "", askUs: "" })])).toEqual([]);
+    expect(await told([heardOf(order, listing, null)])).toEqual([event]);
+  });
+
+  it("begins nothing new of a stopped sale, and lets an order with money in it be finished", async () => {
+    const person = await someone("stopped-book");
+    const client = createUnlockClient(person.named, person.keys);
+    const plan = await client.quote(person.listing);
+    const seller = person.item.seller;
+    const stopped = service.listing({ d: "stopped-book", priceSats: 250, title: "A book", seller, status: "archived" }).event;
+    const orders = service.orders.size;
+    const kept = (paidParts: unknown[]) => [{ order: plan.order, key: "k".repeat(32), listing: person.item.coordinate, service: person.named.endpoint, title: "A book", via: SHOP, at, client: "", ...(paidParts.length ? { paid: paidParts } : {}) }];
+    const first = plan.legs[0]!;
+    const part = { hash: first.hash, role: first.role, to: "", sats: first.sats, proof: "" };
+    // No relay has any listing of it: what was paid still counts, and it is kept.
+    const gone = await opened(person, { orders: kept([part]), event: null });
+    expect(gone.says()).toBe("BitLogin couldn't look this up right now, so you can't go on here. What you paid still counts, and it stays under Purchases.");
+    expect(gone.dropOrder).not.toHaveBeenCalled();
+    expect(gone.paying).toHaveBeenLastCalledWith(false, { order: plan.order, paidSats: first.sats });
+    // Stopped by the service itself, with a part paid: never "by its seller", and the order is kept.
+    const refused = (error: object) => answering((path) => (path.endsWith("/refresh") ? { status: 409, body: { error: { code: "product_revoked", ...error } } } : null));
+    refused({ stoppedBy: "bitunlock" });
+    const ours = await opened(person, { orders: kept([part]), event: stopped });
+    expect(ours.says()).toMatch(new RegExp(`^You paid ${first.sats} sats of this, and then BitUnlock stopped this sale, so it can't be finished\\. Don't pay again\\.`, "u"));
+    expect(ours.says()).not.toContain("Nothing was");
+    expect(ours.dropOrder).not.toHaveBeenCalled();
+    // Nothing paid on it that the wallet knows of: an order that can't be finished is let go.
+    expect((await opened(person, { orders: kept([]), event: stopped })).dropOrder).toHaveBeenCalledWith(plan.order);
+    // Nothing paid on it at the service either: not sold, and no new order is made.
+    vi.stubGlobal("fetch", real);
+    for (const orders of [kept([]), []]) expect((await opened(person, { orders, event: stopped })).says()).toBe("This isn't for sale any more. Nothing was spent.");
+    // Stopped by its seller with a part paid: the rest may be paid, at the price it was begun at.
+    paid.add(first.invoice);
+    answering((path, body) => (path.endsWith("/refresh") ? { body: { ...body, sellerStopped: true } } : null));
+    const { page, says } = await opened(person, { orders: kept([part]), event: stopped });
+    expect(page.shown(), says()).toEqual(["confirm"]);
+    expect(page.element("shop-known").textContent).toMatch(/^The seller has stopped selling this\. You've already paid part of it, so you can still finish\./u);
+    expect(page.element("shop-known").textContent).toContain("You started at 200 sats, and that price stays for you.");
+    expect(service.orders.size).toBe(orders);
+  }, 20_000);
+});

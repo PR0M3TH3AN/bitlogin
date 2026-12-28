@@ -59,6 +59,8 @@ export function cleanCoordinate(input: unknown): string {
 export const sellerOf = (coordinate: string): string => coordinate.slice(6, 70);
 
 export interface Listing {
+  /** Its seller has stopped selling it: nothing new is ever quoted for it. */
+  stopped?: true;
   coordinate: string;
   seller: string;
   /** What it is called, in the seller's words. Shown as text, beside the seller. */
@@ -114,12 +116,13 @@ export const cleanWords = (input: unknown, most: number): string => {
  * signed, by the seller the coordinate names, for sale now, and sold by a
  * service on `services`.
  */
-export function readListing(event: unknown, coordinate: string, services: readonly UnlockService[] = UNLOCK_SERVICES): Listing | null {
+export function readListing(event: unknown, coordinate: string, services: readonly UnlockService[] = UNLOCK_SERVICES, /** Also one its seller has stopped selling: to finish an order with money in it, and never to begin one. */ stoppedToo = false): Listing | null {
   const wanted = cleanCoordinate(coordinate);
   const e = event as NostrEvent | null;
   if (!wanted || !e || typeof e !== "object" || !Array.isArray(e.tags) || !verifyNostrEvent(e)) return null;
   if (e.kind !== LISTING_KIND || e.pubkey !== sellerOf(wanted) || `30078:${e.pubkey}:${tag(e, "d")}` !== wanted) return null;
-  if (tag(e, "status") !== "active" || tag(e, "br:delivery") !== PROTOCOL) return null;
+  const stopped = stoppedToo && ["archived", "deleted"].includes(tag(e, "status"));
+  if ((tag(e, "status") !== "active" && !stopped) || tag(e, "br:delivery") !== PROTOCOL) return null;
   const price = e.tags.find((t) => t[0] === "price");
   const priceSats = price && price[2] === "SAT" && /^[1-9][0-9]{0,11}$/u.test(price[1] ?? "") ? Number(price[1]) : 0;
   const service = services.find((s) => s.endpoint === tag(e, "br:unlock-service") && s.pubkey === tag(e, "br:unlock-service-pubkey"));
@@ -134,6 +137,7 @@ export function readListing(event: unknown, coordinate: string, services: readon
   const term = tag(e, "nswp:term");
   return {
     coordinate: wanted,
+    ...(stopped ? { stopped: true as const } : {}),
     seller: e.pubkey,
     title: cleanWords(tag(e, "title") || words.title || words.name, 80) || cleanWords(tag(e, "d"), 80),
     priceSats,

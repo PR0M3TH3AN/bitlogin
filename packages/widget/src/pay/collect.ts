@@ -7,7 +7,7 @@
  * Where a provider would start work, or it isn't known, the person presses for it, and is told so first.
  */
 import { deliveryModeOf } from "./listing.js";
-import { unlockPaid, type UnlockClient } from "./unlock.js";
+import { PurchaseError, unlockPaid, type UnlockClient } from "./unlock.js";
 import type { PaidPart } from "./paidPart.js";
 
 /** What finishing does: hands over what is ready, starts somebody's work, or isn't known (said by nobody, or two ways). */
@@ -54,13 +54,15 @@ export async function seenSoon(look: Promise<unknown>, ms = LISTING_WAIT_MS): Pr
   }
 }
 
-/** Collect one by itself, asked once: null where it isn't paid, needs a press, or the service won't just now. The order is kept then. */
+/** Collect one by itself, asked once: null where it isn't paid, needs a press, or the service won't just now. The order is kept then. Throws only where it can't be opened any more (`closed`). */
 export async function collectAlone(client: CollectClient, kept: KeptOrder, listingEvent: () => Promise<unknown>, still: () => boolean = () => true): Promise<Awaited<ReturnType<UnlockClient["unlock"]>> | null> {
   try {
     const paid = await paidOrder(client, kept, await listingEvent().catch(() => null));
     if (paid?.finishing !== "static" || !still()) return null;
     return await unlockPaid(client, kept.listing, kept.order);
-  } catch {
+  } catch (err) {
+    // Final, and said as what it is: this one isn't asked for again by itself.
+    if (err instanceof PurchaseError && err.code === "closed") throw err;
     return null;
   }
 }

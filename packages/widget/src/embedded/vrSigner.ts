@@ -74,6 +74,8 @@ type Confirming =
   | { what: "delete"; id: string; ids: string[]; reason: string }
   | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces: { id: string; created_at: number } | null; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
 
+/** In VR, for what its seller has stopped selling and this person has paid a part of. */
+const STOPPED = "You've paid part of this, and it still counts. Its seller has stopped selling it, and you can still finish. To pay the rest, step out of VR and buy it again: you pay only what's left.";
 /** In VR, for whatever isn't sold to this person now: also where they have it already, which a world is never told. */
 const NOT_HERE = "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page.";
 
@@ -249,7 +251,7 @@ export function createVrHandler(deps: {
     const me = deps.pubkey?.() ?? null;
     const services = deps.services?.() ?? [];
     if (!me || services.length === 0) return refuse(id);
-    const [{ bestReceipt, readListing, readReceipt, receiptGood, underFloor, LEAST_PRICE_SATS }, { createUnlockClient, holdToListing, newOrderKey }] = await Promise.all([import("../pay/listing.js"), import("../pay/unlock.js")]);
+    const [{ bestReceipt, readListing, readReceipt, receiptGood, underFloor, LEAST_PRICE_SATS }, { createUnlockClient, holdToListing, newOrderKey }, { closedFor }] = await Promise.all([import("../pay/listing.js"), import("../pay/unlock.js"), import("../pay/closed.js")]);
     reach(true);
     const site = deps.site();
     const keys = { pubkey: me, auth: (req: { url: string; method: "GET" | "POST"; payload?: string }) => h.pay.auth(req), open: (from: string, sealed: string) => h.nip44Decrypt(from, sealed) };
@@ -277,9 +279,11 @@ export function createVrHandler(deps: {
       heldElsewhere = true;
       return false;
     };
-    const mine = (await h.pay.receipts()).receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
+    const all = await h.pay.receipts();
+    const mine = all.receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
     const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
-    if (held) {
+    // Last heard to be closed, it isn't handed over. The service is asked below, and what it says now stands.
+    if (held && !closedFor(all.heard, coordinate)) {
       const item = mine.find((entry) => entry.receipt!.event.id === held.event.id);
       if (have(held.event, item?.via ?? "", item?.title ?? "")) return;
     }
@@ -288,6 +292,11 @@ export function createVrHandler(deps: {
     const testRelays = typeof document !== "undefined" && isLocalAddress(location.origin) ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : [];
     const found = await h.pay.listing(coordinate, [...testRelays, ...policies.flatMap((policy) => policy?.relays ?? [])]);
     const listing = readListing(found.event, coordinate, services);
+    if (!listing && readListing(found.event, coordinate, services, true)) {
+      // Its seller has stopped selling it. Where a part was paid the rest may still be: on BitLogin's own page.
+      const begun = (await h.pay.settings().catch(() => null))?.orders.find((order) => order.listing === coordinate && order.paid?.length);
+      return refuse(id, begun ? STOPPED : NOT_HERE);
+    }
     if (!listing) return refuse(id, found.event ? "This world asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This world asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so this couldn't be looked up. Nothing was spent.");
     // Its price is divided between several people, one of them the world: who that is, is read from the world's own
     // address, which this frame doesn't reach.
@@ -302,7 +311,11 @@ export function createVrHandler(deps: {
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
     // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
-    const theirs = await client.receipts();
+    const { rows: theirs, heard } = await client.bought();
+    const news = heard.filter((one) => one.closed || all.heard?.some((had) => had.order === one.order && had.closed));
+    if (news.length) void h.pay.keep([], news).catch(() => null);
+    // They had it, and it can't be opened any more: the world is told what it is told of anything not sold to them now.
+    if (closedFor(heard, coordinate)) return refuse(id, NOT_HERE);
     const already = theirs.find((row) => row.status === "active" && receiptGood(row.receipt, { buyer: me, listing: listing.coordinate, now: now() }));
     if (already) {
       await h.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
@@ -362,13 +375,14 @@ export function createVrHandler(deps: {
       if ((err as { code?: string })?.code === "amount") return refuse(id, (err as Error).message);
       // The same words where it really isn't on sale: by other words a world could tell who has it.
       const why = (err as { serviceCode?: string })?.serviceCode;
-      if (heldElsewhere || why === "already_owned" || ((err as { code?: string })?.code === "sold" && !why)) return refuse(id, NOT_HERE);
+      if (heldElsewhere || (err as { code?: string })?.code === "closed" || why === "already_owned" || ((err as { code?: string })?.code === "sold" && !why)) return refuse(id, NOT_HERE);
       throw err;
     }
     // And by the order's own: one begun when it cost more.
     if (tooDear(plan.totalSats, !!open || plan.legs.some((leg) => leg.status === "settled"))) return;
     // What has to be said before the rest is paid is said on BitLogin's own page: the world draws the question here.
     if (plan.paused) return refuse(id, "You've paid part of this, and it still counts. It can't be made right now. Look under Purchases later.");
+    if (plan.stopped) return refuse(id, STOPPED);
     if (plan.agreed) return refuse(id, "You've paid part of this, and it still counts. To pay the rest, step out of VR and buy it again: you pay only what's left.");
     holdToListing(plan, listing, { client: "", ...(me ? { buyer: me } : {}), fee: policy.fee });
 

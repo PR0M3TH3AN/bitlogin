@@ -112,8 +112,12 @@ describe("the page ends every question there", () => {
   it("never tells the site of a no once money went, by whichever way its card is closed", () => {
     const shop = readFileSync(new URL("../../../demo/public/assets/shop-ui.js", import.meta.url), "utf8");
     expect(page).toContain("if (instead?.ended || instead?.unconfirmed) return void answerTo(found, instead);");
-    // Paid in full and not finished, not counted, a sum that differs, and a service that doesn't answer.
-    expect(shop.match(/moneyWent\(/gu)).toHaveLength(4);
+    // Paid in full and not finished, not counted, a sum that differs, and a service that doesn't answer. Since
+    // 2026-12-28 also a part-paid order whose listing can't be looked up, and one whose sale was stopped: with a part
+    // paid, and with one that may still be on its way.
+    expect(shop.match(/moneyWent\(/gu)).toHaveLength(7);
+    // Closed, with a part of a newer order paid.
+    expect(shop).toContain("if (mayHavePaid) paidBefore?.();");
     expect(shop).toContain("if (request.site) paying(false, moneyMoved);");
     expect(html.match(/hidden>Not now\? It stays under Purchases\.</gu)).toHaveLength(2);
   });
