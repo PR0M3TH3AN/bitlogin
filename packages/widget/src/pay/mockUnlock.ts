@@ -221,6 +221,12 @@ export async function startMockUnlock(
     return o ? { orderId: o.orderId, productCoordinate: o.productCoordinate, buyerPubkey: o.buyerPubkey, state: o.state, paymentPlan: plan(o) } : null;
   };
 
+  /** As BitUnlock says it: only something sold once, to keep, can't be bought again after it was closed. */
+  const lastingClosed = (buyer: string, coordinate: string): { closed?: object } => {
+    const shut = [...self.orders.values()].find((o) => o.buyerPubkey === buyer && o.productCoordinate === coordinate && self.closed.get(o.orderId));
+    return shut && !listings.get(coordinate)?.termSeconds && modeOf(coordinate) === "static" ? { closed: { orderId: shut.orderId, ...self.closed.get(shut.orderId) } } : {};
+  };
+
   const handle = (method: string, url: URL, authorization: string | undefined, raw: string, sessionOf?: string): unknown => {
     const path = url.pathname;
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -258,8 +264,8 @@ export async function startMockUnlock(
       const listing = listings.get(coordinate);
       if (!listing || body.buyerPubkey !== buyer) return fail(404, "product_not_found");
       if (withdrawn.has(coordinate)) return fail(409, "product_revoked");
-      const shut = [...self.orders.values()].find((o) => o.buyerPubkey === buyer && o.productCoordinate === coordinate && self.closed.get(o.orderId));
-      if (shut) return fail(409, "already_owned", { closed: { orderId: shut.orderId, ...self.closed.get(shut.orderId) } });
+      const shut = lastingClosed(buyer, coordinate);
+      if (shut.closed) return fail(409, "already_owned", shut);
       if (self.stopped.has(coordinate)) return fail(409, "product_inactive");
       if (self.unquoted.has(coordinate)) return fail(409, self.unquoted.get(coordinate)!);
       // Asked again with the same key: the same order.
@@ -300,8 +306,8 @@ export async function startMockUnlock(
     }
     if (method === "GET" && path === "/v1/access-entitlements") {
       const asked = url.searchParams.get("productCoordinate");
-      const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.receipt);
-      return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) || self.closed.get(o.orderId) ? "revoked" : "active", event: self.closed.get(o.orderId) ? null : o.receipt, ...(self.closed.has(o.orderId) ? { closed: self.closed.get(o.orderId) ? { orderId: o.orderId, ...self.closed.get(o.orderId) } : null } : {}) })), ...(asked === null ? {} : { openOrder: openOrder(buyer, asked), renewalEndsAt: null }) };
+      const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.receipt && (asked === null || o.productCoordinate === asked));
+      return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) || self.closed.get(o.orderId) ? "revoked" : "active", event: self.closed.get(o.orderId) ? null : o.receipt, ...(self.closed.has(o.orderId) ? { closed: self.closed.get(o.orderId) ? { orderId: o.orderId, ...self.closed.get(o.orderId) } : null } : {}) })), ...(asked === null ? {} : { openOrder: openOrder(buyer, asked), renewalEndsAt: null, ...lastingClosed(buyer, asked) }) };
     }
     const m = /^\/v1\/orders\/(order_[0-9a-f]+)\/(refresh|unlock)$/u.exec(path);
     const order = m ? self.orders.get(m[1]!) : undefined;

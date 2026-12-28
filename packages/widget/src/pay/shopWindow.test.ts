@@ -57,7 +57,7 @@ const screen = () => {
 };
 
 /** Somebody, and a book on sale. */
-const someone = async (d: string, at: MockUnlock = service) => {
+const someone = async (d: string, at: MockUnlock = service, more: { termSeconds?: number } = {}) => {
   const signer = new NostrSigner(generatePrivateKey());
   const keys: BuyerKeys = {
     pubkey: signer.getPublicKey(),
@@ -67,7 +67,7 @@ const someone = async (d: string, at: MockUnlock = service) => {
     },
     open: async (from, sealed) => signer.nip44Decrypt(from, sealed)
   };
-  const item = at.listing({ d, priceSats: 200, title: "A book", delivers: "chapter one" });
+  const item = at.listing({ d, priceSats: 200, title: "A book", delivers: "chapter one", ...more });
   const named = localService(at.named)!;
   const listing = readListing(item.event, item.coordinate, [named])!;
   return { keys, item, named, listing };
@@ -341,14 +341,14 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
   const cancelled = `The seller cancelled this purchase on ${day} and says your money was returned. It can't be opened here any more.`;
   const real = globalThis.fetch;
   /** The service's answers, changed by `change` where it gives something else than null. */
-  const answering = (change: (path: string, body: any) => { status?: number; body: unknown } | null) =>
+  const answering = (change: (path: string, body: any, query: string) => { status?: number; body: unknown } | null) =>
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const answer = await real(url, init);
       const body = await answer.clone().json().catch(() => null);
-      const other = change(new URL(url).pathname, body);
+      const other = change(new URL(url).pathname, body, new URL(url).search);
       return other ? new Response(JSON.stringify(other.body), { status: other.status ?? 200 }) : answer;
     });
-  const listed = (closed: object | null) => answering((path, body) => (path === "/v1/access-entitlements" && Array.isArray(body?.entitlements) ? { body: { ...body, entitlements: body.entitlements.map((row: any) => ({ ...row, orderId: JSON.parse(row.event.content).orderId, productCoordinate: JSON.parse(row.event.content).productCoordinate, ...(closed ? { event: null, status: "revoked" } : {}), closed })) } } : null));
+  const listed = (closed: object | null) => answering((path, body, query) => (path === "/v1/access-entitlements" && Array.isArray(body?.entitlements) ? { body: { ...body, entitlements: body.entitlements.map((row: any) => ({ ...row, orderId: JSON.parse(row.event.content).orderId, productCoordinate: JSON.parse(row.event.content).productCoordinate, ...(closed ? { event: null, status: "revoked" } : {}), closed })), ...(query.includes("productCoordinate") ? { closed } : {}) } } : null));
   const heardOf = (order: string, listing: string, closed: object | null) => ({ order, listing, title: "A book", closed, heard: at });
   afterEach(() => void vi.stubGlobal("fetch", real));
 
@@ -357,7 +357,7 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     const page = screen();
     const { openShop } = await theShop();
     // Nothing is paid here: a wallet with no mint.
-    Object.assign((globalThis as unknown as { shopLibrary: Record<string, unknown> }).shopLibrary, { createEcashWallet: () => ({ open: async () => {}, state: () => ({ mints: [] }), balance: () => 0, waiting: () => 0, mintFees: async () => 0 }) });
+    Object.assign((globalThis as unknown as { shopLibrary: Record<string, unknown> }).shopLibrary, { createEcashWallet: () => ({ open: async () => {}, state: () => ({ mints: [] }), balance: () => 0, waiting: () => 0, mintFees: async () => 0, ended: async () => ({ state: "unknown" }) }) });
     const keep = vi.fn(async (_receipts: unknown[], _heard?: { closed: unknown }[]) => ({ saved: true }));
     const [done, dropOrder, paying] = [vi.fn(), vi.fn(async () => {}), vi.fn()];
     await openShop({
@@ -386,7 +386,7 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     }
     // The service doesn't answer: what was last heard stands.
     vi.stubGlobal("fetch", () => Promise.reject(new Error("down")));
-    expect((await opened(person, { receipts, heard: [heardOf(order, listing, ours)] })).says()).toContain(cancelled);
+    expect((await opened(person, { receipts, heard: [heardOf(order, listing, ours)] })).says()).toBe(cancelled);
     // Given back: the newest answer stands, and is kept.
     listed(null);
     const back = await opened(person, { receipts, heard: [heardOf(order, listing, ours)] });
@@ -399,6 +399,27 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     await vi.waitFor(() => expect(plain.done).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(plain.keep).not.toHaveBeenCalled();
     expect(service.orders.size).toBe(orders);
+  }, 20_000);
+
+  it("is judged by its own order: something for a time that was closed once and bought again is held", async () => {
+    const { keys, item, named, listing } = await someone("pass-again", service, { termSeconds: 86_400 });
+    const buy = async () => {
+      const client = createUnlockClient(named, keys);
+      const plan = await client.quote(listing);
+      for (const leg of plan.legs) paid.add(leg.invoice);
+      return (await client.unlock(listing, plan.order)).receipt;
+    };
+    const [old, newer] = [await buy(), await buy()];
+    service.closed.set(old.order, { by: "bitunlock", at });
+    const kept = (...receipts: { event: unknown }[]) => receipts.map(({ event }) => ({ event, title: "A pass", via: SHOP }));
+    const person = { keys, item };
+    const again = await opened(person, { receipts: kept(old, newer) });
+    await vi.waitFor(() => expect(again.done).toHaveBeenCalledWith(expect.objectContaining({ receipt: newer.event }), expect.anything()), { timeout: 5000 });
+    // With only the closed one it isn't held, and may be bought again.
+    service.orders.delete(newer.order);
+    const only = await opened(person, { receipts: kept(old) });
+    expect(only.done).not.toHaveBeenCalled();
+    expect(only.page.shown(), only.says()).toEqual(["confirm"]);
   }, 20_000);
 
   it("isn't handed to a site that asks what they have", async () => {
@@ -440,6 +461,10 @@ describe("a purchase that can't be opened any more, and a sale its seller has st
     // Nothing paid on it at the service either: not sold, and no new order is made.
     vi.stubGlobal("fetch", real);
     for (const orders of [kept([]), []]) expect((await opened(person, { orders, event: stopped })).says()).toBe("This isn't for sale any more. Nothing was spent.");
+    // A payment nobody knows the end of: never "Nothing was spent", and the order is kept.
+    const tried = opened(person, { orders: kept([]).map((order) => ({ ...order, tried: [{ ...part, mint: "https://mint.example", quote: "q1", at: Math.floor(Date.now() / 1000) }] })), event: stopped });
+    expect((await tried).says()).toMatch(/^Your mint couldn't say whether a payment of \d+ sats for this went through\. Don't pay for it again/u);
+    expect((await tried).dropOrder).not.toHaveBeenCalled();
     // Stopped by its seller with a part paid: the rest may be paid, at the price it was begun at.
     paid.add(first.invoice);
     answering((path, body) => (path.endsWith("/refresh") ? { body: { ...body, sellerStopped: true } } : null));

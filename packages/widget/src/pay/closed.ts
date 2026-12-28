@@ -69,5 +69,7 @@ export function cleanHeard(input: unknown): HeardPurchase | null {
   return { order: h.order, listing, title: typeof h.title === "string" ? h.title.slice(0, 80) : "", closed: closed && { ...closed, order: h.order }, heard: h.heard };
 }
 
-/** The closed purchase of this listing, where what was last heard is that: by listing, as a thing sold to keep is sold once. */
+/** A closed purchase of this listing, where what was last heard is that. There may be another that opens: something for a time is bought again. */
 export const closedFor = (heard: readonly HeardPurchase[] | undefined, listing: string): ClosedPurchase | null => heard?.find((one) => one.closed && one.listing === listing)?.closed ?? null;
+/** Whether the purchase this receipt is of was last heard to be closed: by its own order, never by its listing. */
+export const receiptClosed = (heard: readonly HeardPurchase[] | undefined, receipt: { order: string }): boolean => !!heard?.some((one) => one.closed && one.order === receipt.order);

@@ -259,8 +259,8 @@ export interface UnlockClient {
   paidUp(coordinate: string, order: string, paid?: readonly PaidPart[]): Promise<{ sats: number; mode: string } | null>;
   /** Every receipt the service holds for this buyer, with what it says of each now. Throws where it can't be asked: never an empty list. */
   receipts(): Promise<{ receipt: Receipt; status: "active" | "expired" | "revoked" }[]>;
-  /** The same, with what the service says of each purchase that can or can't be opened any more: also of one whose receipt it doesn't give. */
-  bought(): Promise<{ rows: { receipt: Receipt; status: "active" | "expired" | "revoked" }[]; heard: HeardPurchase[] }>;
+  /** The same, with what the service says of each purchase that can or can't be opened any more: also of one whose receipt it doesn't give. Asked about one `listing`, only of that; `closed` is then given where it can't be bought again either. */
+  bought(listing?: string): Promise<{ rows: { receipt: Receipt; status: "active" | "expired" | "revoked" }[]; heard: HeardPurchase[]; closed: ClosedPurchase | null }>;
 }
 
 /** A name for one attempt to buy: random, and long enough that it is nobody else's. */
@@ -530,8 +530,8 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
     async receipts() {
       return (await client.bought()).rows;
     },
-    async bought() {
-      const found = (await call("/v1/access-entitlements", "GET").catch(unchecked)) as { entitlements?: unknown } | null;
+    async bought(listing) {
+      const found = (await call(`/v1/access-entitlements${listing ? `?${new URLSearchParams({ productCoordinate: listing })}` : ""}`, "GET").catch(unchecked)) as { entitlements?: unknown; closed?: unknown } | null;
       if (!Array.isArray(found?.entitlements)) return unchecked();
       const out: { receipt: Receipt; status: "active" | "expired" | "revoked" }[] = [];
       const heard: HeardPurchase[] = [];
@@ -544,7 +544,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         if (typeof order === "string" && ORDER.test(order) && listing && (closed || row.closed === null)) heard.push({ order, listing, title: "", closed: closed && { ...closed, order }, heard: now });
         if (receipt) out.push({ receipt, status: row.status === "revoked" ? "revoked" : row.status === "expired" ? "expired" : "active" });
       }
-      return { rows: out, heard };
+      return { rows: out, heard, closed: listing ? cleanClosed(found.closed) : null };
     }
   };
   return client;

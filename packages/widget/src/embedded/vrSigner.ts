@@ -251,7 +251,7 @@ export function createVrHandler(deps: {
     const me = deps.pubkey?.() ?? null;
     const services = deps.services?.() ?? [];
     if (!me || services.length === 0) return refuse(id);
-    const [{ bestReceipt, readListing, readReceipt, receiptGood, underFloor, LEAST_PRICE_SATS }, { createUnlockClient, holdToListing, newOrderKey }, { closedFor }] = await Promise.all([import("../pay/listing.js"), import("../pay/unlock.js"), import("../pay/closed.js")]);
+    const [{ bestReceipt, readListing, readReceipt, receiptGood, underFloor, LEAST_PRICE_SATS }, { createUnlockClient, holdToListing, newOrderKey }, { receiptClosed }] = await Promise.all([import("../pay/listing.js"), import("../pay/unlock.js"), import("../pay/closed.js")]);
     reach(true);
     const site = deps.site();
     const keys = { pubkey: me, auth: (req: { url: string; method: "GET" | "POST"; payload?: string }) => h.pay.auth(req), open: (from: string, sealed: string) => h.nip44Decrypt(from, sealed) };
@@ -281,9 +281,9 @@ export function createVrHandler(deps: {
     };
     const all = await h.pay.receipts();
     const mine = all.receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
-    const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
-    // Last heard to be closed, it isn't handed over. The service is asked below, and what it says now stands.
-    if (held && !closedFor(all.heard, coordinate)) {
+    const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate && !receiptClosed(all.heard, item.receipt!)).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
+    // One last heard to be closed isn't handed over: the service is asked below, and what it says now stands.
+    if (held) {
       const item = mine.find((entry) => entry.receipt!.event.id === held.event.id);
       if (have(held.event, item?.via ?? "", item?.title ?? "")) return;
     }
@@ -311,11 +311,11 @@ export function createVrHandler(deps: {
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
     // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
-    const { rows: theirs, heard } = await client.bought();
+    const { rows: theirs, heard, closed } = await client.bought(coordinate);
     const news = heard.filter((one) => one.closed || all.heard?.some((had) => had.order === one.order && had.closed));
     if (news.length) void h.pay.keep([], news).catch(() => null);
     // They had it, and it can't be opened any more: the world is told what it is told of anything not sold to them now.
-    if (closedFor(heard, coordinate)) return refuse(id, NOT_HERE);
+    if (closed) return refuse(id, NOT_HERE);
     const already = theirs.find((row) => row.status === "active" && receiptGood(row.receipt, { buyer: me, listing: listing.coordinate, now: now() }));
     if (already) {
       await h.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);

@@ -206,7 +206,7 @@ export async function receiptsFor(worker, pubkey, site, { always = false } = {})
   const mine = await kept(worker, pubkey);
   const now = Date.now() / 1000;
   return mine.receipts
-    .filter(({ receipt }) => lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now }) && !lib.closedFor(mine.heard, receipt.listing))
+    .filter(({ receipt }) => lib.receiptGood(receipt, { buyer: pubkey, listing: receipt.listing, now }) && !lib.receiptClosed(mine.heard, receipt))
     .sort((a, b) => b.receipt.issuedAt - a.receipt.issuedAt)
     .slice(0, 200)
     .map(({ receipt }) => receipt.event);
@@ -258,9 +258,10 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
   /**
    * They had it, and it can't be opened any more: why, and that it can't be bought again. Whom to ask stands under
    * Purchases. `mayHavePaid`: a part of a new order may have been paid, so it isn't said that nothing was charged.
+   * `again` false: whether it can be bought again isn't known, and nothing is said of it.
    */
-  const sayClosed = (closed, mayHavePaid = false) => {
-    stop(`${lib.closedWords(closed)} ${mayHavePaid ? "This account can't buy it again, so don't pay again. If you paid part of a new order, contact the seller." : "This account can't buy it again. Nothing was charged for this new try."}`);
+  const sayClosed = (closed, mayHavePaid = false, again = true) => {
+    stop(!again ? lib.closedWords(closed) : `${lib.closedWords(closed)} ${mayHavePaid ? "This account can't buy it again, so don't pay again. If you paid part of a new order, contact the seller." : "This account can't buy it again. Nothing was charged for this new try."}`);
     if (mayHavePaid) paidBefore?.();
     if (active()) $("shop-see").hidden = !request.site;
   };
@@ -396,6 +397,8 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
   let client;
   let begunBefore = false;
   let begunOrder = "";
+  /** One of this listing last heard to be closed, while its service says nothing now: said where nothing else can be. */
+  let closedBefore = null;
   let sellerSoon = null;
   try {
     await load();
@@ -415,15 +418,18 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     const mine = await kept(worker, pubkey);
     // With the one just found at the service, also where this browser couldn't keep it.
     const theirReceipts = [...mine.receipts.map((item) => item.receipt), ...(lookedAtService?.event ? [lookedAtService] : [])];
-    const holds = lib.bestReceipt(theirReceipts.filter((receipt) => receipt.listing === request.listing), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    const best = (heard) => lib.bestReceipt(theirReceipts.filter((receipt) => receipt.listing === request.listing && !lib.receiptClosed(heard, receipt)), { buyer: pubkey, listing: request.listing, now: Date.now() / 1000 });
+    const holds = best([]);
     // Something held, or last heard to be closed: the service that gave it is asked first, for a moment. What it says now
     // stands, both ways. With no answer in time it stays as it was.
-    const closedBefore = lib.closedFor(mine.heard, request.listing);
-    const said = holds || closedBefore ? await lib.seenSoon(Promise.any(clients.filter(({ service }) => !holds || service.pubkey === holds.service).map(({ client: c }) => c.bought())), HELD_WAIT_MS) : null;
+    closedBefore = lib.closedFor(mine.heard, request.listing);
+    const said = holds || closedBefore ? await lib.seenSoon(Promise.any(clients.filter(({ service }) => !holds || service.pubkey === holds.service).map(({ client: c }) => c.bought(request.listing))), HELD_WAIT_MS) : null;
     if (said) void hear(worker, mine, said.heard);
-    const closedNow = said?.heard.some((one) => one.listing === request.listing) ? lib.closedFor(said.heard, request.listing) : closedBefore;
-    if (closedNow) return sayClosed(closedNow, !!lib.begunOf((await settingsSoon.catch(() => ({ orders: [] }))).orders, request.listing)?.paid?.length);
-    const held = holds;
+    if (said?.closed) return sayClosed(said.closed, !!lib.begunOf((await settingsSoon.catch(() => ({ orders: [] }))).orders, request.listing)?.paid?.length);
+    // By its own order: something for a time may have been closed once and bought again since.
+    const heardNow = said ? [...said.heard, ...mine.heard.filter((had) => !said.heard.some((one) => one.order === had.order))] : mine.heard;
+    closedBefore = lib.closedFor(heardNow, request.listing);
+    const held = best(heardNow);
     const itAlone = () => ({ receipt: held.event });
     // To the very site it was bought through, what it delivers goes along: that may never have reached it. The service
     // gives it again for the asking and nothing is paid; where it doesn't answer soon, the receipt goes alone. Any other
@@ -492,6 +498,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       moneyWent(begunHere.order, begunHere.paid.reduce((sum, part) => sum + part.sats, 0));
       return stop("BitLogin couldn't look this up right now, so you can't go on here. What you paid still counts, and it stays under Purchases.", true);
     }
+    if (!listing && closedBefore) return sayClosed(closedBefore, false, false);
     if (!listing) return stop(found.event ? "This site asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This site asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so what is for sale couldn't be looked up. Nothing was spent.", !found.event && !found.answered);
     // Its price is divided between several people, which BitLogin can't yet do: it is not sold with that ignored.
     if (listing.shared && !lib.sharesOpenAt(location.origin)) return stop("This is sold with its price shared between several people, which isn't switched on yet. Nothing was spent.");
@@ -499,6 +506,7 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
     // Nothing in a world is sold under the floor (owner, 2026-11-21): the service's fee would be too large a part of it.
     if (lib.underFloor(listing)) return stop(`This is listed at ${sats(listing.priceSats)}, under the ${sats(lib.LEAST_PRICE_SATS)} that is the least anything in a world is sold for. Nothing was spent.`);
     const at = clients.findIndex(({ service }) => service.pubkey === listing.service.pubkey);
+    if (!policies[at] && closedBefore) return sayClosed(closedBefore, false, false);
     if (!policies[at]) return stop(`${host(listing.service.endpoint)}, which sells this, didn't answer. Nothing was spent.`, true);
     client = clients[at].client;
     // A test service, with pretend sats (BitUnlock's sandbox): tried only on a local copy of BitLogin. Its policy
@@ -511,9 +519,8 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
     // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
-    const { rows: theirs, heard } = await client.bought();
+    const { rows: theirs, heard, closed: gone } = await client.bought(listing.coordinate);
     void hear(worker, mine, heard);
-    const gone = lib.closedFor(heard, listing.coordinate);
     if (gone) return sayClosed(gone, !!begunHere?.paid?.length);
     const already = lookedAtService ? null : theirs.find((row) => row.status === "active" && lib.receiptGood(row.receipt, { buyer: pubkey, listing: listing.coordinate, now: Date.now() / 1000 }));
     if (already) {
@@ -557,20 +564,16 @@ export async function openShop({ worker, pubkey, resize, request, me, done, open
       // out. A seller sees each order that was ever quoted, so no second one is made. Nothing was paid on it: an order
       // is kept with the account before that. Where it can't go on, there is a new one.
       plan ??= before && !listing.stopped ? await client.goOn(listing, before.order) : null;
-      // Stopped by its seller: only what has money in it goes on.
+      // Stopped by its seller: only what has money in it goes on. (A payment that may be on its way stopped it above.)
       if (listing.stopped && plan?.legs.every((leg) => leg.status !== "settled")) plan = null;
     } catch (err) {
       if (err?.code !== "withdrawn") throw err;
       // It can't be finished. Said plainly, with what went: nothing here pretends otherwise. An order that money went
-      // into, or may have, is kept: only where the wallet knows that nothing was sent is it let go.
+      // into is kept. One whose payment may still be on its way never comes here: `resume` stops before that.
       const went = Math.max(known.paid.reduce((sum, part) => sum + part.sats, 0), err.about.arrived ?? 0);
       if (went > 0) {
         moneyWent(open?.order ?? begunOrder, went);
         return stop(lib.paidAndOver(err, went, open?.order ?? "", sats));
-      }
-      if (known.open.length > 0) {
-        moneyWent(open.order, known.open.reduce((sum, { part }) => sum + part.sats, 0), true);
-        return stop(`${err.message} A payment for it may still be on its way. If it arrives it counts, so don't pay again. The purchase is kept under Purchases: look there in a few minutes.`);
       }
       if (open) await worker.pay.dropOrder(open.order).catch(() => null);
       if (err.about.byService) return stop(`${open?.title || listing.title}: ${err.message} If you paid part of it somewhere else, ask the seller.`);
@@ -968,7 +971,7 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
     again.onclick = async () => {
       again.disabled = true;
       again.textContent = "Looking.";
-      const words = await lookAgain(listing);
+      const words = await lookAgain(order);
       // Changed, the list is drawn anew. Else it is said here.
       again.textContent = words;
       setTimeout(() => ((again.disabled = false), (again.textContent = "Look again")), 4000);
@@ -997,12 +1000,12 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
             : "Kept with your account. The selling service didn't answer just now, so whether any was taken back isn't known.";
       const shut = mine.heard.filter((one) => one.closed);
       // One whose receipt isn't here is listed too: it never goes from Purchases without a word.
-      const alone = shut.filter((one) => !mine.receipts.some((item) => item.receipt.listing === one.listing));
+      const alone = shut.filter((one) => !mine.receipts.some((item) => item.receipt.order === one.order));
       $("library-empty").hidden = mine.receipts.length + alone.length > 0;
       $("library-list").replaceChildren(
         ...alone.map((one) => closedRow(one, one.title || one.listing.slice(71), "")),
         ...mine.receipts.map(({ receipt, title, via }) => {
-          const closed = shut.find((one) => one.listing === receipt.listing);
+          const closed = shut.find((one) => one.order === receipt.order);
           if (closed) return closedRow(closed, title || closed.title || receipt.listing.slice(71), `${via ? `Bought at ${host(via)}, ` : "Bought "}${day(receipt.issuedAt)}`);
           const row = document.createElement("li");
           const what = document.createElement("span");
@@ -1100,13 +1103,13 @@ export async function openLibrary({ worker, pubkey, resize, me, done, active, pa
     };
     const draw = () => drawList({ ...mine, said }, status, asked, false);
     // By a press only: asked once, and what the service says now is kept and shown.
-    lookAgain = async (listing) => {
+    lookAgain = async (order) => {
       const answers = (await Promise.all(servicesKnown().map((service) => lib.createUnlockClient(service, keys).bought().catch(() => null)))).filter(Boolean);
-      const now = answers.flatMap((one) => one.heard).filter((one) => one.listing === listing);
+      const now = answers.flatMap((one) => one.heard).filter((one) => one.order === order);
       if (!now.length) return "No answer just now. Nothing was changed.";
       if (now.some((one) => one.closed)) return "It's still closed.";
       await hear(worker, mine, now);
-      const back = answers.flatMap((one) => one.rows).filter(({ receipt }) => receipt.listing === listing && !mine.receipts.some((item) => item.receipt.event.id === receipt.event.id));
+      const back = answers.flatMap((one) => one.rows).filter(({ receipt }) => receipt.order === order && !mine.receipts.some((item) => item.receipt.event.id === receipt.event.id));
       if (back.length) await worker.pay.keep(back.map(({ receipt }) => ({ event: receipt.event, title: "", via: "" }))).catch(() => null);
       mine = await asKept(mine);
       said.push(...now);
