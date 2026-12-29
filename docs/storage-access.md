@@ -121,6 +121,9 @@ window.
   carried over, as above. If both have one, they are two identities. The unpartitioned one is kept as the guest from
   then on, and the world's guest is kept apart, named, so nothing is deleted. Merging them is not possible without the
   person: that is a later question, only if it happens.
+- **The same guest on both sides is left as it is** (2026-12-29): nothing is written, and nothing is let go. In a browser
+  that doesn't split storage by site, the world's store and BitLogin's own are one, and what is let go from one is gone
+  from both.
 - **Nothing is ever copied the other way** (from BitLogin's own store into a world's store).
 
 ## SA7. When the grant is taken away

@@ -316,6 +316,26 @@ export async function keepGuestApart(store: GuestStore, familyInput: string, phr
 }
 
 /**
+ * What BitLogin's own storage does with the guest a world's store kept (docs/storage-access.md SA6): keeps it as the
+ * family's where there is none ("kept"), or apart where there is another ("apart"). "same" where it is the one kept
+ * here already: nothing is written, and the world's store must not let it go, since in a browser that doesn't split
+ * storage by site the two stores are one. Null where it could not be kept.
+ */
+export async function takeLiftedGuest(store: GuestStore, family: string, phrase: string, locks: GuestLocks | null = browserLocks()): Promise<"kept" | "apart" | "same" | null> {
+  if (!isValidRecoveryPhrase(phrase)) return null;
+  const theirs = await fromPhrase(phrase);
+  const name = getPublicKeyHex(theirs);
+  wipe(theirs);
+  if (!(await loadGuest(store, family)) && (await keepCarriedGuest(store, family, phrase, locks).catch(() => null)) === name) return "kept";
+  const mine = await loadGuest(store, family);
+  if (!mine) return null;
+  const same = getPublicKeyHex(mine.key) === name;
+  wipe(mine.key);
+  if (same) return "same";
+  return (await keepGuestApart(store, family, phrase).catch(() => null)) === name ? "apart" : null;
+}
+
+/**
  * BitLogin's own sign-in window, opened by a world whose visitor is its family's guest (2026-12-10, a headset in
  * BitBrowser): a one-time key of the window's own, kept ten minutes, for the world's BitLogin frame to seal the guest's
  * phrase to (guestSeal). The window's storage is not the frame's, so this is how the guest reaches the sign-up there.

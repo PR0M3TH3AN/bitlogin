@@ -120,7 +120,7 @@ import { keepEcashTrial, noteEcashLists, loadEcash, peekEcash, rollEcash, sameAc
 import { ecashSeed } from "./ecashSeed.js";
 import { drawLane, forwardLane, repinKeyset, reserveOutputs, seedBlinded, seedLane, seedShared, seedUnblind, trialOutput, workerLock } from "./ecashLanes.js";
 import { deleteSignerGrant, grantedAt, grantFromCarry, grantKey, grantSite, grantSitesKept, grantsToKeep, grantToCarry, keptUntil, loadSignerGrant, ownGrantFor, saveSignerGrant } from "./signerGrant.js";
-import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepGuestApart, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeWindowGuestKey } from "./guestRecord.js";
+import { forgetGuest, forgetPairedPhrase, keepCarriedGuest, keepCarryKey, keepPairedPhrase, keepWindowGuestKey, loadGuest, loadPairedPhrase, makeGuest, takeCarryKey, takeCarrySeal, takeLiftedGuest, takeWindowGuestKey } from "./guestRecord.js";
 import { CARRY_FROM, CARRY_FROM_FAMILY, CARRY_TO, CARRY_TO_FAMILY, readCarried, type CarryRefusal } from "../embedded/carry.js";
 import { phonePairing, startHeadsetPairing, type HeadsetPairing, type PhonePairing } from "./pairing.js";
 import { PAIRING_PAUSED, pairingPaused, type PairOffer } from "../embedded/pair.js";
@@ -2474,21 +2474,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           wipe(g.everydayPrivateKey);
         }
       }
-      let guest: "kept" | "apart" | "same" | null = null;
-      if (typeof opened.guest === "string" && family && knownFamily(family)) {
-        let mine = await loadGuest(store, family);
-        if (!mine) {
-          guest = await keepCarriedGuest(store, family, opened.guest).then(() => "kept" as const).catch(() => null);
-          // Another frame may have kept one in the same moment.
-          if (!guest) mine = await loadGuest(store, family);
-        }
-        if (mine) {
-          // Two guests for one family are two identities: the one here stays the guest, the other is kept apart.
-          const same = (await keepGuestApart(store, family, opened.guest).catch(() => null)) === getPublicKeyHex(mine.key);
-          guest = same ? "same" : "apart";
-          wipe(mine.key);
-        }
-      }
+      const guest = typeof opened.guest === "string" && family && knownFamily(family) ? await takeLiftedGuest(store, family, opened.guest).catch(() => null) : null;
       return { kept, guest };
     }
     // The panel's own sign-in, carried at the press of "Stay signed in across worlds" (SA6): the panel's worker, on its

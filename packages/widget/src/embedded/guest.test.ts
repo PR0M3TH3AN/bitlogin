@@ -10,7 +10,7 @@ import { deriveEverydayPrivateKey } from "@bitlogin/core/account";
 import { recoveryPhraseToSeed } from "@bitlogin/core/crypto";
 import { readSignerRequest, prepareForGuest, passAllowed } from "./policy.js";
 import { buildRoomPass } from "./profile.js";
-import { forgetGuest, guestSiblings, keepCarriedGuest, loadGuest, makeGuest, type GuestLocks } from "../worker/guestRecord.js";
+import { forgetGuest, guestSiblings, keepCarriedGuest, loadGuest, makeGuest, takeLiftedGuest, type GuestLocks } from "../worker/guestRecord.js";
 
 const FAMILY = "https://*.bitblocks.network";
 const SITE = "https://portal.bitblocks.network";
@@ -292,6 +292,29 @@ describe("a guest account", () => {
     };
     await expect(makeGuest(full, FAMILY, standInLocks())).rejects.toThrow("full");
     expect(sets).toBe(1);
+  });
+
+  it("lifted from a world's store: kept where there is none, apart where there is another, and left alone where it is the same", async () => {
+    const world = await makeGuest(new TestStore(), FAMILY, null);
+    const own = new TestStore();
+    expect(await takeLiftedGuest(own, FAMILY, world.phrase, null)).toBe("kept");
+    expect(nameOf(await loadGuest(own, FAMILY))).toBe(nameOf(world));
+    // The two stores are one here, or it was lifted before: nothing is written.
+    const before = new Map(own.values);
+    expect(await takeLiftedGuest(own, FAMILY, world.phrase, null)).toBe("same");
+    expect(own.values).toEqual(before);
+    // Another is kept here: it stays the guest, and the world's is kept beside it.
+    const other = new TestStore();
+    const mine = nameOf(await makeGuest(other, FAMILY, null));
+    const count = other.values.size;
+    expect(await takeLiftedGuest(other, FAMILY, world.phrase, null)).toBe("apart");
+    expect(nameOf(await loadGuest(other, FAMILY))).toBe(mine);
+    expect(other.values.size).toBe(count + 1);
+    // Not a guest's phrase, or a store that takes nothing: not kept, and said so, so that it isn't let go elsewhere.
+    expect(await takeLiftedGuest(other, FAMILY, "not a phrase", null)).toBeNull();
+    other.set = async () => Promise.reject(new Error("full"));
+    const third = await makeGuest(new TestStore(), FAMILY, null);
+    expect(await takeLiftedGuest(other, FAMILY, third.phrase, null)).toBeNull();
   });
 
   it("a room pass: for a world or a guest, and for an application only where its approved set signs the pass's kind", () => {
