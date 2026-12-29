@@ -504,7 +504,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       const sealed = await theirs.liftSeal({ site, ...(family ? { family } : {}), to: wants.to, grant: wants.grant, familyGrant: wants.familyGrant, guest: wants.guest });
       if (!sealed) return;
       const opened = await own.liftOpen({ site, ...(family ? { family } : {}), sealed });
-      await theirs.liftDone({ site, ...(family ? { family } : {}), kept: opened.kept, guest: opened.guest !== null });
+      await theirs.liftDone({ site, ...(family ? { family } : {}), kept: opened.kept, guest: opened.guest === "kept" || opened.guest === "apart" });
     } catch {
       /* what the world's store kept stays there: nothing is lost */
     } finally {

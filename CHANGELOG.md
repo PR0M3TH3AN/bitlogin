@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · A first visit makes one guest
+
+- A first visit now makes one guest, however many frames of the page ask for it at once. Nothing changes for a site: this
+  is in BitLogin's signer frame, not in the client.
+
 ## Unreleased · The buying window says more exactly how it stands
 
 - A purchase that is part paid at an earlier price keeps that price, and shows what is paid and what is left. The rest is
