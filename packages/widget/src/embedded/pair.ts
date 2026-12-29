@@ -280,8 +280,18 @@ export function readQrAnswer(event: unknown, plain: string, secret: string, nowS
   };
 }
 
-/** What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it. */
+/** The headsets BitBrowser names at the end of its own name, as "(Quest 3S)". */
+const BITBROWSER_ON = ["Quest 3S", "Quest 3", "Quest Pro", "Quest 2"] as const;
+
+/**
+ * What a headset is called on the phone, from its browser's own name for itself. Nothing more is read from it, and every
+ * word shown is one of ours. BitBrowser comes first: it keeps Wolvic's name beside its own, and may name the headset.
+ */
 export function deviceLabel(userAgent: string): string {
+  if (/\bBitBrowser\//u.test(userAgent)) {
+    const headset = BITBROWSER_ON.find((name) => userAgent.includes(`(${name})`));
+    return headset ? `BitBrowser on ${headset}` : "BitBrowser";
+  }
   if (/OculusBrowser|Quest/u.test(userAgent)) return "Meta Quest Browser";
   if (/PicoBrowser|Pico/u.test(userAgent)) return "Pico Browser";
   if (/Wolvic/u.test(userAgent)) return "Wolvic";

@@ -93,6 +93,20 @@ describe("a pairing code", () => {
     expect(readOffer(offer({ tags: [["nswp:pair", TAG], ["nswp:origin", SITE], ["expiration", String(now + 3600)]] }), now)).toBeNull();
   });
 
+  it("names BitBrowser, with the headset where it says which", () => {
+    const bitBrowser = (end: string) => `Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Mobile VR BitBrowser/1.5-2026-12-28-files Wolvic/1.5-2026-12-28-files${end}`;
+    expect(deviceLabel(bitBrowser(""))).toBe("BitBrowser");
+    for (const headset of ["Quest 3S", "Quest 3", "Quest Pro", "Quest 2"]) expect(deviceLabel(bitBrowser(` (${headset})`))).toBe(`BitBrowser on ${headset}`);
+    // A headset it doesn't know, or anything else written there, is not shown.
+    for (const other of ["Quest 9", "Quest 3S; your bank", "Pico 4"]) expect(deviceLabel(bitBrowser(` (${other})`))).toBe("BitBrowser");
+    // The desktop site names no headset; nor does BitBrowser on a computer.
+    expect(deviceLabel("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 BitBrowser/1.5-2026-12-28-files Wolvic/1.5-2026-12-28-files")).toBe("BitBrowser");
+    expect(deviceLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/162.0.0.0 Safari/537.36 BitBrowser/2.0-2027-03-01")).toBe("BitBrowser");
+    // The Quest's own browser and a plain Wolvic keep their names.
+    expect(deviceLabel("Mozilla/5.0 (Linux; Android 10; Quest 3S) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/36.0.0 Chrome/132.0 VR Safari/537.36")).toBe("Meta Quest Browser");
+    expect(deviceLabel("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Mobile VR Wolvic/1.8")).toBe("Wolvic");
+  });
+
   it("names the headset's browser, and offers three numbers, the right one among them", () => {
     expect(deviceLabel("Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/35.1 Chrome/126 VR Safari/537.36")).toBe("Meta Quest Browser");
     expect(deviceLabel("Mozilla/5.0 (Windows NT 10.0) Chrome/126 Safari/537.36")).toBe("a browser");
