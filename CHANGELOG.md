@@ -6,6 +6,11 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The phone calls BitBrowser by its name
+
+- When a headset signs in from a phone, the phone's question names BitBrowser, and the headset where BitBrowser says which:
+  "BitBrowser on Quest 3S". It said "Wolvic" before. Other browsers keep their names.
+
 ## Unreleased · Purchases that can't be opened any more
 
 - A purchase its selling service says can't be opened any more isn't said to be held, isn't handed to a site or a world,

@@ -124,6 +124,10 @@ window.
 - **The same guest on both sides is left as it is** (2026-12-29): nothing is written, and nothing is let go. In a browser
   that doesn't split storage by site, the world's store and BitLogin's own are one, and what is let go from one is gone
   from both.
+- **A frame that couldn't start on BitLogin's own store** (its worker gave no answer within eight seconds, above) goes on
+  in the world's store, and may make a guest there. That one never takes the place of the guest that is kept. It is set
+  apart, as above, the first time a grant arrives at that world; where one has arrived already, it stays in that world's
+  store, unused.
 - **Nothing is ever copied the other way** (from BitLogin's own store into a world's store).
 
 ## SA7. When the grant is taken away

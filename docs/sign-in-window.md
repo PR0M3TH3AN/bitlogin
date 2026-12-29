@@ -1602,14 +1602,16 @@ connection and can spend within the budget the wallet enforces.
 **Asked:** NSWP `docs/backlog/bitlogin-window-in-vr-where-windows-work.md` (the owner, 2026-12-10: "Yes, build it
 now"). Where a headset's browser shows windows in VR (BitBrowser: `nswp.can("windows")`), a world's Sign in opens
 BitLogin's ordinary window, the one a desk gets, in place of the phone page. BitBrowser shows it as a panel over the
-world, about 0.6 m wide at 1.2 m and laid out at 480 by 760 (BitBrowser's `docs/trusted-panel.md`). The kit chooses
-which way to offer; this is BitLogin's half: the window works there.
+world. **Since BitBrowser's build 2026-12-28-files** the panel is laid out at 1104 by 676, with "Close" and the page's
+true address in the browser's own bar above it; before that it was 480 by 760. The kit chooses which way to offer; this
+is BitLogin's half: the window works there.
 
 **What is built.** In a headset's browser (`inHeadsetBrowser`, `embedded/headset.ts`: Wolvic, BitBrowser in a headset, the Quest's
 own browser, Pico's, by the browser's own word for itself, which changes only layout and where sign-in opens):
 - **Approval layout.** The client requests 1140 by 760 for a headset popup. At 740 CSS pixels or more,
   a headset or embedded panel shows the origin and account beside the summary, with the decision below.
-  The host controls the actual size. BitBrowser’s 480 by 760 panel still gets the stacked layout.
+  The host controls the actual size. BitBrowser's panel, at 1104 by 676, gets the two beside each other; an older
+  BitBrowser's, at 480 by 760, gets the stacked layout.
 - **Larger.** The page's type is a fifth larger (`html.headset`), and the widget's too (`data-headset`, a `zoom` of
   1.2). Every target is at least 44 px whatever the pointer reports, since a laser pointer may count as a fine one.
 - **The password first.** The widget is given `start="sign-in"`: where nobody is signed in and no account is kept
@@ -1626,7 +1628,8 @@ own browser, Pico's, by the browser's own word for itself, which changes only la
 that can't show a window in VR.
 
 **Tried:** `e2e/headsetWindow.e2e.test.ts`, a browser saying it is BitBrowser at 480 by 760, with the platform
-answering no passkey, then yes. **Not yet tried:** BitBrowser itself on a Quest (its windows build is under way).
+answering no passkey, then yes. **Not yet tried on a Quest:** whether the panel goes by itself after a yes, and whether
+the world hears "not now" when "Close" in the bar is pressed.
 
 ---
 

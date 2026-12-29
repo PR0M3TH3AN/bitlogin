@@ -49,6 +49,8 @@ phrase like any account, and nothing else: no login name, no password, no passke
   being forgotten, wait their turn too. A guest that is kept is taken up with no turn, and is never written over. Where
   a browser has no locks, or a turn doesn't come within five seconds, the record is read right before it is written and
   again shortly after, and the frame goes on with the one that is kept.
+- **What a guest's bag and saves are.** Each is one record, written whole. So one put together while a page had one guest
+  and signed after it went on with another takes the place of what the second had there, also where that was fuller.
 
 ## G3. Served with no press
 
