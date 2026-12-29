@@ -2476,9 +2476,13 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
       }
       let guest: "kept" | "apart" | "same" | null = null;
       if (typeof opened.guest === "string" && family && knownFamily(family)) {
-        const mine = await loadGuest(store, family);
-        if (!mine) guest = (await keepCarriedGuest(store, family, opened.guest).then(() => "kept" as const).catch(() => null));
-        else {
+        let mine = await loadGuest(store, family);
+        if (!mine) {
+          guest = await keepCarriedGuest(store, family, opened.guest).then(() => "kept" as const).catch(() => null);
+          // Another frame may have kept one in the same moment.
+          if (!guest) mine = await loadGuest(store, family);
+        }
+        if (mine) {
           // Two guests for one family are two identities: the one here stays the guest, the other is kept apart.
           const same = (await keepGuestApart(store, family, opened.guest).catch(() => null)) === getPublicKeyHex(mine.key);
           guest = same ? "same" : "apart";

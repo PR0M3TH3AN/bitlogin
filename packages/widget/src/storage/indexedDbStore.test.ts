@@ -195,6 +195,13 @@ describe("IndexedDbKeyValueStore's connection", () => {
     expect(told).toBe(3);
   });
 
+  it("the device key: one, however many ask for it in the same moment, each with a store of its own", async () => {
+    const stores = [1, 2, 3].map(() => new IndexedDbKeyValueStore());
+    const keys = await Promise.all(stores.map((store) => store.getOrCreateDeviceKey("bitlogin:signer-grant-device-key:v1")));
+    expect(new Set(keys).size).toBe(1);
+    expect(await new IndexedDbKeyValueStore().getOrCreateDeviceKey("bitlogin:signer-grant-device-key:v1")).toBe(keys[0]);
+  });
+
   it("the device key: made once, kept across a reopened connection", async () => {
     const store = new IndexedDbKeyValueStore();
     const key = await store.getOrCreateDeviceKey("bitlogin:session-device-key:v1");

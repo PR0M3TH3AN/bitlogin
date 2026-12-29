@@ -44,6 +44,12 @@ phrase like any account, and nothing else: no login name, no password, no passke
   top site (a shell and the worlds inside it). A world opened by its own address on the other domain has another store
   (storage-access.md SA1); the shell switch to `login.bitportal.network` closes that for `bitportal.network`'s worlds.
 
+- **One at a time** (2026-12-29). A page and the frames in it may all ask in the same moment. Looking for a guest and
+  keeping one is one turn (`navigator.locks`), shared by families that are one place; a guest carried here, and one
+  being forgotten, wait their turn too. A guest that is kept is taken up with no turn, and is never written over. Where
+  a browser has no locks, or a turn doesn't come within five seconds, the record is read right before it is written and
+  again shortly after, and the frame goes on with the one that is kept.
+
 ## G3. Served with no press
 
 - A client asks for it as it asks for its family: `createBitLoginClient({ family, guest: true })`, or a world's
