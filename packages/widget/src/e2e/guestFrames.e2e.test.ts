@@ -107,7 +107,7 @@ describe.skipIf(!playwright)("a guest and the frames of one page", () => {
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const probe = await playwright!.chromium.launchServer();
-    off = readFileSync(`/proc/${probe.process().pid}/cmdline`, "utf8").split("\0").find((a) => a.startsWith("--disable-features=")) ?? "";
+    off = readFileSync(`/proc/${probe.process().pid}/cmdline`, "utf8").split(/[\0 ]/u).find((a) => a.startsWith("--disable-features=")) ?? "";
     await probe.close();
     if (!off.includes("ThirdPartyStoragePartitioning")) throw new Error(`Playwright's switches changed: ${off}`);
   }, 60_000);
