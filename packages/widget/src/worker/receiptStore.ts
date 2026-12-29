@@ -16,6 +16,8 @@ import type { NostrSigner } from "@bitlogin/core/account";
 import { countAcknowledgements, verifyNostrEvent, type NostrEvent, type NostrFilter, type RelayPublishOutcome } from "@bitlogin/core/nostr";
 import type { KeyValueStore } from "@bitlogin/core/storage";
 import { cleanOrigin } from "../embedded/policy.js";
+import type { HeardPurchase } from "../pay/closed.js";
+import { hearClosed, joinClosed, peekClosed } from "./closedStore.js";
 
 export interface ReceiptRelays {
   queryQuorum(filter: NostrFilter, timeoutMs?: number): Promise<{ outcomes: { events: NostrEvent[] }[]; respondedCount: number }>;
@@ -43,6 +45,8 @@ export interface ReceiptsState {
   offline: boolean;
   /** Something here is not on any relay yet. It is sent again when the list is next opened. */
   unsaved: boolean;
+  /** What was last heard of purchases that were closed (closedStore.ts), the newest first. Only where there are any. */
+  heard?: HeardPurchase[];
 }
 
 interface Entry extends KeptReceipt {
@@ -103,10 +107,11 @@ async function writeLocal(store: KeyValueStore, signer: NostrSigner, entries: Ma
   await store.set(LOCAL + me, seal({ ids: [...entries.keys()] }));
 }
 
-const state = (entries: Map<string, Entry>, offline: boolean): ReceiptsState => ({
+const state = (entries: Map<string, Entry>, offline: boolean, heard: HeardPurchase[]): ReceiptsState => ({
   receipts: [...entries.values()].map(({ event, title, via }) => ({ event, title, via })).sort((a, b) => b.event.created_at - a.event.created_at),
   offline,
-  unsaved: [...entries.values()].some((entry) => !entry.saved)
+  unsaved: [...entries.values()].some((entry) => !entry.saved),
+  ...(heard.length ? { heard } : {})
 });
 
 type Deps = { signer: NostrSigner; store: KeyValueStore; relays: ReceiptRelays; now?: number };
@@ -129,7 +134,7 @@ async function flush(deps: Deps, entries: Map<string, Entry>): Promise<void> {
 
 /** The browser's own copy, and nothing asked of relays: to show at once, marked as being checked. It writes nothing. */
 export async function peekReceipts(deps: { signer: NostrSigner; store: KeyValueStore }): Promise<ReceiptsState> {
-  return state(await readLocal(deps.store, deps.signer), true);
+  return state(await readLocal(deps.store, deps.signer), true, await peekClosed(deps));
 }
 
 /** Open the list: what relays hold, joined with what this browser holds. Never "none" because relays were silent. */
@@ -138,7 +143,7 @@ export async function loadReceipts(deps: Deps): Promise<ReceiptsState> {
   const me = signer.getPublicKey();
   const local = await readLocal(store, signer);
   const found = await relays.queryQuorum({ kinds: [RECEIPT_RECORD_KIND], authors: [me], limit: 500 }, 6000).catch(() => null);
-  if (!found || found.respondedCount === 0) return state(local, true);
+  if (!found || found.respondedCount === 0) return state(local, true, await peekClosed(deps));
   const onRelays = new Set<string>();
   const changed: string[] = [];
   for (const record of found.outcomes.flatMap((o) => o.events)) {
@@ -165,18 +170,19 @@ export async function loadReceipts(deps: Deps): Promise<ReceiptsState> {
   }
   await writeLocal(store, signer, local, changed);
   await flush(deps, local);
-  return state(local, false);
+  return state(local, false, await joinClosed(deps, found.outcomes.flatMap((o) => o.events)));
 }
 
 /**
  * Keep receipts: in this browser first, then on relays. One already kept is left as it is, but for a name it had none
- * of: something bought elsewhere is found with no name, and its listing's is learned afterwards.
+ * of: something bought elsewhere is found with no name, and its listing's is learned afterwards. `said`: what a service
+ * just said of purchases that are closed, or no longer are. It may come with no receipt.
  */
-export async function keepReceipts(deps: Deps, input: unknown): Promise<ReceiptsState> {
+export async function keepReceipts(deps: Deps, input: unknown, said?: unknown): Promise<ReceiptsState> {
   const { signer, store } = deps;
   const me = signer.getPublicKey();
   const offered = Array.isArray(input) ? input.slice(0, RECEIPTS_MOST).map((item) => cleanKept(item, me)) : [];
-  if (offered.length === 0 || offered.some((kept) => !kept)) throw new Error("That is not a receipt of this account's.");
+  if ((offered.length === 0 && !Array.isArray(said)) || offered.some((kept) => !kept)) throw new Error("That is not a receipt of this account's.");
   const local = await readLocal(store, signer);
   const changed: string[] = [];
   for (const kept of offered as KeptReceipt[]) {
@@ -192,7 +198,9 @@ export async function keepReceipts(deps: Deps, input: unknown): Promise<Receipts
     changed.push(kept.event.id);
   }
   // Written here before a relay is asked: a receipt just paid for is never only in memory.
-  await writeLocal(store, signer, local, changed);
-  await flush(deps, local).catch(() => {});
-  return state(local, false);
+  if (offered.length) {
+    await writeLocal(store, signer, local, changed);
+    await flush(deps, local).catch(() => {});
+  }
+  return state(local, false, Array.isArray(said) ? await hearClosed(deps, said) : await peekClosed(deps));
 }

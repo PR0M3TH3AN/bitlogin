@@ -31,6 +31,7 @@ import type { BegunChange, EcashBegun } from "./worker/ecashBegun.js";
 import type { EcashFunding, FundingChange } from "./worker/ecashFunding.js";
 import type { PairOffer } from "./embedded/pair.js";
 import type { DriveSave, DriveState, RankedServer } from "./worker/driveStore.js";
+import type { HeardPurchase } from "./pay/closed.js";
 import type { KeptReceipt, ReceiptsState } from "./worker/receiptStore.js";
 import type { PaidPart, TriedPart } from "./pay/paidPart.js";
 import type { OpenOrder, PaySettings } from "./worker/paySettings.js";
@@ -254,7 +255,8 @@ export interface HeadlessSigner {
     receipts(): Promise<ReceiptsState>;
     /** The browser's own copy of the receipts, asking no relay: to show at once, marked as being checked. */
     receiptsPeek(): Promise<ReceiptsState>;
-    keep(receipts: KeptReceipt[]): Promise<ReceiptsState>;
+    /** `heard`: what a selling service just said of purchases that are closed, or no longer are. */
+    keep(receipts: KeptReceipt[], heard?: HeardPurchase[]): Promise<ReceiptsState>;
     /** The most a site may ask for at once with no receipt, in sats (0: no limit), kept with the account. */
     settings(): Promise<PaySettings>;
     setLimit(limitSats: number): Promise<PaySettings>;
@@ -781,9 +783,9 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
         await requirePubkey();
         return client.receiptsPeek();
       },
-      async keep(receipts) {
+      async keep(receipts, heard) {
         await requirePubkey();
-        return client.receiptsKeep(receipts);
+        return client.receiptsKeep(receipts, heard);
       },
       async settings() {
         await requirePubkey();

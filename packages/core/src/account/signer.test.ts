@@ -4,6 +4,23 @@ import { getConversationKey, nip44Decrypt, nip44Encrypt } from "../crypto/nip44.
 import { NostrSigner } from "./signer.js";
 import { verifyNostrEvent } from "../nostr/event.js";
 
+describe("a name only the account can work out", () => {
+  it("is the same for the same account, and another for any other account, text or label", () => {
+    const key = generatePrivateKey();
+    const name = new NostrSigner(key).secretName("a/v1", "order_1");
+    expect(name).toMatch(/^[0-9a-f]{64}$/u);
+    expect(new NostrSigner(new Uint8Array(key)).secretName("a/v1", "order_1")).toBe(name);
+    const others = [new NostrSigner(key).secretName("a/v1", "order_2"), new NostrSigner(key).secretName("b/v1", "order_1"), new NostrSigner(generatePrivateKey()).secretName("a/v1", "order_1")];
+    expect(new Set([name, ...others]).size).toBe(4);
+  });
+
+  it("isn't made once the signer is destroyed", () => {
+    const signer = new NostrSigner(generatePrivateKey());
+    signer.destroy();
+    expect(() => signer.secretName("a/v1", "x")).toThrow("destroyed");
+  });
+});
+
 describe("NIP-44 v2 conversation key + encrypt/decrypt round trip", () => {
   it("derives the same conversation key from both directions (ECDH symmetry)", () => {
     const alice = generatePrivateKey();

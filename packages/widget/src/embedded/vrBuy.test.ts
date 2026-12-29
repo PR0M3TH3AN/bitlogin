@@ -14,6 +14,7 @@ import { startMockMint, type MockMint } from "../ecash/mockMint.js";
 import { startMockUnlock, type MockUnlock } from "../pay/mockUnlock.js";
 import { readReceipt, receiptGood, type UnlockService } from "../pay/listing.js";
 import type { PaidPart, TriedPart } from "../pay/paidPart.js";
+import type { HeardPurchase } from "../pay/closed.js";
 import { SIGNER_ONLY_ACTIONS, VR_ACTIONS, VR_BUY_ACTIONS, VR_POST_ACTIONS, vrNarrow } from "../worker/handoff.js";
 import type { HeadlessSigner } from "../headless.js";
 import type { SignerReply } from "./policy.js";
@@ -82,6 +83,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     const listed = new Map<string, NostrEvent>();
     const kept: { event: NostrEvent; title: string; via: string }[] = [];
     const orders: { listing: string; order: string; key: string; service: string; title: string; via: string; client: string; paid?: PaidPart[]; tried?: TriedPart[] }[] = [];
+    const heard: HeardPurchase[] = [];
     const notices: number[] = [];
     const shownNotices: string[] = [];
     const said: Record<string, any>[] = [];
@@ -112,7 +114,7 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
         },
         listing: async (coordinate: string) => ({ event: listed.get(coordinate) ?? null, answered: true }),
         profile: async () => ({ name: "A seller", address: "", answered: true }),
-        receipts: async () => ({ receipts: [...kept], offline: false, unsaved: false }),
+        receipts: async () => ({ receipts: [...kept], ...(heard.length ? { heard: [...heard] } : {}), offline: false, unsaved: false }),
         keep: async (more: typeof kept) => (kept.push(...more), { receipts: [...kept], offline: false, unsaved: false }),
         settings: async () => {
           if (o.unread) throw new Error("no answer");
@@ -160,7 +162,8 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
       listed.set(made.coordinate, made.event);
       return made.coordinate;
     };
-    return { ask, sell, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
+    const show = (made: { coordinate: string; event: NostrEvent }) => void listed.set(made.coordinate, made.event);
+    return { ask, sell, show, heard, kept, orders, notices, shownNotices, taken, me, store, signer, handler };
   };
 
   it("buys only at the press on its own confirm: the price as BitLogin read it, the order written first, the receipt kept, the phone told", async () => {
@@ -360,6 +363,73 @@ describe("buying in VR, and the wallet's careful asks drawn there", () => {
     expect(said[0]).toMatchObject({ t: "refused", words: "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page." });
     expect(said[0]).toEqual(said[1]);
     expect(mint.paid.length).toBe(before);
+  }, 60_000);
+
+  it("never tells a world of a purchase that can't be opened any more, and sells it nothing new", async () => {
+    const f = await frame(3000);
+    const listing = f.sell(`shut-${Date.now()}`, 600);
+    const confirm = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    expect(await f.ask({ t: "confirmed", confirm: confirm.confirm, yes: true })).toMatchObject({ t: "bought" });
+    const order = [...unlock.orders.values()].find((one) => one.productCoordinate === listing)!.orderId;
+    unlock.closed.set(order, { by: "seller", at: 1_790_000_000 });
+    const [paid, orders] = [mint.paid.length, unlock.orders.size];
+    // Its receipt is held here and it was last heard to be closed; then nothing is held here, and the service says it.
+    const shut = "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page.";
+    f.taken.length = 0;
+    f.heard.push({ order, listing, title: "", closed: { order, by: "seller", at: 1_790_000_000, reason: "", askUs: "" }, heard: 1_790_000_000 });
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: shut });
+    f.kept.length = 0;
+    f.heard.length = 0;
+    expect(await f.ask({ t: "buy", listing })).toMatchObject({ t: "refused", words: shut });
+    expect(f.taken).toEqual([]);
+    expect([mint.paid.length, unlock.orders.size]).toEqual([paid, orders]);
+  }, 60_000);
+
+  it("says after a payment only how much went and where to look: never who closed it, when or why, nor that they have it", async () => {
+    const f = await frame(3000);
+    const reason = "Sold twice by mistake";
+    const words = "You paid 600 sats toward this, and it can't be finished. Don't pay again. Look under Purchases on BitLogin's own page.";
+    const listing = f.sell(`shut-late-${Date.now()}`, 600);
+    const put = await f.ask({ t: "buy", listing });
+    await pressGuard();
+    const reached = globalThis.fetch;
+    const refusing = (error: object, at = /\/unlock$/u) =>
+      (globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+        at.test(new URL(String(input instanceof Request ? input.url : input)).pathname) ? new Response(JSON.stringify({ error }), { status: 409 }) : reached(input, init)) as typeof fetch);
+    const closed = { by: "bitunlock", at: 1_790_000_000, reason };
+    refusing({ code: "purchase_closed", closed });
+    expect(await f.ask({ t: "confirmed", confirm: put.confirm, yes: true }).finally(() => (globalThis.fetch = reached))).toEqual({ t: "refused", id: expect.any(String), words });
+    // The order stands: a world's question drops nothing with money in it.
+    expect(f.orders).toHaveLength(1);
+    // Asked again, the service refuses that order at once: the same words.
+    refusing({ code: "purchase_closed", closed }, /\/refresh$/u);
+    const paid = mint.paid.length;
+    expect(await f.ask({ t: "buy", listing }).finally(() => (globalThis.fetch = reached))).toEqual({ t: "refused", id: expect.any(String), words });
+    expect(mint.paid.length).toBe(paid);
+    // Paid, and they had it from another order: that is theirs to know.
+    for (const code of ["already_owned", "paid_twice"]) {
+      const g = await frame(3000);
+      const other = g.sell(`had-${code}-${Date.now()}`, 600);
+      const asked = await g.ask({ t: "buy", listing: other });
+      await pressGuard();
+      refusing({ code }, /\/refresh$/u);
+      const told = await g.ask({ t: "confirmed", confirm: asked.confirm, yes: true }).finally(() => (globalThis.fetch = reached));
+      expect(told.words, code).toMatch(/^You paid \d+ sats? toward this, and it can't be finished\. Don't pay again\. Look under Purchases on BitLogin's own page\.$/u);
+    }
+  }, 60_000);
+
+  it("says of a sale its seller stopped that the rest can be paid outside VR, and begins nothing new of it", async () => {
+    const f = await frame(3000);
+    const d = `stopped-${Date.now()}`;
+    const made = unlock.listing({ d, priceSats: 600 });
+    f.show({ ...made, event: unlock.listing({ d, priceSats: 600, seller: made.seller, status: "archived" }).event });
+    const orders = unlock.orders.size;
+    expect(await f.ask({ t: "buy", listing: made.coordinate })).toMatchObject({ t: "refused", words: "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page." });
+    f.orders.push({ listing: made.coordinate, order: "order_a1b2c3d4e5f6", key: "k".repeat(32), service: unlock.url, title: "", via: SITE, client: "", paid: [{ hash: "ab".repeat(32), role: "service", to: "", sats: 6, proof: "" }] });
+    expect(await f.ask({ t: "buy", listing: made.coordinate })).toMatchObject({ t: "refused", words: "You've paid part of this, and it still counts. Its seller has stopped selling it, and you can still finish. To pay the rest, step out of VR and buy it again: you pay only what's left." });
+    expect(unlock.orders.size).toBe(orders);
+    expect(f.orders).toHaveLength(1);
   }, 60_000);
 
   it("holds a world's `pay` to the person's limit, and pays under it only at the press", async () => {

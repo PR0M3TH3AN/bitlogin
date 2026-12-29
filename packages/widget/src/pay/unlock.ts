@@ -14,6 +14,7 @@
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { invoiceSats } from "./lightning.js";
 import { cleanCoordinate, readReceipt, receiptGood, type Listing, type Receipt, type UnlockService } from "./listing.js";
+import { cleanClosed, closedWords, type ClosedPurchase, type HeardPurchase } from "./closed.js";
 import { type PaidPart, samePart, type TriedPart } from "./paidPart.js";
 import { cleanShareLabel, SHARE_PLACE, splitPrice } from "./shares.js";
 
@@ -31,9 +32,29 @@ export class PartPaidError extends Error {
   }
 }
 
+export interface Refusal {
+  /** The purchase it is about can't be opened any more (`closed`). */
+  closed?: ClosedPurchase;
+  /** For `withdrawn`: the service stopped the sale itself, and not the seller. */
+  byService?: true;
+  /** For `withdrawn`: what the service says has arrived on this order, in sats. */
+  arrived?: number;
+  /** For `withdrawn`: the account that answers questions about it, by key. */
+  askUs?: string;
+}
+
+/** What has arrived, as the service lists it: whole sums, each payment counted once. 0 where it lists none. */
+function arrivedOf(paid: unknown): number {
+  const seen = new Map<string, number>();
+  for (const one of Array.isArray(paid) ? (paid.slice(0, 40) as ({ amountSats?: unknown; paymentHash?: unknown } | null)[]) : []) {
+    if (typeof one?.paymentHash === "string" && HEX64.test(one.paymentHash) && typeof one.amountSats === "number" && Number.isSafeInteger(one.amountSats) && one.amountSats > 0) seen.set(one.paymentHash, one.amountSats);
+  }
+  return [...seen.values()].reduce((sum, sats) => sum + sats, 0);
+}
+
 export class PurchaseError extends Error {
   constructor(
-    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear" | "uncounted" | "amount",
+    public readonly code: "service" | "plan" | "expired" | "not-settled" | "delivery" | "receipt" | "sold" | "withdrawn" | "unclear" | "uncounted" | "amount" | "closed",
     message: string,
     /** The service's own word for why it refused, where it gave one. Never shown: it picks the words that are. */
     public readonly serviceCode = "",
@@ -42,7 +63,9 @@ export class PurchaseError extends Error {
     /** For `amount`: the order money lies on, and nothing more is to be paid on now. */
     public readonly order = "",
     /** For `unclear` and `uncounted`: whether anything was paid at all isn't known either. */
-    public readonly unsure = false
+    public readonly unsure = false,
+    /** What else the service said beside its refusal. Every one of these may be missing. */
+    public readonly about: Refusal = {}
   ) {
     super(message);
     this.name = "PurchaseError";
@@ -77,6 +100,8 @@ export interface Plan {
   legs: PlanLeg[];
   /** Part paid, at another price than the listing asks today: what was agreed then stands. The rest is paid only where that is said first. */
   agreed?: true;
+  /** Part paid, and its seller has stopped selling it: the rest may still be paid, and that is said first. */
+  stopped?: true;
   /** Part paid, and it can't be made right now: the rest may be paid, and it opens once it can be made again. */
   paused?: true;
 }
@@ -132,7 +157,7 @@ export function readPlan(input: unknown, want: { listing: string; buyer: string;
   }
   if (legs.reduce((sum, leg) => sum + leg.sats, 0) !== total) return bad();
   const partPaid = countedOf(p.legs) === "some";
-  return { order: p.orderId, totalSats: total, legs, ...(partPaid && total !== want.priceSats ? { agreed: true as const } : {}), ...(partPaid && p.salesPaused === true ? { paused: true as const } : {}) };
+  return { order: p.orderId, totalSats: total, legs, ...(partPaid && total !== want.priceSats ? { agreed: true as const } : {}), ...(partPaid && p.salesPaused === true ? { paused: true as const } : {}), ...(partPaid && p.sellerStopped === true ? { stopped: true as const } : {}) };
 }
 
 /** A test service's session (BitUnlock's sandbox): its id goes with every call, and its token settles a pretend payment. */
@@ -234,6 +259,8 @@ export interface UnlockClient {
   paidUp(coordinate: string, order: string, paid?: readonly PaidPart[]): Promise<{ sats: number; mode: string } | null>;
   /** Every receipt the service holds for this buyer, with what it says of each now. Throws where it can't be asked: never an empty list. */
   receipts(): Promise<{ receipt: Receipt; status: "active" | "expired" | "revoked" }[]>;
+  /** The same, with what the service says of each purchase that can or can't be opened any more: also of one whose receipt it doesn't give. Asked about one `listing`, only of that; `closed` is then given where it can't be bought again either. */
+  bought(listing?: string): Promise<{ rows: { receipt: Receipt; status: "active" | "expired" | "revoked" }[]; heard: HeardPurchase[]; closed: ClosedPurchase | null }>;
 }
 
 /** A name for one attempt to buy: random, and long enough that it is nobody else's. */
@@ -257,6 +284,8 @@ const NOTHING_THERE = ["order_not_found", "order_not_refreshable", "sales_paused
 /** Where the service, or the shop, is paused: the same words as BitUnlock's own checkout. */
 const PAUSED = "This item can't be made right now, so it isn't on sale. Nothing was charged. Please try again later.";
 const PAUSED_BEGUN = "This item can't be made right now, so it isn't on sale. If you already paid, it still counts: don't pay again. Please try again later.";
+/** Its seller has stopped selling it, and there is no order of this buyer's to finish. */
+export const NOT_SOLD = "This isn't for sale any more. Nothing was spent.";
 const RESTING = "Buying is paused right now. Nothing was charged. Try again later.";
 const RESTING_BEGUN = "Buying is paused right now. If you've already paid, it still counts: don't pay again.";
 
@@ -278,8 +307,13 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       if (text.length > 1_000_000) return down();
       const value: unknown = text ? JSON.parse(text) : null;
       if (!response.ok) {
-        const { code, orderId } = (value as { error?: { code?: unknown; orderId?: unknown } } | null)?.error ?? {};
-        throw new PurchaseError("service", "The seller's service refused that. Nothing more was spent.", typeof code === "string" ? code.slice(0, 80) : "", 0, typeof orderId === "string" && ORDER.test(orderId) ? orderId : "");
+        const { code, orderId, closed: said, stoppedBy, paid, askUs } = (value as { error?: Record<string, unknown> } | null)?.error ?? {};
+        // Whatever the refusal is called: a purchase that is closed is said to be, and nothing is offered to be paid.
+        const closed = cleanClosed(said);
+        if (closed) throw new PurchaseError("closed", closedWords(closed), typeof code === "string" ? code.slice(0, 80) : "", 0, closed.order, false, { closed });
+        const arrived = arrivedOf(paid);
+        const about: Refusal = { ...(stoppedBy === "bitunlock" ? { byService: true as const } : {}), ...(arrived ? { arrived } : {}), ...(typeof askUs === "string" && HEX64.test(askUs) ? { askUs } : {}) };
+        throw new PurchaseError("service", "The seller's service refused that. Nothing more was spent.", typeof code === "string" ? code.slice(0, 80) : "", 0, typeof orderId === "string" && ORDER.test(orderId) ? orderId : "", false, about);
       }
       return value;
     } catch (err) {
@@ -292,8 +326,9 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   const want = (listing: Listing) => ({ listing: listing.coordinate, buyer: keys.pubkey, priceSats: listing.priceSats, sandbox: !!session });
   /** Why the service refused, in its own word: it picks what the person is told. */
   const refusedAs = (err: unknown): string => (err instanceof PurchaseError ? err.serviceCode : "");
-  const withdrawn = (): never => {
-    throw new PurchaseError("withdrawn", "This was withdrawn by its seller, and can't be finished.");
+  const withdrawn = (err: unknown): never => {
+    const about = err instanceof PurchaseError ? err.about : {};
+    throw new PurchaseError("withdrawn", about.byService ? "BitUnlock stopped this sale, so this order can't be finished." : "This was withdrawn by its seller, and can't be finished.", "product_revoked", 0, "", false, about);
   };
   /** Paid, but not what was asked: the service won't count it, and won't call it unpaid. The same at every asking. */
   const differs = (order: string): never => {
@@ -305,7 +340,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   };
   /** They have it from another order, and money came in on this one too. */
   const twice = (order: string): never => {
-    throw new PurchaseError("amount", `You paid for this twice. The shop has been told. Don't pay again. Your order number: ${order}`, "paid_twice", 0, order);
+    throw new PurchaseError("amount", `You paid for this twice. It's yours, and it's listed under Purchases. The shop has been told. Don't pay again. To ask about the second payment, give the shop your order number: ${order}`, "paid_twice", 0, order);
   };
   /** They have it from another order, and nothing was paid on this one. */
   const owned = (): never => {
@@ -315,7 +350,8 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   const lookAgain = (order: string, proofs: string[] = []): Promise<unknown> =>
     call(`/v1/orders/${encodeURIComponent(order)}/refresh`, "POST", { idempotencyKey: newKey(), ...(proofs.length ? { preimages: proofs } : {}) }).catch((err) => {
       const why = refusedAs(err);
-      return why === "payment_amount_differs" ? differs(order) : why === "rest_unpayable" ? noRest(order) : why === "paid_twice" ? twice(order) : why === "already_owned" ? owned() : why === "product_revoked" ? withdrawn() : Promise.reject(err);
+      if (err instanceof PurchaseError && err.code === "closed") throw err;
+      return why === "payment_amount_differs" ? differs(order) : why === "rest_unpayable" ? noRest(order) : why === "paid_twice" ? twice(order) : why === "already_owned" ? owned() : why === "product_revoked" ? withdrawn(err) : Promise.reject(err);
     });
   /** What came back is this order's plan, and says of no part that it was paid. */
   const nothingPaid = (answer: unknown, order: string): boolean => {
@@ -328,7 +364,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
   };
   // Not knowing is never "there is none": a new order made on a failed question could charge a paid part again.
   const unchecked = (err?: unknown): never => {
-    if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan" || err.code === "amount" || err.serviceCode === "already_owned")) throw err;
+    if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "plan" || err.code === "amount" || err.code === "closed" || err.serviceCode === "already_owned")) throw err;
     if (refusedAs(err) === "sales_paused") throw new PurchaseError("sold", PAUSED_BEGUN, "sales_paused");
     if (refusedAs(err) === "service_suspended") throw new PurchaseError("sold", RESTING_BEGUN, "service_suspended");
     throw new PurchaseError("service", "Whether you've already paid for this, or part of it, couldn't be checked. Nothing was paid just now, and anything you paid before still counts. Try again in a minute.");
@@ -352,9 +388,11 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       return { relays, sandbox: Array.isArray(doc.paymentAdapters) && doc.paymentAdapters.includes("mock"), fee: f && whole(f.feeBps) && whole(f.minimumSats) && whole(f.maximumSats) ? { bps: f.feeBps, min: f.minimumSats, max: f.maximumSats } : null };
     },
     async quote(listing, key, clientKey) {
+      if (listing.stopped) throw new PurchaseError("sold", NOT_SOLD);
       try {
         return readPlan(await call("/v1/quotes", "POST", { productCoordinate: listing.coordinate, buyerPubkey: keys.pubkey, idempotencyKey: key && ORDER_KEY.test(key) ? key : newKey(), ...(clientKey && HEX64.test(clientKey) ? { clientPubkey: clientKey } : {}) }), want(listing));
       } catch (err) {
+        if (err instanceof PurchaseError && err.code === "closed") throw err;
         // Money lies on an order begun before: no new one was made. The answer may name it.
         if (refusedAs(err) === "payment_amount_differs") return differs((err as PurchaseError).order);
         if (refusedAs(err) === "sales_paused") throw new PurchaseError("sold", PAUSED, "sales_paused");
@@ -393,7 +431,7 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
         try {
           plan = await client.refresh(listing, kept, paid.map((part) => part.proof));
         } catch (err) {
-          if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "amount" || err.serviceCode === "already_owned")) throw err;
+          if (err instanceof PurchaseError && (err.code === "withdrawn" || err.code === "amount" || err.code === "closed" || err.serviceCode === "already_owned")) throw err;
           // The order's own copy only says what was counted before. A part it shows as unpaid may have been paid, and
           // its invoice may have been replaced even though the refresh failed: paying from here could charge twice.
           const last = readPlan(order.paymentPlan, want(listing));
@@ -490,14 +528,23 @@ export function createUnlockClient(service: UnlockService, keys: BuyerKeys, opti
       return { receipt, delivery: delivery.length <= 20_000 ? delivery : "" };
     },
     async receipts() {
-      const found = (await call("/v1/access-entitlements", "GET").catch(unchecked)) as { entitlements?: unknown } | null;
+      return (await client.bought()).rows;
+    },
+    async bought(listing) {
+      const found = (await call(`/v1/access-entitlements${listing ? `?${new URLSearchParams({ productCoordinate: listing })}` : ""}`, "GET").catch(unchecked)) as { entitlements?: unknown; closed?: unknown } | null;
       if (!Array.isArray(found?.entitlements)) return unchecked();
       const out: { receipt: Receipt; status: "active" | "expired" | "revoked" }[] = [];
+      const heard: HeardPurchase[] = [];
+      const now = Math.floor(Date.now() / 1000);
       for (const row of (found.entitlements as Record<string, unknown>[]).slice(0, 500)) {
         const receipt = mine(row?.event);
+        // Also of one whose receipt isn't given any more. A service that doesn't say either way has said nothing.
+        const [order, listing] = [row?.orderId, cleanCoordinate(row?.productCoordinate)];
+        const closed = cleanClosed(row?.closed);
+        if (typeof order === "string" && ORDER.test(order) && listing && (closed || row.closed === null)) heard.push({ order, listing, title: "", closed: closed && { ...closed, order }, heard: now });
         if (receipt) out.push({ receipt, status: row.status === "revoked" ? "revoked" : row.status === "expired" ? "expired" : "active" });
       }
-      return out;
+      return { rows: out, heard, closed: listing ? cleanClosed(found.closed) : null };
     }
   };
   return client;
@@ -508,7 +555,7 @@ export async function unlockPaid(client: Pick<UnlockClient, "unlock">, coordinat
   try {
     return await client.unlock({ coordinate }, order);
   } catch (err) {
-    if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery")) throw err;
+    if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery" || err.code === "closed")) throw err;
     // Every part is settled and the service gave no receipt (it may be busy, or broken for this listing). Nothing
     // is owed and nothing is lost: the order stays, and is unlocked when it is next asked for.
     throw new PurchaseError("receipt", "It is paid in full, and the seller's service hasn't given your receipt yet. Nothing more is owed. Try again later: you won't be charged again.", err instanceof PurchaseError ? err.serviceCode : "");
@@ -539,23 +586,56 @@ const unclear = () => new PurchaseError("unclear", "Your mint didn't say whether
 export const restUnclear = (paid: string): string => `${paid} of this was paid, and your mint didn't say whether the rest was. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes, and anything that was paid is counted.`;
 
 /**
+ * Where money went and the service then says for good that this order won't be finished: that it was paid, first, and
+ * what to do next. Null for any other end, which may still change. `paidSats`: what the wallet knows it paid. Where the
+ * service lists more as arrived, that is said.
+ */
+export function paidAndOver(err: unknown, paidSats: number, order: string, sats = (n: number): string => `${n.toLocaleString("en-US")} ${n === 1 ? "sat" : "sats"}`): string | null {
+  if (!(err instanceof PurchaseError)) return null;
+  const paid = sats(Math.max(paidSats, err.about.arrived ?? 0));
+  if (err.code === "closed") return `You paid ${paid} toward this. ${err.message} Don't pay again. To ask about the ${paid}, give the shop your order number: ${order}`;
+  if (err.code === "withdrawn" && err.about.byService) return `You paid ${paid} of this, and then BitUnlock stopped this sale, so it can't be finished. Don't pay again. To get them back, contact the seller, with your order number: ${order}`;
+  // These begin with what was paid, and name the order.
+  if (err.code === "amount") return err.message;
+  if (err.code === "withdrawn") return `${paid} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller. It stays under Purchases.`;
+  if (err.serviceCode === "already_owned") return `You paid ${paid} for this, and you already have it from another order. What you have is listed under Purchases. Don't pay again. To ask about the ${paid}, give the shop your order number: ${order}`;
+  return null;
+}
+
+/** How long the service is left alone once it has said that it was asked too often: what it asks for (`retry-after`). */
+export const ASKED_TOO_OFTEN_MS = 60_000;
+
+/**
  * After an "unclear" end, with every part that went known by now (`sent`, their hashes): the service is asked again,
  * some seconds apart, for as long as somebody is there to see it. Bought, or what of it is counted as paid where a part
- * was never sent, or null where it still can't be said. Nothing is paid here.
+ * was never sent, or why it is over for good (`paidAndOver`), or null where it still can't be said. Asked too often, it
+ * is left alone for a minute, and `resting` hears that it waits. Nothing is paid here.
  */
-export async function followPaid(input: { client: UnlockClient; listing: Listing; order: string; proofs: readonly string[]; sent: ReadonlySet<string>; still(): boolean; wait?(ms: number): Promise<void>; tries?: number }): Promise<{ bought: { receipt: Receipt; delivery: string } } | { counted: number } | null> {
+export async function followPaid(input: { client: UnlockClient; listing: Listing; order: string; proofs: readonly string[]; sent: ReadonlySet<string>; still(): boolean; resting?(): void; wait?(ms: number): Promise<void>; tries?: number }): Promise<{ bought: { receipt: Receipt; delivery: string } } | { counted: number } | { over: unknown } | null> {
   const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  let pause = 5000;
+  const refused = (err: unknown): null => {
+    if (err instanceof PurchaseError && err.serviceCode === "rate_limited") pause = ASKED_TOO_OFTEN_MS;
+    return null;
+  };
   for (let attempt = 0; attempt < (input.tries ?? 24); attempt++) {
-    if (attempt > 0) await wait(5000);
+    if (attempt > 0) {
+      if (pause === ASKED_TOO_OFTEN_MS && input.still()) input.resting?.();
+      await wait(pause);
+    }
     if (!input.still()) return null;
-    const plan = await input.client.refresh(input.listing, input.order, [...input.proofs]).catch(() => null);
+    pause = 5000;
+    let over: unknown = null;
+    const plan = await input.client.refresh(input.listing, input.order, [...input.proofs]).catch((err: unknown) => (paidAndOver(err, 0, "") === null ? refused(err) : ((over = err), null)));
+    if (over) return { over };
     if (!plan) continue;
     const left = plan.legs.filter((leg) => leg.status !== "settled");
     // A part of ours that isn't counted yet: neither "bought" nor "part paid" is true to say.
     if (left.some((leg) => input.sent.has(leg.hash))) continue;
     if (left.length > 0) return { counted: plan.totalSats - left.reduce((sum, leg) => sum + leg.sats, 0) };
     if (!input.still()) return null;
-    const bought = await unlockPaid(input.client, input.listing.coordinate, input.order).catch(() => null);
+    const bought = await unlockPaid(input.client, input.listing.coordinate, input.order).catch((err: unknown) => (paidAndOver(err, 0, "") === null ? refused(err) : ((over = err), null)));
+    if (over) return { over };
     if (bought) return { bought };
   }
   return null;
@@ -605,8 +685,7 @@ export async function completePurchase(input: {
     // Paid in full with no receipt yet is not "a part was paid": it is said as what it is, and the order is kept.
     if (err instanceof PurchaseError && (err.code === "receipt" || err.code === "delivery")) throw err;
     // Every part went, and only the count of it is missing: nothing is left that didn't go.
-    const why = err instanceof PurchaseError ? err.code : "";
-    if (paidSats > 0 && why !== "amount" && why !== "withdrawn" && plan.legs.every((leg) => leg.status === "settled" || sent.has(leg.hash))) {
+    if (paidSats > 0 && paidAndOver(err, 0, "") === null && plan.legs.every((leg) => leg.status === "settled" || sent.has(leg.hash))) {
       throw new PurchaseError("unclear", "This was paid, but the seller's service hasn't counted it yet. Don't pay for it again now. The purchase is kept under Purchases as not finished: look there in a few minutes. What was paid is never charged twice.", "", paidSats);
     }
     if (paidSats > 0) throw new PartPaidError(paidSats, err);

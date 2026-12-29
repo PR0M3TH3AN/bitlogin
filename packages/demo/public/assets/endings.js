@@ -101,3 +101,5 @@ export const toldOf = (what, how = "failed") => (MONEY.includes(what) ? null : {
 
 /** The wallet, at this address's own page: to look what became of a payment. It is handed nothing of the question. */
 export const openWalletPage = () => void window.open(new URL("/connect/#wallet", location.origin).href, "_blank", "noopener");
+/** What was bought, the same way. */
+export const openPurchasesPage = () => void window.open(new URL("/connect/#purchases", location.origin).href, "_blank", "noopener");

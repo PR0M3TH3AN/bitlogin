@@ -280,6 +280,20 @@ looked for again on the next page load, and the question to the person waits
 for it 2.5 seconds at most. Whatever the service answers short of a receipt,
 the order is kept.
 
+**A purchase that can't be opened any more** (2026-12-28, `pay/closed.ts`, `worker/closedStore.ts`). The selling service
+may say of an order that it is closed: by whom, when and, where it closed it itself, why. That is said in the window and
+under Purchases, with its order number and what was paid of it, and kept sealed with the account, so that it stands on
+every device and with no answer from the service. The name its record has on relays is made with a secret of the account
+and says nothing of what is inside. An order that is closed is let go only once it is kept as closed.
+The service's newest answer always takes its place, both ways: given back, the purchase is held as before. A closed one is
+not handed to a site, and no payment is begun for it. A world is told what it is told of anything not sold there now, and
+never that it was once bought. Every field may be missing: a service that says nothing of it is read as before.
+
+**A sale its seller has stopped** (2026-12-28). A signed listing marked `archived` or `deleted` is read only to finish an
+order with money in it, at the price that order was begun at. `quote` refuses it, so nothing new is begun. In VR it is
+finished on BitLogin's own page. An order that can't be finished is let go only where the wallet knows that nothing was
+sent for it.
+
 **`buy` is open at every address BitLogin signs in at** (bitlogin.network,
 login.bitportal.network, the test address) **and on a local copy**
 (`BUYING_OPEN_AT` in `embedded/permissions.ts`), on the owner's word of

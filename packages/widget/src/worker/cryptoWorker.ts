@@ -5387,7 +5387,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
           if (await raisesLimit(deps, payload)) requireProof();
           return await savePaySettings(deps, payload);
         }
-        return action === "receiptsLoad" ? await loadReceipts(deps) : await keepReceipts(deps, (payload as { receipts?: unknown }).receipts);
+        return action === "receiptsLoad" ? await loadReceipts(deps) : await keepReceipts(deps, (payload as { receipts?: unknown }).receipts, (payload as { heard?: unknown }).heard);
       } finally {
         pool.closeAll();
       }

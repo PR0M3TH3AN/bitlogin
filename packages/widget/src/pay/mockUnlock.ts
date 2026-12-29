@@ -44,7 +44,7 @@ export interface MockUnlock {
   /** As `localService` reads it: `<url>|<pubkey>`. */
   named: string;
   /** Sign a listing as a new seller, or as `seller`. Returns the note and its coordinate. */
-  listing(input: { d: string; priceSats: number; title?: string; seller?: NostrSigner; tags?: string[][]; delivers?: string; termSeconds?: number; /** "static" unless said; "" leaves it off. */ mode?: string }): { event: NostrEvent; coordinate: string; seller: NostrSigner };
+  listing(input: { d: string; priceSats: number; title?: string; seller?: NostrSigner; tags?: string[][]; delivers?: string; termSeconds?: number; /** "static" unless said; "" leaves it off. */ mode?: string; /** "active" unless said: "archived" is a sale its seller has stopped. */ status?: string }): { event: NostrEvent; coordinate: string; seller: NostrSigner };
   /** A lightning address this answers as. */
   address(name: string): string;
   /** Next: answer a tip with an invoice for this many sats more than asked. */
@@ -73,6 +73,10 @@ export interface MockUnlock {
   revoked: Set<string>;
   /** Orders a payment of another amount came in for: a refresh is refused, and nothing else of the answers says so. */
   differs: Set<string>;
+  /** Purchases that aren't handed out any more, by order, as the service says it. Null: it was, and was given back. */
+  closed: Map<string, { by: string; at: number; reason?: string; askUs?: string } | null>;
+  /** Sales that were stopped, and by whom: a part-paid order is finished only where it was the seller. */
+  stopped: Map<string, "seller" | "bitunlock">;
   /** Listings no quote is made for, and the service's word for why. */
   unquoted: Map<string, string>;
   orders: Map<string, Order>;
@@ -102,8 +106,8 @@ export async function startMockUnlock(
   const nonces = new Set<string>();
   const keys = new Map<string, string>();
   const now = () => Math.floor(Date.now() / 1000);
-  const fail = (status: number, code: string): never => {
-    throw Object.assign(new Error(code), { status, code });
+  const fail = (status: number, code: string, more: object = {}): never => {
+    throw Object.assign(new Error(code), { status, code, more });
   };
 
   const modeOf = (coordinate: string): string => self.saysMode ?? listings.get(coordinate)?.tags.find((t) => t[0] === "br:delivery-mode")?.[1] ?? "";
@@ -122,6 +126,8 @@ export async function startMockUnlock(
     cheat: "",
     revoked: new Set(),
     differs: new Set(),
+    closed: new Map(),
+    stopped: new Map(),
     unquoted: new Map(),
     orders: new Map(),
     requests: [],
@@ -132,7 +138,7 @@ export async function startMockUnlock(
         kind: 30078,
         created_at: now(),
         content: JSON.stringify(input.title ? { title: input.title } : {}),
-        tags: [["d", input.d], ["price", String(input.priceSats), "SAT"], ["status", "active"], ["br:delivery", PROTOCOL], ...(input.mode === "" ? [] : [["br:delivery-mode", input.mode ?? "static"]]), ["br:unlock-service", self.url], ["br:unlock-service-pubkey", self.pubkey], ["br:unlock-policy", `30078:${self.pubkey}:bitunlock:service-policy:v1`], ["br:claim-epoch", "1"], ...(input.tags ?? [])]
+        tags: [["d", input.d], ["price", String(input.priceSats), "SAT"], ["status", input.status ?? "active"], ["br:delivery", PROTOCOL], ...(input.mode === "" ? [] : [["br:delivery-mode", input.mode ?? "static"]]), ["br:unlock-service", self.url], ["br:unlock-service-pubkey", self.pubkey], ["br:unlock-policy", `30078:${self.pubkey}:bitunlock:service-policy:v1`], ["br:claim-epoch", "1"], ...(input.tags ?? [])]
       });
       const coordinate = `30078:${seller.getPublicKey()}:${input.d}`;
       listings.set(coordinate, { priceSats: input.priceSats, delivers: input.delivers ?? "", termSeconds: input.termSeconds ?? 0, tags: event.tags, seller: seller.getPublicKey() });
@@ -215,6 +221,12 @@ export async function startMockUnlock(
     return o ? { orderId: o.orderId, productCoordinate: o.productCoordinate, buyerPubkey: o.buyerPubkey, state: o.state, paymentPlan: plan(o) } : null;
   };
 
+  /** As BitUnlock says it: only something sold once, to keep, can't be bought again after it was closed. */
+  const lastingClosed = (buyer: string, coordinate: string): { closed?: object } => {
+    const shut = [...self.orders.values()].find((o) => o.buyerPubkey === buyer && o.productCoordinate === coordinate && self.closed.get(o.orderId));
+    return shut && !listings.get(coordinate)?.termSeconds && modeOf(coordinate) === "static" ? { closed: { orderId: shut.orderId, ...self.closed.get(shut.orderId) } } : {};
+  };
+
   const handle = (method: string, url: URL, authorization: string | undefined, raw: string, sessionOf?: string): unknown => {
     const path = url.pathname;
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -252,6 +264,9 @@ export async function startMockUnlock(
       const listing = listings.get(coordinate);
       if (!listing || body.buyerPubkey !== buyer) return fail(404, "product_not_found");
       if (withdrawn.has(coordinate)) return fail(409, "product_revoked");
+      const shut = lastingClosed(buyer, coordinate);
+      if (shut.closed) return fail(409, "already_owned", shut);
+      if (self.stopped.has(coordinate)) return fail(409, "product_inactive");
       if (self.unquoted.has(coordinate)) return fail(409, self.unquoted.get(coordinate)!);
       // Asked again with the same key: the same order.
       const same = [...self.orders.values()].find((o) => o.buyerPubkey === buyer && keys.get(o.orderId) === body.idempotencyKey);
@@ -291,16 +306,22 @@ export async function startMockUnlock(
     }
     if (method === "GET" && path === "/v1/access-entitlements") {
       const asked = url.searchParams.get("productCoordinate");
-      const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.receipt);
-      return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) ? "revoked" : "active", event: o.receipt })), ...(asked === null ? {} : { openOrder: openOrder(buyer, asked), renewalEndsAt: null }) };
+      const mine = [...self.orders.values()].filter((o) => o.buyerPubkey === buyer && o.receipt && (asked === null || o.productCoordinate === asked));
+      return { schemaVersion: 1, entitlements: mine.map((o) => ({ orderId: o.orderId, productCoordinate: o.productCoordinate, status: self.revoked.has(o.orderId) || self.closed.get(o.orderId) ? "revoked" : "active", event: self.closed.get(o.orderId) ? null : o.receipt, ...(self.closed.has(o.orderId) ? { closed: self.closed.get(o.orderId) ? { orderId: o.orderId, ...self.closed.get(o.orderId) } : null } : {}) })), ...(asked === null ? {} : { openOrder: openOrder(buyer, asked), renewalEndsAt: null, ...lastingClosed(buyer, asked) }) };
     }
     const m = /^\/v1\/orders\/(order_[0-9a-f]+)\/(refresh|unlock)$/u.exec(path);
     const order = m ? self.orders.get(m[1]!) : undefined;
     if (method !== "POST" || !m || !order || order.buyerPubkey !== buyer) return fail(404, "order_not_found");
     if (m[2] === "refresh" && withdrawn.has(order.productCoordinate) && order.state !== "fulfilled") return fail(409, "product_revoked");
     if (m[2] === "refresh" && self.differs.has(order.orderId)) return fail(409, "payment_amount_differs");
+    if (m[2] === "unlock" && self.closed.get(order.orderId)) return fail(409, "purchase_closed", { closed: { orderId: order.orderId, ...self.closed.get(order.orderId) } });
     look(order, m[2] === "refresh");
-    if (m[2] === "refresh") return plan(order);
+    const stopped = m[2] === "refresh" && order.state !== "fulfilled" && order.state !== "paid" ? self.stopped.get(order.productCoordinate) : undefined;
+    const arrived = order.legs.filter((leg) => leg.status === "settled");
+    if (stopped && (stopped === "bitunlock" || arrived.length === 0)) {
+      return fail(409, "product_revoked", { ...(stopped === "bitunlock" ? { stoppedBy: stopped } : {}), ...(arrived.length ? { paid: arrived.map((leg) => ({ role: leg.role, amountSats: leg.amountSats, paymentHash: leg.paymentHash })) } : {}) });
+    }
+    if (m[2] === "refresh") return stopped ? { ...(plan(order) as object), sellerStopped: true } : plan(order);
     if (order.legs.some((leg) => leg.status !== "settled")) return fail(409, "payment_incomplete");
     if (self.failUnlocks > 0) return (self.failUnlocks--, fail(503, self.failCode));
     order.receipt ??= receiptFor(order);
@@ -325,8 +346,8 @@ export async function startMockUnlock(
         const out = handle(req.method ?? "GET", url, req.headers.authorization, Buffer.concat(chunks).toString("utf8"), typeof session === "string" ? session : undefined);
         res.writeHead(200, { "content-type": "application/json", ...cors }).end(JSON.stringify(out));
       } catch (err) {
-        const e = err as { status?: number; code?: string; message: string };
-        res.writeHead(e.status ?? 400, { "content-type": "application/json", ...cors }).end(JSON.stringify({ error: { code: e.code ?? "bad_request", message: e.message } }));
+        const e = err as { status?: number; code?: string; message: string; more?: object };
+        res.writeHead(e.status ?? 400, { "content-type": "application/json", ...cors }).end(JSON.stringify({ error: { code: e.code ?? "bad_request", message: e.message, ...e.more } }));
       }
     });
   });

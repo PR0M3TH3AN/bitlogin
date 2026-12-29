@@ -74,6 +74,10 @@ type Confirming =
   | { what: "delete"; id: string; ids: string[]; reason: string }
   | { what: "list"; id: string; world: string; scope: ListScope; after: string[]; replaces: { id: string; created_at: number } | null; ask: { world: string; change: GuestChange; key: string; list: unknown | null } };
 
+/** In VR, for what its seller has stopped selling and this person has paid a part of. */
+const STOPPED = "You've paid part of this, and it still counts. Its seller has stopped selling it, and you can still finish. To pay the rest, step out of VR and buy it again: you pay only what's left.";
+/** In VR, once money went into an order that is over for good. Who closed it, when and why, or that they have it from another order, is never said to a world. */
+const paidNotFinished = (paid: string): string => `You paid ${paid} toward this, and it can't be finished. Don't pay again. Look under Purchases on BitLogin's own page.`;
 /** In VR, for whatever isn't sold to this person now: also where they have it already, which a world is never told. */
 const NOT_HERE = "This can't be bought here right now. Nothing was spent. Look under Purchases on BitLogin's own page.";
 
@@ -249,7 +253,7 @@ export function createVrHandler(deps: {
     const me = deps.pubkey?.() ?? null;
     const services = deps.services?.() ?? [];
     if (!me || services.length === 0) return refuse(id);
-    const [{ bestReceipt, readListing, readReceipt, receiptGood, underFloor, LEAST_PRICE_SATS }, { createUnlockClient, holdToListing, newOrderKey }] = await Promise.all([import("../pay/listing.js"), import("../pay/unlock.js")]);
+    const [{ bestReceipt, readListing, readReceipt, receiptGood, underFloor, LEAST_PRICE_SATS }, { createUnlockClient, holdToListing, newOrderKey }, { receiptClosed }] = await Promise.all([import("../pay/listing.js"), import("../pay/unlock.js"), import("../pay/closed.js")]);
     reach(true);
     const site = deps.site();
     const keys = { pubkey: me, auth: (req: { url: string; method: "GET" | "POST"; payload?: string }) => h.pay.auth(req), open: (from: string, sealed: string) => h.nip44Decrypt(from, sealed) };
@@ -277,8 +281,10 @@ export function createVrHandler(deps: {
       heldElsewhere = true;
       return false;
     };
-    const mine = (await h.pay.receipts()).receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
-    const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
+    const all = await h.pay.receipts();
+    const mine = all.receipts.map((item) => ({ receipt: readReceipt(item.event, services), via: item.via, title: item.title })).filter((item) => item.receipt?.buyer === me);
+    const held = bestReceipt(mine.filter((item) => item.receipt!.listing === coordinate && !receiptClosed(all.heard, item.receipt!)).map((item) => item.receipt!), { buyer: me, listing: coordinate, now: now() });
+    // One last heard to be closed isn't handed over: the service is asked below, and what it says now stands.
     if (held) {
       const item = mine.find((entry) => entry.receipt!.event.id === held.event.id);
       if (have(held.event, item?.via ?? "", item?.title ?? "")) return;
@@ -288,6 +294,11 @@ export function createVrHandler(deps: {
     const testRelays = typeof document !== "undefined" && isLocalAddress(location.origin) ? (document.documentElement.dataset.listingRelays ?? "").split(",").map((url) => url.trim()).filter(Boolean).slice(0, 3) : [];
     const found = await h.pay.listing(coordinate, [...testRelays, ...policies.flatMap((policy) => policy?.relays ?? [])]);
     const listing = readListing(found.event, coordinate, services);
+    if (!listing && readListing(found.event, coordinate, services, true)) {
+      // Its seller has stopped selling it. Where a part was paid the rest may still be: on BitLogin's own page.
+      const begun = (await h.pay.settings().catch(() => null))?.orders.find((order) => order.listing === coordinate && order.paid?.length);
+      return refuse(id, begun ? STOPPED : NOT_HERE);
+    }
     if (!listing) return refuse(id, found.event ? "This world asked to sell something BitLogin can't check: its listing isn't signed by its seller, or names a service BitLogin doesn't buy from. Nothing was spent." : found.answered ? "This world asked to sell something no relay knows of. Nothing was spent." : "No relay answered just now, so this couldn't be looked up. Nothing was spent.");
     // Its price is divided between several people, one of them the world: who that is, is read from the world's own
     // address, which this frame doesn't reach.
@@ -302,7 +313,11 @@ export function createVrHandler(deps: {
 
     // The service's own record of this account's receipts: one bought on another device is found here, and kept.
     // Where it can't be asked, that is said and nothing is sold: something already bought isn't charged for again.
-    const theirs = await client.receipts();
+    const { rows: theirs, heard, closed } = await client.bought(coordinate);
+    const news = heard.filter((one) => one.closed || all.heard?.some((had) => had.order === one.order && had.closed));
+    if (news.length) void h.pay.keep([], news).catch(() => null);
+    // They had it, and it can't be opened any more: the world is told what it is told of anything not sold to them now.
+    if (closed) return refuse(id, NOT_HERE);
     const already = theirs.find((row) => row.status === "active" && receiptGood(row.receipt, { buyer: me, listing: listing.coordinate, now: now() }));
     if (already) {
       await h.pay.keep([{ event: already.receipt.event, title: listing.title, via: "" }]).catch(() => null);
@@ -347,6 +362,10 @@ export function createVrHandler(deps: {
       // That they have it is never said to a world.
       const why = (err as { serviceCode?: string })?.serviceCode;
       if (why === "already_owned") return refuse(id, NOT_HERE);
+      if ((err as { code?: string })?.code === "closed") {
+        const went = Math.max(...[known.paid, open?.paid ?? []].map((parts) => parts.reduce((sum, part) => sum + part.sats, 0)));
+        return refuse(id, went > 0 ? paidNotFinished(sats(went)) : NOT_HERE);
+      }
       if (why === "paid_twice") return refuse(id, "This can't be finished here. Don't pay again. Look under Purchases on BitLogin's own page.");
       if ((err as { code?: string })?.code === "amount") return refuse(id, (err as Error).message);
       if ((err as { code?: string })?.code !== "withdrawn") throw err;
@@ -362,13 +381,14 @@ export function createVrHandler(deps: {
       if ((err as { code?: string })?.code === "amount") return refuse(id, (err as Error).message);
       // The same words where it really isn't on sale: by other words a world could tell who has it.
       const why = (err as { serviceCode?: string })?.serviceCode;
-      if (heldElsewhere || why === "already_owned" || ((err as { code?: string })?.code === "sold" && !why)) return refuse(id, NOT_HERE);
+      if (heldElsewhere || (err as { code?: string })?.code === "closed" || why === "already_owned" || ((err as { code?: string })?.code === "sold" && !why)) return refuse(id, NOT_HERE);
       throw err;
     }
     // And by the order's own: one begun when it cost more.
     if (tooDear(plan.totalSats, !!open || plan.legs.some((leg) => leg.status === "settled"))) return;
     // What has to be said before the rest is paid is said on BitLogin's own page: the world draws the question here.
     if (plan.paused) return refuse(id, "You've paid part of this, and it still counts. It can't be made right now. Look under Purchases later.");
+    if (plan.stopped) return refuse(id, STOPPED);
     if (plan.agreed) return refuse(id, "You've paid part of this, and it still counts. To pay the rest, step out of VR and buy it again: you pay only what's left.");
     holdToListing(plan, listing, { client: "", ...(me ? { buyer: me } : {}), fee: policy.fee });
 
@@ -445,7 +465,7 @@ export function createVrHandler(deps: {
     return asPayment(id, (seen) => buyIt(h, id, c, seen));
   };
   const buyIt = async (h: HeadlessSigner, id: string, c: Extract<Confirming, { what: "buy" }>, seen: <T>(work: Promise<T>) => Promise<T>) => {
-    const { completePurchase, restUnclear } = await import("../pay/unlock.js");
+    const { completePurchase, paidAndOver, restUnclear } = await import("../pay/unlock.js");
     const { listing, plan, client } = c;
     const site = deps.site();
     const w = await openWallet(h);
@@ -492,9 +512,13 @@ export function createVrHandler(deps: {
       // What was noted as paid goes to the account's relays now, for another device.
       void h.pay.settings().catch(() => null);
       const e = err as { name?: string; code?: string; message?: string; paidSats?: number; cause_?: { code?: string; message?: string } };
-      if (e?.name === "PartPaidError" && e.cause_?.code === "amount") return refuse(id, String(e.cause_.message));
       // Stopped after money went: said plainly, with how much, that there is no receipt yet, and how it is finished.
-      if (e?.name === "PartPaidError" && e.cause_?.code === "withdrawn") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and then its seller withdrew it, so it can't be finished. What was paid can't be taken back from here: ask the seller. It stays under Purchases on BitLogin's own page.`);
+      const before = plan.legs.reduce((sum, leg) => sum + (leg.status === "settled" ? leg.sats : 0), 0);
+      const allPaid = before + (e?.name === "PartPaidError" ? (e.paidSats ?? 0) : 0);
+      const cause = (e?.name === "PartPaidError" ? e.cause_ : err) as { code?: string; serviceCode?: string } | undefined;
+      if (allPaid > 0 && (cause?.code === "closed" || cause?.serviceCode === "already_owned" || cause?.serviceCode === "paid_twice")) return refuse(id, paidNotFinished(sats(allPaid)));
+      const ended = e?.name === "PartPaidError" ? paidAndOver(e.cause_, allPaid, plan.order, sats) : null;
+      if (ended) return refuse(id, ended.replace("under Purchases", "under Purchases on BitLogin's own page"));
       if (e?.name === "PartPaidError" && e.cause_?.code === "unclear") return refuse(id, restUnclear(sats(e.paidSats ?? 0)));
       if (e?.name === "PartPaidError") return refuse(id, `${sats(e.paidSats ?? 0)} of this was paid, and the rest didn't go. You have no receipt yet, and what was paid can't be taken back from here. It is kept under Purchases on BitLogin's own page as not finished: finish it there, or ask again. What was paid is counted, and never charged twice.`);
       if (e?.code === "receipt" || e?.code === "delivery") return refuse(id, `${e.message} It is kept under Purchases on BitLogin's own page as not finished.`);
@@ -503,6 +527,7 @@ export function createVrHandler(deps: {
       // Nothing went, now or before: the order need not be remembered. One that money ever went into is kept, and so
       // is one kept from an earlier try: what became of that payment may still not be known.
       if (!c.begun && plan.legs.every((leg) => leg.status !== "settled")) await h.pay.dropOrder(plan.order).catch(() => null);
+      if (cause?.code === "closed") return refuse(id, NOT_HERE);
       return refuse(id, String(e?.message || "That didn't work, and nothing was paid.").slice(0, 300));
     }
   };
@@ -706,6 +731,8 @@ export function createVrHandler(deps: {
         const saved = await f.put(folder.id, { name: c.name, type: c.type, bytes: c.bytes }, { private: c.private });
         return deps.say({ t: "file-saved", id: ask.id, name: saved.name, size: saved.size, private: !!saved.key } as SignerReply);
       } catch (err) {
+        // Who closed a purchase, when and why is not for a world, wherever it was heard.
+        if ((err as { code?: string })?.code === "closed") return refuse(ask.id, NOT_HERE);
         return refuse(ask.id, String((err as Error)?.message || VR_REFUSED).slice(0, 200));
       }
     }
