@@ -17,6 +17,11 @@ would plausibly want. Newest first.
 - After a late answer from the mint the window waits a minute where the service was asked too often, says so, and can be
   closed meanwhile. It stops asking where the answer won't change.
 
+## Unreleased · A first visit makes one guest
+
+- A first visit now makes one guest, however many frames of the page ask for it at once. Nothing changes for a site: this
+  is in BitLogin's signer frame, not in the client.
+
 ## Unreleased · The buying window says more exactly how it stands
 
 - A purchase that is part paid at an earlier price keeps that price, and shows what is paid and what is left. The rest is

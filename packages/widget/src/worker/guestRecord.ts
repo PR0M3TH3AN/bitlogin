@@ -66,44 +66,94 @@ export const ONE_GUEST_FAMILIES: readonly (readonly string[])[] = [["https://*.b
 /** The other families whose guest is this family's, where it has none of its own. */
 export const guestSiblings = (family: string): readonly string[] => ONE_GUEST_FAMILIES.find((group) => group.includes(family))?.filter((f) => f !== family) ?? [];
 
+/** One lock per name, across every frame, tab and worker that shares this storage: `navigator.locks`. */
+export type GuestLocks = { request<T>(name: string, options: { signal: AbortSignal }, work: () => Promise<T>): Promise<T> };
+const browserLocks = (): GuestLocks | null => (globalThis as { navigator?: { locks?: GuestLocks } }).navigator?.locks ?? null;
+/** How long a frame waits for its turn. A turn takes well under a second; a frame the browser put to sleep can hold one. */
+const TURN_WAIT_MS = 5_000;
+/** With no lock, how long after writing the record is read again: whoever wrote in the same moment has written by then. */
+const SETTLE_MS = 150;
+/** A look at the record that took longer than this was slept through: another frame may have kept a guest since. */
+const LOOK_MS = 1_000;
+
+/**
+ * One at a time where a guest is made, kept or forgotten: a page and the frames in it may all ask in the same moment.
+ * Families that are one place for a guest share a turn. In a browser with no locks, or where the turn doesn't come,
+ * the work is done without one (`alone` is false), so that a visitor is not left without a guest for it.
+ */
+async function inGuestTurn<T>(family: string, locks: GuestLocks | null, waitMs: number, work: (alone: boolean) => Promise<T>): Promise<T> {
+  if (typeof locks?.request !== "function") return work(false);
+  const place = [family, ...guestSiblings(family)].sort()[0]!;
+  let begun = false;
+  try {
+    return await locks.request(`bitlogin:guest:${place}`, { signal: AbortSignal.timeout(waitMs) }, () => {
+      begun = true;
+      return work(true);
+    });
+  } catch (err) {
+    if (begun) throw err;
+    return work(false);
+  }
+}
+
+/**
+ * Keep a phrase as the family's guest, where none is kept, and return the guest that is kept then: this one, or one
+ * another frame kept first. Never written over one that is kept, nor where the store doesn't answer.
+ */
+async function keepWhereNone(store: GuestStore, family: string, phrase: string, alone: boolean): Promise<Guest> {
+  const name = GUEST_PREFIX + family;
+  const sealed = await sealHere(store, { family, phrase });
+  for (let look = 0; look < 5; look++) {
+    const began = Date.now();
+    // Read at the last moment, and not by `loadGuest` alone: to that, a store that fails is one with no guest.
+    if ((await store.get(name)) !== undefined) {
+      const theirs = await loadGuest(store, family);
+      if (theirs) return theirs;
+    }
+    // A frame put to sleep in between, its turn long given up on by the others, looks again before it writes.
+    if (Date.now() - began < LOOK_MS) break;
+  }
+  await store.set(name, sealed);
+  if (!alone) await new Promise((done) => setTimeout(done, SETTLE_MS));
+  // Read back: what is used is what is kept.
+  const kept = await loadGuest(store, family);
+  if (!kept) throw new Error("The guest could not be kept here.");
+  return kept;
+}
+
 /**
  * The family's guest: the one kept, or, where none is, the one kept for a family that is one place with it (kept
- * under this family too, from then on), or a new one made and kept. Never a second while one is kept. Throws where it
- * can't be kept (no storage here): a guest that would vanish with the page is not made.
+ * under this family too, from then on), or a new one made and kept. Never a second while one is kept, however many
+ * frames ask at once. Throws where it can't be kept (no storage here): a guest that would vanish with the page is not
+ * made.
  */
-export async function makeGuest(store: GuestStore, familyInput: string): Promise<Guest> {
+export async function makeGuest(store: GuestStore, familyInput: string, locks: GuestLocks | null = browserLocks(), waitMs = TURN_WAIT_MS): Promise<Guest> {
   const family = readFamily(familyInput);
   if (!family) throw new Error("A guest is made only for a family.");
+  // One that is kept is taken up at once: only making one needs a turn.
   const kept = await loadGuest(store, family);
   if (kept) return kept;
   if (typeof store.getOrCreateDeviceKey !== "function") throw new Error("No storage here to keep a guest in.");
-  for (const sibling of guestSiblings(family)) {
-    const theirs = await loadGuest(store, sibling);
-    if (!theirs) continue;
-    try {
-      await keepCarriedGuest(store, family, theirs.phrase);
-    } finally {
+  return inGuestTurn(family, locks, waitMs, async (alone) => {
+    // Another frame may have kept one while this one waited.
+    const first = await loadGuest(store, family);
+    if (first) return first;
+    for (const sibling of guestSiblings(family)) {
+      // A store that doesn't answer throws here, and is not taken for one with no guest.
+      if ((await store.get(GUEST_PREFIX + sibling)) === undefined) continue;
+      const theirs = await loadGuest(store, sibling);
+      if (!theirs) continue;
       wipe(theirs.key);
+      return keepWhereNone(store, family, theirs.phrase, alone);
     }
-    const same = await loadGuest(store, family);
-    if (!same) throw new Error("The guest could not be kept here.");
-    return same;
-  }
-  const phrase = entropyToRecoveryPhrase(randomEntropy128());
-  const deviceKey = await store.getOrCreateDeviceKey(GUEST_DEVICE_KEY);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, deviceKey, new TextEncoder().encode(JSON.stringify({ family, phrase })));
-  await store.set(GUEST_PREFIX + family, JSON.stringify({ v: 1, iv: toBase64(iv), ciphertext: toBase64(new Uint8Array(ciphertext)) }));
-  // Read back: what is used is what was kept.
-  const made = await loadGuest(store, family);
-  if (!made) throw new Error("The guest could not be kept here.");
-  return made;
+    return keepWhereNone(store, family, entropyToRecoveryPhrase(randomEntropy128()), alone);
+  });
 }
 
-/** Forget a family's guest: only when the person secures it, or chooses to. */
-export async function forgetGuest(store: GuestStore, familyInput: string): Promise<void> {
+/** Forget a family's guest: only when the person secures it, or chooses to. One being made meanwhile is forgotten too. */
+export async function forgetGuest(store: GuestStore, familyInput: string, locks: GuestLocks | null = browserLocks(), waitMs = TURN_WAIT_MS): Promise<void> {
   const family = readFamily(familyInput);
-  if (family) await store.delete(GUEST_PREFIX + family);
+  if (family) await inGuestTurn(family, locks, waitMs, () => store.delete(GUEST_PREFIX + family));
 }
 
 /**
@@ -222,7 +272,7 @@ export async function takeCarrySeal(store: GuestStore, nowSeconds: number): Prom
  * The new side: keep a carried guest's phrase as this family's guest. Never over a guest already kept here: throws,
  * and nothing is written. (Whether an account is signed in here is the caller's to check.) Returns its public key.
  */
-export async function keepCarriedGuest(store: GuestStore, familyInput: string, phrase: string): Promise<string> {
+export async function keepCarriedGuest(store: GuestStore, familyInput: string, phrase: string, locks: GuestLocks | null = browserLocks()): Promise<string> {
   const family = readFamily(familyInput);
   if (!family || typeof store.getOrCreateDeviceKey !== "function") throw new Error("A guest is kept only for a family.");
   if (await loadGuest(store, family)) throw new Error("A guest is kept here already.");
@@ -235,10 +285,10 @@ export async function keepCarriedGuest(store: GuestStore, familyInput: string, p
   } finally {
     wipe(key);
   }
-  await store.set(GUEST_PREFIX + family, await sealHere(store, { family, phrase }));
-  const kept = await loadGuest(store, family);
-  if (!kept || getPublicKeyHex(kept.key) !== pubkey) throw new Error("The guest could not be kept here.");
+  const kept = await inGuestTurn(family, locks, TURN_WAIT_MS, (alone) => keepWhereNone(store, family, phrase, alone));
+  const same = getPublicKeyHex(kept.key) === pubkey;
   wipe(kept.key);
+  if (!same) throw new Error("A guest is kept here already.");
   return pubkey;
 }
 
@@ -263,6 +313,26 @@ export async function keepGuestApart(store: GuestStore, familyInput: string, phr
   }
   await store.set(`${APART_PREFIX}${family}:${pubkey}`, await sealHere(store, { family, phrase }));
   return pubkey;
+}
+
+/**
+ * What BitLogin's own storage does with the guest a world's store kept (docs/storage-access.md SA6): keeps it as the
+ * family's where there is none ("kept"), or apart where there is another ("apart"). "same" where it is the one kept
+ * here already: nothing is written, and the world's store must not let it go, since in a browser that doesn't split
+ * storage by site the two stores are one. Null where it could not be kept.
+ */
+export async function takeLiftedGuest(store: GuestStore, family: string, phrase: string, locks: GuestLocks | null = browserLocks()): Promise<"kept" | "apart" | "same" | null> {
+  if (!isValidRecoveryPhrase(phrase)) return null;
+  const theirs = await fromPhrase(phrase);
+  const name = getPublicKeyHex(theirs);
+  wipe(theirs);
+  if (!(await loadGuest(store, family)) && (await keepCarriedGuest(store, family, phrase, locks).catch(() => null)) === name) return "kept";
+  const mine = await loadGuest(store, family);
+  if (!mine) return null;
+  const same = getPublicKeyHex(mine.key) === name;
+  wipe(mine.key);
+  if (same) return "same";
+  return (await keepGuestApart(store, family, phrase).catch(() => null)) === name ? "apart" : null;
 }
 
 /**

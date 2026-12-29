@@ -10,7 +10,7 @@ import { deriveEverydayPrivateKey } from "@bitlogin/core/account";
 import { recoveryPhraseToSeed } from "@bitlogin/core/crypto";
 import { readSignerRequest, prepareForGuest, passAllowed } from "./policy.js";
 import { buildRoomPass } from "./profile.js";
-import { forgetGuest, guestSiblings, keepCarriedGuest, loadGuest, makeGuest } from "../worker/guestRecord.js";
+import { forgetGuest, guestSiblings, keepCarriedGuest, loadGuest, makeGuest, takeLiftedGuest, type GuestLocks } from "../worker/guestRecord.js";
 
 const FAMILY = "https://*.bitblocks.network";
 const SITE = "https://portal.bitblocks.network";
@@ -37,6 +37,44 @@ class TestStore implements KeyValueStore {
     return value;
   }
 }
+
+/** A stand-in for navigator.locks, which Node hasn't: one lock per name, for all the frames of a test. */
+function standInLocks(): GuestLocks {
+  const held = new Map<string, Promise<unknown>>();
+  return {
+    request: <T>(name: string, { signal }: { signal: AbortSignal }, work: () => Promise<T>): Promise<T> => {
+      const before = held.get(name) ?? Promise.resolve();
+      return new Promise<T>((resolve, reject) => {
+        let begun = false;
+        signal.addEventListener("abort", () => begun || reject(signal.reason));
+        const turn = before.then(async () => {
+          if (signal.aborted) return;
+          begun = true;
+          await work().then(resolve, reject);
+        });
+        held.set(name, turn);
+      });
+    }
+  };
+}
+/** The same, and when the first turn was asked for: what is started after that is behind it. */
+function locksSeen(): { locks: GuestLocks; asked: Promise<void> } {
+  const inner = standInLocks();
+  let heard = () => {};
+  const asked = new Promise<void>((done) => (heard = done));
+  const locks: GuestLocks = {
+    request: (name, options, work) => {
+      const turn = inner.request(name, options, work);
+      heard();
+      return turn;
+    }
+  };
+  return { locks, asked };
+}
+/** Another frame holds the turn and is asleep: it never comes. */
+const neverLocks: GuestLocks = { request: (_name, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))) };
+const PORTAL_FAMILY = "https://*.bitportal.network";
+const nameOf = (guest: { key: Uint8Array } | null) => getPublicKeyHex(guest!.key);
 
 describe("a guest account", () => {
   it("is asked for with the family, and only as `guest: true`", () => {
@@ -131,6 +169,152 @@ describe("a guest account", () => {
     expect(getPublicKeyHex((await makeGuest(other, "https://*.other.example")).key)).not.toBe(getPublicKeyHex(theirs.key));
     expect(guestSiblings("https://*.other.example")).toEqual([]);
     expect(guestSiblings(PORTAL)).toEqual([BLOCKS]);
+  });
+
+  it("is one for every frame that asks in the same moment, for one family and for the two that are one place", async () => {
+    for (const asked of [[FAMILY, FAMILY, FAMILY], [PORTAL_FAMILY, FAMILY, PORTAL_FAMILY]]) {
+      const store = new TestStore();
+      const locks = standInLocks();
+      const names = new Set((await Promise.all(asked.map((family) => makeGuest(store, family, locks)))).map(nameOf));
+      expect(names.size).toBe(1);
+      for (const family of new Set(asked)) expect(names).toContain(nameOf(await loadGuest(store, family)));
+    }
+  });
+
+  it("is the sibling's for every frame that asks in the same moment, where the sibling has one", async () => {
+    for (const locks of [standInLocks(), null]) {
+      const store = new TestStore();
+      const theirs = nameOf(await makeGuest(store, FAMILY, null));
+      const all = await Promise.all([1, 2, 3].map(() => makeGuest(store, PORTAL_FAMILY, locks)));
+      expect(all.map(nameOf)).toEqual([theirs, theirs, theirs]);
+      expect(nameOf(await loadGuest(store, FAMILY))).toBe(theirs);
+      expect(nameOf(await loadGuest(store, PORTAL_FAMILY))).toBe(theirs);
+    }
+  });
+
+  it("is one in a browser with no locks too: every frame goes on with the one that is kept", async () => {
+    const store = new TestStore();
+    const names = new Set((await Promise.all([1, 2, 3].map(() => makeGuest(store, FAMILY, null)))).map(nameOf));
+    expect([...names]).toEqual([nameOf(await loadGuest(store, FAMILY))]);
+  });
+
+  it("carried here while a frame makes one: whichever is first is kept, and both say the same", async () => {
+    const { phrase } = await makeGuest(new TestStore(), PORTAL_FAMILY, null);
+    for (const carriedFirst of [true, false]) {
+      const store = new TestStore();
+      const { locks, asked } = locksSeen();
+      const carry = () => keepCarriedGuest(store, PORTAL_FAMILY, phrase, locks).catch(() => null);
+      const make = () => makeGuest(store, PORTAL_FAMILY, locks).then(nameOf);
+      // The first to ask for its turn, not the first to be started, is first.
+      const one = carriedFirst ? carry() : make();
+      await asked;
+      const two = carriedFirst ? make() : carry();
+      const [carried, made] = carriedFirst ? [await one, await two] : [await two, await one];
+      const kept = nameOf(await loadGuest(store, PORTAL_FAMILY));
+      expect(made).toBe(kept);
+      // Carried first: it is the guest. Made first: the carried one is refused, and nothing is written over.
+      expect(carried).toBe(carriedFirst ? kept : null);
+    }
+  });
+
+  it("forgotten while one is being made: the forgetting waits its turn, and that guest isn't found again", async () => {
+    const store = new TestStore();
+    const { locks, asked } = locksSeen();
+    const making = makeGuest(store, FAMILY, locks);
+    await asked;
+    await forgetGuest(store, FAMILY, locks);
+    const made = await making;
+    expect(await loadGuest(store, FAMILY)).toBeNull();
+    expect(nameOf(await makeGuest(store, FAMILY, locks))).not.toBe(nameOf(made));
+    // A turn that never comes doesn't keep it from being forgotten.
+    await forgetGuest(store, FAMILY, neverLocks, 20);
+    expect(await loadGuest(store, FAMILY)).toBeNull();
+  });
+
+  it("one that is kept is taken up without a turn, and is never replaced", async () => {
+    const store = new TestStore();
+    const made = nameOf(await makeGuest(store, FAMILY, null));
+    const before = new Map(store.values);
+    expect(await Promise.all([1, 2, 3].map(() => makeGuest(store, FAMILY, neverLocks).then(nameOf)))).toEqual([made, made, made]);
+    expect(store.values).toEqual(before);
+    // A store that fails to answer isn't an empty one: nothing is written over what it keeps.
+    const get = store.get.bind(store);
+    store.get = async () => Promise.reject(new Error("not now"));
+    await expect(makeGuest(store, FAMILY, standInLocks())).rejects.toThrow("not now");
+    store.get = get;
+    expect(nameOf(await loadGuest(store, FAMILY))).toBe(made);
+  });
+
+  it("a frame that sleeps through its turn and wakes up later goes on with the guest another one kept, and doesn't write over it", async () => {
+    const store = new TestStore();
+    const locks = standInLocks();
+    // The same storage, seen by the frame that has the turn: its last look before writing is answered when it wakes.
+    const sleeper = new TestStore();
+    sleeper.values = store.values;
+    sleeper.keys = store.keys;
+    let sealed = false;
+    let slept = false;
+    let wake = () => {};
+    let asleep = () => {};
+    const sleeps = new Promise<void>((done) => (asleep = done));
+    const makeKey = sleeper.getOrCreateDeviceKey.bind(sleeper);
+    sleeper.getOrCreateDeviceKey = async (key) => ((sealed = true), makeKey(key));
+    sleeper.get = async (key) => {
+      const seen = store.values.get(key);
+      if (sealed && !slept) {
+        slept = true;
+        await new Promise<void>((done) => {
+          wake = done;
+          asleep();
+        });
+      }
+      return seen;
+    };
+    const holder = makeGuest(sleeper, FAMILY, locks);
+    await sleeps;
+    const other = nameOf(await makeGuest(store, FAMILY, locks, 20));
+    expect(nameOf(await loadGuest(store, FAMILY))).toBe(other);
+    await new Promise((done) => setTimeout(done, 1_100));
+    wake();
+    expect(nameOf(await holder)).toBe(other);
+    expect(nameOf(await loadGuest(store, FAMILY))).toBe(other);
+  });
+
+  it("a turn that never comes doesn't leave a visitor without a guest, and what goes wrong in a turn is said once", async () => {
+    const store = new TestStore();
+    const late = await makeGuest(store, FAMILY, neverLocks, 20);
+    expect(nameOf(await loadGuest(store, FAMILY))).toBe(nameOf(late));
+    const full = new TestStore();
+    let sets = 0;
+    full.set = async () => {
+      sets += 1;
+      throw new Error("full");
+    };
+    await expect(makeGuest(full, FAMILY, standInLocks())).rejects.toThrow("full");
+    expect(sets).toBe(1);
+  });
+
+  it("lifted from a world's store: kept where there is none, apart where there is another, and left alone where it is the same", async () => {
+    const world = await makeGuest(new TestStore(), FAMILY, null);
+    const own = new TestStore();
+    expect(await takeLiftedGuest(own, FAMILY, world.phrase, null)).toBe("kept");
+    expect(nameOf(await loadGuest(own, FAMILY))).toBe(nameOf(world));
+    // The two stores are one here, or it was lifted before: nothing is written.
+    const before = new Map(own.values);
+    expect(await takeLiftedGuest(own, FAMILY, world.phrase, null)).toBe("same");
+    expect(own.values).toEqual(before);
+    // Another is kept here: it stays the guest, and the world's is kept beside it.
+    const other = new TestStore();
+    const mine = nameOf(await makeGuest(other, FAMILY, null));
+    const count = other.values.size;
+    expect(await takeLiftedGuest(other, FAMILY, world.phrase, null)).toBe("apart");
+    expect(nameOf(await loadGuest(other, FAMILY))).toBe(mine);
+    expect(other.values.size).toBe(count + 1);
+    // Not a guest's phrase, or a store that takes nothing: not kept, and said so, so that it isn't let go elsewhere.
+    expect(await takeLiftedGuest(other, FAMILY, "not a phrase", null)).toBeNull();
+    other.set = async () => Promise.reject(new Error("full"));
+    const third = await makeGuest(new TestStore(), FAMILY, null);
+    expect(await takeLiftedGuest(other, FAMILY, third.phrase, null)).toBeNull();
   });
 
   it("a room pass: for a world or a guest, and for an application only where its approved set signs the pass's kind", () => {
