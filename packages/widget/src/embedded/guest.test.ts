@@ -57,6 +57,20 @@ function standInLocks(): GuestLocks {
     }
   };
 }
+/** The same, and when the first turn was asked for: what is started after that is behind it. */
+function locksSeen(): { locks: GuestLocks; asked: Promise<void> } {
+  const inner = standInLocks();
+  let heard = () => {};
+  const asked = new Promise<void>((done) => (heard = done));
+  const locks: GuestLocks = {
+    request: (name, options, work) => {
+      const turn = inner.request(name, options, work);
+      heard();
+      return turn;
+    }
+  };
+  return { locks, asked };
+}
 /** Another frame holds the turn and is asleep: it never comes. */
 const neverLocks: GuestLocks = { request: (_name, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))) };
 const PORTAL_FAMILY = "https://*.bitportal.network";
@@ -188,12 +202,15 @@ describe("a guest account", () => {
     const { phrase } = await makeGuest(new TestStore(), PORTAL_FAMILY, null);
     for (const carriedFirst of [true, false]) {
       const store = new TestStore();
-      const locks = standInLocks();
+      const { locks, asked } = locksSeen();
       const carry = () => keepCarriedGuest(store, PORTAL_FAMILY, phrase, locks).catch(() => null);
       const make = () => makeGuest(store, PORTAL_FAMILY, locks).then(nameOf);
-      const [one, two] = await Promise.all(carriedFirst ? [carry(), make()] : [make(), carry()]);
+      // The first to ask for its turn, not the first to be started, is first.
+      const one = carriedFirst ? carry() : make();
+      await asked;
+      const two = carriedFirst ? make() : carry();
+      const [carried, made] = carriedFirst ? [await one, await two] : [await two, await one];
       const kept = nameOf(await loadGuest(store, PORTAL_FAMILY));
-      const [carried, made] = carriedFirst ? [one, two] : [two, one];
       expect(made).toBe(kept);
       // Carried first: it is the guest. Made first: the carried one is refused, and nothing is written over.
       expect(carried).toBe(carriedFirst ? kept : null);
@@ -202,8 +219,11 @@ describe("a guest account", () => {
 
   it("forgotten while one is being made: the forgetting waits its turn, and that guest isn't found again", async () => {
     const store = new TestStore();
-    const locks = standInLocks();
-    const [made] = await Promise.all([makeGuest(store, FAMILY, locks), forgetGuest(store, FAMILY, locks)]);
+    const { locks, asked } = locksSeen();
+    const making = makeGuest(store, FAMILY, locks);
+    await asked;
+    await forgetGuest(store, FAMILY, locks);
+    const made = await making;
     expect(await loadGuest(store, FAMILY)).toBeNull();
     expect(nameOf(await makeGuest(store, FAMILY, locks))).not.toBe(nameOf(made));
     // A turn that never comes doesn't keep it from being forgotten.
