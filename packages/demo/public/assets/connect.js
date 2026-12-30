@@ -77,6 +77,7 @@ import { readCachedSession } from "../vendor/bitlogin/bitlogin-session.js";
 const readWho = async () => readCachedSession({ indexedDB: (await grantedStorageHandle().catch(() => null))?.indexedDB });
 
 import { endingOf, heardAs, toldOf } from "./endings.js";
+import { broughtWords, cantBring, cardsWords, clearBring, paintBring } from "./bring-ui.js";
 
 const $ = (id) => document.getElementById(id);
 followReviewDetails(document);
@@ -532,6 +533,7 @@ const clearedHere = (from) => {
   who = null;
   startOver();
   putAside();
+  clearBacklogReview();
   finished = true;
   if (document.documentElement.dataset.panelHidden) return;
   // The wallet open, perhaps with an invoice being paid: it stays, so what it has in hand is still claimed and kept.
@@ -590,7 +592,7 @@ const paintWho = () => {
 const PROFILE_WAIT_MS = 2500;
 
 /** Every screen of this page: what stands is one of them, or the end of a question. */
-const SCREENS = ["no-storage", "passkey", "unlock", "ask", "ask-app", "look", "item", "confirm", "guests", "wallet", "prove", "ecash", "shop", "library", "files", "choose", "signin", "public-profile", "account", "ended"];
+const SCREENS = ["no-storage", "passkey", "unlock", "ask", "ask-app", "look", "item", "confirm", "cards", "guests", "wallet", "prove", "ecash", "shop", "library", "files", "choose", "signin", "public-profile", "account", "ended"];
 const leave = (allowed = false) => {
   finished = true;
   if (inPanel) {
@@ -892,6 +894,8 @@ const sameAccount = () => {
 };
 // The Portal panel stays mounted between requests. Release the snapshot, including its text and handlers.
 const clearBacklogReview = () => {
+  clearBring($("cards"));
+  $("cards-yes").onclick = $("cards-no").onclick = null;
   if (!$("confirm").classList.contains("backlog-review")) return;
   $("confirm").classList.remove("backlog-review");
   $("confirm-lines").replaceChildren();
@@ -1334,8 +1338,82 @@ const askUnseal = () => {
   };
 };
 // Review a frozen request on BitLogin's own page. No checkbox or standing grant.
+/** So long to read a whole backlog, and so long from the press: the page and its signer wait for both (policy.ts). */
+const BRING_READ_MS = 15 * 60_000;
+const BRING_RUN_MS = 15 * 60_000;
+/**
+ * The whole backlog in one review (docs/agents-backlog.md): one press signs and publishes all of it. Nothing is signed
+ * before the press, and it goes on only while this is still the question, its site still asks and the account is the same.
+ */
+const askBring = async () => {
+  const question = found;
+  const req = question.ask.request;
+  const active = () => !finished && question === found && who?.pubkey === req.owner;
+  const nothing = (ids, end) => void answerTo(question, { backlog: { results: ids.map((id) => ({ id, status: "not-tried" })), stopped: end.stopped } }, { how: "failed", said: end.said, small: end.small });
+  status("Checking the cards and your room at BitRelay…");
+  let plan;
+  try {
+    plan = await (await prepare()).previewBacklogBring(req);
+  } catch {
+    if (active()) failed(question, { what: "backlog", said: "These cards can't be published. Nothing was sent." });
+    return;
+  }
+  if (!active()) return;
+  const cant = cantBring(req.items.length, plan);
+  if (cant) return nothing(plan.ids, cant);
+  paintBring($("cards"), req, plan);
+  $("cards-site").textContent = question.site;
+  $("cards-who").textContent = who.name || "An account with no name";
+  $("cards-who-key").textContent = who.npub;
+  const [yes, no] = [$("cards-yes"), $("cards-no")];
+  const all = req.items.length;
+  notBusy(yes, `Publish ${cardsWords(all)}`);
+  notBusy(no, "Not now");
+  $("cards-going").hidden = true;
+  announce("Review the cards below.");
+  toClient({ t: "size", size: "menu" });
+  $("cards").hidden = false;
+  askedAt = performance.now();
+  const shown = Date.now();
+  showHeld(askedAt, yes);
+  no.onclick = () => void answerTo(question, DECLINED);
+  yes.onclick = async () => {
+    if (yes.disabled || !pressCounts(askedAt) || document.visibilityState !== "visible" || !active()) return;
+    if (Date.now() - shown > BRING_READ_MS) return nothing(plan.ids, { stopped: "closed", said: "This question ran out.", small: "Nothing was published. Ask again from your board." });
+    let stop = false;
+    const until = Date.now() + BRING_RUN_MS;
+    // From here on some of it may be there: never told as their "no", however this is closed.
+    insteadOfNo.set(question, { ended: "unsure" });
+    busyNow(yes, "Publishing…");
+    no.textContent = "Stop";
+    no.onclick = () => {
+      stop = true;
+      busyNow(no, "Stopping…");
+    };
+    const going = (done) => {
+      $("cards-count").textContent = `${done.toLocaleString("en-US")} of ${cardsWords(all)}`;
+      $("cards-bar").value = done;
+    };
+    $("cards-bar").max = all;
+    going(0);
+    $("cards-going").hidden = false;
+    try {
+      const session = await prepare();
+      // Asked twice before it is taken as over: a slow phone may miss one.
+      const asks = async () => (await question.backlogPending()) || (await question.backlogPending());
+      const pending = async () => !stop && active() && Date.now() < until && (await asks()) && (await session.getPublicKey()) === req.owner && !stop && active();
+      const backlog = await session.bringBacklog(req, plan.ids, pending, (done) => active() && going(done));
+      if (!active()) return;
+      insteadOfNo.delete(question);
+      await answerTo(question, { backlog }, broughtWords(backlog));
+    } catch {
+      if (active()) failed(question, { what: "backlog", how: "unsure", said: "We can't tell how much was published.", small: "Go on from your board: no card is put there twice." });
+    }
+  };
+};
 const askBacklog = async () => {
   if (!sameAccount()) return;
+  if (found.ask.request.op === "bring") return askBring();
   const question = found;
   const answered = (result, end) => answerTo(question, result, end);
   const frame = found;
@@ -2379,7 +2457,7 @@ const showAccount = () => {
   closeEditor = null;
   void drawSessionsRelay();
   endProof?.();
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "look", "item", "ended"]) $(id).hidden = true;
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "cards", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "look", "item", "ended"]) $(id).hidden = true;
   void offerAcross();
   void offerBring();
   // One widget at a time.
@@ -2758,7 +2836,7 @@ const openOwnPage = async (mode, again = false) => {
   clearTimeout(slow);
   if (lock?.locked) {
     endProof?.();
-    for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "ended"]) $(id).hidden = true;
+    for (const id of ["ask", "ask-app", "choose", "signin", "confirm", "cards", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "ended"]) $(id).hidden = true;
     toClient({ t: "size", size: "tall" });
     return unlock(
       lock,
@@ -2856,7 +2934,7 @@ const windowFor = (mode, world) => {
  */
 const noStorage = (mode, world) => {
   endProof?.();
-  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "ended"]) $(id).hidden = true;
+  for (const id of ["ask", "ask-app", "choose", "signin", "unlock", "confirm", "cards", "wallet", "ecash", "files", "shop", "library", "guests", "prove", "account", "ended"]) $(id).hidden = true;
   status("");
   $("no-storage-blocked").hidden = true;
   $("no-storage-refused").hidden = true;

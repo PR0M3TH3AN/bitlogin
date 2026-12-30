@@ -23,13 +23,13 @@
  * really is signed, by the same person, and says what was asked.
  */
 import { heldForLess, howLong } from "./clientState.js";
-import { readBacklog, checkedBacklogResult, type BacklogRequest, type BacklogResult } from "./backlog.js";
+import { readBacklog, checkedBacklogResult, rosterTooNew, type BacklogRequest, type BacklogResult } from "./backlog.js";
 export type { BacklogRequest, BacklogResult } from "./backlog.js";
 import { approvalWindowFeatures } from "./headset.js";
 import { buildLookNote, isLookNote, readLookAsk, type LookModel, type LookParts } from "./look.js";
 import { verifyNostrEvent, type NostrEvent } from "@bitlogin/core/nostr";
 import { readPermissions, type AppPermissions } from "./permissions.js";
-import { ASK_WAIT_MS, ASKED_KINDS, cleanOrigin, ORDER_ID, MONEY_RECORD_KINDS, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
+import { ASK_WAIT_MS, ASKED_KINDS, backlogWait, cleanOrigin, ORDER_ID, MONEY_RECORD_KINDS, PROTOCOL_VERSION, SIGNER_PROTOCOL, SITE_TAG } from "./policy.js";
 import { cleanInvoice } from "../ecash/nip60.js";
 import { cleanSats } from "../pay/lightning.js";
 import { cleanCoordinate, localService, readReceipt as readReceiptOf, receiptGood, UNLOCK_SERVICES } from "../pay/listing.js";
@@ -210,7 +210,9 @@ export interface BitLoginClient {
   propose(event: UnsignedEvent, options?: AskOptions): Promise<NostrEvent | null>;
   /** True only after the signed-in BitLogin frame advertises owner-reviewed import. */
   readonly supportsBacklogImport: boolean;
-  /** From a press, BitPortal only. Only import publishes. No continuing permission. */
+  /** True only where one review may sign and publish a whole backlog (`bring`). */
+  readonly supportsBacklogBring: boolean;
+  /** From a press, BitPortal only. Only import and bring publish. No continuing permission. */
   reviewBacklog(request: BacklogRequest, options?: AskOptions): Promise<BacklogResult | null>;
   /**
    * Put a look to the user (docs/look-signed-once.md): NSWP-05's parts only,
@@ -401,6 +403,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
   frame.style.cssText = "position:absolute;width:1px;height:1px;left:-9999px;top:0;border:0;opacity:0;pointer-events:none";
 
   let importAvailable = false;
+  let bringAvailable = false;
   let current: BitLoginClientState = { signedIn: false };
   const readKnown = (known: unknown): { known?: { pubkey: string; name?: string; picture?: string } } => {
     const k = known as { pubkey?: unknown; name?: unknown; picture?: unknown } | null;
@@ -428,6 +431,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     const granted = unlocked ? (readPermissions(d.permissions) ?? undefined) : undefined;
     const enough = unlocked && covers(granted, wanted);
     importAvailable = enough && d.guest !== true && d.supportsBacklogImport === true;
+    bringAvailable = enough && d.guest !== true && d.supportsBacklogBring === true;
     raw = { unlocked, ...(unlocked ? { pubkey: d.pubkey as string } : {}) };
     const next: BitLoginClientState = {
       signedIn: enough,
@@ -696,6 +700,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       };
     },
     get supportsBacklogImport() { return !stopped && importAvailable; },
+    get supportsBacklogBring() { return !stopped && bringAvailable; },
     async reviewBacklog(input, options) {
       let request: BacklogRequest | null;
       try {
@@ -703,7 +708,8 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
       } catch {
         return null;
       }
-      if (!request || (request.op === "import" && !importAvailable) || !current.signedIn || current.pubkey !== request.owner) return null;
+      if (!request && bringAvailable && rosterTooNew(input)) return { results: [], stopped: "roster" };
+      if (!request || (request.op === "import" && !importAvailable) || (request.op === "bring" && !bringAvailable) || !current.signedIn || current.pubkey !== request.owner) return null;
       const answer = await askThePerson({ t: "backlog", request }, options);
       if (answer?.t !== "backlog-result" || !current.signedIn || current.pubkey !== request.owner) return null;
       return checkedBacklogResult(request, answer.result);
@@ -880,7 +886,7 @@ export function createBitLoginClient(options: BitLoginClientOptions): BitLoginCl
     if (got?.t === "refused" && got.why === "slow") return nothing("slow");
     if (got?.t !== "asking") return nothing("unclear");
     // The answer comes later, under the same id, once they have answered on BitLogin's page.
-    const second = answer(ASK_WAIT_MS + 10_000);
+    const second = answer((message.t === "backlog" ? backlogWait(message.request as BacklogRequest) : ASK_WAIT_MS) + 10_000);
     let shown = false;
     try {
       shown = (await options?.show?.()) === true;

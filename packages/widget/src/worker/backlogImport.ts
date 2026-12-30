@@ -1,5 +1,6 @@
 import type { NostrSigner } from "@bitlogin/core/account";
 import { bytesToHex, hexToBytes, nip44Decrypt, randomBytes, wipe } from "@bitlogin/core/crypto";
+import type { NostrEvent } from "@bitlogin/core/nostr";
 import { BITRELAY } from "../bitrelayEnroll.js";
 import { importResults, readBacklog, type ImportRequest, type ImportResult, type Proposal } from "../embedded/backlog.js";
 
@@ -33,12 +34,11 @@ export function previewBacklogImport(signer: NostrSigner, input: ImportRequest):
   return inspect(signer, input).items;
 }
 
-/** One exact batch only. The BitLogin window rechecks liveness before each call. */
-export async function postBacklogImport(signer: NostrSigner, input: ImportRequest): Promise<ImportResult[]> {
-  const { req } = inspect(signer, input);
-  const body = JSON.stringify({ events: req.events });
+/** These signed records to BitRelay's import, with a fresh proof for this one request. */
+export async function sendToImport(signer: NostrSigner, events: NostrEvent[]): Promise<Response> {
+  const body = JSON.stringify({ events });
   const bytes = utf8.encode(body);
-  if (req.events.length > 20 || bytes.length > 1024 * 1024) throw new Error("Import batch too large.");
+  if (events.length > 20 || bytes.length > 1024 * 1024) throw new Error("Import batch too large.");
   const hash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
   const proof = signer.signEvent({
     kind: 27235,
@@ -52,7 +52,7 @@ export async function postBacklogImport(signer: NostrSigner, input: ImportReques
     ]
   });
   // All proof fields are ASCII. No token or HTTP response is handed to the caller.
-  const response = await fetch(target, {
+  return fetch(target, {
     method: "POST",
     body,
     headers: { Authorization: "Nostr " + btoa(JSON.stringify(proof)), "Content-Type": "application/json" },
@@ -62,6 +62,12 @@ export async function postBacklogImport(signer: NostrSigner, input: ImportReques
     redirect: "error",
     signal: AbortSignal.timeout(20_000)
   });
+}
+
+/** One exact batch only. The BitLogin window rechecks liveness before each call. */
+export async function postBacklogImport(signer: NostrSigner, input: ImportRequest): Promise<ImportResult[]> {
+  const { req } = inspect(signer, input);
+  const response = await sendToImport(signer, req.events);
   if (response.status !== 200 || response.redirected) throw new Error("Import unconfirmed.");
   const data = await response.json();
   const results = importResults(req.events, data?.results, true);

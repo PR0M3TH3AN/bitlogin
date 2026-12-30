@@ -6,6 +6,12 @@ site with its own vendored copy (see "Updating your integration" in
 sitting on an older vendored copy is missing a fix or behavior change it
 would plausibly want. Newest first.
 
+## Unreleased · The whole backlog in one review
+
+- `reviewBacklog({op:"bring", …})` signs and publishes up to 2,000 new proposals after one review, where
+  `supportsBacklogBring` is true. A second try writes no card twice and changes none that was edited since
+  (`docs/agents-backlog.md`). The other operations are as they were.
+
 ## Unreleased · The phone calls BitBrowser by its name
 
 - When a headset signs in from a phone, the phone's question names BitBrowser, and the headset where BitBrowser says which:

@@ -573,6 +573,100 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
         expect(proof.tags).toContainEqual(["payload", createHash("sha256").update(body).digest("hex")]);
       }
       expect(receipt).toEqual({ results: batch.events.map(stored) });
+
+      // The whole backlog at once: one review, one press, signed and published; stopped halfway, and gone on with.
+      expect(await page.evaluate(() => (window as any).client.supportsBacklogBring)).toBe(true);
+      const heads = new Map<string, any>();
+      let free = 10_000_000;
+      let hold: Promise<void> | null = null;
+      const cors = { "Access-Control-Allow-Origin": signIn, "Access-Control-Allow-Headers": "Authorization,Content-Type", "Access-Control-Allow-Methods": "GET,POST" };
+      await context.route("https://relay.bitblocks.network/v1/me/usage", (route) =>
+        route.request().method() === "OPTIONS"
+          ? route.fulfill({ status: 204, headers: cors })
+          : route.fulfill({ headers: cors, json: { live: { bytes: 0, limitBytes: free }, daily: { imports: 0, importLimit: 20_000 } } })
+      );
+      await context.unroute(endpoint);
+      await context.route(endpoint, async (route) => {
+        if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+        await hold;
+        const results = (route.request().postDataJSON().events as any[]).map((e) => {
+          expect(verifyNostrEvent(e)).toBe(true);
+          const had = heads.get(e.tags[0][1]);
+          if (had && (had.created_at > e.created_at || had.id <= e.id)) return { id: e.id, status: "superseded", message: "" };
+          heads.set(e.tags[0][1], e);
+          return { id: e.id, status: "stored", message: "" };
+        });
+        return route.fulfill({ headers: cors, json: { results } });
+      });
+      const items = Array.from({ length: 2000 }, (_, i) => ({ title: `Card ${i}`, area: `Project ${i % 9}`, body: `Private text ${i}\nand a second line`, checks: ["It works"] }));
+      // A roster signed this very minute: said at once, with no window; and then waited for.
+      const soon = { op: "bring", owner, roster, run: "ab".repeat(16), at: roster.created_at, items };
+      expect(await page.evaluate((req) => (window as any).client.reviewBacklog(req), soon)).toEqual({ results: [], stopped: "roster" });
+      await page.waitForTimeout(Math.max(0, (roster.created_at + 61) * 1000 - Date.now()));
+      const bring = { ...soon, at: Math.floor(Date.now() / 1000) };
+      const ask = async (request: unknown) => {
+        const popup = context.waitForEvent("page", { timeout: 15000 });
+        await page.evaluate((req) => {
+          (window as any).answer = (window as any).client.reviewBacklog(req);
+        }, request);
+        return popup;
+      };
+      // Not enough room: said, and nothing sent.
+      free = 1_100_000;
+      let win = await ask(bring);
+      await win.locator("#ended").waitFor({ timeout: 60_000 });
+      expect(await win.locator("#ended-said").innerText()).toBe("There isn't enough room at BitRelay.");
+      expect(await page.evaluate(async () => (await (window as any).answer).stopped)).toBe("room");
+      await win.close();
+      expect(heads.size).toBe(0);
+      free = 10_000_000;
+      win = await ask(bring);
+      const card = win.locator("#cards");
+      await card.waitFor({ timeout: 60_000 });
+      expect(await win.locator("#cards-title").innerText()).toBe("Publish 2,000 cards to your board?");
+      expect(await win.locator("#cards-site").innerText()).toBe(app);
+      expect(await win.locator("#cards-press").innerText()).toBe("One press signs and publishes all 2,000 cards as you.");
+      expect(await win.locator("#cards-readers").innerText()).toBe("You and the computer you chose. An agent working on it could read them too. A computer you add later gets them as well.");
+      expect(await win.locator("#cards-yes").innerText()).toBe("Publish 2,000 cards");
+      // Every card can be read before the press, on a phone too, and nothing runs over the edge.
+      for (const width of [1104, 375, 320]) {
+        await win.setViewportSize({ width, height: 676 });
+        expect(await win.evaluate(() => document.documentElement.scrollWidth), String(width)).toBeLessThanOrEqual(width);
+      }
+      await win.setViewportSize({ width: 375, height: 676 });
+      for (const top of await card.locator("#cards-list > details > summary").all()) await top.click();
+      await win.waitForFunction(() => document.querySelectorAll("#cards-list > details > ul > li").length === 2000);
+      const last = card.locator("#cards-list > details > ul > li").last();
+      // A card is drawn as it comes into view, and those above it move it as they are drawn: scrolled to until it is there.
+      await expect.poll(async () => (await last.scrollIntoViewIfNeeded(), last.innerText()), { timeout: 15_000 }).toContain("Private text");
+      expect(await win.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+      // Stopped after the first batches.
+      let letGo = () => {};
+      await win.waitForTimeout(1000);
+      await win.locator("#cards-yes").click();
+      await expect.poll(() => heads.size, { timeout: 60_000 }).toBeGreaterThan(20);
+      hold = new Promise((done) => (letGo = done));
+      await win.locator("#cards-no").click();
+      letGo();
+      await win.locator("#ended").waitFor({ timeout: 30_000 });
+      const halfway = await page.evaluate(() => (window as any).answer);
+      const done = halfway.results.filter((r: any) => r.status === "stored").length;
+      expect([halfway.stopped, done]).toEqual(["closed", heads.size]);
+      expect(done).toBeLessThan(2000);
+      expect(await win.locator("#ended-said").innerText()).toBe(`${done.toLocaleString("en-US")} of 2,000 cards are on your board.`);
+      await win.close();
+      // Two reviews a minute, as for every operation.
+      await page.waitForTimeout(61_000);
+      win = await ask({ ...bring, items: items.slice(done) });
+      await win.locator("#cards").waitFor({ timeout: 60_000 });
+      await win.waitForTimeout(1000);
+      const over = win.waitForEvent("close", { timeout: 180_000 });
+      await win.locator("#cards-yes").click();
+      await over;
+      const rest = await page.evaluate(() => (window as any).answer);
+      expect(rest.stopped).toBeUndefined();
+      expect(rest.results.map((r: any) => r.id)).toEqual(halfway.results.slice(done).map((r: any) => r.id));
+      expect(heads.size).toBe(2000);
       const blossom = await startMockBlossom();
       try {
         blossom.answersAs = "blossom.bitblocks.network";
@@ -605,7 +699,7 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
     } finally {
       await browser.close();
     }
-  }, 240_000);
+  }, 600_000);
 
   it("BitBlocks' own apps (docs/no-allow.md NA9): an app of *.bitblocks.network holds its set as the visitor with no Allow; a wallet record and a deletion still ask on BitLogin's page each time; a client older than NA9 gets the account too, with a wallet record and a deletion refused; an app elsewhere still needs its Allow", async () => {
     const APP = "https://relay.bitblocks.network";

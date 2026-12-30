@@ -118,6 +118,11 @@ export type HowItStands = "shown" | "paying" | "gone";
 export type PutAway = "closed" | "paying" | "none";
 /** How long a question waits for the person before it is dropped, in milliseconds. */
 export const ASK_WAIT_MS = 5 * 60_000;
+/** A whole backlog's review alone (docs/agents-backlog.md): so long to read it, and then so long from the press. */
+export const BRING_READ_MS = 15 * 60_000;
+export const BRING_RUN_MS = 15 * 60_000;
+/** How long the page and its signer wait for the answer to this request: for a whole backlog, with time to open and look first. */
+export const backlogWait = (request: { op: string }): number => (request.op === "bring" ? BRING_READ_MS + BRING_RUN_MS + ASK_WAIT_MS : ASK_WAIT_MS);
 
 export function signClass(kind: unknown): SignClass {
   if (typeof kind !== "number" || !Number.isInteger(kind) || kind < 0 || kind > 65535) return "never";
@@ -420,6 +425,7 @@ export type SignerReply =
   | {
       t: "state";
       supportsBacklogImport?: true;
+      supportsBacklogBring?: true;
       /** This world's records can be sent to BitRelay as the person: `relayPublish` is a request here. Never a guest's, nor an application's. */
       supportsRelayPublish?: true;
       id?: string;

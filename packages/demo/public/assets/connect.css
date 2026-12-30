@@ -187,6 +187,18 @@ html.headset .connect-card input:not([type="checkbox"]):not([type="radio"]):not(
 
 .backlog-review #confirm-lines li { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .backlog-review #confirm-lines { grid-template-columns: minmax(0, 1fr); }
+/* A whole backlog (bring-ui.js): each project folded, its cards drawn as it is opened and laid out as they come in sight. */
+#cards .connect-what { margin-top: 1.1em; }
+#cards-list > details { margin: 0; border-top: 1px solid var(--line); }
+#cards-list summary > span:last-child { margin-left: auto; font-weight: 400; }
+#cards-list summary::after { margin-left: .6em; }
+#cards-list ul, #cards-keys { list-style: none; padding: 0; grid-template-columns: minmax(0, 1fr); }
+#cards-list > details > ul > li { padding: .6em 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; unicode-bidi: plaintext; content-visibility: auto; contain-intrinsic-size: auto 6em; }
+#cards-list li > strong, #cards-list li > .connect-small, #cards-keys .connect-key { display: block; }
+#cards-list li ul { list-style: disc; padding-left: 1.15rem; margin: .2rem 0; }
+.cards-body { white-space: pre-wrap; }
+#cards-bar { width: 100%; accent-color: #7050dc; }
+#cards-count { margin: 0 0 .3em; font-variant-numeric: tabular-nums; }
 
 #public-profile { background:#101e34; color:#f7faff; border:1px solid #38516d; border-radius:1.4rem; padding:clamp(1.1rem,3vw,2rem); overflow-wrap:anywhere; }
 #public-profile[hidden] { display:none; }

@@ -73,8 +73,9 @@ import { describe as describeKept, forget as forgetKept, keep as keepKept, loadK
 import { keepCarriedLock, LOCK_LIMITS, openLockWithDevice, openLockWithPin, readLock, removeLock, removeLockDevice, setLockDevice, setLockPin, type OpenResult } from "./lock.js";
 import { isLookNote, LOOK_D, LOOK_KIND } from "../embedded/look.js";
 import { signBacklog } from "./backlog.js";
+import { postBacklogBring, previewBacklogBring } from "./backlogBring.js";
 import { postBacklogImport, previewBacklogImport } from "./backlogImport.js";
-import { importOrigin, type ImportRequest } from "../embedded/backlog.js";
+import { importOrigin, type BringRequest, type ImportRequest } from "../embedded/backlog.js";
 import { createSealedText, sealSchemeOf } from "./sealedText.js";
 import { DEVICE_ACTIONS, openAppHandoff, sealHandoff, SIGNER_ONLY_ACTIONS, VR_ACTIONS, vrNarrow, type HandoffApp, type SealedHandoff } from "./handoff.js";
 import { guardWorkerFetch, VR_WAY } from "../embedded/vrWay.js";
@@ -4842,6 +4843,17 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
         ? previewBacklogImport(signer, payload as ImportRequest)
         : await postBacklogImport(signer, payload as ImportRequest);
     }
+    // The whole backlog at once (docs/agents-backlog.md): the same account, page and place as an import, and no other.
+    case "previewBacklogBring":
+    case "postBacklogBring": {
+      if (session.signerOnly || session.deviceGrant || session.guest || !importOrigin(selfOrigin())) throw new Error("refused");
+      const { signer } = requireUnlocked();
+      if (action === "postBacklogBring") return await postBacklogBring(signer, payload as BringRequest);
+      return await previewBacklogBring(signer, payload as BringRequest, async () => {
+        const response = await callBitRelay(signer, BITRELAY_PATHS.usage, "GET", null);
+        return response.ok ? response.json() : null;
+      });
+    }
     case "signBacklog": {
       if (session.signerOnly || session.deviceGrant || session.guest || !isSignInAddress(selfOrigin())) throw new Error("refused");
       return signBacklog(requireUnlocked().signer, payload);
@@ -5819,7 +5831,7 @@ async function handle(action: string, payload: unknown, id = ""): Promise<unknow
 const KNOWN_ACTIONS = new Set<string>([
   "configure", "register", "wordsWaiting", "wordsSaved", "previewImportKey", "login", "recover", "previewPhraseRebuild",
   "rebuildFromPhrase", "completeRecovery",
-  "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport",
+  "changePassword", "publishProfileAndRelayLists", "getPublicKey", "signEvent", "signBacklog", "previewBacklogImport", "postBacklogImport", "previewBacklogBring", "postBacklogBring",
   "nip44Encrypt", "nip44Decrypt", "nip04Encrypt", "nip04Decrypt", "exportIdentity",
   "buildRecoveryExport", "repairReplicas", "checkReplicaHealth", "relaysChange", "relaysAdd", "publicRelays", "publicRelaysSave", "getSessionStatus", "restoreSession", "logout",
   "handoffBegin", "handoffExport", "allowedStands", "signedOutOf", "handoffAccept", "accountAccept", "pairBegin", "pairPoll", "pairCancel", "headsetBegin", "headsetPoll", "headsetCancel", "devicesOut", "vrOff", "vrNotice", "vrAllowMore", "vrAllowApp", "vrPayments", "signedInList", "messagesAuth", "pairFind", "pairQrShow", "pairQrPoll", "pairFound", "pairEnd", "pairAnswer", "pairOutcome", "headsetSend", "headsetTell", "guestSeal", "pairPick", "vrProposeCheck", "vrDelete",
