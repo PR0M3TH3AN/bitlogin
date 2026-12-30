@@ -637,8 +637,8 @@ describe.skipIf(!playwright)("BitLogin's own storage inside other sites, by the 
       for (const top of await card.locator("#cards-list > details > summary").all()) await top.click();
       await win.waitForFunction(() => document.querySelectorAll("#cards-list > details > ul > li").length === 2000);
       const last = card.locator("#cards-list > details > ul > li").last();
-      await last.scrollIntoViewIfNeeded();
-      expect(await last.innerText()).toContain("Private text");
+      // A card is drawn as it comes into view, and those above it move it as they are drawn: scrolled to until it is there.
+      await expect.poll(async () => (await last.scrollIntoViewIfNeeded(), last.innerText()), { timeout: 15_000 }).toContain("Private text");
       expect(await win.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
       // Stopped after the first batches.
       let letGo = () => {};
