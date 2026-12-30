@@ -52,6 +52,7 @@ import {
   ASK_LIMITS,
   SIGNED_IN_MEANS_SIGNED_IN,
   ASK_WAIT_MS,
+  backlogWait,
   cleanOrigin,
   cleanWalletUri,
   heldReceipts,
@@ -186,7 +187,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
   /** `follow`: the visitor's list the world handed over, kept here until the person says yes; never sent to the window. */
   let pending: { id: string; ask: Asked; /** `agents`: for starting new chats too. */ start?: true; /** When, and where it is shown (openAsk.ts). */ at: number; shownIn?: MessageEventSource; ownWindow?: boolean; seenOpen?: boolean; shownAs?: string; begun?: boolean; reviewUntil?: number; timer: ReturnType<typeof setTimeout>; list?: unknown; /** `unseal`: the record, kept here and never sent to the page. */ sealed?: unknown } | null = null;
   /** Counted apart: asking for a wallet does not use up a question about a profile, nor the other way round. */
-  const backlogGates = { import: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
+  const backlogGates = { import: createSignGate(ASK_LIMITS), bring: createSignGate(ASK_LIMITS), roster: createSignGate(ASK_LIMITS), propose: createSignGate(ASK_LIMITS), export: createSignGate(ASK_LIMITS) };
   const askGates: Record<Exclude<Asked["what"], "backlog">, SignGate> = { look: createSignGate(ASK_LIMITS), sign: createSignGate(ASK_LIMITS), wallet: createSignGate(ASK_LIMITS), pay: createSignGate(ASK_LIMITS), tip: createSignGate(ASK_LIMITS), buy: createSignGate(ASK_LIMITS), guests: createSignGate(GUEST_LIMITS), save: createSignGate(ASK_LIMITS), pick: createSignGate(ASK_LIMITS), post: createSignGate(ASK_LIMITS), follow: createSignGate(ASK_LIMITS), agents: createSignGate(ASK_LIMITS), files: createSignGate(ASK_LIMITS), unseal: createSignGate(ASK_LIMITS), item: createSignGate(ASK_LIMITS) };
   /**
    * Whether a note to be put to the person has a text in it that is sealed to them: then it isn't put to them.
@@ -199,6 +200,8 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     if (!pending) return;
     clearTimeout(pending.timer);
     const { id, begun, ask } = pending;
+    // A whole backlog may be halfway in when its window is gone: only the window's own "Not now" is their no.
+    if (ask.what === "backlog" && ask.request.op === "bring") byPerson = false;
     pending = null;
     // Pressed already: how it ended isn't known here, and "no" may not be true.
     if (site) window.parent.postMessage(signerMessage({ t: "refused", id, ...(begun ? unclear(ask.what) : byPerson ? { why: "declined" as const } : {}) }), site);
@@ -616,7 +619,7 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
       t: "state",
       ...(id ? { id } : {}),
       unlocked: !!pubkey,
-      ...(pubkey && app && !guest && backlogSite(site) && importOrigin(me) ? { supportsBacklogImport: true as const } : {}),
+      ...(pubkey && app && !guest && backlogSite(site) && importOrigin(me) ? { supportsBacklogImport: true as const, supportsBacklogBring: true as const } : {}),
       ...(pubkey ? { pubkey, until, remembered } : {}),
       ...(pubkey && stays !== null ? { stays } : {}),
       ...(pubkey && guest ? { guest: true as const } : {}),
@@ -916,12 +919,12 @@ export function startEmbeddedSigner(options: EmbeddedSignerOptions = {}): Embedd
     }
 
     if (ask.t === "backlog") {
-      if (!app || !wanted || !backlogSite(site) || (ask.request.op === "import" && !importOrigin(me)) || guest || pubkey !== ask.request.owner || pending ||
+      if (!app || !wanted || !backlogSite(site) || ((ask.request.op === "import" || ask.request.op === "bring") && !importOrigin(me)) || guest || pubkey !== ask.request.owner || pending ||
           !backlogGates[ask.request.op].take(Date.now())) return refuse();
       const id = ask.id;
       const review = crypto.randomUUID();
       const question: Asked = { what: "backlog", request: ask.request, review };
-      pending = { id, ask: question, at: Date.now(), reviewUntil: Math.min(until * 1000, Date.now() + ASK_WAIT_MS), timer: setTimeout(() => pending?.ask === question && dropPending(), ASK_WAIT_MS) };
+      pending = { id, ask: question, at: Date.now(), reviewUntil: Math.min(until * 1000, Date.now() + backlogWait(ask.request)), timer: setTimeout(() => pending?.ask === question && dropPending(), backlogWait(ask.request)) };
       return say({ t: "asking", id });
     }
 

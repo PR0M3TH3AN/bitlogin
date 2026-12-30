@@ -504,6 +504,12 @@ export class WorkerClient {
   postBacklogImport(payload: WorkerActionMap["postBacklogImport"][0]) {
     return this.call("postBacklogImport", payload);
   }
+  previewBacklogBring(payload: WorkerActionMap["previewBacklogBring"][0]) {
+    return this.call("previewBacklogBring", payload);
+  }
+  postBacklogBring(payload: WorkerActionMap["postBacklogBring"][0]) {
+    return this.call("postBacklogBring", payload);
+  }
   signBacklog(payload: WorkerActionMap["signBacklog"][0]) {
     return this.call("signBacklog", payload);
   }

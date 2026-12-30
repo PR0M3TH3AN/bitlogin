@@ -282,6 +282,41 @@
     </div>
   </section>
 
+  <!-- The whole backlog in one review (bring-ui.js): BitPortal's board alone, each time. -->
+  <section id="cards" class="connect-card approval" hidden>
+    <div class="approval-identity">
+      <h1 id="cards-title">Publish these cards to your board?</h1>
+      <p id="cards-site" class="connect-site"></p>
+      <div class="connect-account">
+        <p class="connect-small">Signing as</p>
+        <p class="connect-who"><strong id="cards-who"></strong></p>
+        <p id="cards-who-key" class="connect-key"></p>
+      </div>
+    </div>
+    <div class="approval-summary">
+      <p id="cards-press" class="connect-warning"></p>
+      <p class="connect-what">Who can read them</p>
+      <p id="cards-readers"></p>
+      <p class="connect-small">Anyone else can see that the cards are there, when they were made and who can read them, but not what they say.</p>
+      <details id="cards-who-reads"><summary>Their keys</summary><ul id="cards-keys"></ul></details>
+      <p class="connect-what">What happens</p>
+      <p id="cards-room"></p>
+      <p>They go in under Requested. No agent starts on one until you move it to Next. A card that is there already stays as it is, and one you deleted stays deleted. Nothing is paid.</p>
+      <p class="connect-what" id="cards-list-title">Read them all</p>
+      <div id="cards-list"></div>
+    </div>
+    <div class="approval-actions">
+      <div id="cards-going" hidden>
+        <p id="cards-count"></p>
+        <progress id="cards-bar" aria-labelledby="cards-count"></progress>
+      </div>
+      <div class="cta-row">
+        <button id="cards-no" class="btn secondary" type="button">Not now</button>
+        <button id="cards-yes" class="btn primary" type="button">Publish</button>
+      </div>
+    </div>
+  </section>
+
   <!-- A world's owner changes who may come in (embedded/guests.ts). Asked in words, every time. -->
   <section id="guests" class="connect-card approval" hidden>
     <div class="approval-identity">

@@ -760,6 +760,8 @@ export type WorkerActionMap = {
   getPublicKey: [Record<string, never>, { publicKey: string }];
   previewBacklogImport: [import("../embedded/backlog.js").ImportRequest, import("../embedded/backlog.js").Proposal[]];
   postBacklogImport: [import("../embedded/backlog.js").ImportRequest, import("../embedded/backlog.js").ImportResult[]];
+  previewBacklogBring: [import("../embedded/backlog.js").BringRequest, import("./backlogBring.js").BringPreview];
+  postBacklogBring: [import("../embedded/backlog.js").BringRequest, import("./backlogBring.js").BringBatch];
   signBacklog: [import("../embedded/backlog.js").BacklogRequest, NostrEvent[]];
   signEvent: [SignEventPayload, NostrEvent];
   nip44Encrypt: [Nip44EncryptPayload, { ciphertext: string }];

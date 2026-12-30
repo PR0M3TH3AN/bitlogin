@@ -45,8 +45,10 @@ import type { WorldMore } from "./embedded/follows.js";
 import type { ReadMessage, WrittenMessage } from "./embedded/messages.js";
 import type { OpenRefusal, SessionsMessage, SessionsRelaySetting } from "./worker/sessionsRelay.js";
 
+import { publishBacklogBring } from "./embedded/backlogBring.js";
 import { publishBacklogImport } from "./embedded/backlogImport.js";
-import type { ImportRequest, ImportResult, Proposal } from "./embedded/backlog.js";
+import type { BringRequest, BringResult, ImportRequest, ImportResult, Proposal } from "./embedded/backlog.js";
+import type { BringPreview } from "./worker/backlogBring.js";
 
 export interface HeadlessSignerOptions {
   /**
@@ -132,6 +134,9 @@ export interface HeadlessSigner {
   /** The signed-in public key (hex). Rejects if no session is unlocked. */
   getPublicKey(): Promise<string>;
   /** For the sign-in address's review page only. Never available to a signer-only session. */
+  /** The whole backlog in one review: what it comes to, before the press; and, after it, all of it signed and sent. */
+  previewBacklogBring(request: BringRequest): Promise<BringPreview>;
+  bringBacklog(request: BringRequest, ids: string[], pending: () => Promise<boolean>, progress: (done: number) => void): Promise<BringResult>;
   signBacklog(request: import("./embedded/backlog.js").BacklogRequest): Promise<NostrEvent[]>;
   signEvent(event: SignEventPayload): Promise<NostrEvent>;
   nip44Encrypt(peerPublicKey: string, plaintext: string): Promise<string>;
@@ -665,6 +670,14 @@ export async function createHeadlessSigner(options: HeadlessSignerOptions = {}):
     async importBacklog(request, pending) {
       await requirePubkey();
       return publishBacklogImport(request, pending, batch => client.postBacklogImport(batch));
+    },
+    async previewBacklogBring(request) {
+      await requirePubkey();
+      return client.previewBacklogBring(request);
+    },
+    async bringBacklog(request, ids, pending, progress) {
+      await requirePubkey();
+      return publishBacklogBring(request, ids, pending, (batch) => client.postBacklogBring(batch), progress);
     },
     async signBacklog(request) {
       await requirePubkey();

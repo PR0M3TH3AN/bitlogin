@@ -13,13 +13,37 @@ type Template = Pick<NostrEvent, "kind" | "created_at" | "tags" | "content">;
 export type ImportRequest = { op: "import"; owner: string; roster: NostrEvent; events: NostrEvent[] };
 export const IMPORT_STATUSES = ["stored", "duplicate", "superseded", "rejected", "not-tried", "unknown"] as const;
 export type ImportResult = { id: string; status: (typeof IMPORT_STATUSES)[number] };
+/** The whole backlog in one review (docs/agents-backlog.md, "The whole backlog at once"). */
+export type BringRequest = { op: "bring"; owner: string; roster: NostrEvent; run: string; at: number; items: Proposal[] };
+export const BRING_STATUSES = ["stored", "there", "removed", "rejected", "not-tried", "unknown"] as const;
+export type BringStatus = (typeof BRING_STATUSES)[number];
+export const BRING_STOPS = ["room", "today", "unsure", "closed", "refused", "roster"] as const;
+export type BringStop = (typeof BRING_STOPS)[number];
+export type BringResult = { results: { id: string; status: BringStatus }[]; stopped?: BringStop };
+/** Of `bring` alone: `propose` and `import` stay at a hundred. */
+export const BRING_MOST = 2000;
+export const BRING_BYTES = 6_000_000;
+/** How long a run's own time may lie back, so that what stopped can be gone on with. */
+export const BRING_DAYS = 7;
+/**
+ * The cards are dated over the minute up to `at`, each by its address: relays give at most some hundred records at once,
+ * and a reader asks on by time, so 2,000 of one second could never all be read.
+ */
+export const BRING_SPREAD = 60;
+export const cardTime = (at: number, id: string): number => at - (parseInt(id.slice(0, 8), 16) % BRING_SPREAD);
+/** Whether `bring` is asked before its roster is a minute old: the one thing the page is told without a question. */
+export const rosterTooNew = (v: unknown): boolean => {
+  const { op, at, roster } = (record(v) ? v : {}) as { op?: unknown; at?: unknown; roster?: { created_at?: unknown } };
+  return op === "bring" && typeof at === "number" && typeof roster?.created_at === "number" && at <= Date.now() / 1000 && at - roster.created_at < BRING_SPREAD;
+};
 export type BacklogRequest =
   | ImportRequest
+  | BringRequest
   | { op: "roster"; owner: string; event: Template }
   | { op: "propose"; owner: string; roster: NostrEvent; items: Proposal[] }
   | { op: "export"; owner: string; name: "backlog.json" | "BACKLOG.md"; bytes: Uint8Array };
 export type BacklogResult =
-  { results: ImportResult[] } | { events: NostrEvent[] } | { saved: { name: string; size: number; private: true } };
+  { results: ImportResult[] } | BringResult | { events: NostrEvent[] } | { saved: { name: string; size: number; private: true } };
 export const BACKLOG_LABEL = "bitblocks.backlog";
 const bitRelay = "wss://relay.bitblocks.network";
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -103,6 +127,8 @@ function validRoster(e: unknown, owner: string): e is Template {
   return i === tags.length;
 }
 
+const decidedByBitRelay = (roster: Template) => roster.tags.some((t) => t[0] === "decider" && t[1] === bitRelay);
+
 function validItem(v: unknown): v is Proposal {
   if (!record(v) || !only(v, ["title", "area", "priority", "body", "checks"]) || !line(v.title, 160)) return false;
   if (v.area !== undefined && (!line(v.area, 40) || !/^[A-Za-z0-9][\w .+-]*$/u.test(v.area))) return false;
@@ -117,6 +143,28 @@ function validItem(v: unknown): v is Proposal {
     for (const c of v.checks) if (!line(c, 300)) return false;
   }
   return true;
+}
+
+/** Its known fields, in one order: the same card is the same text, however the page wrote it. */
+export const plainItem = (item: Proposal): Proposal => ({
+  title: item.title,
+  ...(item.area !== undefined ? { area: item.area } : {}),
+  ...(item.priority !== undefined ? { priority: item.priority } : {}),
+  ...(item.body !== undefined ? { body: item.body } : {}),
+  ...(item.checks !== undefined ? { checks: item.checks } : {})
+});
+
+/** Null where one can't be read, or a title stands twice within an area. */
+function readItems(v: unknown, most: number): Proposal[] | null {
+  if (!Array.isArray(v) || !list(v, most) || !v.length) return null;
+  const seen = new Set<string>();
+  for (const item of v) {
+    if (!validItem(item)) return null;
+    const key = (item.area ?? "general") + "\n" + item.title.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+  }
+  return v;
 }
 
 export function readBacklog(v: unknown): BacklogRequest | null {
@@ -140,7 +188,7 @@ export function readBacklog(v: unknown): BacklogRequest | null {
   )
     return { op: v.op, owner, event: v.event };
   if (
-    (v.op !== "propose" && v.op !== "import") ||
+    (v.op !== "propose" && v.op !== "import" && v.op !== "bring") ||
     !validRoster(v.roster, owner) ||
     !only(v.roster, ["kind", "created_at", "tags", "content", "sig", "id", "pubkey"]) ||
     !verifyNostrEvent(v.roster) ||
@@ -154,7 +202,7 @@ export function readBacklog(v: unknown): BacklogRequest | null {
       !Array.isArray(v.events) ||
       !list(v.events, 100) ||
       !v.events.length ||
-      !v.roster.tags.some((t) => t[0] === "decider" && t[1] === bitRelay)
+      !decidedByBitRelay(v.roster)
     )
       return null;
     const ids = new Set<string>();
@@ -176,15 +224,28 @@ export function readBacklog(v: unknown): BacklogRequest | null {
     }
     return { op: v.op, owner, roster: v.roster, events: v.events };
   }
-  if (!only(v, ["op", "owner", "roster", "items"]) || !Array.isArray(v.items) || !list(v.items, 100) || !v.items.length) return null;
-  const seen = new Set<string>();
-  for (const item of v.items) {
-    if (!validItem(item)) return null;
-    const key = (item.area ?? "general") + "\n" + item.title.toLowerCase();
-    if (seen.has(key)) return null;
-    seen.add(key);
+  if (v.op === "bring") {
+    const { run, at } = v;
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !only(v, ["op", "owner", "roster", "run", "at", "items"]) ||
+      typeof run !== "string" ||
+      !/^[0-9a-f]{32}$/u.test(run) ||
+      typeof at !== "number" ||
+      !Number.isSafeInteger(at) ||
+      at - v.roster.created_at < BRING_SPREAD ||
+      at > now ||
+      at < now - BRING_DAYS * 86_400 ||
+      !decidedByBitRelay(v.roster)
+    )
+      return null;
+    const items = readItems(v.items, BRING_MOST);
+    if (!items || new TextEncoder().encode(JSON.stringify(items)).length > BRING_BYTES) return null;
+    return { op: v.op, owner, roster: v.roster, run, at, items: items.map(plainItem) };
   }
-  return { op: v.op, owner, roster: v.roster, items: v.items };
+  if (!only(v, ["op", "owner", "roster", "items"])) return null;
+  const items = readItems(v.items, 100);
+  return items && { op: v.op, owner, roster: v.roster, items };
 }
 
 export const readersOf = (roster: NostrEvent) => [roster.pubkey, ...roster.tags.filter((t) => t[0] === "p").map((t) => t[1]!)];
@@ -228,6 +289,24 @@ export function importResults(events: NostrEvent[], raw: unknown, fromRelay = fa
   return results;
 }
 
+/** A card's address, as `bring` and `propose` make them. */
+export const isCardId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{12}$/u.test(v);
+
+/** One result for each item, in order, each with an address of its own. */
+export function bringResult(count: number, value: unknown): BringResult | null {
+  if (!record(value) || !only(value, ["results", "stopped"]) || !Array.isArray(value.results) || value.results.length !== count) return null;
+  const { stopped } = value;
+  if (stopped !== undefined && !BRING_STOPS.some((s) => s === stopped)) return null;
+  const ids = new Set<string>();
+  const results: BringResult["results"] = [];
+  for (const r of value.results) {
+    if (!record(r) || !only(r, ["id", "status"]) || !isCardId(r.id) || ids.has(r.id) || !BRING_STATUSES.some((s) => s === r.status)) return null;
+    ids.add(r.id);
+    results.push({ id: r.id, status: r.status as BringStatus });
+  }
+  return { results, ...(stopped !== undefined ? { stopped: stopped as BringStop } : {}) };
+}
+
 /** Exact tags and author. The approved plaintext is sealed inside the account worker. */
 export function checkedBacklogResult(req: BacklogRequest, value: unknown): BacklogResult | null {
   if (!record(value)) return null;
@@ -235,6 +314,7 @@ export function checkedBacklogResult(req: BacklogRequest, value: unknown): Backl
     const results = only(value, ["results"]) && importResults(req.events, value.results);
     return results ? { results } : null;
   }
+  if (req.op === "bring") return bringResult(req.items.length, value);
   if (req.op === "export") {
     const s = value.saved;
     return only(value, ["saved"]) &&
